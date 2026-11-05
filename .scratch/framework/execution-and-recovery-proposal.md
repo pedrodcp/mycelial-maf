@@ -8,7 +8,7 @@ Q1 is approved and [formalised](../../docs/contracts/v1/README.md). This design
 covers the user's approved E1–E6 choices for Q2 of the
 [product specification](spec.md). The
 [execution records and failure traces](../../docs/contracts/v1/execution-and-recovery.md)
-formalise the decision. Numeric defaults and physical packaging remain Q4/Q6 work.
+formalise the decision. The completed Q4/Q6 designs specify numeric defaults and physical packaging.
 
 ## Decision package
 
@@ -165,7 +165,8 @@ action evidence, cancellation, and capacity accounting. Product checks A52–A57
 describe future implemented verification. None of these design checks launches a
 worker, tests a container boundary, or proves distributed runtime behaviour.
 Token/session proofs, physical packaging, numeric grace periods, retention, and
-measured release criteria remain explicit Q3–Q7 work.
+measured release criteria are specified by the completed Q3–Q7 designs; runtime
+qualification remains pending.
 
 ## Primary guidance checked
 

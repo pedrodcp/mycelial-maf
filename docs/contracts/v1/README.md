@@ -1,8 +1,7 @@
 # Mycelial contract design v1
 
-Design status: Q1 approved on 2026-11-05; concrete design artifacts verified.
-Q2 execution/recovery, Q3 identity/membership and Q4 policy/limits designs are also
-approved and formalised.
+Design status: Q1–Q7 closed on 2026-11-05; specification artifacts verified.
+Application implementation, deployed security and release measurements are pending.
 Protocol version: `1`. This is not a software release or implemented service.
 
 This directory formalises the approved
@@ -24,7 +23,8 @@ A structurally valid message is not automatically authorised or safe to repeat.
   JSON inputs. None contains real user data or credentials.
 - [verify.py](verify.py): an offline checker for the design artifacts and examples.
 - [verification-requirements.txt](verification-requirements.txt): pinned versions
-  for that checker only. Framework runtime dependencies remain a Q6 decision.
+  for these checkers only. Q6 separately selects framework runtime lines; no
+  application dependency lock or runtime is created by this verification environment.
 - [execution-and-recovery.md](execution-and-recovery.md): approved Q2 records,
   allocation/recovery rules, supervision and capacity invariants.
 - [execution-examples.json](execution-examples.json) and
@@ -40,6 +40,17 @@ A structurally valid message is not automatically authorised or safe to repeat.
 - [policy-example.toml](policy-example.toml), [policy-examples.json](policy-examples.json)
   and [verify_policy.py](verify_policy.py): illustrative configuration/records and
   offline checks, not a runtime policy engine.
+- [knowledge-and-retention.md](knowledge-and-retention.md),
+  [reference-data-profile.json](reference-data-profile.json), [data-examples.json](data-examples.json)
+  and [verify_data.py](verify_data.py): Q5 provenance, artifacts, validation and data lifetimes.
+- [openapi.json](openapi.json), [api-routes.json](api-routes.json),
+  [api-examples.json](api-examples.json) and [verify_api.py](verify_api.py): Q6 API
+  shapes and disclosure bindings, checked against OpenAPI 3.1.
+- [reference-applications.json](reference-applications.json) and
+  [reference-dataset.csv](reference-dataset.csv): exact Q7 synthetic capability
+  contracts and independent expected fixtures; no production dataset.
+- [verify_spec.py](verify_spec.py): one entry point for all design checks,
+  requirement/acceptance/test mapping, milestone/readiness status and local links.
 
 Primary record entry points are `CapabilityPublication`, `WorkRequest`,
 `WorkTerms`, `RequestDecision`, `ProviderTaskObservation`, `TaskView`, `GoalRecord`,
@@ -71,7 +82,7 @@ Only bundled local schema references are permitted in this version. Received
 schemas do not choose a validator dialect or trigger remote retrieval. Pin the
 Draft 2020-12 dialect explicitly; custom executable schema keywords are not part
 of the wire protocol. Operational parsing, validation and regex resource limits
-are required by Q2/Q4/Q6 before implementation readiness.
+are specified in Q2/Q4/Q6 and must be enforced by the implementation.
 
 Bindings use RFC 6901 JSON Pointers. Reject unknown step references, duplicate
 step/dependency IDs, dependency cycles, missing dependency declarations, and
@@ -98,10 +109,14 @@ python3 -m venv /tmp/mycelial-contract-check
 /tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_execution.py
 /tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_identity.py
 /tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_policy.py
+/tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_data.py
+/tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_api.py
+/tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_spec.py
 ```
 
-Run the commands from the repository root using Python 3.11+ for the TOML design
-checker's standard-library parser. This is not a Q6 runtime-version selection.
+Run the commands from the repository root. The recorded check environment is
+CPython 3.14 with pinned verification dependencies, separate from the unimplemented
+Q6 application lock. `verify_spec.py` runs all six preceding design checks.
 The checker itself has no network
 retrieval path. It verifies the meta-schema, formats, local reference policy,
 capability fingerprints, application metadata/inline-input/constraint shapes,
@@ -112,7 +127,8 @@ that authentication, permissions, clocks, safe stopping, persistence transaction
 or cross-agent reconciliation are implemented. Those require the later runtime
 and fault/security tests.
 
-Verified on 2026-11-05: 79 schema definitions (47 Q1, 14 Q2, eight Q3, ten Q4);
+Verified on 2026-11-05: 119 schema definitions (47 Q1, 14 Q2, eight Q3, ten Q4,
+11 Q5 and 29 Q6);
 32 valid Q1 records/messages; 39 invalid
 records/messages; six invalid JSON/profile inputs; 37 transition rules; 35 guard
 examples. Q2 adds 18 valid and 29 invalid records, five capacity transitions,
@@ -123,15 +139,19 @@ Q4 adds 17 valid and 25 invalid records, seven precedence examples, nine declare
 dispatch examples, a readiness ordering example and two renewal schedule examples.
 Reference-limit/TOML normalisation checks also pass. No concurrent approval or
 policy enforcement is implemented by these examples.
+Q5 adds 15 valid and 23 invalid records, two lineage examples, nine declared
+transfer examples and two restore examples. Q6 adds 11 valid and 13 invalid API
+records, 48 OpenAPI operations and exact Q7 capability/fixture identities.
+Readiness/traceability covers 107 requirements, 85 acceptance checks, nine planned
+runtime test families and seven unstarted implementation milestones.
 
 ## Completion boundary
 
-Q1's formats, field shapes, state rules, and local ordering model are closed at
-the design level. Q2 execution/recovery, Q3 identity/membership and Q4 policy/limits
-designs are also complete. Q5–Q7 remain open. In particular, concrete provider integration,
-physical isolation settings, retention periods,
-HTTP route layout, packaging, and measured release criteria are not selected by
-these schemas. Schema checks are not a production-capacity or security claim.
+All seven design packages are closed in the [implementation-ready specification](../../../.scratch/framework/spec.md).
+The selected library lines, retention/isolation settings, API/CLI and measured
+release gates are specified; their implementation and deployed qualification
+remain pending. These schemas/checks do not establish production capacity,
+cryptographic enforcement, host isolation or a released application.
 
 References: [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12),
 [RFC 9562](https://www.rfc-editor.org/rfc/rfc9562.html),

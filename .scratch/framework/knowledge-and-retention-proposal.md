@@ -1,6 +1,6 @@
-# Q5 proposal: knowledge, artifacts, validation and retention
+# Q5 approved design: knowledge, artifacts, validation and retention
 
-Review: Awaiting user decision. These are proposed additions and defaults.
+Review: Approved on 2026-11-05. Closed at the design level.
 Updated: 2026-11-05
 
 Q1–Q4 are [approved at the design level](../../docs/contracts/v1/README.md).
@@ -54,8 +54,7 @@ own concurrency/consistency checks.
 Extend the approved `ArtifactRef` through an authoritative manifest containing
 owner/original-source references, size, SHA-256, declared media type, classification,
 task/goal context, provenance, availability/retention state and expiry. An ID or
-digest alone grants no access or authenticity. Exact manifest schemas follow
-approval; existing Q1 references need not become filesystem paths or arbitrary URLs.
+digest alone grants no access or authenticity. The [record schemas](../../docs/contracts/v1/knowledge-and-retention.md) define the manifest; existing Q1 references need not become filesystem paths or arbitrary URLs.
 
 The owner runtime maps opaque artifact IDs to its private storage. Peers cannot
 supply paths, mounts or remote URLs to fetch. Default content is opaque bytes;
@@ -138,7 +137,7 @@ evidence. It cannot alter eligibility, authorise disclosure or modify the record
 it ranks. No universal score formula is introduced. Test incentive/selection bias
 and malicious behaviour separately; good history never relaxes security controls.
 
-## Proposed defaults
+## Approved defaults
 
 All durations are maximum defaults, subject to earlier source/owner expiry.
 Configurable values are not benchmark or deletion-enforcement guarantees.
@@ -219,11 +218,11 @@ authority rather than infer that missing records mean unused allowance.
 If payloads are missing after disk-loss recovery, show that explicitly and block
 dependent work rather than fabricate evidence or automatically repeat execution.
 
-## Before closing Q5
+## Concrete design and completion boundary
 
-After review, formalise observation/provenance, artifact/transfer, validation/error,
-performance and retention/deletion records with reference profiles and positive/
-negative examples. Include conflicting/stale observations, inherited expiry,
-partial/digest-mismatched transfers, validator failures, control-only restore and
-uncertain deletion. Physical storage/backup procedures remain Q6; actual malicious
-payload, crash and expiry enforcement remains Q7/runtime evidence.
+[Knowledge/data contracts](../../docs/contracts/v1/knowledge-and-retention.md),
+[reference data profile](../../docs/contracts/v1/reference-data-profile.json), and
+[offline examples/checker](../../docs/contracts/v1/verify_data.py) formalise Q5.
+Q6 additionally specifies online original-authority disclosure claims and physical
+storage/backup boundaries. Actual transfer, deletion, validation, storage and
+adversarial enforcement remain pending runtime tests under Q7.

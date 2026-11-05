@@ -2,10 +2,11 @@
 
 ## Current stage
 
-The repository contains the approved product scope and a technical specification
-with unresolved design decisions. Resolve those decisions before implementing
-dependent behaviour. Follow [AGENTS.md](AGENTS.md) and the
-[product specification](.scratch/framework/spec.md).
+The repository contains the implementation-ready v0.1 specification, with Q1–Q7
+design decisions closed. Application code and qualification remain pending.
+Follow [AGENTS.md](AGENTS.md), the [specification](.scratch/framework/spec.md) and
+the dependency-ordered [implementation map](.scratch/framework/map.md). A ready
+ticket is specified work, not a report that its implementation/tests passed.
 
 ## Branches and pull requests
 

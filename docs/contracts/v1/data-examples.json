@@ -1,0 +1,1530 @@
+{
+  "valid": [
+    {
+      "name": "RetentionBinding",
+      "schema": "RetentionBinding",
+      "data": {
+        "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+        "collectedAt": "2026-11-05T12:00:00Z",
+        "deleteBy": "2026-11-06T12:00:00Z",
+        "classification": "internal",
+        "sourceRefs": [],
+        "sourceDeleteBy": [],
+        "policyRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "originRefs": [
+          {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ObservationRecord",
+      "schema": "ObservationRecord",
+      "data": {
+        "observationId": "00000000-0000-4000-8000-000000000405",
+        "agentId": "00000000-0000-4000-8000-000000000401",
+        "factTypeRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "subject": "resource-1",
+        "contextKey": "available",
+        "contentId": "00000000-0000-4000-8000-000000000406",
+        "sourceKind": "peer_report",
+        "sourceRef": "principal:00000000-0000-4000-8000-000000000407",
+        "sourceAssurance": "reported",
+        "timestampAssessment": "validated",
+        "observedAt": "2026-11-05T12:00:00Z",
+        "receivedAt": "2026-11-05T12:00:00Z",
+        "freshUntil": "2026-11-05T12:05:00Z",
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "decisionView": "unverified"
+      }
+    },
+    {
+      "name": "ObservationContent",
+      "schema": "ObservationContent",
+      "data": {
+        "contentId": "00000000-0000-4000-8000-000000000406",
+        "observationId": "00000000-0000-4000-8000-000000000405",
+        "value": true
+      }
+    },
+    {
+      "name": "ArtifactManifest",
+      "schema": "ArtifactManifest",
+      "data": {
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "sizeBytes": 42,
+        "contentSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "mediaType": "application/json",
+        "context": {
+          "kind": "goal",
+          "goalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000401",
+            "goalId": "00000000-0000-4000-8000-000000000404"
+          }
+        },
+        "state": "available",
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "createdAt": "2026-11-05T12:00:00Z",
+        "availableAt": "2026-11-05T12:00:00Z",
+        "revision": 1
+      }
+    },
+    {
+      "name": "ArtifactTransfer",
+      "schema": "ArtifactTransfer",
+      "data": {
+        "transferId": "00000000-0000-4000-8000-000000000408",
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "senderAgentId": "00000000-0000-4000-8000-000000000401",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000409",
+        "declaredBytes": 42,
+        "receivedBytes": 42,
+        "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "actualSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "dueBy": "2026-11-05T12:02:00Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "dataDeleteBy": "2026-11-06T12:00:00Z",
+        "state": "complete"
+      }
+    },
+    {
+      "name": "ValidationAttempt",
+      "schema": "ValidationAttempt",
+      "data": {
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000409",
+          "taskId": "00000000-0000-4000-8000-000000000411"
+        },
+        "resultRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "resultSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000409",
+          "name": "checksum",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "criteriaRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+        "attempt": 1,
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "evidenceDeleteBy": "2026-11-06T12:00:00Z",
+        "outcome": {
+          "state": "passed",
+          "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+          "checkRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "checkedAt": "2026-11-05T12:00:01Z"
+        }
+      }
+    },
+    {
+      "name": "ValidationErrorRecord",
+      "schema": "ValidationErrorRecord",
+      "data": {
+        "errorId": "00000000-0000-4000-8000-000000000412",
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "reportedAt": "2026-11-05T12:00:00Z",
+        "code": "timeout",
+        "safeMessage": "Validation timed out.",
+        "evidenceRefs": [],
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "PerformanceSample",
+      "schema": "PerformanceSample",
+      "data": {
+        "sampleId": "00000000-0000-4000-8000-000000000413",
+        "observerAgentId": "00000000-0000-4000-8000-000000000401",
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000409",
+          "name": "checksum",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "requestId": "00000000-0000-4000-8000-000000000414",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000409",
+          "taskId": "00000000-0000-4000-8000-000000000411"
+        },
+        "outcome": "completed_validated",
+        "attribution": "provider",
+        "requestedAt": "2026-11-05T12:00:00Z",
+        "acceptedAt": "2026-11-05T12:00:00Z",
+        "settledAt": "2026-11-05T12:00:01Z",
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "deleteBy": "2026-12-05T12:00:01Z",
+        "reasonCode": "requester_check_passed"
+      }
+    },
+    {
+      "name": "DeletionReport",
+      "schema": "DeletionReport",
+      "data": {
+        "reportId": "00000000-0000-4000-8000-000000000415",
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "reportedByAgentId": "00000000-0000-4000-8000-000000000401",
+        "reportedAt": "2026-11-06T12:00:00Z",
+        "accessBlockedAt": "2026-11-06T12:00:00Z",
+        "localContent": "deleted",
+        "backups": "excluded",
+        "remoteCopies": "unconfirmed",
+        "reasonCode": "retention_expired"
+      }
+    },
+    {
+      "name": "DataProfile",
+      "schema": "DataProfile",
+      "data": {
+        "name": "small-developer-data",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "observationFreshSeconds": 300,
+        "inputSeconds": 86400,
+        "resultSeconds": 604800,
+        "observationSeconds": 604800,
+        "settledHistorySeconds": 2592000,
+        "controlBackupSeconds": 604800,
+        "artifactBytes": 67108864,
+        "agentArtifactBytes": 1073741824,
+        "concurrentTransfers": 2,
+        "transferIdleSeconds": 30,
+        "transferTotalSeconds": 120,
+        "partialCleanupSeconds": 900,
+        "validatorSeconds": 2,
+        "validationMetadataBytes": 65536,
+        "additionalValidationAttempts": 1,
+        "payloadBackupsDefault": false
+      }
+    },
+    {
+      "name": "conflicting observation is preserved",
+      "schema": "ObservationRecord",
+      "data": {
+        "observationId": "00000000-0000-4000-8000-000000000405",
+        "agentId": "00000000-0000-4000-8000-000000000401",
+        "factTypeRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "subject": "resource-1",
+        "contextKey": "available",
+        "contentId": "00000000-0000-4000-8000-000000000406",
+        "sourceKind": "peer_report",
+        "sourceRef": "principal:00000000-0000-4000-8000-000000000407",
+        "sourceAssurance": "reported",
+        "timestampAssessment": "validated",
+        "observedAt": "2026-11-05T12:00:00Z",
+        "receivedAt": "2026-11-05T12:00:00Z",
+        "freshUntil": "2026-11-05T12:05:00Z",
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "decisionView": "ambiguous"
+      }
+    },
+    {
+      "name": "reported deletion is not global proof",
+      "schema": "DeletionReport",
+      "data": {
+        "reportId": "00000000-0000-4000-8000-000000000415",
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "reportedByAgentId": "00000000-0000-4000-8000-000000000401",
+        "reportedAt": "2026-11-06T12:00:00Z",
+        "accessBlockedAt": "2026-11-06T12:00:00Z",
+        "localContent": "deleted",
+        "backups": "authorised_remaining",
+        "remoteCopies": "reported_deleted",
+        "reasonCode": "retention_expired"
+      }
+    },
+    {
+      "name": "validator error leaves unverified",
+      "schema": "ValidationAttempt",
+      "data": {
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000409",
+          "taskId": "00000000-0000-4000-8000-000000000411"
+        },
+        "resultRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "resultSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000409",
+          "name": "checksum",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "criteriaRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+        "attempt": 1,
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "evidenceDeleteBy": "2026-11-06T12:00:00Z",
+        "outcome": {
+          "state": "unverified",
+          "reason": "validation_error",
+          "errorRef": {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "mediaType": "application/json"
+          }
+        }
+      }
+    },
+    {
+      "name": "derived data retains earlier expiry",
+      "schema": "RetentionBinding",
+      "data": {
+        "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+        "collectedAt": "2026-11-05T12:00:00Z",
+        "deleteBy": "2026-11-06T12:00:00Z",
+        "classification": "internal",
+        "sourceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "mediaType": "application/json"
+          }
+        ],
+        "sourceDeleteBy": [
+          "2026-11-06T12:00:00Z"
+        ],
+        "policyRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "originRefs": [
+          {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+          }
+        ]
+      }
+    },
+    {
+      "name": "multiple sources may share one expiry time",
+      "schema": "RetentionBinding",
+      "data": {
+        "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+        "collectedAt": "2026-11-05T12:00:00Z",
+        "deleteBy": "2026-11-06T12:00:00Z",
+        "classification": "internal",
+        "sourceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "mediaType": "application/json"
+          },
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000416",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "mediaType": "application/json"
+          }
+        ],
+        "sourceDeleteBy": [
+          "2026-11-06T12:00:00Z",
+          "2026-11-06T12:00:00Z"
+        ],
+        "policyRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "originRefs": [
+          {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+          }
+        ]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "derived expiry widened",
+      "schema": "RetentionBinding",
+      "data": {
+        "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+        "collectedAt": "2026-11-05T12:00:00Z",
+        "deleteBy": "2026-11-06T12:00:00Z",
+        "classification": "internal",
+        "sourceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "mediaType": "application/json"
+          }
+        ],
+        "sourceDeleteBy": [
+          "2026-11-05T13:00:00Z"
+        ],
+        "policyRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "originRefs": [
+          {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+          }
+        ]
+      },
+      "expectedError": "retention_extends_source"
+    },
+    {
+      "name": "retention reversed",
+      "schema": "RetentionBinding",
+      "data": {
+        "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+        "collectedAt": "2026-11-05T12:00:00Z",
+        "deleteBy": "2026-11-05T12:00:00Z",
+        "classification": "internal",
+        "sourceRefs": [],
+        "sourceDeleteBy": [],
+        "policyRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "originRefs": [
+          {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+          }
+        ]
+      },
+      "expectedError": "retention_time_order"
+    },
+    {
+      "name": "re-received old evidence becomes fresh",
+      "schema": "ObservationRecord",
+      "data": {
+        "observationId": "00000000-0000-4000-8000-000000000405",
+        "agentId": "00000000-0000-4000-8000-000000000401",
+        "factTypeRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "subject": "resource-1",
+        "contextKey": "available",
+        "contentId": "00000000-0000-4000-8000-000000000406",
+        "sourceKind": "peer_report",
+        "sourceRef": "principal:00000000-0000-4000-8000-000000000407",
+        "sourceAssurance": "reported",
+        "timestampAssessment": "validated",
+        "observedAt": "2026-11-05T12:00:00Z",
+        "receivedAt": "2026-11-05T12:10:00Z",
+        "freshUntil": "2026-11-05T12:15:00Z",
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "decisionView": "unverified"
+      },
+      "expectedError": "observation_freshness_extended"
+    },
+    {
+      "name": "future observation",
+      "schema": "ObservationRecord",
+      "data": {
+        "observationId": "00000000-0000-4000-8000-000000000405",
+        "agentId": "00000000-0000-4000-8000-000000000401",
+        "factTypeRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "subject": "resource-1",
+        "contextKey": "available",
+        "contentId": "00000000-0000-4000-8000-000000000406",
+        "sourceKind": "peer_report",
+        "sourceRef": "principal:00000000-0000-4000-8000-000000000407",
+        "sourceAssurance": "reported",
+        "timestampAssessment": "validated",
+        "observedAt": "2026-11-05T13:00:00Z",
+        "receivedAt": "2026-11-05T12:00:00Z",
+        "freshUntil": "2026-11-05T12:05:00Z",
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "decisionView": "unverified"
+      },
+      "expectedError": "observation_future_time"
+    },
+    {
+      "name": "untrusted timestamp promoted",
+      "schema": "ObservationRecord",
+      "data": {
+        "observationId": "00000000-0000-4000-8000-000000000405",
+        "agentId": "00000000-0000-4000-8000-000000000401",
+        "factTypeRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "subject": "resource-1",
+        "contextKey": "available",
+        "contentId": "00000000-0000-4000-8000-000000000406",
+        "sourceKind": "peer_report",
+        "sourceRef": "principal:00000000-0000-4000-8000-000000000407",
+        "sourceAssurance": "reported",
+        "timestampAssessment": "untrusted",
+        "observedAt": "2026-11-05T12:00:00Z",
+        "receivedAt": "2026-11-05T12:00:00Z",
+        "freshUntil": "2026-11-05T12:05:00Z",
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "decisionView": "eligible"
+      },
+      "expectedError": "untrusted_observation_eligible"
+    },
+    {
+      "name": "two content alternatives",
+      "schema": "ObservationContent",
+      "data": {
+        "contentId": "00000000-0000-4000-8000-000000000406",
+        "observationId": "00000000-0000-4000-8000-000000000405",
+        "value": true,
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        }
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "artifact path injection",
+      "schema": "ArtifactManifest",
+      "data": {
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "sizeBytes": 42,
+        "contentSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "mediaType": "application/json",
+        "context": {
+          "kind": "goal",
+          "goalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000401",
+            "goalId": "00000000-0000-4000-8000-000000000404"
+          }
+        },
+        "state": "available",
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "createdAt": "2026-11-05T12:00:00Z",
+        "availableAt": "2026-11-05T12:00:00Z",
+        "revision": 1,
+        "hostPath": "/synthetic/forbidden"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "artifact digest mismatch",
+      "schema": "ArtifactManifest",
+      "data": {
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "sizeBytes": 42,
+        "contentSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "mediaType": "application/json",
+        "context": {
+          "kind": "goal",
+          "goalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000401",
+            "goalId": "00000000-0000-4000-8000-000000000404"
+          }
+        },
+        "state": "available",
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "createdAt": "2026-11-05T12:00:00Z",
+        "availableAt": "2026-11-05T12:00:00Z",
+        "revision": 1
+      },
+      "expectedError": "artifact_reference_digest"
+    },
+    {
+      "name": "artifact too large for reference profile",
+      "schema": "ArtifactManifest",
+      "data": {
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "sizeBytes": 67108865,
+        "contentSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "mediaType": "application/json",
+        "context": {
+          "kind": "goal",
+          "goalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000401",
+            "goalId": "00000000-0000-4000-8000-000000000404"
+          }
+        },
+        "state": "available",
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "createdAt": "2026-11-05T12:00:00Z",
+        "availableAt": "2026-11-05T12:00:00Z",
+        "revision": 1
+      },
+      "expectedError": "artifact_too_large"
+    },
+    {
+      "name": "transfer extra bytes",
+      "schema": "ArtifactTransfer",
+      "data": {
+        "transferId": "00000000-0000-4000-8000-000000000408",
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "senderAgentId": "00000000-0000-4000-8000-000000000401",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000409",
+        "declaredBytes": 42,
+        "receivedBytes": 43,
+        "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "actualSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "dueBy": "2026-11-05T12:02:00Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "dataDeleteBy": "2026-11-06T12:00:00Z",
+        "state": "complete"
+      },
+      "expectedError": "transfer_size_mismatch"
+    },
+    {
+      "name": "transfer wrong digest",
+      "schema": "ArtifactTransfer",
+      "data": {
+        "transferId": "00000000-0000-4000-8000-000000000408",
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "senderAgentId": "00000000-0000-4000-8000-000000000401",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000409",
+        "declaredBytes": 42,
+        "receivedBytes": 42,
+        "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "actualSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "dueBy": "2026-11-05T12:02:00Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "dataDeleteBy": "2026-11-06T12:00:00Z",
+        "state": "complete"
+      },
+      "expectedError": "transfer_digest_mismatch"
+    },
+    {
+      "name": "transfer at deadline",
+      "schema": "ArtifactTransfer",
+      "data": {
+        "transferId": "00000000-0000-4000-8000-000000000408",
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "senderAgentId": "00000000-0000-4000-8000-000000000401",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000409",
+        "declaredBytes": 42,
+        "receivedBytes": 42,
+        "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "actualSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:02:00Z",
+        "dueBy": "2026-11-05T12:02:00Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "dataDeleteBy": "2026-11-06T12:00:00Z",
+        "state": "complete"
+      },
+      "expectedError": "transfer_after_deadline"
+    },
+    {
+      "name": "transfer exceeds authority",
+      "schema": "ArtifactTransfer",
+      "data": {
+        "transferId": "00000000-0000-4000-8000-000000000408",
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "senderAgentId": "00000000-0000-4000-8000-000000000401",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000409",
+        "declaredBytes": 42,
+        "receivedBytes": 42,
+        "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "actualSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "dueBy": "2026-11-05T12:11:00Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "dataDeleteBy": "2026-11-06T12:00:00Z",
+        "state": "complete"
+      },
+      "expectedError": "transfer_extends_authority"
+    },
+    {
+      "name": "validator error called rejection",
+      "schema": "ValidationAttempt",
+      "data": {
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000409",
+          "taskId": "00000000-0000-4000-8000-000000000411"
+        },
+        "resultRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "resultSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000409",
+          "name": "checksum",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "criteriaRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+        "attempt": 1,
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "evidenceDeleteBy": "2026-11-06T12:00:00Z",
+        "outcome": {
+          "state": "failed",
+          "reason": "validation_error",
+          "errorRef": {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+            "artifactId": "00000000-0000-4000-8000-000000000402",
+            "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "mediaType": "application/json"
+          },
+          "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+          "checkRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "checkedAt": "2026-11-05T12:00:00Z"
+        }
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "validator actor spoof",
+      "schema": "ValidationAttempt",
+      "data": {
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000409",
+          "taskId": "00000000-0000-4000-8000-000000000411"
+        },
+        "resultRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "resultSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000409",
+          "name": "checksum",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "criteriaRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorAgentId": "00000000-0000-4000-8000-000000000999",
+        "attempt": 1,
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "evidenceDeleteBy": "2026-11-06T12:00:00Z",
+        "outcome": {
+          "state": "passed",
+          "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+          "checkRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "checkedAt": "2026-11-05T12:00:01Z"
+        }
+      },
+      "expectedError": "validation_actor_mismatch"
+    },
+    {
+      "name": "validator uses expired evidence",
+      "schema": "ValidationAttempt",
+      "data": {
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000409",
+          "taskId": "00000000-0000-4000-8000-000000000411"
+        },
+        "resultRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "resultSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000409",
+          "name": "checksum",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "criteriaRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+        "attempt": 1,
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "evidenceDeleteBy": "2026-11-05T12:00:01Z",
+        "outcome": {
+          "state": "passed",
+          "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+          "checkRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "checkedAt": "2026-11-05T12:00:01Z"
+        }
+      },
+      "expectedError": "validation_after_evidence_expiry"
+    },
+    {
+      "name": "unbounded validation attempts",
+      "schema": "ValidationAttempt",
+      "data": {
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000409",
+          "taskId": "00000000-0000-4000-8000-000000000411"
+        },
+        "resultRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "resultSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000409",
+          "name": "checksum",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "criteriaRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+        "attempt": 3,
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "evidenceDeleteBy": "2026-11-06T12:00:00Z",
+        "outcome": {
+          "state": "passed",
+          "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+          "checkRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "checkedAt": "2026-11-05T12:00:01Z"
+        }
+      },
+      "expectedError": "validation_attempt_limit"
+    },
+    {
+      "name": "validation result digest mismatch",
+      "schema": "ValidationAttempt",
+      "data": {
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000409",
+          "taskId": "00000000-0000-4000-8000-000000000411"
+        },
+        "resultRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "resultSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000409",
+          "name": "checksum",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "criteriaRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorRef": {
+          "name": "data-rules",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+        "attempt": 1,
+        "startedAt": "2026-11-05T12:00:00Z",
+        "finishedAt": "2026-11-05T12:00:01Z",
+        "authorityEndsAt": "2026-11-05T12:10:00Z",
+        "evidenceDeleteBy": "2026-11-06T12:00:00Z",
+        "outcome": {
+          "state": "passed",
+          "validatorAgentId": "00000000-0000-4000-8000-000000000401",
+          "checkRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "checkedAt": "2026-11-05T12:00:01Z"
+        }
+      },
+      "expectedError": "validation_result_digest_mismatch"
+    },
+    {
+      "name": "private traceback injection",
+      "schema": "ValidationErrorRecord",
+      "data": {
+        "errorId": "00000000-0000-4000-8000-000000000412",
+        "validationId": "00000000-0000-4000-8000-000000000410",
+        "reportedAt": "2026-11-05T12:00:00Z",
+        "code": "timeout",
+        "safeMessage": "Validation timed out.",
+        "evidenceRefs": [],
+        "retention": {
+          "originalOwnerId": "00000000-0000-4000-8000-000000000403",
+          "collectedAt": "2026-11-05T12:00:00Z",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "classification": "internal",
+          "sourceRefs": [],
+          "sourceDeleteBy": [],
+          "policyRef": {
+            "name": "data-rules",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "originRefs": [
+            {
+              "authorityAgentId": "00000000-0000-4000-8000-000000000401",
+              "artifactId": "00000000-0000-4000-8000-000000000402",
+              "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "originalOwnerId": "00000000-0000-4000-8000-000000000403"
+            }
+          ]
+        },
+        "traceback": "synthetic-forbidden"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "fake validated sample without check identity",
+      "schema": "PerformanceSample",
+      "data": {
+        "sampleId": "00000000-0000-4000-8000-000000000413",
+        "observerAgentId": "00000000-0000-4000-8000-000000000401",
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000409",
+          "name": "checksum",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "requestId": "00000000-0000-4000-8000-000000000414",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000409",
+          "taskId": "00000000-0000-4000-8000-000000000411"
+        },
+        "outcome": "completed_validated",
+        "attribution": "provider",
+        "requestedAt": "2026-11-05T12:00:00Z",
+        "acceptedAt": "2026-11-05T12:00:00Z",
+        "settledAt": "2026-11-05T12:00:01Z",
+        "deleteBy": "2026-12-05T12:00:01Z",
+        "reasonCode": "requester_check_passed"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "deletion before access block",
+      "schema": "DeletionReport",
+      "data": {
+        "reportId": "00000000-0000-4000-8000-000000000415",
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "reportedByAgentId": "00000000-0000-4000-8000-000000000401",
+        "reportedAt": "2026-11-06T12:00:00Z",
+        "accessBlockedAt": "2026-11-06T12:00:01Z",
+        "localContent": "deleted",
+        "backups": "excluded",
+        "remoteCopies": "unconfirmed",
+        "reasonCode": "retention_expired"
+      },
+      "expectedError": "deletion_access_not_blocked"
+    },
+    {
+      "name": "unqualified global erasure claim",
+      "schema": "DeletionReport",
+      "data": {
+        "reportId": "00000000-0000-4000-8000-000000000415",
+        "artifactRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000401",
+          "artifactId": "00000000-0000-4000-8000-000000000402",
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "mediaType": "application/json"
+        },
+        "reportedByAgentId": "00000000-0000-4000-8000-000000000401",
+        "reportedAt": "2026-11-06T12:00:00Z",
+        "accessBlockedAt": "2026-11-06T12:00:00Z",
+        "localContent": "deleted",
+        "backups": "excluded",
+        "remoteCopies": "unconfirmed",
+        "reasonCode": "retention_expired",
+        "allCopiesVerifiedDeleted": true
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "backup content enabled implicitly",
+      "schema": "DataProfile",
+      "data": {
+        "name": "small-developer-data",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "observationFreshSeconds": 300,
+        "inputSeconds": 86400,
+        "resultSeconds": 604800,
+        "observationSeconds": 604800,
+        "settledHistorySeconds": 2592000,
+        "controlBackupSeconds": 604800,
+        "artifactBytes": 67108864,
+        "agentArtifactBytes": 1073741824,
+        "concurrentTransfers": 2,
+        "transferIdleSeconds": 30,
+        "transferTotalSeconds": 120,
+        "partialCleanupSeconds": 900,
+        "validatorSeconds": 2,
+        "validationMetadataBytes": 65536,
+        "additionalValidationAttempts": 1,
+        "payloadBackupsDefault": true
+      },
+      "expectedError": "shape"
+    }
+  ],
+  "lineageExamples": [
+    {
+      "name": "derived output inherits first source expiry",
+      "sourceExpiries": [
+        "2026-11-06T12:00:00Z",
+        "2026-11-05T13:00:00Z"
+      ],
+      "localExpiry": "2026-11-12T12:00:00Z",
+      "expected": "2026-11-05T13:00:00Z"
+    },
+    {
+      "name": "local owner can tighten retention",
+      "sourceExpiries": [
+        "2026-11-06T12:00:00Z"
+      ],
+      "localExpiry": "2026-11-05T12:30:00Z",
+      "expected": "2026-11-05T12:30:00Z"
+    }
+  ],
+  "transferGuards": [
+    "currentMembership",
+    "originalOwnerDisclosure",
+    "recipientPolicy",
+    "taskAuthority",
+    "contentNotExpired",
+    "quotaReserved",
+    "bytesAndDigestMatch",
+    "manifestDurable"
+  ],
+  "transferExamples": [
+    {
+      "name": "permitted complete transfer",
+      "guards": {
+        "currentMembership": true,
+        "originalOwnerDisclosure": true,
+        "recipientPolicy": true,
+        "taskAuthority": true,
+        "contentNotExpired": true,
+        "quotaReserved": true,
+        "bytesAndDigestMatch": true,
+        "manifestDurable": true
+      },
+      "allowed": true
+    },
+    {
+      "name": "deny currentMembership",
+      "guards": {
+        "currentMembership": false,
+        "originalOwnerDisclosure": true,
+        "recipientPolicy": true,
+        "taskAuthority": true,
+        "contentNotExpired": true,
+        "quotaReserved": true,
+        "bytesAndDigestMatch": true,
+        "manifestDurable": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny originalOwnerDisclosure",
+      "guards": {
+        "currentMembership": true,
+        "originalOwnerDisclosure": false,
+        "recipientPolicy": true,
+        "taskAuthority": true,
+        "contentNotExpired": true,
+        "quotaReserved": true,
+        "bytesAndDigestMatch": true,
+        "manifestDurable": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny recipientPolicy",
+      "guards": {
+        "currentMembership": true,
+        "originalOwnerDisclosure": true,
+        "recipientPolicy": false,
+        "taskAuthority": true,
+        "contentNotExpired": true,
+        "quotaReserved": true,
+        "bytesAndDigestMatch": true,
+        "manifestDurable": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny taskAuthority",
+      "guards": {
+        "currentMembership": true,
+        "originalOwnerDisclosure": true,
+        "recipientPolicy": true,
+        "taskAuthority": false,
+        "contentNotExpired": true,
+        "quotaReserved": true,
+        "bytesAndDigestMatch": true,
+        "manifestDurable": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny contentNotExpired",
+      "guards": {
+        "currentMembership": true,
+        "originalOwnerDisclosure": true,
+        "recipientPolicy": true,
+        "taskAuthority": true,
+        "contentNotExpired": false,
+        "quotaReserved": true,
+        "bytesAndDigestMatch": true,
+        "manifestDurable": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny quotaReserved",
+      "guards": {
+        "currentMembership": true,
+        "originalOwnerDisclosure": true,
+        "recipientPolicy": true,
+        "taskAuthority": true,
+        "contentNotExpired": true,
+        "quotaReserved": false,
+        "bytesAndDigestMatch": true,
+        "manifestDurable": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny bytesAndDigestMatch",
+      "guards": {
+        "currentMembership": true,
+        "originalOwnerDisclosure": true,
+        "recipientPolicy": true,
+        "taskAuthority": true,
+        "contentNotExpired": true,
+        "quotaReserved": true,
+        "bytesAndDigestMatch": false,
+        "manifestDurable": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny manifestDurable",
+      "guards": {
+        "currentMembership": true,
+        "originalOwnerDisclosure": true,
+        "recipientPolicy": true,
+        "taskAuthority": true,
+        "contentNotExpired": true,
+        "quotaReserved": true,
+        "bytesAndDigestMatch": true,
+        "manifestDurable": false
+      },
+      "allowed": false
+    }
+  ],
+  "restoreExamples": [
+    {
+      "name": "missing payload after control-only restore",
+      "payloadAvailable": false,
+      "ledgerCurrent": true,
+      "dispatchAllowed": false
+    },
+    {
+      "name": "old ledger cannot infer free allowance",
+      "payloadAvailable": true,
+      "ledgerCurrent": false,
+      "dispatchAllowed": false
+    }
+  ]
+}

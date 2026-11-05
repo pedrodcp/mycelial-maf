@@ -141,6 +141,15 @@ Evidence of a participant's observed task outcomes within a particular capabilit
 **Knowledge store**:
 An agent-scoped collection of persistent observations with source and timestamp information, controlled by the agent's owner. Recorded observations are distinct from the authoritative state of external systems.
 
+**Observation**:
+Recorded evidence about a subject, with its source, context and time. Conflicting observations can coexist without either becoming an authoritative fact.
+
+**Artifact**:
+An identified item of retained content whose owner controls access, disclosure and lifetime. Knowing its reference does not grant permission to obtain it.
+
+**Freshness**:
+Whether evidence is recent enough for a particular decision. Evidence can remain available as history after it is no longer fresh enough for that use.
+
 **Validation outcome**:
 The result of a requester-trusted check of a capability's output, separate from the provider's execution status. An unverified outcome records the absence of a suitable correctness check without asserting success or failure.
 

@@ -2,14 +2,20 @@
 
 A developer-focused, self-hosted framework for independent agents to discover capabilities, collaborate, and pursue goals within owner-defined policies.
 
-The product scope is approved. Technical design is still in progress, and application code has not been implemented.
+The v0.1 specification is implementation-ready: Q1–Q7 design decisions are closed.
+Application implementation and release qualification have not started.
 
-- [Product specification](.scratch/framework/spec.md): agreed scope, required behaviour, acceptance criteria, and open design decisions.
+- [Product specification](.scratch/framework/spec.md): complete scope, behaviour, security boundaries and acceptance criteria.
+- [Implementation map](.scratch/framework/map.md): seven specified milestones and their dependency order.
+- [Readiness and traceability](.scratch/framework/readiness.json): design status, with [requirement/test mapping](.scratch/framework/traceability.json).
+- [Specification verification](.scratch/framework/spec-verification.md): checks actually run and their limits.
 - [Domain glossary](GLOSSARY.md): project terminology.
-- [Approved contract design](docs/contracts/v1/README.md): schemas, transitions, permission boundaries, and checked examples for Q1–Q4.
+- [Contract artifacts](docs/contracts/v1/README.md): schemas, OpenAPI, defaults, transitions and checked synthetic examples.
 - [Design notes](.scratch/framework/design-notes.md): research, rationale, and proposed engineering safeguards.
 - [Implementation instructions](AGENTS.md): security, readability, verification, and clarification rules.
 - [Contribution workflow](CONTRIBUTING.md): branches, pull requests, and verification.
 - [Repository setup](docs/repository-setup.md): repository configuration and limitations.
 
-Resolve the specification's open design decisions before treating it as implementation-ready.
+Offline specification checks do not establish runtime security or measured capacity.
+The [Q7 release gates](.scratch/framework/workload-and-release.md) define the evidence
+required before a private software release.

@@ -69,7 +69,7 @@ network membership checks.
 Use maintained JWT/JWK/OAuth implementations and explicit algorithm allowlists,
 following the [JWT BCP](https://www.rfc-editor.org/rfc/rfc8725.html).
 The reference profile can use RS256 for issuer/client-assertion signatures and
-ES256 for DPoP proofs; exact supported library/provider versions are Q6 work.
+ES256 for DPoP proofs; Q6 selects supported library/provider lines.
 Never accept algorithm `none`, allow symmetric/asymmetric algorithm confusion,
 or fetch verification keys from a token-supplied URL. Resolve discovery/JWKS only
 through the owner's configured trusted issuer endpoints.
@@ -111,7 +111,7 @@ interface, expire within that job's authority, and are revoked when the job is
 closed or replaced. Decision-only extensions have no protected work-action scope.
 The launcher/supervisor has its own local trusted identity and narrow control
 interface. Neither receives a general-purpose owner or network-admin credential.
-The exact local channel implementation is Q6 work; job/session bindings and
+Q6 specifies the exact local channel; job/session bindings and
 revocation rules are mandatory regardless of transport.
 
 ## Human owner and administrator access
@@ -162,7 +162,7 @@ as in O2. Never fabricate successful cancellation or fresh authority during outa
 Rotate issuer/client/proof keys through explicit authorised procedures. Preserve
 stable principal identity; never accept a new owner/key binding solely because a
 directory entry changed. Revoke affected sessions and deny fresh operations when
-compromise is known. Define grace/freshness/polling intervals in Q4. Token clock
+compromise is known. Q4 defines grace/freshness/polling intervals. Token clock
 leeway does not extend task, input, approval or allocation deadlines.
 
 ## Concrete design and completion boundary

@@ -158,7 +158,7 @@ U <= N
 
 All changes use durable local record/revision checks. A callback/validation worker
 uses its separately bounded executor resources; it does not masquerade as a new
-capability task. Numeric sizes, fairness, and worker-pool defaults remain Q4.
+capability task. Q4 specifies numeric sizes, fairness and worker-pool defaults.
 
 Shared goal concurrency reserves potentially active outgoing tasks before dispatch,
 including undecided requests. Release only on authoritative never-accepted

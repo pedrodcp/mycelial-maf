@@ -1,6 +1,6 @@
 # Mycelial — Multi-Agent Framework: v0.1 specification
 
-Status: Product scope approved. Technical specification remains a draft with open design decisions. Not yet implementation-ready.
+Status: Implementation-ready specification v0.1. Q1–Q7 design decisions are closed. Application implementation and release qualification are pending.
 Updated: 2026-11-05
 
 ## Purpose and end goal
@@ -58,11 +58,11 @@ flowchart LR
     N --> PN[(Network-service PostgreSQL)]
 ```
 
-Database nodes show ownership boundaries, not a requirement for a separate database server for every record or agent. Physical database topology and credential isolation still require design.
+Database nodes show ownership boundaries. Q6 selects a private database and unique runtime credentials per agent, separate network/Keycloak databases and independently controlled owner clusters. One owner can share a PostgreSQL server across its own agents.
 
 ## Required behaviour
 
-The requirements below record the agreed product behaviour. Open mechanism choices are grouped later rather than implicitly decided here.
+The requirements below record the agreed behaviour. The completed Q1–Q7 designs and their versioned artifacts define mechanisms, defaults and release checks. Implementation must preserve their security and lifecycle invariants.
 
 ### Membership and discovery
 
@@ -93,7 +93,7 @@ Every advertised capability declares:
 - **C4:** Use controlled capability upgrades initially. On the affected agent, stop accepting new tasks for the capability, let already accepted tasks finish under their original contract or confirm their cancellation, then replace the implementation and resume accepting requests. Do not silently switch accepted work to the updated implementation. Security revocation and suspension take precedence over finishing work for an upgrade. Concurrently serving old and new implementations is not an initial requirement; other agents offering the capability may remain available.
 - **C5:** Each work request identifies the exact capability contract it expects. Accept only if the provider can honour that contract; otherwise decline with a clear contract-unavailable or mismatch reason. Neither participant may silently substitute a different contract. After a decline, the requester may rediscover available contracts and submit a new request only within its current permissions and remaining limits.
 
-The timestamp does not establish availability, compatibility, truthful implementation, or correctness. Under the approved Q1 design, the provider sets the definition update time and the directory separately records publication receipt; exact version and canonical content digest identify the immutable contract. Concrete deployment/recovery mechanisms for controlled upgrades remain Q6 design work.
+The timestamp does not establish availability, compatibility, truthful implementation, or correctness. Under the approved Q1 design, the provider sets the definition update time and the directory separately records publication receipt; exact version and canonical content digest identify the immutable contract. The completed Q6 design defines deployment/recovery and shared-dependency draining procedures.
 
 ### Collaboration and tasks
 
@@ -190,12 +190,16 @@ The [approved Q4 profile](../../docs/contracts/v1/reference-limits.json) supplie
 
 - **K1:** Provide a persistent, agent-scoped knowledge-store abstraction with replaceable storage. Record observation sources and timestamps; respect owner access and disclosure policies.
 - **K2:** Treat observations as recorded evidence, not authoritative external state. Request fresh information when needed. External systems remain responsible for their actual records, reservations, and valid updates.
+- **K3:** Store typed immutable observation/provenance metadata separately from retained values. Freshness is distinct from retention; repeated receipt cannot make old evidence current. Use the Q5 fact-type freshness profile and source-time assessment.
+- **K4:** Preserve conflicting current observations. Resolve decision views only through explicit owner-approved source precedence or new trusted evidence; otherwise record ambiguity and block dependent work rather than guess.
 - **V1:** Support requester-controlled application validation hooks. The requesting owner's trusted checks determine validation; a provider's own success claim or passing validator is insufficient by itself.
 - **V2:** Record provider completion, output-schema conformance, and application-specific validation separately. Preserve an explicit unverified outcome when no suitable correctness check exists. A passing check establishes what that check tested, not universal correctness.
 - **V3:** For a goal still being pursued, a result that fails requester-controlled validation cannot satisfy plan dependencies requiring that validation to pass. Preserve the provider-reported execution outcome and the failed validation with its reason separately. The planner may retry or select another eligible participant only under current permissions, retry safety, deadlines, and remaining work limits. A failed result does not by itself fail the whole goal: pursue permitted recovery, report a temporary blocker, or report definitive failure as appropriate. This does not reopen a terminal goal when late results arrive.
 - **V4:** Distinguish a validator execution error from a check that ran and rejected the result. If a validator crashes or cannot finish, record the validation error and leave the result unverified rather than declaring it incorrect. Do not dispatch dependent steps that require successful validation while that result remains unverified.
+- **V5:** Pin requester-approved validator, criteria, contract and result/evidence identities. Apply the Q5 bounded attempt/resource profile; retain each outcome/error without repeatedly rerunning genuine rejection until success or changing pinned criteria silently.
 - **R1:** Collect capability-specific performance records and support optional, replaceable reputation-based selection among otherwise eligible participants. Reputation cannot grant authority, bypass isolation, or compensate for a security restriction.
-- **R2:** Keep a shared network-wide reputation score outside the initial dependency set and defer it for later evaluation. Specific metrics and algorithms remain undecided.
+- **R2:** Keep a shared network-wide reputation score outside the initial dependency set and defer it for later evaluation.
+- **R3:** Use Q5 local capability/contract-specific performance samples, separate unverified/unknown and attributed outcomes, and default eligible-candidate rotation. Optional approved bounded rankers cannot change eligibility or security; lack of history alone does not exclude a participant.
 
 ### Persistence, outages, and retention
 
@@ -204,6 +208,22 @@ The [approved Q4 profile](../../docs/contracts/v1/reference-limits.json) supplie
 - **O3:** During runtime-storage loss, stop accepting unrecordable work and pause actions whose required state cannot be persisted. Acknowledge acceptance/completion only after required records are durable. Reconcile uncertain external effects before retrying after recovery.
 - **D1:** Provide separate owner-configurable retention for task inputs/results, knowledge/observations, and audit/task-history metadata. Payload expiry need not erase the minimal task record, which has its own retention period.
 - **D2:** Compliant recipients honour the original owner's retention limit for shared data; their local policy may require earlier deletion. Restart durability applies within retention limits, not indefinitely.
+- **D3:** Before each additional peer recipient, require online original-data-authority disclosure decisions/claims bound to exact broker action, transfer, origins, sender/recipient, content digest, purpose and expiry. A sender assertion or unsigned portable record is insufficient; unavailable authority pauses affected disclosure.
+- **D4:** Store large content on private agent-owned volumes behind authenticated bounded streaming APIs. Reserve quota, stage inaccessible partial objects, verify length/digest and persist the manifest before exposing content. Do not fetch peer-selected URLs or interpret artifact IDs as paths.
+- **D5:** Apply Q5 absolute retention and inherited earlier expiry to shared/derived content. Expiry blocks fresh access/use even during work; preserve minimal safety/accounting markers separately. Authorised retained results can remain readable for expired tasks without reopening them.
+- **D6:** Back up encrypted control records by default, excluding raw payload/value tables and artifacts. Payload backups need explicit retention-compatible original-owner policy. Deletion reports distinguish local, backup and remote states; restore cannot revive expired authority, reset usage or infer non-execution from missing records.
+- **O4:** Use Q6 separate per-agent/network/identity databases and credentials, least-privilege runtime roles, explicit migrators, bounded ordinary/control pools and transactional locks/unique constraints. Workers have no database/identity secrets.
+- **O5:** Qualify the selected Q6 interpreter/server/library lines with one exact available hash-locked dependency set and pinned images. Separate build reproducibility from actual integration/security qualification; never silently downgrade security to make resolution succeed.
+- **O6:** Run one fenced coordinator per agent with durable inbox/outbox, bounded wake-up/scheduling, current job generations and supervisor-enforced stopping. Lost process/notification/leadership cannot grant fresh authority or discard uncertainty.
+- **O7:** Follow Q6 controlled migrations, dependent-capability draining, protected bootstrap/key/admin recovery and control-only backup/restore procedures. Quarantine stale/missing ledgers or deletion evidence before resuming affected operations.
+
+### Public interfaces and qualification
+
+- **H1:** Implement the versioned Q6 OpenAPI and shared typed SDK/CLI contracts with separate audiences, role/relationship checks, body/path identity binding, idempotent command IDs, expected revisions and safe errors. Durable receipt, acceptance and execution remain distinct.
+- **H2:** Bound ingress, parsing, pagination, pools, streams, logs and unauthenticated traffic under Q4–Q6 profiles. Reserve control capacity and perform expensive/custom processing outside the control runtime; no arbitrary received code or credential-bearing context reaches workers/models.
+- **F1:** Ship the Q7 synthetic CSV-profiling and general byte-checksum capabilities through unchanged core collaboration interfaces, with exact schemas, immutable contracts, independent validators and SDK/CLI examples.
+- **F2:** Measure the Q7 50-agent workload, resource/latency targets and soak profile on recorded reference hardware before claiming capacity; registration alone is insufficient.
+- **F3:** Release the private v0.1 preview only after the mapped correctness, fault, security, isolation, upgrade/restore and performance gates pass. The present specification and documentary checks do not assert an implemented or production-ready framework.
 
 ## Security obligations and limits
 
@@ -213,7 +233,7 @@ Receiving services must enforce their own authentication, authorisation, validat
 
 Network membership establishes admission, not honest intent. Reputation and successful past work do not establish safety. A malicious host can modify its implementation; compliant peers must protect their own boundaries.
 
-Detailed engineering controls remain subject to design review: parsing and payload limits, worker/container isolation, filesystem and outbound-network restrictions, credential rotation/replay protection, bounded delegation and retries, secure logging, dependency management, and protection against peer content manipulating models or stored knowledge. Candidate controls and primary guidance are preserved in [design notes](design-notes.md).
+The completed Q2–Q7 designs specify parsing/payload limits, worker/container isolation, filesystem/outbound restrictions, credential rotation/replay protection, bounded delegation/retries, logging, dependency management and protection against peer content changing authority. Their required adversarial tests define tested bounds; they do not promise prevention of every attack. [Design notes](design-notes.md) remain non-authoritative rationale.
 
 No protocol can force an external host to shut down or delete already received data. Live membership checks do not instantaneously stop every operation that already passed a check. A local database transaction does not make a remote external effect atomic. Process separation alone is not a security sandbox. The container profile requires explicit restrictions and validation.
 
@@ -221,13 +241,13 @@ No protocol can force an external host to shut down or delete already received d
 
 Start with a small, synthetic dataset whose owner permits disclosure to a selected participant. The reference flow discovers a profiling capability, requests work, accepts/declines, shares permitted data, retrieves a structured result, validates where appropriate, and records outcomes. Enable policy-controlled retries for this scenario.
 
-CSV profiling with row/column counts, missing-value counts, and basic numeric statistics is the working application proposal; its exact contract and checks still need definition. Keep application details outside the framework core. Validate a second capability outside dataset profiling without changing core collaboration mechanisms.
+The Q7 reference applications are `profile.csv` and `checksum.bytes`, with [exact contracts and deterministic fixtures](../../docs/contracts/v1/reference-applications.json). Their domain-specific parsing and validation stay outside the framework core.
 
 Incident response and warehouse inventory remain larger design probes, not promised production integrations. Their domain knowledge, authoritative-system adapters, physical/operational controls, and correctness checks belong to applications.
 
 The agreed initial validation target is **50 registered agents per network**, primarily event-driven, mostly waiting or monitoring with a subset executing at a time. This is neither a measured capacity claim nor a hard-coded protocol ceiling. Functional examples may use fewer participants.
 
-Set active-task/goal concurrency, sustained/burst event and membership-check rates, planning complexity, payload sizes, reference hardware, latency targets, and resource budgets before claiming tested capacity.
+[Q7 workload and release gates](workload-and-release.md) define active task/goal counts, sustained/burst rates, planning complexity, payloads, reference hardware, latency/resource targets and measured release evidence. These gates are pending runtime implementation.
 
 ## Verification and acceptance criteria
 
@@ -306,7 +326,23 @@ These are reviewable acceptance checks derived from agreed requirements, not rep
 | A69 | Standing-goal renewal requires explicit policy and root-authority serialisation. It preserves cumulative usage/manual increases, processes only the latest due interval after downtime, cannot duplicate a top-up, and cannot resume suspended or terminal goals. |
 | A70 | Lower desired capacity drains committed reservations without hiding uncertainty or erasing usage. Busy capability/decision work cannot consume the reserved control-processing capacity needed for cancellation, revocation and management. |
 
-Security verification must also cover malformed/oversized content, forbidden outbound destinations, attempts to gain authority through peer text or custom checks, and bounded resource consumption. The concrete threat-test profile remains to be reviewed alongside the engineering controls.
+| A71 | Typed observations retain provenance and separate freshness/retention. Re-receipt cannot refresh old evidence; conflicting facts block dependent decisions unless an approved precedence rule or fresh trusted evidence resolves them. |
+| A72 | Concurrent/partial artifact transfers obey quota, byte/time bounds and digest identity; no content becomes available before durable verified commit, and paths/URLs cannot select host resources. |
+| A73 | Delegated disclosure verifies each original authority online for the exact action/content/recipient/purpose. Wrong claims, changed origins, revoked/expired decisions or authority loss prevent transfer, including affected active streams once known. |
+| A74 | Validation pins result/criteria/validator identity and respects evidence expiry and attempt bounds. Execution errors remain unverified; a changed check cannot silently reinterpret an already pinned dependency. |
+| A75 | Local performance samples deduplicate transport retries and separate decline, attribution and uncertainty. Default selection rotates eligible candidates; neither high scores nor missing history overrides eligibility/security. |
+| A76 | Shared/derived content retains the earliest applicable expiry; running work does not extend it. Still-retained results for expired tasks are labelled correctly; deleted content returns an expired-content outcome without inventing non-acceptance. |
+| A77 | Control-only backups exclude raw payload/knowledge/error values. Cleanup reports do not claim verified remote erasure; stale restore/missing payload/ledger/deletion evidence blocks unsafe authority or dispatch. |
+| A78 | Per-agent/network/IdP credentials and bounded ordinary/control database pools prevent cross-owner access. Runtime roles cannot migrate schemas, worker credentials cannot read DBs, and concurrent durable state changes preserve locks/revisions. |
+| A79 | Restricted Linux jobs use only installed profiles and authenticated job-scoped channels with effective CPU/memory/PID/filesystem/network limits. Unsupported confinement fails readiness; local-process mode makes no equivalent host-isolation claim. |
+| A80 | SDK/API/CLI agree on typed requests, pagination, safe errors and role-scoped commands. Duplicate/changed command IDs and stale revisions behave consistently; receipt/cancellation request never masquerades as execution/stopping. |
+| A81 | Real reference identity integration enforces the selected OAuth/DPoP/MFA profiles, short fresh client assertions, typed JOSE keys and legacy-JOSE import prohibition. A generic bearer/JWT client is not accepted as DPoP conformance. |
+| A82 | Controlled upgrade covers shared handler/image dependencies and retains accepted contracts. Migration/backup/admin recovery is explicit, fenced and audited; rollback/restore cannot erase later effects or reset uncertain accounting. |
+| A83 | Both exact Q7 reference capabilities pass their independent expected-output checks through SDK/CLI, across separately controlled owners, without dataset-specific core changes. |
+| A84 | All three measured 50-agent runs and the two-hour soak meet the documented Q7 latency/resource/error/backlog gates with reproducible manifests; errors, timeouts and legitimate blockers remain visible. |
+| A85 | The private release has an available secure dependency/image lock, complete requirement/test mapping, passing correctness/fault/security/restore/workload evidence and no unresolved exploitable critical/high findings. Specification checks alone cannot satisfy this gate. |
+
+Security verification must also cover malformed/oversized content, forbidden outbound destinations, attempts to gain authority through peer text or custom checks, and bounded resource consumption. The concrete required fault/adversarial profile is defined in Q7 and remains to be executed against the implementation.
 
 There is no application runtime or runtime test suite yet. Offline contract-document checks exist under `docs/contracts/v1/`. Targeted lower-level tests may supplement future end-to-end checks where they verify meaningful policy, planning, concurrency, or persistence behaviour. Use formatting, linting, and static type checks as required by the implementation rules.
 
@@ -319,54 +355,33 @@ There is no application runtime or runtime test suite yet. Offline contract-docu
 - Multi-network membership for one agent, automatic cross-network discovery/collaboration, and hosting multiple agents in one runtime instance are outside the agreed initial model.
 - Automatic installation or execution of peer-supplied code is not part of normal collaboration. Any future arbitrary-code execution capability needs an explicit security design.
 
-Blockchain has not been selected or made a requirement. Python, PostgreSQL, and Keycloak are the current reference implementation choices; particular libraries, supported versions, and deployment capacity remain undecided.
+Blockchain is not a v0.1 dependency. Q6 selects supported interpreter/server/library lines and Q7 selects the workload and release criteria. Public publication/licensing, hosted operation, additional platforms and production domain integrations remain outside this private-preview scope.
 
-## Open decisions before implementation readiness
+## Design completion and implementation entry
 
-These items require concrete design and review. They must not be silently filled in while implementing an uncertain requirement.
+All seven design packages are closed. No blocking product/technical decision
+remains for this v0.1 implementation baseline. The user approved Q1–Q5 and
+authorised adoption of recommended Q6/Q7 choices without further approval on
+2026-11-05. Routine internal choices may follow this baseline; material requirement
+changes still need an explicit spec change, and implementation uncertainty follows
+the repository's guidance rule.
 
-There are three remaining design-review groups, Q5–Q7. Each contains several
-related choices; this is a group count, not a count of individual questions.
-Close each group through a coherent design proposal covering the unresolved
-items below, while preserving the behaviour already agreed in the requirements.
-
-Q1 is approved and closed at the design level. Its
-[contracts-and-states design](contracts-and-states-proposal.md) and
-[verified contract artifacts](../../docs/contracts/v1/README.md) define the formats,
-field structures, state transitions, and permission boundaries. This is design
-verification, not an implemented or production-ready framework.
-
-Q2 is approved and closed at the design level. Its
-[execution-and-recovery design](execution-and-recovery-proposal.md) and
-[checked execution records and failure traces](../../docs/contracts/v1/execution-and-recovery.md)
-define the worker/action boundary, allocation/recovery protocol, cancellation
-evidence, and reservation accounting. Physical isolation, authentication,
-storage and runtime fault tests remain work for the groups below.
-
-Q3 is approved and closed at the design level. Its
-[identity-and-membership design](identity-and-membership-proposal.md) and
-[checked identity records and security boundaries](../../docs/contracts/v1/identity-and-membership.md)
-define trusted profiles, principal mappings, token/proof requirements, membership,
-worker sessions, role separation and key lifecycle. Actual authentication and
-cryptographic integration tests remain Q6/Q7 implementation work.
-
-Q4 is approved and closed at the design level. Its
-[policy, approvals and limits design](policy-and-limits-proposal.md),
-[checked records and arithmetic](../../docs/contracts/v1/policy-and-limits.md), and
-[reference limits](../../docs/contracts/v1/reference-limits.json) define policy
-activation, single-use approvals, bounded work, readiness and standing-goal renewal.
-Transactional enforcement, process/resource isolation and performance remain
-implementation/release work.
-
-Q5 has a [knowledge, artifacts and retention proposal](knowledge-and-retention-proposal.md)
-awaiting review. Its storage, validation, retention and deletion choices are not
-yet approved requirements.
-
-| ID | Decision group | What remains unresolved |
+| Package | Completed design | Reviewable artifacts |
 | --- | --- | --- |
-| Q5 | Knowledge, artifacts, and retention | Observation schemas, provenance, freshness and conflicting facts; concrete result-validation evidence/error schemas, validator resource limits and recovery triggers; local performance metrics; input and large-artifact transfer/storage mechanisms; default retention, derived data, active-task expiry, expired-result retrieval, backups and deletion confirmation. Recovery after rejected results and the distinction between rejection and validator errors are agreed in V3 and V4. Metadata-first disclosure and the policy-controlled inline-input exception are agreed in T12. |
-| Q6 | Implementation and operations | Supported Python/PostgreSQL/Keycloak versions and libraries; API/CLI schemas; migrations and pooling; physical database/credential topology; container networking, filesystem/resource restrictions, secrets, readiness and diagnostics; backup/restore procedures; concrete controlled-upgrade checks and recovery, including shared-dependency changes affecting multiple capabilities. The initial capability-upgrade behaviour is agreed in C4. |
-| Q7 | Validated workload and release checks | Reference hardware; active task/goal counts; event bursts; planning complexity and search budgets; payload sizes; latency/resource targets; exact fixtures and fault/security tests for the 50-agent profile; implementation milestones and release criteria. |
+| Q1 | [Contracts and state](contracts-and-states-proposal.md) | Versioned schemas, fingerprints, lifecycle/permission/ordering rules and examples. |
+| Q2 | [Execution and recovery](execution-and-recovery-proposal.md) | Worker/action boundary, allocations, checkpoints, stopping and capacity invariants. |
+| Q3 | [Identity and membership](identity-and-membership-proposal.md) | Principal/trust/token profiles, roles, memberships, worker sessions and key lifecycle. |
+| Q4 | [Policies and limits](policy-and-limits-proposal.md) | Immutable activation, single-use approval, numeric defaults, scheduling and renewal. |
+| Q5 | [Knowledge and retention](knowledge-and-retention-proposal.md) | Provenance/freshness, artifacts, validators, local performance, retention/deletion and backups. |
+| Q6 | [Implementation and operations](implementation-and-operations.md) | Selected stack, API/CLI, original-owner disclosure protocol, topology, isolation, migrations and recovery. |
+| Q7 | [Workload and release](workload-and-release.md) | Exact reference applications, hardware/workload/latency targets, fault/security gates and milestones. |
+
+[Contract artifacts and verification](../../docs/contracts/v1/README.md),
+[implementation map](map.md), [traceability](traceability.json), and
+[readiness record](readiness.json) form the implementation handoff. Every
+requirement and acceptance check maps to a planned release-test family. All
+application milestones and release tests remain pending; design closure is not
+runtime evidence or an instruction to deploy/start implementation in this pass.
 
 ## References and working status
 
@@ -379,4 +394,4 @@ Starting documents:
 
 The source PDFs are held separately from this repository.
 
-This repository currently contains planning documents only. Continue resolving the open decisions and reviewing the acceptance criteria. Do not treat this draft as an approved implementation specification or begin implementation solely because the product scope has been consolidated.
+This repository contains the implementation-ready specification, schemas, synthetic fixtures and offline design verifiers. No application runtime or release has been implemented. The next implementation work is sequenced in the local map; production readiness requires the Q7 evidence, not this specification status.

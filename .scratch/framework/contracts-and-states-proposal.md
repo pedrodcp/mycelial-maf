@@ -1,13 +1,13 @@
 # Q1 design: contracts and states
 
 Decision: Approved by the user on 2026-11-05.
-Completion: Q1 design artifacts complete and verified; the whole framework is not yet implementation-ready.
+Completion: Q1 design artifacts complete and verified. Q1–Q7 now form the implementation-ready baseline; application code is pending.
 Updated: 2026-11-05
 
 This design consolidates Q1 of the [product specification](spec.md). The user
 approved D1–D6, including failure cleanup and suspension withdrawal. Concrete
 [schemas, transition rules, permissions, and examples](../../docs/contracts/v1/README.md)
-formalise that decision. Q2 is now also approved; Q3–Q7 remain open.
+formalise that decision. The completed Q2–Q7 designs supply the remaining mechanisms.
 
 ## Review choices
 
@@ -216,7 +216,7 @@ not by itself expire the standing goal.
   late reply. Do not treat sender timestamps as a trusted global ordering service.
 - Require operationally acceptable clocks. If required time bounds cannot be
   established, block new time-dependent work rather than invent a grace period.
-  Clock uncertainty thresholds and response-time bounds remain Q3/Q4/Q6 decisions.
+  Q3/Q4/Q6 specify clock uncertainty thresholds and response-time bounds.
 
 ## Plans, approved methods, and dataflow
 
@@ -281,7 +281,7 @@ valid/invalid examples. The offline checks cover 47 schema definitions, 77 examp
 outcomes, and 35 transition guard examples. These checks do not implement the
 framework or establish runtime security/capacity. Explicit handoffs in the
 transition document retain the mechanisms and parameters belonging to other groups.
-Q2's execution/recovery design is now approved; Q3–Q7 remain open.
+The completed Q2–Q7 designs close these handoffs at the specification level.
 
 ## Format references
 

@@ -1,0 +1,382 @@
+{
+  "capabilities": [
+    {
+      "contractRef": {
+        "providerAgentId": "00000000-0000-4000-8000-000000000501",
+        "name": "profile.csv",
+        "version": "1",
+        "sha256": "d97de72dfd4acd452c53e33e48f98a14d190d79dfe3000f91bd12fec5aa7414b"
+      },
+      "body": {
+        "providerAgentId": "00000000-0000-4000-8000-000000000501",
+        "name": "profile.csv",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "description": "Synthetic reference capability for profile.csv.",
+        "decisionMetadataSchema": {
+          "type": "object",
+          "properties": {
+            "mediaType": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sizeBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1048576
+            }
+          },
+          "required": [
+            "mediaType",
+            "sizeBytes"
+          ],
+          "additionalProperties": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "artifactRef": {
+              "type": "object",
+              "properties": {
+                "ownerAgentId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                },
+                "artifactId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "mediaType": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "ownerAgentId",
+                "artifactId",
+                "sha256",
+                "mediaType"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "artifactRef"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "rowCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "columnCount": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "columns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "missingCount": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "kind": {
+                    "enum": [
+                      "numeric",
+                      "text",
+                      "empty"
+                    ]
+                  },
+                  "numeric": {
+                    "type": "object",
+                    "properties": {
+                      "count": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "min": {
+                        "type": "string",
+                        "pattern": "^-?[0-9]+\\.[0-9]{6}$"
+                      },
+                      "max": {
+                        "type": "string",
+                        "pattern": "^-?[0-9]+\\.[0-9]{6}$"
+                      },
+                      "mean": {
+                        "type": "string",
+                        "pattern": "^-?[0-9]+\\.[0-9]{6}$"
+                      }
+                    },
+                    "required": [
+                      "count",
+                      "min",
+                      "max",
+                      "mean"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "name",
+                  "missingCount",
+                  "kind"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "numeric"
+                        }
+                      }
+                    },
+                    "then": {
+                      "required": [
+                        "numeric"
+                      ]
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "enum": [
+                            "text",
+                            "empty"
+                          ]
+                        }
+                      }
+                    },
+                    "then": {
+                      "not": {
+                        "required": [
+                          "numeric"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              },
+              "minItems": 1,
+              "maxItems": 32
+            }
+          },
+          "required": [
+            "rowCount",
+            "columnCount",
+            "columns"
+          ],
+          "additionalProperties": false
+        },
+        "supportedConstraints": {
+          "type": "object",
+          "properties": {
+            "maxRows": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            },
+            "maxColumns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 32
+            },
+            "maxInputBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1048576
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "retrySafety": {
+          "mode": "repeat_safe"
+        }
+      }
+    },
+    {
+      "contractRef": {
+        "providerAgentId": "00000000-0000-4000-8000-000000000502",
+        "name": "checksum.bytes",
+        "version": "1",
+        "sha256": "1a9e27b51c32de8aa14b310e32f10cf0e19ef1235cece031c1e86155eb65940b"
+      },
+      "body": {
+        "providerAgentId": "00000000-0000-4000-8000-000000000502",
+        "name": "checksum.bytes",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "description": "Synthetic reference capability for checksum.bytes.",
+        "decisionMetadataSchema": {
+          "type": "object",
+          "properties": {
+            "mediaType": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sizeBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 67108864
+            }
+          },
+          "required": [
+            "mediaType",
+            "sizeBytes"
+          ],
+          "additionalProperties": false
+        },
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "artifactRef": {
+              "type": "object",
+              "properties": {
+                "ownerAgentId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                },
+                "artifactId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+                },
+                "sha256": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "mediaType": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "ownerAgentId",
+                "artifactId",
+                "sha256",
+                "mediaType"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "artifactRef"
+          ],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "sizeBytes": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "sha256",
+            "sizeBytes"
+          ],
+          "additionalProperties": false
+        },
+        "supportedConstraints": {
+          "type": "object",
+          "properties": {
+            "maxInputBytes": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 67108864
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "retrySafety": {
+          "mode": "repeat_safe"
+        }
+      }
+    }
+  ],
+  "csvFixture": {
+    "path": "reference-dataset.csv",
+    "sha256": "2c0e7576fd4758f9e991d32fc7f2403e48be3192eefe4521f266f8a98e770ea8",
+    "sizeBytes": 17521,
+    "expected": {
+      "rowCount": 1000,
+      "columnCount": 4,
+      "columns": [
+        {
+          "name": "record_id",
+          "missingCount": 0,
+          "kind": "text"
+        },
+        {
+          "name": "value",
+          "missingCount": 0,
+          "kind": "numeric",
+          "numeric": {
+            "count": 1000,
+            "min": "0.000000",
+            "max": "9990.000000",
+            "mean": "4995.000000"
+          }
+        },
+        {
+          "name": "optional",
+          "missingCount": 100,
+          "kind": "numeric",
+          "numeric": {
+            "count": 900,
+            "min": "1.000000",
+            "max": "999.000000",
+            "mean": "500.000000"
+          }
+        },
+        {
+          "name": "group",
+          "missingCount": 0,
+          "kind": "text"
+        }
+      ]
+    }
+  },
+  "checksumFixtures": [
+    {
+      "utf8": "",
+      "expected": {
+        "sizeBytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "utf8": "abc",
+      "expected": {
+        "sizeBytes": 3,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    }
+  ]
+}

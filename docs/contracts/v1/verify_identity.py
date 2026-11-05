@@ -35,8 +35,8 @@ def claim_profile_errors(
 ) -> list[str]:
     """Evaluate claim relationships only, assuming signature/proof checks elsewhere.
 
-The boundary fixture uses zero clock leeway. Q4 will choose numeric reference
-limits. A correctly shaped projection never establishes a valid signed token.
+    The boundary fixture uses zero clock leeway. Q4 specifies the runtime's numeric
+    reference limits. A shaped projection never establishes a valid signed token.
 """
     errors = principal_errors(principal, profile)
     if principal['status'] != 'active':

@@ -1,0 +1,75 @@
+{
+  "specVersion": "0.1",
+  "updated": "2026-11-05",
+  "specificationReady": true,
+  "applicationImplemented": false,
+  "releaseReady": false,
+  "openBlockingDecisions": [],
+  "packages": [
+    {
+      "id": "Q1",
+      "designStatus": "closed"
+    },
+    {
+      "id": "Q2",
+      "designStatus": "closed"
+    },
+    {
+      "id": "Q3",
+      "designStatus": "closed"
+    },
+    {
+      "id": "Q4",
+      "designStatus": "closed"
+    },
+    {
+      "id": "Q5",
+      "designStatus": "closed"
+    },
+    {
+      "id": "Q6",
+      "designStatus": "closed"
+    },
+    {
+      "id": "Q7",
+      "designStatus": "closed"
+    }
+  ],
+  "requirements": 107,
+  "acceptanceChecks": 85,
+  "milestones": [
+    {
+      "id": "M0",
+      "status": "not_started"
+    },
+    {
+      "id": "M1",
+      "status": "not_started"
+    },
+    {
+      "id": "M2",
+      "status": "not_started"
+    },
+    {
+      "id": "M3",
+      "status": "not_started"
+    },
+    {
+      "id": "M4",
+      "status": "not_started"
+    },
+    {
+      "id": "M5",
+      "status": "not_started"
+    },
+    {
+      "id": "M6",
+      "status": "not_started"
+    }
+  ],
+  "plannedTestFamilies": 9,
+  "runtimeTestEvidence": "not_run",
+  "primarySpec": "spec.md",
+  "implementationMap": "map.md",
+  "traceability": "traceability.json"
+}

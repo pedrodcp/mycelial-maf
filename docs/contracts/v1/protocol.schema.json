@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:mycelial:contracts:v1",
   "title": "Mycelial v1 contracts and record structures",
-  "$comment": "Q1 design artifacts only. Semantic rules and permissions are mandatory; schema validity grants no authority. All references resolve within this bundle.",
+  "$comment": "Mycelial specification artifacts. Semantic rules and permissions are mandatory; schema validity grants no authority. All references resolve within this bundle.",
   "$ref": "#/$defs/ProtocolMessage",
   "$defs": {
     "Id": {
@@ -4751,7 +4751,8 @@
             "planning_method",
             "custom_handler",
             "limits",
-            "renewal_policy"
+            "renewal_policy",
+            "goal_type"
           ]
         },
         "definitionRef": {
@@ -5486,6 +5487,1949 @@
           }
         }
       ]
+    },
+    "RetentionBinding": {
+      "type": "object",
+      "properties": {
+        "originalOwnerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "collectedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "deleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "classification": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "sourceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "uniqueItems": true
+        },
+        "sourceDeleteBy": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Time"
+          },
+          "uniqueItems": false
+        },
+        "originRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DataOriginRef"
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "policyRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        }
+      },
+      "required": [
+        "originalOwnerId",
+        "collectedAt",
+        "deleteBy",
+        "classification",
+        "sourceRefs",
+        "sourceDeleteBy",
+        "originRefs",
+        "policyRef"
+      ],
+      "additionalProperties": false
+    },
+    "ObservationRecord": {
+      "type": "object",
+      "properties": {
+        "observationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "factTypeRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "contextKey": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "contentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "sourceKind": {
+          "enum": [
+            "local_check",
+            "peer_report",
+            "external_adapter"
+          ]
+        },
+        "sourceRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "sourceAssurance": {
+          "enum": [
+            "reported",
+            "checked"
+          ]
+        },
+        "timestampAssessment": {
+          "enum": [
+            "validated",
+            "untrusted",
+            "invalid"
+          ]
+        },
+        "observedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "receivedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "freshUntil": {
+          "$ref": "#/$defs/Time"
+        },
+        "retention": {
+          "$ref": "#/$defs/RetentionBinding"
+        },
+        "supersedesObservationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "decisionView": {
+          "enum": [
+            "eligible",
+            "stale",
+            "ambiguous",
+            "unverified"
+          ]
+        }
+      },
+      "required": [
+        "observationId",
+        "agentId",
+        "factTypeRef",
+        "subject",
+        "contextKey",
+        "contentId",
+        "sourceKind",
+        "sourceRef",
+        "sourceAssurance",
+        "timestampAssessment",
+        "receivedAt",
+        "freshUntil",
+        "retention",
+        "decisionView"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "timestampAssessment": {
+                "const": "validated"
+              }
+            },
+            "required": [
+              "timestampAssessment"
+            ]
+          },
+          "then": {
+            "required": [
+              "observedAt"
+            ]
+          }
+        }
+      ]
+    },
+    "ObservationContent": {
+      "type": "object",
+      "properties": {
+        "contentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "observationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "value": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "artifactRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        }
+      },
+      "required": [
+        "contentId",
+        "observationId"
+      ],
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "value"
+          ],
+          "not": {
+            "required": [
+              "artifactRef"
+            ]
+          }
+        },
+        {
+          "required": [
+            "artifactRef"
+          ],
+          "not": {
+            "required": [
+              "value"
+            ]
+          }
+        }
+      ]
+    },
+    "ArtifactManifest": {
+      "type": "object",
+      "properties": {
+        "artifactRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "contentSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "context": {
+          "$ref": "#/$defs/ExecutionContext"
+        },
+        "state": {
+          "enum": [
+            "reserved",
+            "receiving",
+            "available",
+            "expired",
+            "deleted"
+          ]
+        },
+        "retention": {
+          "$ref": "#/$defs/RetentionBinding"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "availableAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "artifactRef",
+        "sizeBytes",
+        "contentSha256",
+        "mediaType",
+        "context",
+        "state",
+        "retention",
+        "createdAt",
+        "revision"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "available"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "availableAt"
+            ]
+          }
+        }
+      ]
+    },
+    "ArtifactTransfer": {
+      "type": "object",
+      "properties": {
+        "transferId": {
+          "$ref": "#/$defs/Id"
+        },
+        "artifactRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "senderAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "recipientAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "declaredBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "receivedBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "expectedSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "actualSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "finishedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "dueBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "authorityEndsAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "dataDeleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "state": {
+          "enum": [
+            "receiving",
+            "complete",
+            "failed",
+            "expired"
+          ]
+        }
+      },
+      "required": [
+        "transferId",
+        "artifactRef",
+        "senderAgentId",
+        "recipientAgentId",
+        "declaredBytes",
+        "receivedBytes",
+        "expectedSha256",
+        "startedAt",
+        "dueBy",
+        "authorityEndsAt",
+        "dataDeleteBy",
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "complete"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "actualSha256",
+              "finishedAt"
+            ]
+          }
+        }
+      ]
+    },
+    "ValidationAttempt": {
+      "type": "object",
+      "properties": {
+        "validationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "resultRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "resultSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "contractRef": {
+          "$ref": "#/$defs/ContractRef"
+        },
+        "criteriaRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "validatorRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "validatorAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "finishedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "authorityEndsAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "evidenceDeleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "outcome": {
+          "$ref": "#/$defs/ResultValidation"
+        }
+      },
+      "required": [
+        "validationId",
+        "taskRef",
+        "resultRef",
+        "resultSha256",
+        "contractRef",
+        "criteriaRef",
+        "validatorRef",
+        "validatorAgentId",
+        "attempt",
+        "startedAt",
+        "finishedAt",
+        "authorityEndsAt",
+        "evidenceDeleteBy",
+        "outcome"
+      ],
+      "additionalProperties": false
+    },
+    "ValidationErrorRecord": {
+      "type": "object",
+      "properties": {
+        "errorId": {
+          "$ref": "#/$defs/Id"
+        },
+        "validationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "reportedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "code": {
+          "enum": [
+            "validator_crash",
+            "timeout",
+            "invalid_output",
+            "evidence_expired",
+            "unavailable_dependency",
+            "schema_invalid",
+            "no_validator"
+          ]
+        },
+        "safeMessage": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "uniqueItems": true
+        },
+        "retention": {
+          "$ref": "#/$defs/RetentionBinding"
+        }
+      },
+      "required": [
+        "errorId",
+        "validationId",
+        "reportedAt",
+        "code",
+        "safeMessage",
+        "evidenceRefs",
+        "retention"
+      ],
+      "additionalProperties": false
+    },
+    "PerformanceSample": {
+      "type": "object",
+      "properties": {
+        "sampleId": {
+          "$ref": "#/$defs/Id"
+        },
+        "observerAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "contractRef": {
+          "$ref": "#/$defs/ContractRef"
+        },
+        "requestId": {
+          "$ref": "#/$defs/Id"
+        },
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "outcome": {
+          "enum": [
+            "declined",
+            "completed_validated",
+            "completed_unverified",
+            "rejected_result",
+            "failed",
+            "cancelled",
+            "expired",
+            "unknown"
+          ]
+        },
+        "attribution": {
+          "enum": [
+            "provider",
+            "requester",
+            "policy",
+            "external",
+            "unknown"
+          ]
+        },
+        "requestedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "acceptedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "settledAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "validationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "deleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "sampleId",
+        "observerAgentId",
+        "contractRef",
+        "requestId",
+        "outcome",
+        "attribution",
+        "requestedAt",
+        "deleteBy",
+        "reasonCode"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "outcome": {
+                "const": "completed_validated"
+              }
+            },
+            "required": [
+              "outcome"
+            ]
+          },
+          "then": {
+            "required": [
+              "validationId",
+              "taskRef",
+              "acceptedAt",
+              "settledAt"
+            ]
+          }
+        }
+      ]
+    },
+    "DeletionReport": {
+      "type": "object",
+      "properties": {
+        "reportId": {
+          "$ref": "#/$defs/Id"
+        },
+        "artifactRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "reportedByAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "reportedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "accessBlockedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "localContent": {
+          "enum": [
+            "present",
+            "deleting",
+            "deleted",
+            "failed"
+          ]
+        },
+        "backups": {
+          "enum": [
+            "excluded",
+            "authorised_remaining",
+            "removed",
+            "unknown"
+          ]
+        },
+        "remoteCopies": {
+          "enum": [
+            "not_sent",
+            "unconfirmed",
+            "reported_deleted"
+          ]
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "reportId",
+        "artifactRef",
+        "reportedByAgentId",
+        "reportedAt",
+        "localContent",
+        "backups",
+        "remoteCopies",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "DataProfile": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "lastUpdatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "observationFreshSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "inputSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "resultSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "observationSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "settledHistorySeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "controlBackupSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "artifactBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "agentArtifactBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "concurrentTransfers": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "transferIdleSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "transferTotalSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "partialCleanupSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "validatorSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "validationMetadataBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "additionalValidationAttempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "payloadBackupsDefault": {
+          "const": false
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "lastUpdatedAt",
+        "observationFreshSeconds",
+        "inputSeconds",
+        "resultSeconds",
+        "observationSeconds",
+        "settledHistorySeconds",
+        "controlBackupSeconds",
+        "artifactBytes",
+        "agentArtifactBytes",
+        "concurrentTransfers",
+        "transferIdleSeconds",
+        "transferTotalSeconds",
+        "partialCleanupSeconds",
+        "validatorSeconds",
+        "validationMetadataBytes",
+        "additionalValidationAttempts",
+        "payloadBackupsDefault"
+      ],
+      "additionalProperties": false
+    },
+    "DataOriginRef": {
+      "type": "object",
+      "properties": {
+        "authorityAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "artifactId": {
+          "$ref": "#/$defs/Id"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "originalOwnerId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "authorityAgentId",
+        "artifactId",
+        "sha256",
+        "originalOwnerId"
+      ],
+      "additionalProperties": false
+    },
+    "ApiError": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Id"
+        },
+        "code": {
+          "enum": [
+            "invalid_request",
+            "unauthenticated",
+            "forbidden",
+            "not_found",
+            "conflict",
+            "content_expired",
+            "payload_too_large",
+            "rate_limited",
+            "temporarily_unavailable",
+            "deadline_reached",
+            "unsupported_version",
+            "internal_error"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "retryAfterSeconds": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "requestId",
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "ApiReceipt": {
+      "type": "object",
+      "properties": {
+        "receiptId": {
+          "$ref": "#/$defs/Id"
+        },
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "bodySha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "recordedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "state": {
+          "const": "recorded"
+        },
+        "statusPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "receiptId",
+        "commandId",
+        "bodySha256",
+        "recordedAt",
+        "state",
+        "statusPath"
+      ],
+      "additionalProperties": false
+    },
+    "EnrollmentRequest": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "principalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "apiBaseUri": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        }
+      },
+      "required": [
+        "commandId",
+        "networkId",
+        "agentId",
+        "principalId",
+        "apiBaseUri"
+      ],
+      "additionalProperties": false
+    },
+    "MembershipQuery": {
+      "type": "object",
+      "properties": {
+        "queryId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "uniqueItems": true,
+          "minItems": 1,
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "queryId",
+        "agentIds"
+      ],
+      "additionalProperties": false
+    },
+    "MembershipStatusResponse": {
+      "type": "object",
+      "properties": {
+        "queryId": {
+          "$ref": "#/$defs/Id"
+        },
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "checkedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "agentId": {
+                "$ref": "#/$defs/Id"
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "state": {
+                "enum": [
+                  "unknown",
+                  "requested",
+                  "approved",
+                  "suspended",
+                  "removed"
+                ]
+              }
+            },
+            "required": [
+              "agentId",
+              "revision",
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "queryId",
+        "networkId",
+        "checkedAt",
+        "members"
+      ],
+      "additionalProperties": false
+    },
+    "MembershipCommand": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "state": {
+          "enum": [
+            "approved",
+            "suspended",
+            "removed"
+          ]
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "commandId",
+        "agentId",
+        "expectedRevision",
+        "state",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "DirectoryEntry": {
+      "type": "object",
+      "properties": {
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "ownerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "apiBaseUri": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "capabilityRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContractRef"
+          },
+          "uniqueItems": true
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "draining",
+            "unavailable"
+          ]
+        },
+        "reportedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "receivedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "networkId",
+        "agentId",
+        "ownerId",
+        "apiBaseUri",
+        "capabilityRefs",
+        "availability",
+        "reportedAt",
+        "receivedAt",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "DirectoryPage": {
+      "type": "object",
+      "properties": {
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DirectoryEntry"
+          },
+          "uniqueItems": true
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "entries"
+      ],
+      "additionalProperties": false
+    },
+    "GoalSubmission": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalTypeRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "inputRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "deadline": {
+          "$ref": "#/$defs/Time"
+        },
+        "requestLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revisionLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "priority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        }
+      },
+      "required": [
+        "commandId",
+        "goalId",
+        "goalTypeRef"
+      ],
+      "additionalProperties": false
+    },
+    "TaskControlCommand": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "taskId": {
+          "$ref": "#/$defs/Id"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "command": {
+          "const": "cancel"
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "commandId",
+        "taskId",
+        "expectedRevision",
+        "command",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "ApprovalCommand": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "approvalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "command": {
+          "enum": [
+            "grant",
+            "revoke"
+          ]
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "commandId",
+        "approvalId",
+        "expectedRevision",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "HandlerRegistration": {
+      "type": "object",
+      "properties": {
+        "handlerRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "role": {
+          "enum": [
+            "capability",
+            "planner",
+            "planning_condition",
+            "goal_check",
+            "result_validator",
+            "schema_validator",
+            "policy_check"
+          ]
+        },
+        "imageDigest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "launchProfileRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "entrypointAlias": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "inputSchema": {
+          "$ref": "#/$defs/SchemaDocument"
+        },
+        "outputSchema": {
+          "$ref": "#/$defs/SchemaDocument"
+        },
+        "capabilityRef": {
+          "$ref": "#/$defs/ContractRef"
+        }
+      },
+      "required": [
+        "handlerRef",
+        "role",
+        "imageDigest",
+        "launchProfileRef",
+        "entrypointAlias",
+        "inputSchema",
+        "outputSchema"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "const": "capability"
+              }
+            },
+            "required": [
+              "role"
+            ]
+          },
+          "then": {
+            "required": [
+              "capabilityRef"
+            ]
+          }
+        }
+      ]
+    },
+    "ActivationCommand": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "enum": [
+            "policy",
+            "planning_method",
+            "custom_handler",
+            "limits",
+            "renewal_policy",
+            "goal_type"
+          ]
+        },
+        "definitionRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "command": {
+          "enum": [
+            "activate",
+            "revoke"
+          ]
+        }
+      },
+      "required": [
+        "commandId",
+        "expectedRevision",
+        "kind",
+        "definitionRef",
+        "command"
+      ],
+      "additionalProperties": false
+    },
+    "DefinitionRegistration": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "const": "policy"
+            },
+            "body": {
+              "$ref": "#/$defs/PolicyDefinition"
+            }
+          },
+          "required": [
+            "commandId",
+            "kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "const": "planning_method"
+            },
+            "body": {
+              "$ref": "#/$defs/PlanningMethod"
+            }
+          },
+          "required": [
+            "commandId",
+            "kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "const": "goal_type"
+            },
+            "body": {
+              "$ref": "#/$defs/GoalTypeDefinition"
+            }
+          },
+          "required": [
+            "commandId",
+            "kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "const": "limits"
+            },
+            "body": {
+              "$ref": "#/$defs/LimitsProfile"
+            }
+          },
+          "required": [
+            "commandId",
+            "kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "const": "renewal_policy"
+            },
+            "body": {
+              "$ref": "#/$defs/RenewalPolicy"
+            }
+          },
+          "required": [
+            "commandId",
+            "kind",
+            "body"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "const": "custom_handler"
+            },
+            "body": {
+              "$ref": "#/$defs/HandlerRegistration"
+            }
+          },
+          "required": [
+            "commandId",
+            "kind",
+            "body"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ArtifactDeclaration": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "artifactId": {
+          "$ref": "#/$defs/Id"
+        },
+        "context": {
+          "$ref": "#/$defs/ExecutionContext"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "contentSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "retention": {
+          "$ref": "#/$defs/RetentionBinding"
+        }
+      },
+      "required": [
+        "commandId",
+        "artifactId",
+        "context",
+        "sizeBytes",
+        "contentSha256",
+        "mediaType",
+        "retention"
+      ],
+      "additionalProperties": false
+    },
+    "DisclosureRequest": {
+      "type": "object",
+      "properties": {
+        "transferId": {
+          "$ref": "#/$defs/Id"
+        },
+        "actionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "originRef": {
+          "$ref": "#/$defs/DataOriginRef"
+        },
+        "senderAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "recipientAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "context": {
+          "$ref": "#/$defs/ExecutionContext"
+        },
+        "dataSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "deleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "completeBy": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "transferId",
+        "actionId",
+        "originRef",
+        "senderAgentId",
+        "recipientAgentId",
+        "context",
+        "dataSha256",
+        "purpose",
+        "deleteBy",
+        "completeBy"
+      ],
+      "additionalProperties": false
+    },
+    "DisclosureRecord": {
+      "type": "object",
+      "properties": {
+        "disclosureId": {
+          "$ref": "#/$defs/Id"
+        },
+        "request": {
+          "$ref": "#/$defs/DisclosureRequest"
+        },
+        "requestSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "approved",
+            "denied",
+            "revoked",
+            "expired"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "policyRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "claimState": {
+          "enum": [
+            "unclaimed",
+            "claimed"
+          ]
+        },
+        "claimedByAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "claimedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "disclosureId",
+        "request",
+        "requestSha256",
+        "state",
+        "revision",
+        "createdAt",
+        "expiresAt",
+        "policyRef",
+        "claimState"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "claimState": {
+                "const": "claimed"
+              }
+            },
+            "required": [
+              "claimState"
+            ]
+          },
+          "then": {
+            "required": [
+              "claimedByAgentId",
+              "claimedAt"
+            ]
+          }
+        }
+      ]
+    },
+    "DisclosureClaim": {
+      "type": "object",
+      "properties": {
+        "disclosureId": {
+          "$ref": "#/$defs/Id"
+        },
+        "requestSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "transferId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "disclosureId",
+        "requestSha256",
+        "transferId"
+      ],
+      "additionalProperties": false
+    },
+    "DirectoryPublication": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "apiBaseUri": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "capabilityRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContractRef"
+          },
+          "uniqueItems": true
+        },
+        "availability": {
+          "enum": [
+            "available",
+            "draining",
+            "unavailable"
+          ]
+        },
+        "reportedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "commandId",
+        "networkId",
+        "agentId",
+        "apiBaseUri",
+        "capabilityRefs",
+        "availability",
+        "reportedAt",
+        "expectedRevision"
+      ],
+      "additionalProperties": false
+    },
+    "GoalRecordPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GoalRecord"
+          },
+          "uniqueItems": true
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "TaskViewPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TaskView"
+          },
+          "uniqueItems": true
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "ApprovalRecordPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApprovalRecord"
+          },
+          "uniqueItems": true
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "ObservationRecordPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ObservationRecord"
+          },
+          "uniqueItems": true
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "PerformanceSamplePage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PerformanceSample"
+          },
+          "uniqueItems": true
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "DefinitionActivationPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DefinitionActivation"
+          },
+          "uniqueItems": true
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "DiagnosticsRecord": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "buildVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "schemaRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "profile": {
+          "enum": [
+            "trusted_process",
+            "restricted_linux"
+          ]
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "degraded",
+            "unavailable"
+          ]
+        },
+        "faultCodes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "uniqueItems": true
+        },
+        "observedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "agentId",
+        "buildVersion",
+        "schemaRevision",
+        "profile",
+        "state",
+        "faultCodes",
+        "observedAt"
+      ],
+      "additionalProperties": false
+    },
+    "WorkerChannelFrame": {
+      "type": "object",
+      "properties": {
+        "jobId": {
+          "$ref": "#/$defs/Id"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "sequence": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "enum": [
+            "input",
+            "action_request",
+            "action_response",
+            "result",
+            "stop"
+          ]
+        },
+        "payload": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "jobId",
+        "generation",
+        "sequence",
+        "kind",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "BackupControlManifest": {
+      "type": "object",
+      "properties": {
+        "backupId": {
+          "$ref": "#/$defs/Id"
+        },
+        "authorityRef": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "agent",
+                "network",
+                "identity"
+              ]
+            },
+            "id": {
+              "$ref": "#/$defs/Id"
+            }
+          },
+          "required": [
+            "kind",
+            "id"
+          ],
+          "additionalProperties": false
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "deleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "schemaRevision": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "buildVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "controlContentSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "payloadIncluded": {
+          "const": false
+        },
+        "ciphertextSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "tableSetVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "signingKeyId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "backupId",
+        "authorityRef",
+        "createdAt",
+        "deleteBy",
+        "schemaRevision",
+        "buildVersion",
+        "controlContentSha256",
+        "payloadIncluded",
+        "ciphertextSha256",
+        "tableSetVersion",
+        "signingKeyId"
+      ],
+      "additionalProperties": false
+    },
+    "MembershipRecordPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MembershipRecord"
+          },
+          "uniqueItems": true
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
     }
   }
 }
