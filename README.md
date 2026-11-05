@@ -6,6 +6,7 @@ The product scope is approved. Technical design is still in progress, and applic
 
 - [Product specification](.scratch/framework/spec.md): agreed scope, required behaviour, acceptance criteria, and open design decisions.
 - [Domain glossary](GLOSSARY.md): project terminology.
+- [Approved contract design](docs/contracts/v1/README.md): schemas, transitions, permission boundaries, and checked examples for Q1.
 - [Design notes](.scratch/framework/design-notes.md): research, rationale, and proposed engineering safeguards.
 - [Implementation instructions](AGENTS.md): security, readability, verification, and clarification rules.
 - [Contribution workflow](CONTRIBUTING.md): branches, pull requests, and verification.

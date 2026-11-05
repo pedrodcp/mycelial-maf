@@ -1,0 +1,109 @@
+# Mycelial contract design v1
+
+Design status: Q1 approved on 2026-11-05; concrete design artifacts verified.
+Protocol version: `1`. This is not a software release or implemented service.
+
+This directory formalises the approved
+[contracts-and-states design](../../../.scratch/framework/contracts-and-states-proposal.md)
+under the [product specification](../../../.scratch/framework/spec.md).
+The schemas, semantic rules, and transition/permission tables together define Q1.
+A structurally valid message is not automatically authorised or safe to repeat.
+
+## Files and entry points
+
+- [protocol.schema.json](protocol.schema.json): one self-contained JSON Schema
+  Draft 2020-12 bundle. Its root validates `ProtocolMessage`. Select another record
+  through `#/$defs/<Name>` using the same local bundle.
+- [state-transitions.md](state-transitions.md): state changes, permissions,
+  mandatory semantic checks, and handoffs to the other design areas.
+- [transitions.json](transitions.json): the same transition rules in structured
+  form, with named guard predicates and illustrative guard evaluations.
+- [examples.json](examples.json): synthetic valid/invalid records and invalid
+  JSON inputs. None contains real user data or credentials.
+- [verify.py](verify.py): an offline checker for the design artifacts and examples.
+- [verification-requirements.txt](verification-requirements.txt): pinned versions
+  for that checker only. Framework runtime dependencies remain a Q6 decision.
+
+Primary record entry points are `CapabilityPublication`, `WorkRequest`,
+`WorkTerms`, `RequestDecision`, `ProviderTaskObservation`, `TaskView`, `GoalRecord`,
+`GoalTypeDefinition`, `PlanRevision`, `PlanningMethod`, `EventSubmission`,
+`EventReceipt`, `GoalCommand`, and `OutgoingIntent`.
+
+## Message and schema profile
+
+Use UTF-8 JSON and the RFC 8785 supported JSON data profile for deterministic
+content fingerprints. Reject duplicate keys, non-finite numbers, unsupported
+integers, and unpaired Unicode surrogates rather than silently changing content.
+Applications needing exact integers outside that profile can use schema-declared
+strings or separately transferred artifacts. Do not silently round them.
+
+Framework IDs are lowercase UUIDv4 strings. Source event IDs may be stable opaque
+strings, scoped to the authenticated source. Dates use the RFC 3339 UTC `Z`
+profile, with calendar validation enabled. Unknown envelope fields and unsupported
+protocol versions are rejected. Application values are validated separately
+against the selected capability or event schema.
+
+The capability's `supportedConstraints` is a JSON Schema describing its accepted
+application-constraint object. `decisionMetadataSchema` describes the permitted
+pre-acceptance metadata; `inputSchema` describes execution input. An empty set of
+supported application constraints can be declared with an object schema whose
+`maxProperties` is zero. Global deadlines, membership, permissions, and budgets
+remain mandatory regardless of these application schemas.
+
+Only bundled local schema references are permitted in this version. Received
+schemas do not choose a validator dialect or trigger remote retrieval. Pin the
+Draft 2020-12 dialect explicitly; custom executable schema keywords are not part
+of the wire protocol. Operational parsing, validation and regex resource limits
+are required by Q2/Q4/Q6 before implementation readiness.
+
+Bindings use RFC 6901 JSON Pointers. Reject unknown step references, duplicate
+step/dependency IDs, dependency cycles, missing dependency declarations, and
+overlapping input targets. A plan template names capability requirements; the
+outgoing request must resolve an exact contract before dispatch. Lower planning
+method `preference` values are tried first; equal values are ordered by the
+method's name, version, and digest for repeatability. Task scheduling priority is
+separate and remains owner-controlled under T16.
+
+`WorkTerms` preserves accepted identifiers, timing, contract identity, and a digest
+of the original request, without embedding its raw input or decision metadata.
+Required executable input and constraint records are held separately under the
+applicable retention rules. Essential missing/expired data cannot be fabricated
+or silently replaced to continue execution. Actual retention periods are Q5.
+
+## Verification
+
+Run in an isolated development environment:
+
+```sh
+python3 -m venv /tmp/mycelial-contract-check
+/tmp/mycelial-contract-check/bin/python -m pip install --only-binary=:all: -r docs/contracts/v1/verification-requirements.txt
+/tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify.py
+```
+
+Run the commands from the repository root. The checker itself has no network
+retrieval path. It verifies the meta-schema, formats, local reference policy,
+capability fingerprints, application metadata/inline-input/constraint shapes,
+cross-field deadlines and lineage, graph invariants, and example guard outcomes.
+
+The transition examples evaluate declared guard values. They do not establish
+that authentication, permissions, clocks, safe stopping, persistence transactions,
+or cross-agent reconciliation are implemented. Those require the later runtime
+and fault/security tests.
+
+Verified on 2026-11-05: 47 schema definitions; 32 valid records/messages; 39 invalid
+records/messages; six invalid JSON/profile inputs; 37 transition rules; 35 guard
+examples. All expected outcomes passed.
+
+## Completion boundary
+
+Q1's formats, field shapes, state rules, and local ordering model are closed at
+the design level. Q2–Q7 remain open. In particular, the allocation proof format,
+identity/token profile, isolation mechanisms, numeric limits, retention periods,
+HTTP route layout, packaging, and measured release criteria are not selected by
+these schemas. Schema checks are not a production-capacity or security claim.
+
+References: [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12),
+[RFC 9562](https://www.rfc-editor.org/rfc/rfc9562.html),
+[RFC 3339](https://www.rfc-editor.org/rfc/rfc3339.html),
+[RFC 8785](https://www.rfc-editor.org/rfc/rfc8785.html), and
+[RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html).

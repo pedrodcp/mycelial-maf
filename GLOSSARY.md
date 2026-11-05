@@ -19,7 +19,10 @@ A service or operation an agent can offer to other participants.
 A desired outcome with owner-approved satisfaction criteria and optional terminal-failure conditions, pursued subject to constraints and owner policies. Initial framework goals are structured and defined by developers.
 
 **Finite goal**:
-A goal that finishes when its declared satisfaction criteria pass.
+A goal whose pursuit ends in achievement, failure, cancellation, or expiry. Achievement requires its declared satisfaction criteria to pass.
+
+**Expired goal**:
+A finite goal whose deadline was reached without confirmed achievement. This terminal goal outcome does not establish whether its tasks have stopped.
 
 **Standing goal**:
 An ongoing objective that remains active, observes changes, and initiates work as needed until suspended or withdrawn, while reporting whether its desired state is currently satisfied. One standing goal can generate multiple tasks over time.
@@ -35,6 +38,15 @@ A proposed set of steps and dependencies for achieving a goal. A plan does not i
 
 **Planning method**:
 A reusable, owner-approved approach available to an agent for pursuing or decomposing a goal. It is distinct from a particular plan produced for a particular goal instance.
+
+**Work budget**:
+Owner-defined limits on the work a goal can create, including separate allowances for work requests and plan-revision attempts.
+
+**Work-request allowance**:
+A goal's total allowance for new work requests, shared across its delegated work. It is distinct from the number of tasks allowed to run at once.
+
+**Plan-revision allowance**:
+A goal's limit on attempts to revise its plan.
 
 **Capability contract**:
 The advertised definition of a capability, including its identity, accepted inputs, successful outputs, supported constraints, retry safety, description, and update timestamp.
@@ -56,6 +68,48 @@ A network's registry of approved agents, their advertised capabilities, and cont
 
 **Collaboration**:
 An accepted arrangement between participants to carry out work, with responsibilities that each participant controls whether to accept.
+
+**Work request**:
+A proposal asking a participant to perform work under stated terms. A request awaiting an acceptance decision is distinct from an accepted task.
+
+**Acceptance deadline**:
+The latest time at which a participant may accept a work request, distinct from the deadline for completing the work. Missing an acceptance reply does not establish that the request was never accepted.
+
+**Task**:
+An accepted unit of work carried out by a participant under its agreed capability contract and constraints. Its execution outcome remains distinct from the outcome of the goal it serves.
+
+**Operation**:
+The intended work that can be pursued through more than one work request or task attempt.
+
+**Expired task**:
+A task whose applicable input-delivery or work-completion deadline was reached. Expiry does not by itself establish that execution or external effects stopped.
+
+**Cancelled goal**:
+A goal whose pursuit has been withdrawn by its authorised owner. The stopping outcomes of its unfinished tasks remain separate.
+
+**Cancelled task**:
+A task for which stopping or never-starting has been confirmed, including affected delegated work. Cancellation does not undo completed external effects.
+
+**Pending task**:
+Accepted work awaiting input, approval, or execution capacity before it can run.
+
+**Ready task**:
+A pending task whose required input, approvals, and other execution prerequisites are satisfied, awaiting execution capacity. Readiness does not preserve authority that is subsequently revoked.
+
+**Running task**:
+An accepted task currently executing work.
+
+**Waiting for input**:
+The state of an accepted task whose required input has not yet been received. Acceptance does not itself make the task ready to execute.
+
+**Input-delivery deadline**:
+The agreed latest time for receiving the required input of an accepted task. It is distinct from the acceptance deadline and the deadline for completing the work.
+
+**Work-completion deadline**:
+The agreed overall deadline of an accepted task, covering waiting as well as execution. Reaching it does not establish that unfinished execution has stopped.
+
+**Request withdrawal**:
+A requester's instruction to close a work request before acceptance. It is distinct from cancellation of an accepted task, and sending it alone does not confirm that no work started.
 
 **Delegation**:
 An agent involving another participant to perform part of work it has accepted. Delegation remains subject to the relevant owners' policies and permissions.

@@ -1,0 +1,2662 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:mycelial:contracts:v1",
+  "title": "Mycelial v1 contracts and record structures",
+  "$comment": "Q1 design artifacts only. Semantic rules and permissions are mandatory; schema validity grants no authority. All references resolve within this bundle.",
+  "$ref": "#/$defs/ProtocolMessage",
+  "$defs": {
+    "Id": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "Time": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?Z$"
+    },
+    "Digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "JsonValue": {
+      "oneOf": [
+        {
+          "type": [
+            "null",
+            "boolean",
+            "number",
+            "string"
+          ]
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        }
+      ]
+    },
+    "SchemaDocument": {
+      "type": [
+        "object",
+        "boolean"
+      ]
+    },
+    "Pointer": {
+      "type": "string",
+      "pattern": "^(?:/(?:[^~/]|~[01])*)*$"
+    },
+    "GoalRef": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "agentId",
+        "goalId"
+      ],
+      "additionalProperties": false
+    },
+    "TaskRef": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "taskId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "agentId",
+        "taskId"
+      ],
+      "additionalProperties": false
+    },
+    "DefinitionRef": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "ContractRef": {
+      "type": "object",
+      "properties": {
+        "providerAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "providerAgentId",
+        "name",
+        "version",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "ArtifactRef": {
+      "type": "object",
+      "properties": {
+        "ownerAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "artifactId": {
+          "$ref": "#/$defs/Id"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "mediaType": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "ownerAgentId",
+        "artifactId"
+      ],
+      "additionalProperties": false
+    },
+    "RequestUnitRef": {
+      "type": "object",
+      "properties": {
+        "authorityAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "allocationId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "authorityAgentId",
+        "goalId",
+        "allocationId"
+      ],
+      "additionalProperties": false
+    },
+    "RetrySafety": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "enum": [
+            "repeat_safe",
+            "conditional",
+            "no_automatic_repeat"
+          ]
+        },
+        "conditions": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "conditional"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "conditions"
+            ]
+          }
+        }
+      ]
+    },
+    "CapabilityBody": {
+      "type": "object",
+      "properties": {
+        "providerAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1
+        },
+        "lastUpdatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "decisionMetadataSchema": {
+          "$ref": "#/$defs/SchemaDocument"
+        },
+        "inputSchema": {
+          "$ref": "#/$defs/SchemaDocument"
+        },
+        "outputSchema": {
+          "$ref": "#/$defs/SchemaDocument"
+        },
+        "supportedConstraints": {
+          "$ref": "#/$defs/SchemaDocument"
+        },
+        "retrySafety": {
+          "$ref": "#/$defs/RetrySafety"
+        }
+      },
+      "required": [
+        "providerAgentId",
+        "name",
+        "version",
+        "description",
+        "lastUpdatedAt",
+        "decisionMetadataSchema",
+        "inputSchema",
+        "outputSchema",
+        "supportedConstraints",
+        "retrySafety"
+      ],
+      "additionalProperties": false
+    },
+    "CapabilityPublication": {
+      "type": "object",
+      "properties": {
+        "contractRef": {
+          "$ref": "#/$defs/ContractRef"
+        },
+        "body": {
+          "$ref": "#/$defs/CapabilityBody"
+        }
+      },
+      "required": [
+        "contractRef",
+        "body"
+      ],
+      "additionalProperties": false
+    },
+    "InputDelivery": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "deferred"
+            },
+            "inputRequired": {
+              "type": "boolean"
+            },
+            "description": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "required": [
+            "mode",
+            "inputRequired"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "const": "inline"
+            },
+            "input": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "required": [
+            "mode",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "WorkRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "rootGoalRef": {
+          "$ref": "#/$defs/GoalRef"
+        },
+        "parentTaskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "capabilityRef": {
+          "$ref": "#/$defs/ContractRef"
+        },
+        "decisionMetadata": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "inputDelivery": {
+          "$ref": "#/$defs/InputDelivery"
+        },
+        "acceptBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "inputDueBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "completeBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "requestUnitRef": {
+          "$ref": "#/$defs/RequestUnitRef"
+        },
+        "constraints": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/JsonValue"
+          }
+        }
+      },
+      "required": [
+        "requestId",
+        "operationId",
+        "rootGoalRef",
+        "capabilityRef",
+        "decisionMetadata",
+        "inputDelivery",
+        "acceptBy",
+        "completeBy",
+        "requestUnitRef"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "inputDelivery": {
+                "properties": {
+                  "mode": {
+                    "const": "deferred"
+                  },
+                  "inputRequired": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "mode",
+                  "inputRequired"
+                ]
+              }
+            },
+            "required": [
+              "inputDelivery"
+            ]
+          },
+          "then": {
+            "required": [
+              "inputDueBy"
+            ]
+          }
+        }
+      ]
+    },
+    "WorkTerms": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Id"
+        },
+        "operationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "rootGoalRef": {
+          "$ref": "#/$defs/GoalRef"
+        },
+        "parentTaskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "capabilityRef": {
+          "$ref": "#/$defs/ContractRef"
+        },
+        "acceptBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "inputDueBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "completeBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "requestUnitRef": {
+          "$ref": "#/$defs/RequestUnitRef"
+        },
+        "requestSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "inputMode": {
+          "enum": [
+            "deferred",
+            "inline"
+          ]
+        },
+        "inputRequired": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requestId",
+        "operationId",
+        "rootGoalRef",
+        "capabilityRef",
+        "acceptBy",
+        "completeBy",
+        "requestUnitRef",
+        "requestSha256",
+        "inputMode",
+        "inputRequired"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "inputMode": {
+                "const": "deferred"
+              },
+              "inputRequired": {
+                "const": true
+              }
+            },
+            "required": [
+              "inputMode",
+              "inputRequired"
+            ]
+          },
+          "then": {
+            "required": [
+              "inputDueBy"
+            ]
+          }
+        }
+      ]
+    },
+    "Decline": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "enum": [
+            "busy",
+            "contract_unavailable",
+            "policy_denied",
+            "deadline_elapsed",
+            "invalid_request"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "retryAfter": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "retryAfter"
+            ]
+          },
+          "then": {
+            "properties": {
+              "code": {
+                "const": "busy"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "RequestDecision": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Id"
+        },
+        "requesterAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "providerAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "decision": {
+          "enum": [
+            "pending",
+            "accepted",
+            "declined",
+            "withdrawn",
+            "expired"
+          ]
+        },
+        "decidedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "acceptedTerms": {
+          "$ref": "#/$defs/WorkTerms"
+        },
+        "decline": {
+          "$ref": "#/$defs/Decline"
+        }
+      },
+      "required": [
+        "requestId",
+        "requesterAgentId",
+        "providerAgentId",
+        "revision",
+        "updatedAt",
+        "decision"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "const": "accepted"
+              }
+            },
+            "required": [
+              "decision"
+            ]
+          },
+          "then": {
+            "required": [
+              "decidedAt",
+              "taskRef",
+              "acceptedTerms"
+            ],
+            "not": {
+              "required": [
+                "decline"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "const": "declined"
+              }
+            },
+            "required": [
+              "decision"
+            ]
+          },
+          "then": {
+            "required": [
+              "decidedAt",
+              "decline"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "not": {
+                  "const": "accepted"
+                }
+              }
+            },
+            "required": [
+              "decision"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "taskRef"
+                  ]
+                },
+                {
+                  "required": [
+                    "acceptedTerms"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "not": {
+                  "const": "declined"
+                }
+              }
+            },
+            "required": [
+              "decision"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "decline"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "decision": {
+                "enum": [
+                  "withdrawn",
+                  "expired"
+                ]
+              }
+            },
+            "required": [
+              "decision"
+            ]
+          },
+          "then": {
+            "required": [
+              "decidedAt"
+            ]
+          }
+        }
+      ]
+    },
+    "ExecutionObservation": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "not_started",
+            "running",
+            "completed",
+            "failed",
+            "stopped",
+            "unknown"
+          ]
+        },
+        "sourceAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "observedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "state",
+        "sourceAgentId",
+        "observedAt"
+      ],
+      "additionalProperties": false
+    },
+    "Cancellation": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "none",
+            "requested",
+            "confirmed",
+            "unconfirmed"
+          ]
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "childrenStopState": {
+          "enum": [
+            "none",
+            "confirmed",
+            "unconfirmed"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "updatedAt",
+        "childrenStopState"
+      ],
+      "additionalProperties": false
+    },
+    "SchemaValidation": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "absent",
+            "pending",
+            "passed",
+            "failed"
+          ]
+        },
+        "validatorAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "checkedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "passed",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "validatorAgentId",
+              "checkedAt"
+            ]
+          }
+        }
+      ]
+    },
+    "ResultValidation": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "pending",
+            "passed",
+            "failed",
+            "unverified"
+          ]
+        },
+        "validatorAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "checkRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "checkedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "errorRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "passed",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "validatorAgentId",
+              "checkRef",
+              "checkedAt"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "failed"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "unverified"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason": {
+                "const": "validation_error"
+              }
+            },
+            "required": [
+              "reason"
+            ]
+          },
+          "then": {
+            "properties": {
+              "state": {
+                "const": "unverified"
+              }
+            },
+            "required": [
+              "errorRef"
+            ]
+          }
+        }
+      ]
+    },
+    "ProviderTaskObservation": {
+      "type": "object",
+      "properties": {
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "requesterAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "acceptedTerms": {
+          "$ref": "#/$defs/WorkTerms"
+        },
+        "lifecycle": {
+          "enum": [
+            "open",
+            "completed",
+            "failed",
+            "cancelled",
+            "expired"
+          ]
+        },
+        "progress": {
+          "enum": [
+            "waiting",
+            "ready",
+            "running",
+            "recovering"
+          ]
+        },
+        "waitReasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "input_missing",
+              "approval_required",
+              "capacity",
+              "dependency",
+              "authority_unavailable",
+              "budget_unavailable",
+              "security_suspension"
+            ]
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "readyAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "executionObservation": {
+          "$ref": "#/$defs/ExecutionObservation"
+        },
+        "cancellation": {
+          "$ref": "#/$defs/Cancellation"
+        },
+        "resultRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "outcomeReason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "taskRef",
+        "requesterAgentId",
+        "revision",
+        "updatedAt",
+        "acceptedTerms",
+        "lifecycle",
+        "executionObservation",
+        "cancellation"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "const": "open"
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "required": [
+              "progress"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "not": {
+                  "const": "open"
+                }
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "progress"
+                  ]
+                },
+                {
+                  "required": [
+                    "waitReasons"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "progress": {
+                "const": "waiting"
+              }
+            },
+            "required": [
+              "progress"
+            ]
+          },
+          "then": {
+            "required": [
+              "waitReasons"
+            ],
+            "properties": {
+              "waitReasons": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "progress": {
+                "const": "ready"
+              }
+            },
+            "required": [
+              "progress"
+            ]
+          },
+          "then": {
+            "required": [
+              "readyAt"
+            ],
+            "properties": {
+              "waitReasons": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "const": "cancelled"
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "properties": {
+              "cancellation": {
+                "properties": {
+                  "state": {
+                    "const": "confirmed"
+                  },
+                  "childrenStopState": {
+                    "enum": [
+                      "none",
+                      "confirmed"
+                    ]
+                  }
+                }
+              },
+              "executionObservation": {
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "not_started",
+                      "stopped"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "const": "completed"
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "properties": {
+              "executionObservation": {
+                "properties": {
+                  "state": {
+                    "const": "completed"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "enum": [
+                  "failed",
+                  "cancelled",
+                  "expired"
+                ]
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "required": [
+              "outcomeReason"
+            ]
+          }
+        }
+      ]
+    },
+    "TaskView": {
+      "type": "object",
+      "properties": {
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "requesterAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "acceptedTerms": {
+          "$ref": "#/$defs/WorkTerms"
+        },
+        "lifecycle": {
+          "enum": [
+            "open",
+            "completed",
+            "failed",
+            "cancelled",
+            "expired"
+          ]
+        },
+        "progress": {
+          "enum": [
+            "waiting",
+            "ready",
+            "running",
+            "recovering"
+          ]
+        },
+        "waitReasons": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "input_missing",
+              "approval_required",
+              "capacity",
+              "dependency",
+              "authority_unavailable",
+              "budget_unavailable",
+              "security_suspension"
+            ]
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "readyAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "executionObservation": {
+          "$ref": "#/$defs/ExecutionObservation"
+        },
+        "cancellation": {
+          "$ref": "#/$defs/Cancellation"
+        },
+        "resultRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "outcomeReason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "schemaValidation": {
+          "$ref": "#/$defs/SchemaValidation"
+        },
+        "resultValidation": {
+          "$ref": "#/$defs/ResultValidation"
+        }
+      },
+      "required": [
+        "taskRef",
+        "requesterAgentId",
+        "revision",
+        "updatedAt",
+        "acceptedTerms",
+        "lifecycle",
+        "executionObservation",
+        "cancellation",
+        "schemaValidation",
+        "resultValidation"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "const": "open"
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "required": [
+              "progress"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "not": {
+                  "const": "open"
+                }
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "progress"
+                  ]
+                },
+                {
+                  "required": [
+                    "waitReasons"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "progress": {
+                "const": "waiting"
+              }
+            },
+            "required": [
+              "progress"
+            ]
+          },
+          "then": {
+            "required": [
+              "waitReasons"
+            ],
+            "properties": {
+              "waitReasons": {
+                "minItems": 1
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "progress": {
+                "const": "ready"
+              }
+            },
+            "required": [
+              "progress"
+            ]
+          },
+          "then": {
+            "required": [
+              "readyAt"
+            ],
+            "properties": {
+              "waitReasons": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "const": "cancelled"
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "properties": {
+              "cancellation": {
+                "properties": {
+                  "state": {
+                    "const": "confirmed"
+                  },
+                  "childrenStopState": {
+                    "enum": [
+                      "none",
+                      "confirmed"
+                    ]
+                  }
+                }
+              },
+              "executionObservation": {
+                "properties": {
+                  "state": {
+                    "enum": [
+                      "not_started",
+                      "stopped"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "const": "completed"
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "properties": {
+              "executionObservation": {
+                "properties": {
+                  "state": {
+                    "const": "completed"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "enum": [
+                  "failed",
+                  "cancelled",
+                  "expired"
+                ]
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "required": [
+              "outcomeReason"
+            ]
+          }
+        }
+      ]
+    },
+    "Satisfaction": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "satisfied",
+            "unsatisfied",
+            "unknown"
+          ]
+        },
+        "checkRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "checkedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "satisfied",
+                  "unsatisfied"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "checkRef",
+              "checkedAt"
+            ]
+          }
+        }
+      ]
+    },
+    "WorkBudget": {
+      "type": "object",
+      "properties": {
+        "requestLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requestsUsed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revisionLimit": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "revisionsUsed": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "requestLimit",
+        "requestsUsed",
+        "revisionLimit",
+        "revisionsUsed"
+      ],
+      "additionalProperties": false
+    },
+    "PlanRef": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "planId",
+        "revision"
+      ],
+      "additionalProperties": false
+    },
+    "GoalRecord": {
+      "type": "object",
+      "properties": {
+        "goalRef": {
+          "$ref": "#/$defs/GoalRef"
+        },
+        "ownerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalTypeRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "kind": {
+          "enum": [
+            "finite",
+            "standing"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "inputRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "deadline": {
+          "$ref": "#/$defs/Time"
+        },
+        "lifecycle": {
+          "enum": [
+            "active",
+            "blocked",
+            "suspended",
+            "achieved",
+            "failed",
+            "cancelled",
+            "expired"
+          ]
+        },
+        "satisfaction": {
+          "$ref": "#/$defs/Satisfaction"
+        },
+        "workBudget": {
+          "$ref": "#/$defs/WorkBudget"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "currentPlanRef": {
+          "$ref": "#/$defs/PlanRef"
+        },
+        "satisfactionCheckRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DefinitionRef"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "terminalFailureCheckRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DefinitionRef"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "blockers": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "nextReassessmentAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "outcomeReason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "goalRef",
+        "ownerId",
+        "goalTypeRef",
+        "kind",
+        "revision",
+        "updatedAt",
+        "lifecycle",
+        "satisfaction",
+        "workBudget",
+        "priority",
+        "satisfactionCheckRefs"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "const": "achieved"
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "properties": {
+              "kind": {
+                "const": "finite"
+              },
+              "satisfaction": {
+                "properties": {
+                  "state": {
+                    "const": "satisfied"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "const": "expired"
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "required": [
+              "deadline",
+              "outcomeReason"
+            ],
+            "properties": {
+              "kind": {
+                "const": "finite"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "lifecycle": {
+                "const": "blocked"
+              }
+            },
+            "required": [
+              "lifecycle"
+            ]
+          },
+          "then": {
+            "required": [
+              "blockers"
+            ],
+            "properties": {
+              "blockers": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "GoalTypeDefinition": {
+      "type": "object",
+      "properties": {
+        "definitionRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "kind": {
+          "enum": [
+            "finite",
+            "standing"
+          ]
+        },
+        "inputSchema": {
+          "$ref": "#/$defs/SchemaDocument"
+        },
+        "satisfactionCheckRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DefinitionRef"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "terminalFailureCheckRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DefinitionRef"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "definitionRef",
+        "kind",
+        "inputSchema",
+        "satisfactionCheckRefs"
+      ],
+      "additionalProperties": false
+    },
+    "InputSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "constant"
+            },
+            "value": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "required": [
+            "kind",
+            "value"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "goal_input"
+            },
+            "pointer": {
+              "$ref": "#/$defs/Pointer"
+            }
+          },
+          "required": [
+            "kind",
+            "pointer"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "step_output"
+            },
+            "stepId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "pointer": {
+              "$ref": "#/$defs/Pointer"
+            }
+          },
+          "required": [
+            "kind",
+            "stepId",
+            "pointer"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "InputBinding": {
+      "type": "object",
+      "properties": {
+        "targetPointer": {
+          "$ref": "#/$defs/Pointer"
+        },
+        "source": {
+          "$ref": "#/$defs/InputSource"
+        }
+      },
+      "required": [
+        "targetPointer",
+        "source"
+      ],
+      "additionalProperties": false
+    },
+    "Dependency": {
+      "type": "object",
+      "properties": {
+        "stepId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "validationRequirement": {
+          "enum": [
+            "schema_only",
+            "application"
+          ]
+        }
+      },
+      "required": [
+        "stepId",
+        "validationRequirement"
+      ],
+      "additionalProperties": false
+    },
+    "PlanStep": {
+      "type": "object",
+      "properties": {
+        "stepId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "enum": [
+            "capability",
+            "subgoal"
+          ]
+        },
+        "capabilityName": {
+          "type": "string",
+          "minLength": 1
+        },
+        "selectedContractRef": {
+          "$ref": "#/$defs/ContractRef"
+        },
+        "goalTypeRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "methodRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dependency"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "inputBindings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InputBinding"
+          },
+          "minItems": 0,
+          "uniqueItems": false
+        },
+        "retainedTaskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "retainedGoalRef": {
+          "$ref": "#/$defs/GoalRef"
+        }
+      },
+      "required": [
+        "stepId",
+        "kind",
+        "dependencies",
+        "inputBindings"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "capability"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "capabilityName"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "goalTypeRef"
+                  ]
+                },
+                {
+                  "required": [
+                    "methodRef"
+                  ]
+                },
+                {
+                  "required": [
+                    "retainedGoalRef"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "subgoal"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "goalTypeRef",
+              "methodRef"
+            ],
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "capabilityName"
+                  ]
+                },
+                {
+                  "required": [
+                    "selectedContractRef"
+                  ]
+                },
+                {
+                  "required": [
+                    "retainedTaskRef"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "PlanRevision": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "goalRef": {
+          "$ref": "#/$defs/GoalRef"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "methodRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DefinitionRef"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "selectionReason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanStep"
+          },
+          "minItems": 1,
+          "uniqueItems": false
+        }
+      },
+      "required": [
+        "planId",
+        "revision",
+        "goalRef",
+        "createdAt",
+        "methodRefs",
+        "selectionReason",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "PlanningMethod": {
+      "type": "object",
+      "properties": {
+        "definitionRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "goalTypeRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "conditionRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DefinitionRef"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "preference": {
+          "type": "integer"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanStep"
+          },
+          "minItems": 1,
+          "uniqueItems": false
+        }
+      },
+      "required": [
+        "definitionRef",
+        "goalTypeRef",
+        "conditionRefs",
+        "preference",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "EventTypeRef": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "name",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "EventRef": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "sourceId",
+        "eventId"
+      ],
+      "additionalProperties": false
+    },
+    "EventSubmission": {
+      "type": "object",
+      "properties": {
+        "sourceId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "eventId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "typeRef": {
+          "$ref": "#/$defs/EventTypeRef"
+        },
+        "payload": {
+          "$ref": "#/$defs/JsonValue"
+        },
+        "occurredAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceRevision": {
+          "type": [
+            "integer",
+            "string"
+          ]
+        },
+        "correlationId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "sourceId",
+        "eventId",
+        "typeRef",
+        "payload"
+      ],
+      "additionalProperties": false
+    },
+    "EventReceipt": {
+      "type": "object",
+      "properties": {
+        "receiptId": {
+          "$ref": "#/$defs/Id"
+        },
+        "eventRef": {
+          "$ref": "#/$defs/EventRef"
+        },
+        "typeRef": {
+          "$ref": "#/$defs/EventTypeRef"
+        },
+        "bodySha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "receivedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "receiptSequence": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "processingState": {
+          "enum": [
+            "pending",
+            "processed",
+            "ignored"
+          ]
+        },
+        "payloadRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        },
+        "createdRequestIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "affectedGoalIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "receiptId",
+        "eventRef",
+        "typeRef",
+        "bodySha256",
+        "receivedAt",
+        "receiptSequence",
+        "processingState"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "processingState": {
+                "const": "ignored"
+              }
+            },
+            "required": [
+              "processingState"
+            ]
+          },
+          "then": {
+            "required": [
+              "reason"
+            ]
+          }
+        }
+      ]
+    },
+    "Withdrawal": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "$ref": "#/$defs/Id"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "requestId"
+      ],
+      "additionalProperties": false
+    },
+    "CancelTask": {
+      "type": "object",
+      "properties": {
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "taskRef"
+      ],
+      "additionalProperties": false
+    },
+    "TaskInput": {
+      "type": "object",
+      "properties": {
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "delivery": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "inline"
+                },
+                "input": {
+                  "$ref": "#/$defs/JsonValue"
+                }
+              },
+              "required": [
+                "kind",
+                "input"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "const": "artifact"
+                },
+                "artifactRef": {
+                  "$ref": "#/$defs/ArtifactRef"
+                }
+              },
+              "required": [
+                "kind",
+                "artifactRef"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        }
+      },
+      "required": [
+        "taskRef",
+        "delivery"
+      ],
+      "additionalProperties": false
+    },
+    "ProtocolMessage": {
+      "type": "object",
+      "properties": {
+        "protocolVersion": {
+          "const": "1"
+        },
+        "kind": {
+          "enum": [
+            "work.request",
+            "work.withdraw",
+            "request.decision",
+            "task.cancel",
+            "task.input",
+            "task.report"
+          ]
+        },
+        "messageId": {
+          "$ref": "#/$defs/Id"
+        },
+        "sentAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "senderAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "recipientAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "correlationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "causationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "payload": {
+          "$ref": "#/$defs/JsonValue"
+        }
+      },
+      "required": [
+        "protocolVersion",
+        "kind",
+        "messageId",
+        "sentAt",
+        "networkId",
+        "senderAgentId",
+        "recipientAgentId",
+        "payload"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "work.request"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/WorkRequest"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "work.withdraw"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/Withdrawal"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "request.decision"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/RequestDecision"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.cancel"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/CancelTask"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.input"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/TaskInput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "task.report"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "payload": {
+                "$ref": "#/$defs/ProviderTaskObservation"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "GoalCommand": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "command": {
+          "enum": [
+            "suspend",
+            "resume",
+            "cancel",
+            "increase_request_limit"
+          ]
+        },
+        "newRequestLimit": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "commandId",
+        "goalId",
+        "expectedRevision",
+        "command"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "const": "increase_request_limit"
+              }
+            },
+            "required": [
+              "command"
+            ]
+          },
+          "then": {
+            "required": [
+              "newRequestLimit"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "command": {
+                "not": {
+                  "const": "increase_request_limit"
+                }
+              }
+            },
+            "required": [
+              "command"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "newRequestLimit"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "OutgoingIntent": {
+      "type": "object",
+      "properties": {
+        "intentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalRef": {
+          "$ref": "#/$defs/GoalRef"
+        },
+        "goalRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "scope": {
+          "enum": [
+            "goal_plan",
+            "accepted_task"
+          ]
+        },
+        "parentTaskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "claimed",
+            "sent",
+            "settled"
+          ]
+        },
+        "claimedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "message": {
+          "$ref": "#/$defs/ProtocolMessage"
+        }
+      },
+      "required": [
+        "intentId",
+        "goalRef",
+        "goalRevision",
+        "scope",
+        "createdAt",
+        "state",
+        "message"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "scope": {
+                "const": "accepted_task"
+              }
+            },
+            "required": [
+              "scope"
+            ]
+          },
+          "then": {
+            "required": [
+              "parentTaskRef"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "claimed",
+                  "sent",
+                  "settled"
+                ]
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "claimedAt"
+            ]
+          }
+        }
+      ]
+    }
+  }
+}
