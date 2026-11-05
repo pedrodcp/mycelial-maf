@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-05. User-approved breakdown: 40 implementation tickets.
-Status: ticket 01 is implemented/reviewed with CI/integration pending; tickets 02–40 remain unstarted.
+Status: ticket 01 is implemented/reviewed and CI-verified, awaiting integration; tickets 02–40 remain unstarted.
 
 ## Source and working rules
 
@@ -92,7 +92,7 @@ changing the approved scope or silently weakening security.
 
 ## Execution progress
 
-- 2026-11-05 — [01: Lock the build and verification toolchain](issues/01-locked-build-and-toolchain.md): implemented and independently reviewed on `codex/01-locked-build-toolchain`; [PR #2](https://github.com/pedrodcp/mycelial-maf/pull/2) targets `develop` with CI/integration pending. All 23 local tests, Ruff, strict mypy, contract/OpenAPI checks, clean frozen installation and builds pass. Exact Python/uv/dependency locks, native observations, image digests, license/advisory scope and qualification limits are in the [toolchain guide](../../docs/toolchain/README.md). Both final review axes have no actionable findings. M0 and real identity qualification remain pending. Tickets 02/03 must wait for this boundary to land.
+- 2026-11-05 — [01: Lock the build and verification toolchain](issues/01-locked-build-and-toolchain.md): implemented and independently reviewed on `codex/01-locked-build-toolchain`; [PR #2](https://github.com/pedrodcp/mycelial-maf/pull/2) targets `develop`, awaiting integration. [Linux/macOS CI passed at 518cd92](https://github.com/pedrodcp/mycelial-maf/actions/runs/42081265912); live check state is on the PR. All 23 tests, Ruff, strict mypy, contract/OpenAPI checks, clean frozen installation and builds pass. Exact Python/uv/dependency locks, native observations, image digests, license/advisory scope and qualification limits are in the [toolchain guide](../../docs/toolchain/README.md). Both final review axes have no actionable findings. M0 and real identity qualification remain pending. Tickets 02/03 must wait for this boundary to land.
 
 ## Planned acceptance coverage
 

@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: None (can start immediately)
 Milestone: M0
-Execution: Implemented and independently reviewed; PR #2 awaiting CI and integration.
+Execution: Implemented, independently reviewed and CI-verified; PR #2 awaiting integration.
 Updated: 2026-11-05
 
 **What to build:** A developer can install the selected framework stack reproducibly and run the contract and quality checks from a clean environment.
@@ -41,6 +41,7 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-05: Implemented the foundation and verified clean frozen installation. Local targeted tests, strict typing, Ruff and contract/OpenAPI checks pass. Review and full-suite/CI verification remain pending before completion.
 - 2026-11-05: Independent standards/spec reviews found an in-process import race, static-scan gaps and isolated build dependencies outside the lock. Added regression tests and fixes, plus per-runner native inventory and an explicit evidence directory. The corrected two-stage frozen installation and all 23 tests pass locally; CI and final re-review remain pending.
 - 2026-11-05: Both final independent reviews report no remaining actionable findings. [PR #2](https://github.com/pedrodcp/mycelial-maf/pull/2) targets `develop`; Linux/macOS CI is running. Integration must complete before tickets 02/03 are claimed.
+- 2026-11-05: [CI run 42081265912](https://github.com/pedrodcp/mycelial-maf/actions/runs/42081265912) passed on Linux and macOS at `518cd92`, including frozen installation, all 23 tests, contracts, Ruff, strict mypy, build/native/license evidence and the Linux dependency audit. PR integration remains pending; live check state is tracked on the PR.
 
 ## Answer
 
@@ -58,6 +59,7 @@ and the full `pytest` suite (**23 passed**). A wheel/source distribution builds 
 `uv build --no-build-isolation`. The platform-specific Python dependency audit
 reports no known vulnerabilities; the inventory includes all locked packages.
 The source/fixture schema remains unchanged. Both final independent reviews have
-no remaining actionable findings; Linux/macOS CI and integration are pending.
+no remaining actionable findings. Linux/macOS CI passed at `518cd92`; see the
+linked run and PR for evidence and live check state. Integration remains pending.
 Original review findings and resolutions
 are recorded in the [review report](../reviews/01-code-review.md).
