@@ -172,14 +172,25 @@ class ServiceTokenClient:
                 continue
             value = response.data.get("access_token")
             expires = response.data.get("expires_in")
-            if (
-                response.status != 200
-                or response.data.get("token_type", "").lower() != "dpop"
-                or not isinstance(value, str)
-                or type(expires) is not int
-                or not 0 < expires <= 300
-            ):
-                raise IdentityDenied("service_token_exchange_denied")
+            token_type = response.data.get("token_type")
+            if response.status != 200:
+                error = response.data.get("error")
+                known_errors = {
+                    "invalid_client",
+                    "invalid_grant",
+                    "invalid_scope",
+                    "invalid_request",
+                    "unauthorized_client",
+                    "invalid_dpop_proof",
+                }
+                code = error if isinstance(error, str) and error in known_errors else "unspecified"
+                raise IdentityDenied(f"service_token_exchange_denied_{response.status}_{code}")
+            if not isinstance(token_type, str) or token_type.lower() != "dpop":
+                raise IdentityDenied("service_token_scheme_downgrade")
+            if type(expires) is not int or not 0 < expires <= 300:
+                raise IdentityDenied("service_token_lifetime_invalid")
+            if not isinstance(value, str):
+                raise IdentityDenied("service_token_value_invalid")
             try:
                 token_hash(value)
             except ValueError:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import re
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -55,6 +56,13 @@ class ServiceVerifier:
         self.keys = keys
         self.replay = replay
         self.clock = clock
+        self._revocation_lock = threading.Lock()
+        self._revoked_proofs: set[str] = set()
+
+    def revoke_proof_key(self, thumbprint: str) -> None:
+        """Apply a trusted compromise signal; its owning registry must retain this decision."""
+        with self._revocation_lock:
+            self._revoked_proofs.add(thumbprint)
 
     def verify(
         self,
@@ -106,6 +114,9 @@ class ServiceVerifier:
                 raise IdentityDenied("public_proof_key_required")
             proof_key = ECKey.import_key(jwk)
             thumbprint = proof_key.thumbprint()
+            with self._revocation_lock:
+                if thumbprint in self._revoked_proofs:
+                    raise IdentityDenied("proof_key_revoked")
             confirmation = claims.get("cnf")
             if not isinstance(confirmation, dict) or confirmation != {"jkt": thumbprint}:
                 raise IdentityDenied("proof_key_binding_mismatch")

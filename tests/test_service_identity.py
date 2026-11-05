@@ -379,3 +379,96 @@ def test_required_replay_storage_has_no_in_memory_or_sqlite_fallback() -> None:
     with pytest.raises(ValueError, match="postgresql_replay_storage_required"):
         PostgresReplayStore(engine)
     engine.dispose()
+
+
+@pytest.mark.parametrize("token_type", [None, 1, [], "Bearer"])
+def test_malformed_token_response_and_bearer_downgrade_are_safe_denials(token_type: Any) -> None:
+    key = RSAKey.generate_key(2048, parameters={"kid": "client-1"})
+    transport = httpx2.MockTransport(
+        lambda request: httpx2.Response(
+            200,
+            json={"access_token": "synthetic-token", "token_type": token_type, "expires_in": 300},
+        )
+    )
+    client = ServiceTokenClient(
+        "agent-a",
+        "https://issuer.test/token",
+        key,
+        ECKey.generate_key("P-256"),
+        transport=transport,
+    )
+    try:
+        with pytest.raises(IdentityDenied):
+            client.fetch_token("peer:work:request")
+    finally:
+        client.close()
+
+
+def test_known_proof_compromise_blocks_old_key_but_preserves_rotated_identity(
+    identity_case: IdentityCase,
+) -> None:
+    old_token = identity_case.access()
+    identity_case.verifier.revoke_proof_key(identity_case.proof_key.thumbprint())
+    with pytest.raises(IdentityDenied, match="proof_key_revoked"):
+        identity_case.verifier.verify(
+            f"DPoP {old_token}",
+            identity_case.proof(old_token),
+            "POST",
+            identity_case.resource,
+            identity_case.principal,
+            nonce="resource-only",
+        )
+    identity_case.proof_key = ECKey.generate_key("P-256")
+    fresh_token = identity_case.access()
+    verified = identity_case.verifier.verify(
+        f"DPoP {fresh_token}",
+        identity_case.proof(fresh_token),
+        "POST",
+        identity_case.resource,
+        identity_case.principal,
+        nonce="resource-only",
+    )
+    assert verified.principal_id == UUID(int=1)
+
+
+def test_issuer_refresh_is_bounded_across_unknown_keys_rotation_and_outage() -> None:
+    first = RSAKey.generate_key(2048, parameters={"kid": "issuer-1"})
+    second = RSAKey.generate_key(2048, parameters={"kid": "issuer-2"})
+    clock = [0.0]
+    requests: list[str] = []
+    published = [first.as_dict()]
+    available = [True]
+
+    def source(request: httpx2.Request) -> httpx2.Response:
+        requests.append(str(request.url))
+        if not available[0]:
+            return httpx2.Response(503, json={"error": "unavailable"})
+        return httpx2.Response(200, json={"keys": published})
+
+    profile = IssuerProfile(
+        "https://issuer.test/realm", "https://issuer.test/realm/certs", frozenset({"api"})
+    )
+    keys = TrustedIssuerKeys(
+        profile, transport=httpx2.MockTransport(source), clock=lambda: clock[0]
+    )
+    try:
+        assert keys.get("issuer-1").thumbprint() == first.thumbprint()
+        for index in range(20):
+            with pytest.raises(IdentityDenied):
+                keys.get(f"unknown-{index}")
+        assert requests == ["https://issuer.test/realm/certs"]
+        published.append(second.as_dict())
+        clock[0] = 60
+        assert keys.get("issuer-2").thumbprint() == second.thumbprint()
+        keys.revoke("issuer-1")
+        with pytest.raises(IdentityDenied, match="issuer_key_revoked"):
+            keys.get("issuer-1")
+        available[0] = False
+        clock[0] = 120
+        assert keys.get("issuer-2").thumbprint() == second.thumbprint()
+        clock[0] = 360
+        with pytest.raises(IdentityDenied):
+            keys.get("issuer-2")
+        assert len(requests) == 4
+    finally:
+        keys.close()
