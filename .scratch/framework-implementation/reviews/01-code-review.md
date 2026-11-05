@@ -40,4 +40,6 @@ The reviewers found no scope creep. Keycloak identity, deployment, isolation and
 release gates remain pending in their owning tickets.
 
 Initial review: three standards defects and one specification defect, all
-addressed. Final independent re-review pending.
+addressed. Final independent re-review of `b5ddfa3`: **0 remaining standards
+findings; 0 remaining specification findings**. Both reviewers confirmed their
+findings were resolved; the standards reviewer reran all 23 tests successfully.
