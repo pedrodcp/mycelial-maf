@@ -1,0 +1,127 @@
+# Build and verification toolchain
+
+Ticket: [01 — Lock the build and verification toolchain](../../.scratch/framework-implementation/issues/01-locked-build-and-toolchain.md).
+Baseline: [Q6 runtime and packaging](../../.scratch/framework/implementation-and-operations.md).
+
+## Install and check
+
+Use the standard GIL build of CPython **3.14.7**. Bootstrap uv in a local
+environment from its hash-pinned official PyPI artifacts, then install the frozen
+runtime, build and development groups:
+
+```sh
+python3.14 -m venv .runtime/bootstrap
+.runtime/bootstrap/bin/python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
+.runtime/bootstrap/bin/uv sync --frozen --all-groups
+.venv/bin/python tools/check.py
+.venv/bin/uv build --no-build-isolation
+.venv/bin/mycelial --version
+```
+
+The project uses the single `mycelial-maf` distribution and `mycelial` package/CLI.
+Only build information/help is enabled. Service, identity and management commands
+remain unavailable until their owning tickets land. Nothing is published by these
+commands. Both a source archive and a wheel are built locally.
+
+`uv.lock` records the exact runtime, optional C driver, build and development
+dependencies, approved PyPI source, artifact SHA-256 hashes and environment
+markers. The build backend is pinned in both the build requirements and the lock;
+`--no-build-isolation` uses that installed backend. A missing artifact or failed
+hash must fail the installation; do not loosen a range or use another index to
+work around it. The bootstrap requirements contain the uv hashes from that lock.
+
+Individual offline checks:
+
+```sh
+.venv/bin/uv lock --check --offline
+.venv/bin/ruff format --check .
+.venv/bin/ruff check .
+.venv/bin/mypy
+.venv/bin/python tools/check_imports.py
+.venv/bin/python docs/contracts/v1/verify_spec.py
+.venv/bin/pytest
+```
+
+Ruff and strict mypy cover `src/`, `tests/` and `tools/`. Existing contract
+verifiers retain their original dynamic reference implementation and are executed
+separately. Their schemas, OpenAPI and wire fixtures remain authoritative.
+`verify_spec.py` reports the original specification handoff, whose frozen milestone
+records remain unchanged; current implementation progress is in the separate
+[40-ticket map](../../.scratch/framework-implementation/map.md).
+
+The quality workflow runs on Linux and macOS, pins external actions to commit
+SHAs, grants only `contents: read`, disables persisted checkout credentials, and
+does not receive deployment secrets. It runs frozen installation, the same
+offline commands, builds, a dependency audit and a CycloneDX license inventory.
+Failure to retrieve advisory data is a failed audit, not a clean result.
+
+## Dependency and native-library evidence
+
+[dependencies.json](dependencies.json) inventories every locked Python package,
+its publisher-declared license and artifact hashes. Metadata is an inventory,
+not a legal conclusion or permission to publish. Psycopg's LGPL and the MPL
+packages remain visible. Use jsonschema's supported `format-nongpl` extra for
+explicit format checkers; this avoids its optional GPL `rfc3987` dependency.
+Offline fixtures exercise the selected format implementation.
+
+The development group uses the approved **psycopg-binary 3.3.8** extra, which
+bundles native libraries. The optional `c` extra locks **psycopg-c 3.3.8** for
+Linux image builds using patched system libpq/OpenSSL. Installing the base package
+alone requires system libpq and fails import when it is missing. Native C-image
+builds and effective isolation belong to the service/execution tickets and their
+deployment gates.
+
+Observed local installation on 2026-11-05: CPython 3.14.7, GIL enabled, macOS
+26.7.1 arm64; interpreter OpenSSL **3.6.4**; cryptography 50.0.2's bundled OpenSSL
+**4.0.3**; psycopg binary libpq **18.6** (`pq.version() == 180006`). Client-library
+version is distinct from the pinned PostgreSQL 17 server. Linux/macOS CI inventories
+must be retained with their own builds; these local numbers do not describe them.
+
+[images.lock.json](images.lock.json) records official immutable Linux amd64 and
+arm64 manifests for Python 3.14.7 slim-bookworm, PostgreSQL 17.11 bookworm and
+Keycloak 26.8.1. Digests were resolved from the official registries without running
+the images. They pin the base/fixture artifacts; they do not establish image
+execution, an OS-package security scan, a production runtime build, or Linux
+isolation. Do not deploy from floating tags. No local container daemon was
+available during this ticket's verification.
+
+Regenerate audit/SBOM evidence from the frozen environment:
+
+```sh
+mkdir -p build
+.venv/bin/uv export --quiet --frozen --all-groups --all-extras --no-emit-project --output-file build/locked-requirements.txt
+.venv/bin/pip-audit --requirement build/locked-requirements.txt --require-hashes --disable-pip --format json --output build/dependency-audit.json
+.venv/bin/cyclonedx-py environment .venv/bin/python --output-format JSON --output-reproducible --output-file build/dependency-sbom.json
+```
+
+The requirements audit respects platform markers. CI audits the Linux profile;
+the local audit covers macOS. The SBOM covers packages actually installed on that
+runner. The committed dependency inventory includes all locked platform variants
+and the optional C driver; native libraries require their own deployment review.
+
+## JOSE boundary and acceptance evidence
+
+The exact lock selects **Authlib 1.9.5**, preferred over the originally permitted
+1.9.4, plus **joserfc 1.8.0**. See the [prior advisory assessment](../../.scratch/framework/runtime-research.md)
+and [maintainer advisory](https://github.com/authlib/authlib/security/advisories/GHSA-f7j6-p4qx-gq99).
+The legacy-JOSE prohibition remains in force after the patch. An SDK import
+checks that `authlib.jose` and its submodules have not been loaded, then installs
+an import finder that rejects later ordinary/dynamic imports process-wide.
+Every later entry point must import the framework before loading OAuth adapters.
+Trusted code able to alter Python's import machinery is outside this guard's
+boundary; this is dependency enforcement, not a Python sandbox.
+
+`tools/check_imports.py` inspects source ASTs without executing them. It rejects
+direct imports, `from authlib import jose`, root wildcard imports, and literal
+dynamic imports (including common aliases). Computed module names are enforced
+by the runtime guard. Unreadable, oversized, symlinked or unparseable source files
+fail inspection without printing their content.
+
+| Acceptance slice | Evidence | Remaining gates |
+| --- | --- | --- |
+| A81: legacy-JOSE prohibition and selected library compatibility | `tests/test_import_boundary.py`: prohibited direct/dynamic/prior imports; concurrent fresh processes and restart; permitted typed RS256 joserfc round trip and OAuth client/private-key imports | Real Keycloak DPoP, assertions, browser PKCE/MFA, replay store and role separation in 02/03 and subsequent tickets |
+| A85: reproducible build and verification foundation | Frozen clean installation, hash lock/bootstrap, quality commands, contracts/OpenAPI, CLI build identity, unavailable service command, dependency/license inventory, advisory audit, pinned fixture images | Production native/image qualification and the remaining correctness, security, restore and workload gates |
+
+These slices do not mark A81, A85, M0 or the private release as fully passed.
+The local audit found no known Python dependency vulnerabilities in its checked
+profile on 2026-11-05; advisory absence is not a claim of exploit-free software.

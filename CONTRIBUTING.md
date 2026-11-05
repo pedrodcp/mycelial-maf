@@ -33,8 +33,10 @@ records the settings actually applied.
 
 For documentation changes, verify relative links, Markdown formatting, and
 `git diff --check`. For implementation changes, run the formatting, linting,
-type checks, and meaningful tests required by the affected code. No application
-test suite or CI workflow exists yet; define them with the implementation tooling.
+type checks, and meaningful tests required by the affected code. The
+[toolchain guide](docs/toolchain/README.md) documents frozen installation and the
+executable quality/test commands. The quality workflow checks Linux and macOS;
+it does not replace the deployment and release qualification gates.
 
 Keep credentials, local configuration, runtime data, and private datasets out of
 commits. Use synthetic data for examples. Commit reviewed, explicit file lists.

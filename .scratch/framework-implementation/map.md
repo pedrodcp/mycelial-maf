@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-05. User-approved breakdown: 40 implementation tickets.
-Status: all tickets are specified and unstarted. No ticket is claimed by this publication.
+Status: ticket 01 is claimed and awaiting review/CI; tickets 02–40 remain unstarted.
 
 ## Source and working rules
 
@@ -89,6 +89,10 @@ changing the approved scope or silently weakening security.
 | M4 | 21–24 | [Goals and events](../framework/issues/05-goals-and-events.md) |
 | M5 | 25–31 | [Knowledge and artifacts](../framework/issues/06-knowledge-and-artifacts.md) |
 | M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
+
+## Execution progress
+
+- 2026-11-05 — [01: Lock the build and verification toolchain](issues/01-locked-build-and-toolchain.md): implemented on `codex/01-locked-build-toolchain`, awaiting review/CI. Exact Python/uv/dependency locks, offline commands, Linux/macOS CI, import enforcement, license/advisory and image-manifest evidence are in the [toolchain guide](../../docs/toolchain/README.md). M0 and real identity qualification remain pending. Tickets 02/03 must wait for this boundary to land.
 
 ## Planned acceptance coverage
 
