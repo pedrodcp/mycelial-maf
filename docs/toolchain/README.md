@@ -12,7 +12,8 @@ runtime, build and development groups:
 ```sh
 python3.14 -m venv .runtime/bootstrap
 .runtime/bootstrap/bin/python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
-.runtime/bootstrap/bin/uv sync --frozen --all-groups
+.runtime/bootstrap/bin/uv sync --frozen --all-groups --no-install-project --no-build
+.runtime/bootstrap/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation
 .venv/bin/python tools/check.py
 .venv/bin/uv build --no-build-isolation
 .venv/bin/mycelial --version
@@ -26,9 +27,15 @@ commands. Both a source archive and a wheel are built locally.
 `uv.lock` records the exact runtime, optional C driver, build and development
 dependencies, approved PyPI source, artifact SHA-256 hashes and environment
 markers. The build backend is pinned in both the build requirements and the lock;
-`--no-build-isolation` uses that installed backend. A missing artifact or failed
-hash must fail the installation; do not loosen a range or use another index to
-work around it. The bootstrap requirements contain the uv hashes from that lock.
+the first sync installs only locked dependency wheels. The second installs the
+project noneditably with `--no-build-isolation`, using those installed, locked
+build tools. This also avoids Hatchling's otherwise untracked editable-build
+dependency. `require-build-hashes` denies accidental isolated source builds with
+unhashed build requirements. A missing wheel/artifact or failed hash must fail
+installation; do not loosen a range or use another index to work around it. The
+bootstrap requirements contain the uv hashes from that lock. After editing
+package source, repeat the second sync with `--reinstall-package mycelial-maf`
+before running checks against the installed distribution.
 
 Individual offline checks:
 
@@ -105,8 +112,13 @@ The exact lock selects **Authlib 1.9.5**, preferred over the originally permitte
 1.9.4, plus **joserfc 1.8.0**. See the [prior advisory assessment](../../.scratch/framework/runtime-research.md)
 and [maintainer advisory](https://github.com/authlib/authlib/security/advisories/GHSA-f7j6-p4qx-gq99).
 The legacy-JOSE prohibition remains in force after the patch. An SDK import
-checks that `authlib.jose` and its submodules have not been loaded, then installs
-an import finder that rejects later ordinary/dynamic imports process-wide.
+installs a blocking import finder, rejects existing `authlib.jose` modules and
+runs a guarded probe through the public import protocol. That probe waits for
+an earlier in-flight module load using Python's normal module lock. Only the
+finder's dedicated denial establishes safe startup; a returned module or other
+import failure rejects startup. It cannot cancel legacy code already loading,
+but startup cannot succeed alongside that completed import. Later ordinary and
+dynamic imports are denied process-wide.
 Every later entry point must import the framework before loading OAuth adapters.
 Trusted code able to alter Python's import machinery is outside this guard's
 boundary; this is dependency enforcement, not a Python sandbox.

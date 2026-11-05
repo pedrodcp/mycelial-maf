@@ -50,6 +50,7 @@ packages = ["src/mycelial"]
 [tool.uv]
 required-version = "==0.13.7"
 package = true
+require-build-hashes = true
 
 [[tool.uv.index]]
 name = "pypi"

@@ -16,7 +16,7 @@ Updated: 2026-11-05
 - [x] Review advisory reachability and dependency/license inventory; prohibit legacy JOSE imports statically and at runtime without claiming the real identity integration has passed.
 - [x] Unavailable artifacts, incompatible selected lines or a required security downgrade produce an explicit blocker rather than a silent replacement; CI has minimal permissions and SHA-pinned external actions.
 - [x] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
-- [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
+- [x] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
 ## Verification scope
 
@@ -39,6 +39,7 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
 - 2026-11-05: Claimed for implementation. Verify the selected artifacts, lock the build, and establish the documented checks before starting blocked tickets. Real identity compatibility remains assigned to tickets 02 and 03.
 - 2026-11-05: Implemented the foundation and verified clean frozen installation. Local targeted tests, strict typing, Ruff and contract/OpenAPI checks pass. Review and full-suite/CI verification remain pending before completion.
+- 2026-11-05: Independent standards/spec reviews found an in-process import race, static-scan gaps and isolated build dependencies outside the lock. Added regression tests and fixes, plus per-runner native inventory and an explicit evidence directory. The corrected two-stage frozen installation and all 23 tests pass locally; CI and final re-review remain pending.
 
 ## Answer
 
@@ -48,11 +49,13 @@ license/advisory review and A81/A85 slice mapping. The committed `uv.lock` stays
 within all selected qualification lines, preferring the available Authlib 1.9.5
 patch. No real identity or later release gate is reported as passing.
 
-Evidence so far: `uv sync --frozen --all-groups --no-editable --no-cache` in a
-separate empty environment; `ruff format --check .`, `ruff check .`, strict
+Evidence: `uv sync --frozen --all-groups --no-install-project --no-build --no-cache`
+followed by `uv sync --frozen --all-groups --no-editable --no-build-isolation --no-cache`
+in a separate empty environment; `ruff format --check .`, `ruff check .`, strict
 `mypy`, `python tools/check_imports.py`, `python docs/contracts/v1/verify_spec.py`
-and the targeted import/CLI test file. A wheel/source distribution builds with
+and the full `pytest` suite (**23 passed**). A wheel/source distribution builds with
 `uv build --no-build-isolation`. The platform-specific Python dependency audit
 reports no known vulnerabilities; the inventory includes all locked packages.
-The source/fixture schema remains unchanged. Review, the final full test run and
-the new Linux/macOS CI workflow are pending.
+The source/fixture schema remains unchanged. The final re-review and the new
+Linux/macOS CI workflow are pending. Original review findings and resolutions
+are recorded in the [review report](../reviews/01-code-review.md).

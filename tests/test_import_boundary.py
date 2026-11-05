@@ -12,26 +12,25 @@ import pytest
 pytestmark = pytest.mark.acceptance("A81", "A85")
 
 
-def test_sdk_denies_legacy_jose_import() -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", "import mycelial; import authlib.jose"],
+def run_python(*arguments: str, timeout: int = 10) -> subprocess.CompletedProcess[str]:
+    """Run a trusted synthetic probe in a bounded, fresh interpreter process."""
+    return subprocess.run(
+        [sys.executable, *arguments],
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=timeout,
         check=False,
     )
+
+
+def test_sdk_denies_legacy_jose_import() -> None:
+    result = run_python("-c", "import mycelial; import authlib.jose")
     assert result.returncode != 0
     assert "Legacy JOSE is prohibited" in result.stderr
 
 
 def test_cli_reports_installed_version() -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "mycelial", "--version"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+    result = run_python("-m", "mycelial", "--version")
     assert result.returncode == 0
     assert result.stdout.strip() == "mycelial 0.1.0.dev0"
 
@@ -47,13 +46,7 @@ def test_cli_reports_installed_version() -> None:
     ],
 )
 def test_import_guard_rejects_prior_and_dynamic_imports(source: str) -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", source],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+    result = run_python("-c", source)
     assert result.returncode != 0
     assert "Legacy JOSE is prohibited" in result.stderr
 
@@ -70,13 +63,7 @@ token = jwt.encode({'alg': 'RS256'}, {'sub': 'synthetic-build-probe'}, key, algo
 assert jwt.decode(token, key, algorithms=['RS256']).claims['sub'] == 'synthetic-build-probe'
 mycelial.install_legacy_jose_guard()
 """
-    result = subprocess.run(
-        [sys.executable, "-c", source],
-        capture_output=True,
-        text=True,
-        timeout=15,
-        check=False,
-    )
+    result = run_python("-c", source, timeout=15)
     assert result.returncode == 0, result.stderr
 
 
@@ -84,13 +71,7 @@ def test_guard_survives_concurrent_fresh_processes_and_restart() -> None:
     source = "import mycelial; from importlib import import_module; import_module('authlib.jose')"
 
     def attempt(_: int) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, "-c", source],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=False,
-        )
+        return run_python("-c", source)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(attempt, range(4)))
@@ -109,18 +90,14 @@ def test_guard_survives_concurrent_fresh_processes_and_restart() -> None:
         "__import__('authlib.jose')\n",
         "import importlib; importlib.import_module('authlib.jose')\n",
         "from importlib import import_module as load; load('authlib.jose')\n",
+        "import importlib; importlib.import_module('.jose', 'authlib')\n",
+        "from importlib import import_module as load; load('.jose', package='authlib')\n",
     ],
 )
 def test_static_command_rejects_a_legacy_import(tmp_path: Path, code: str) -> None:
     source = tmp_path / "adapter.py"
     source.write_text(code, encoding="utf-8")
-    result = subprocess.run(
-        [sys.executable, "tools/check_imports.py", str(source)],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+    result = run_python("tools/check_imports.py", str(source))
     assert result.returncode == 1
     assert "prohibited legacy JOSE import" in result.stdout
 
@@ -133,13 +110,7 @@ def test_static_command_accepts_joserfc_and_nonexecuted_fixture_text(tmp_path: P
         "example = 'import authlib.jose'\n",
         encoding="utf-8",
     )
-    result = subprocess.run(
-        [sys.executable, "tools/check_imports.py", str(source)],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+    result = run_python("tools/check_imports.py", str(source))
     assert result.returncode == 0, result.stdout
 
 
@@ -147,24 +118,81 @@ def test_static_command_accepts_joserfc_and_nonexecuted_fixture_text(tmp_path: P
 def test_static_command_fails_closed_for_uninspectable_source(tmp_path: Path, code: str) -> None:
     source = tmp_path / "adapter.py"
     source.write_text(code, encoding="utf-8")
-    result = subprocess.run(
-        [sys.executable, "tools/check_imports.py", str(source)],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+    result = run_python("tools/check_imports.py", str(source))
     assert result.returncode == 1
     assert "cannot inspect source safely" in result.stdout
 
 
 def test_deferred_service_commands_are_unavailable() -> None:
-    result = subprocess.run(
-        [sys.executable, "-m", "mycelial", "serve"],
-        capture_output=True,
-        text=True,
-        timeout=10,
-        check=False,
-    )
+    result = run_python("-m", "mycelial", "serve")
     assert result.returncode == 2
     assert "unrecognized arguments: serve" in result.stderr
+
+
+def test_static_command_rejects_symlinked_source_directories(tmp_path: Path) -> None:
+    hidden = tmp_path / "hidden"
+    hidden.mkdir()
+    (hidden / "adapter.py").write_text("import authlib.jose\n", encoding="utf-8")
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "linked").symlink_to(hidden, target_is_directory=True)
+    result = run_python("tools/check_imports.py", str(source))
+    assert result.returncode == 1
+    assert "cannot inspect source safely" in result.stdout
+
+
+def test_sdk_startup_rejects_a_concurrent_inflight_legacy_import() -> None:
+    # A loader pauses before sys.modules publication, at the import-system boundary.
+    # The framework must wait for that in-flight import before declaring startup safe.
+    source = """
+import importlib.abc
+import importlib.util
+import sys
+import threading
+
+creating = threading.Event()
+release = threading.Event()
+sdk_done = threading.Event()
+sdk_result = []
+
+class PausedLoader(importlib.abc.Loader):
+    def create_module(self, spec):
+        creating.set()
+        assert release.wait(5)
+        return None
+    def exec_module(self, module):
+        pass
+
+class FixtureFinder(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'authlib.jose':
+            return importlib.util.spec_from_loader(fullname, PausedLoader(), is_package=True)
+        return None
+
+sys.meta_path.insert(0, FixtureFinder())
+def import_legacy():
+    import authlib.jose
+
+def import_sdk():
+    try:
+        import mycelial
+        sdk_result.append('allowed')
+    except ImportError:
+        sdk_result.append('denied')
+    finally:
+        sdk_done.set()
+
+legacy = threading.Thread(target=import_legacy)
+legacy.start()
+assert creating.wait(5)
+sdk = threading.Thread(target=import_sdk)
+sdk.start()
+sdk_done.wait(0.5)
+release.set()
+legacy.join(5)
+sdk.join(5)
+assert not legacy.is_alive() and not sdk.is_alive()
+assert sdk_result == ['denied'], sdk_result
+"""
+    result = run_python("-c", source, timeout=15)
+    assert result.returncode == 0, result.stderr

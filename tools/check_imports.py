@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import argparse
 import ast
+from importlib.util import resolve_name
 from pathlib import Path
 
 from mycelial.security import is_legacy_jose
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_SOURCE_BYTES = 1024 * 1024
+
+
+def raise_walk_error(error: OSError) -> None:
+    """Prevent directory traversal from silently skipping unreadable paths."""
+    raise error
 
 
 def forbidden_lines(source: str) -> list[int]:
@@ -46,7 +52,18 @@ def forbidden_lines(source: str) -> list[int]:
             if dynamic and arguments:
                 name = arguments[0]
                 if isinstance(name, ast.Constant) and isinstance(name.value, str):
-                    if is_legacy_jose(name.value):
+                    module_name = name.value
+                    package = next(
+                        (keyword.value for keyword in node.keywords if keyword.arg == "package"),
+                        node.args[1] if len(node.args) > 1 else None,
+                    )
+                    if (
+                        module_name.startswith(".")
+                        and isinstance(package, ast.Constant)
+                        and isinstance(package.value, str)
+                    ):
+                        module_name = resolve_name(module_name, package.value)
+                    if is_legacy_jose(module_name):
                         forbidden.add(node.lineno)
     return sorted(forbidden)
 
@@ -59,13 +76,36 @@ def main() -> int:
     paths = arguments.paths or [ROOT / name for name in ("src", "tests", "tools")]
     failed = False
     for path in paths:
-        files = sorted(path.rglob("*.py")) if path.is_dir() else [path]
+        if path.is_symlink():
+            print(f"{path}: cannot inspect source safely")
+            failed = True
+            continue
+        files: list[Path] = []
+        if path.is_dir():
+            try:
+                for directory, directories, filenames in path.walk(on_error=raise_walk_error):
+                    for name in directories + filenames:
+                        entry = directory / name
+                        if entry.is_symlink():
+                            print(f"{entry}: cannot inspect source safely")
+                            failed = True
+                        elif name.endswith(".py") and name in filenames:
+                            files.append(entry)
+            except OSError:
+                print(f"{path}: cannot inspect source safely")
+                failed = True
+        else:
+            files = [path]
         for file in files:
             try:
-                if file.is_symlink() or file.stat().st_size > MAX_SOURCE_BYTES:
+                if (
+                    file.is_symlink()
+                    or not file.is_file()
+                    or file.stat().st_size > MAX_SOURCE_BYTES
+                ):
                     raise ValueError("Unsafe source file")
                 lines = forbidden_lines(file.read_text(encoding="utf-8"))
-            except OSError, UnicodeError, SyntaxError, ValueError, RecursionError:
+            except OSError, UnicodeError, SyntaxError, ValueError, ImportError, RecursionError:
                 print(f"{file}: cannot inspect source safely")
                 failed = True
                 continue
