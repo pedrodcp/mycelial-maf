@@ -102,8 +102,9 @@ def create_tls_files(directory: Path) -> ssl.SSLContext:
 def client_config(client_id: str, key: RSAKey, *, framework: bool) -> dict[str, Any]:
     """Register a signed-JWT client; framework clients require sender-bound tokens."""
     attributes = {
+        "use.jwks.url": "false",
         "use.jwks.string": "true",
-        "jwks.string": json.dumps({"keys": [key.as_dict()]}),
+        "jwks.string": json.dumps({"keys": [key.as_dict(alg="RS256", use="sig")]}),
         "token.endpoint.auth.signing.alg": "RS256",
         "token.endpoint.auth.signing.max.exp": "30",
         "access.token.signed.response.alg": "RS256",

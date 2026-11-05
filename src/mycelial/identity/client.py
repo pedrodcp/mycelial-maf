@@ -184,7 +184,22 @@ class ServiceTokenClient:
                     "invalid_dpop_proof",
                 }
                 code = error if isinstance(error, str) and error in known_errors else "unspecified"
-                raise IdentityDenied(f"service_token_exchange_denied_{response.status}_{code}")
+                description = response.data.get("error_description")
+                reason = "unspecified"
+                if isinstance(description, str):
+                    for phrase, category in (
+                        ("load public key", "public_key_unavailable"),
+                        ("signature", "signature_rejected"),
+                        ("audience", "audience_rejected"),
+                        ("expir", "assertion_expiry_rejected"),
+                        ("already used", "assertion_replayed"),
+                    ):
+                        if phrase in description.lower():
+                            reason = category
+                            break
+                raise IdentityDenied(
+                    f"service_token_exchange_denied_{response.status}_{code}_{reason}"
+                )
             if not isinstance(token_type, str) or token_type.lower() != "dpop":
                 raise IdentityDenied("service_token_scheme_downgrade")
             if type(expires) is not int or not 0 < expires <= 300:
