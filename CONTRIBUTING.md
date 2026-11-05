@@ -1,0 +1,45 @@
+# Contributing to Mycelial
+
+## Current stage
+
+The repository contains the approved product scope and a technical specification
+with unresolved design decisions. Resolve those decisions before implementing
+dependent behaviour. Follow [AGENTS.md](AGENTS.md) and the
+[product specification](.scratch/framework/spec.md).
+
+## Branches and pull requests
+
+- `main` holds the accepted project baseline and, once implementation starts,
+  release-ready changes. Its existence does not imply a released product.
+- `develop` integrates reviewed work for the next release.
+- Create short-lived work branches from the current `develop`. Agent-created
+  branches use `codex/<topic>`.
+- Open feature and documentation pull requests against `develop`. Squash merge
+  these pull requests to keep each completed change together.
+- Open release pull requests from `develop` into `main`. Use a merge commit to
+  preserve shared ancestry between the long-lived branches.
+- If an urgent fix goes through a pull request into `main`, merge `main` back
+  into `develop` through another pull request before continuing related work.
+- Keep `main` and `develop`; delete merged short-lived branches. Do not force-push
+  or delete either long-lived branch.
+
+Use pull requests even when working alone. A second person's review is optional
+until there is another maintainer. Enforcement depends on the repository's
+available branch-protection features; [repository setup](docs/repository-setup.md)
+records the settings actually applied.
+
+## Verification and security
+
+For documentation changes, verify relative links, Markdown formatting, and
+`git diff --check`. For implementation changes, run the formatting, linting,
+type checks, and meaningful tests required by the affected code. No application
+test suite or CI workflow exists yet; define them with the implementation tooling.
+
+Keep credentials, local configuration, runtime data, and private datasets out of
+commits. Use synthetic data for examples. Commit reviewed, explicit file lists.
+Future Actions workflows should use minimal permissions and pin external actions
+to full commit SHAs. Do not execute untrusted pull-request code with privileged
+credentials.
+
+Record work in the [local Markdown tracker](docs/agents/issue-tracker.md).
+Creating this repository does not move that tracker to GitHub Issues.
