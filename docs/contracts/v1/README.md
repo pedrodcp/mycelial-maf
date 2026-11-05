@@ -1,7 +1,8 @@
 # Mycelial contract design v1
 
 Design status: Q1 approved on 2026-11-05; concrete design artifacts verified.
-Q2 execution/recovery and Q3 identity/membership designs are also approved and formalised.
+Q2 execution/recovery, Q3 identity/membership and Q4 policy/limits designs are also
+approved and formalised.
 Protocol version: `1`. This is not a software release or implemented service.
 
 This directory formalises the approved
@@ -33,6 +34,12 @@ A structurally valid message is not automatically authorised or safe to repeat.
   profiles, mappings, scope matrix, memberships, sessions and key lifecycle.
 - [identity-examples.json](identity-examples.json) and
   [verify_identity.py](verify_identity.py): synthetic Q3 records and offline checks.
+- [policy-and-limits.md](policy-and-limits.md): Q4 policy/activation, single-use
+  approvals, dispatch rules, scheduling and standing-goal renewal.
+- [reference-limits.json](reference-limits.json): approved configurable starting values.
+- [policy-example.toml](policy-example.toml), [policy-examples.json](policy-examples.json)
+  and [verify_policy.py](verify_policy.py): illustrative configuration/records and
+  offline checks, not a runtime policy engine.
 
 Primary record entry points are `CapabilityPublication`, `WorkRequest`,
 `WorkTerms`, `RequestDecision`, `ProviderTaskObservation`, `TaskView`, `GoalRecord`,
@@ -90,9 +97,12 @@ python3 -m venv /tmp/mycelial-contract-check
 /tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify.py
 /tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_execution.py
 /tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_identity.py
+/tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_policy.py
 ```
 
-Run the commands from the repository root. The checker itself has no network
+Run the commands from the repository root using Python 3.11+ for the TOML design
+checker's standard-library parser. This is not a Q6 runtime-version selection.
+The checker itself has no network
 retrieval path. It verifies the meta-schema, formats, local reference policy,
 capability fingerprints, application metadata/inline-input/constraint shapes,
 cross-field deadlines and lineage, graph invariants, and example guard outcomes.
@@ -102,19 +112,24 @@ that authentication, permissions, clocks, safe stopping, persistence transaction
 or cross-agent reconciliation are implemented. Those require the later runtime
 and fault/security tests.
 
-Verified on 2026-11-05: 69 schema definitions (47 Q1, 14 Q2, eight Q3); 32 valid Q1 records/messages; 39 invalid
+Verified on 2026-11-05: 79 schema definitions (47 Q1, 14 Q2, eight Q3, ten Q4);
+32 valid Q1 records/messages; 39 invalid
 records/messages; six invalid JSON/profile inputs; 37 transition rules; 35 guard
 examples. Q2 adds 18 valid and 29 invalid records, five capacity transitions,
 18 transition rules and 21 guard examples. Q3 adds 13 valid and 27 invalid records
 and 11 declared guard examples. All expected outcomes passed. Decoded claim
 fixtures do not verify signatures, MFA flows or real token/proof handling.
+Q4 adds 17 valid and 25 invalid records, seven precedence examples, nine declared
+dispatch examples, a readiness ordering example and two renewal schedule examples.
+Reference-limit/TOML normalisation checks also pass. No concurrent approval or
+policy enforcement is implemented by these examples.
 
 ## Completion boundary
 
 Q1's formats, field shapes, state rules, and local ordering model are closed at
-the design level. Q2 execution/recovery and Q3 identity/membership designs are also
-complete. Q4–Q7 remain open. In particular, concrete provider integration,
-physical isolation settings, numeric limits, retention periods,
+the design level. Q2 execution/recovery, Q3 identity/membership and Q4 policy/limits
+designs are also complete. Q5–Q7 remain open. In particular, concrete provider integration,
+physical isolation settings, retention periods,
 HTTP route layout, packaging, and measured release criteria are not selected by
 these schemas. Schema checks are not a production-capacity or security claim.
 

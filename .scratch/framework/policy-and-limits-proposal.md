@@ -1,11 +1,11 @@
-# Q4 proposal: policies, approvals and limits
+# Q4 approved design: policies, approvals and limits
 
-Review: Awaiting user decision. These additions and values are proposals.
+Review: Approved on 2026-11-05. Closed at the design level.
 Updated: 2026-11-05
 
 Q1–Q3 are [approved at the design level](../../docs/contracts/v1/README.md).
 This package completes the policy/default-limit choices under the
-[product specification](spec.md). Values below are conservative starting settings
+[product specification](spec.md). Values below are approved starting settings
 for small developer workloads, not measured performance guarantees. Owners can
 explicitly configure supported alternatives; safety invariants remain mandatory.
 
@@ -92,7 +92,7 @@ existing reservations drain; committed reservations are never discarded to make
 a counter appear to fit. Explicit cancellation or a security stop remains separate
 from capacity configuration and priority scheduling.
 
-## Proposed starting values
+## Approved starting values
 
 Durations below use seconds unless stated otherwise. A smaller inherited bound
 always wins; defaults cannot extend an existing deadline or restore authority.
@@ -180,10 +180,13 @@ resumed; budget-blocked standing goals may be reassessed after an authorised top
 Captured tighter child constraints and accepted task deadlines still apply.
 Participants cannot renew their own inherited budget or revive expired units.
 
-## Before closing Q4
+## Concrete design and completion boundary
 
-After approval, formalise the policy/method activation, approval, limits and
-renewal schemas; positive/negative examples; atomic approval/revocation/dispatch
-rules; priority/recovery and top-up arithmetic. Preserve accepted Q1–Q3 contracts.
+[Policy and limits records](../../docs/contracts/v1/policy-and-limits.md) formalise
+activation, approval, renewal, dispatch and scheduling rules. The
+[reference profile](../../docs/contracts/v1/reference-limits.json) records the
+approved numbers, and the [offline checker](../../docs/contracts/v1/verify_policy.py)
+checks shapes, negative examples, TOML normalisation and illustrative arithmetic.
+Accepted Q1–Q3 contracts remain in force.
 Runtime policy isolation, concurrency races and workload performance remain
 implementation/release evidence, not results from documentary fixtures.

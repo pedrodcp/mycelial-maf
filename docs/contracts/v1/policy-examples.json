@@ -1,0 +1,1585 @@
+{
+  "valid": [
+    {
+      "name": "PolicyCondition",
+      "schema": "PolicyCondition",
+      "data": {
+        "fact": "/data/classification",
+        "op": "eq",
+        "valueType": "string",
+        "value": "restricted"
+      }
+    },
+    {
+      "name": "PolicyRule",
+      "schema": "PolicyRule",
+      "data": {
+        "ruleId": "deny-restricted",
+        "operations": [
+          "share.input"
+        ],
+        "when": {
+          "fact": "/data/classification",
+          "op": "eq",
+          "valueType": "string",
+          "value": "restricted"
+        },
+        "effect": "deny",
+        "reasonCode": "restricted_data"
+      }
+    },
+    {
+      "name": "PolicyDefinition",
+      "schema": "PolicyDefinition",
+      "data": {
+        "schemaVersion": 1,
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "name": "explicit-disclosure",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "rules": [
+          {
+            "ruleId": "deny-restricted",
+            "operations": [
+              "share.input"
+            ],
+            "when": {
+              "fact": "/data/classification",
+              "op": "eq",
+              "valueType": "string",
+              "value": "restricted"
+            },
+            "effect": "deny",
+            "reasonCode": "restricted_data"
+          },
+          {
+            "ruleId": "approve-internal",
+            "operations": [
+              "share.input"
+            ],
+            "when": {
+              "fact": "/data/classification",
+              "op": "eq",
+              "valueType": "string",
+              "value": "internal"
+            },
+            "effect": "require_approval",
+            "reasonCode": "owner_review"
+          }
+        ],
+        "customChecks": []
+      }
+    },
+    {
+      "name": "DefinitionActivation",
+      "schema": "DefinitionActivation",
+      "data": {
+        "activationId": "00000000-0000-4000-8000-000000000304",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "kind": "policy",
+        "definitionRef": {
+          "name": "explicit-disclosure",
+          "version": "1",
+          "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+        },
+        "revision": 1,
+        "state": "active",
+        "activatedByPrincipalId": "00000000-0000-4000-8000-000000000305",
+        "activatedAt": "2026-11-05T12:00:00Z",
+        "changedAt": "2026-11-05T12:00:00Z"
+      }
+    },
+    {
+      "name": "ApprovalBinding",
+      "schema": "ApprovalBinding",
+      "data": {
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "actionId": "00000000-0000-4000-8000-000000000306",
+        "context": {
+          "kind": "goal",
+          "goalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000302",
+            "goalId": "00000000-0000-4000-8000-000000000303"
+          }
+        },
+        "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+        "operationKind": "share.input",
+        "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "policyRef": {
+          "name": "explicit-disclosure",
+          "version": "1",
+          "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+        },
+        "authorityEndsAt": "2026-11-05T12:10:00Z"
+      }
+    },
+    {
+      "name": "ApprovalRecord",
+      "schema": "ApprovalRecord",
+      "data": {
+        "approvalId": "00000000-0000-4000-8000-000000000308",
+        "binding": {
+          "ownerId": "00000000-0000-4000-8000-000000000301",
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "actionId": "00000000-0000-4000-8000-000000000306",
+          "context": {
+            "kind": "goal",
+            "goalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000302",
+              "goalId": "00000000-0000-4000-8000-000000000303"
+            }
+          },
+          "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+          "operationKind": "share.input",
+          "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "policyRef": {
+            "name": "explicit-disclosure",
+            "version": "1",
+            "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+          },
+          "authorityEndsAt": "2026-11-05T12:10:00Z"
+        },
+        "state": "granted",
+        "revision": 2,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "grantedAt": "2026-11-05T12:00:00Z",
+        "grantedByPrincipalId": "00000000-0000-4000-8000-000000000305",
+        "expiresAt": "2026-11-05T12:01:00Z"
+      }
+    },
+    {
+      "name": "LimitsProfile",
+      "schema": "LimitsProfile",
+      "data": {
+        "name": "small-developer",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "goalRequestUnits": 20,
+        "goalRevisionUnits": 5,
+        "rootOutstandingLimit": 4,
+        "pursuedGoalLimit": 8,
+        "pendingTaskLimit": 16,
+        "runningTaskLimit": 2,
+        "decisionWorkerLimit": 2,
+        "acceptanceSeconds": 15,
+        "inputDeliverySeconds": 60,
+        "completionSeconds": 600,
+        "approvalSeconds": 60,
+        "additionalExecutionAttempts": 2,
+        "candidateProviderLimit": 3,
+        "transportRetries": 2,
+        "retryBaseSeconds": 1,
+        "retryCapSeconds": 30,
+        "delegationDepth": 3,
+        "methodDepth": 8,
+        "expandedPlanSteps": 64,
+        "plannerSeconds": 2,
+        "customCheckSeconds": 1,
+        "workerLaunchSeconds": 5,
+        "cooperativeStopSeconds": 5,
+        "decisionWorkerCpu": 1,
+        "decisionWorkerMemoryMiB": 256,
+        "decisionWorkerProcesses": 64,
+        "accessTokenSeconds": 300,
+        "proofMaxAgeSeconds": 60,
+        "clockLeewaySeconds": 5,
+        "replayRetentionSeconds": 120,
+        "jwksMaxAgeSeconds": 300,
+        "jwksRefreshSeconds": 60,
+        "membershipPollSeconds": 5,
+        "controlJsonBytes": 1048576,
+        "metadataBytes": 65536,
+        "schemaBytes": 262144,
+        "eventBytes": 65536,
+        "jsonDepth": 32,
+        "principalCallsPerSecond": 20,
+        "principalBurst": 40,
+        "serviceCallsPerSecond": 200,
+        "serviceBurst": 400,
+        "controlOperationReserve": 4,
+        "priorityDefault": 1,
+        "priorityCeiling": 3,
+        "priorityAgeSeconds": 60
+      }
+    },
+    {
+      "name": "RenewalPolicy",
+      "schema": "RenewalPolicy",
+      "data": {
+        "name": "hourly-topup",
+        "version": "1",
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "goalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "goalId": "00000000-0000-4000-8000-000000000303"
+        },
+        "enabled": true,
+        "intervalSeconds": 3600,
+        "anchorAt": "2026-11-05T12:00:00Z",
+        "targetRequestRemaining": 20,
+        "targetRevisionRemaining": 5
+      }
+    },
+    {
+      "name": "RenewalRecord",
+      "schema": "RenewalRecord",
+      "data": {
+        "renewalId": "00000000-0000-4000-8000-000000000309",
+        "goalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "goalId": "00000000-0000-4000-8000-000000000303"
+        },
+        "policyRef": {
+          "name": "hourly-topup",
+          "version": "1",
+          "sha256": "31c5e9a63eee43cd6356c417c814d88cfab5069a4e8f605d44359207bea336dc"
+        },
+        "intervalIndex": 1,
+        "renewedAt": "2026-11-05T13:00:00Z",
+        "requestsBefore": {
+          "ceiling": 20,
+          "used": 7
+        },
+        "requestsAfter": {
+          "ceiling": 27,
+          "used": 7
+        },
+        "revisionsBefore": {
+          "ceiling": 5,
+          "used": 2
+        },
+        "revisionsAfter": {
+          "ceiling": 7,
+          "used": 2
+        },
+        "targetRequestRemaining": 20,
+        "targetRevisionRemaining": 5
+      }
+    },
+    {
+      "name": "SchedulingSnapshot",
+      "schema": "SchedulingSnapshot",
+      "data": {
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "taskId": "00000000-0000-4000-8000-000000000310"
+        },
+        "ready": true,
+        "basePriority": 1,
+        "effectivePriority": 3,
+        "eligibleReadySeconds": 120,
+        "readyAt": "2026-11-05T12:00:00Z",
+        "observedAt": "2026-11-05T12:02:00Z"
+      }
+    },
+    {
+      "name": "no matched permission is representable",
+      "schema": "PolicyDefinition",
+      "data": {
+        "schemaVersion": 1,
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "name": "explicit-disclosure",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "rules": [],
+        "customChecks": []
+      }
+    },
+    {
+      "name": "disabled renewal has no schedule",
+      "schema": "RenewalPolicy",
+      "data": {
+        "name": "hourly-topup",
+        "version": "1",
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "goalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "goalId": "00000000-0000-4000-8000-000000000303"
+        },
+        "enabled": false
+      }
+    },
+    {
+      "name": "consumed approval retains evidence",
+      "schema": "ApprovalRecord",
+      "data": {
+        "approvalId": "00000000-0000-4000-8000-000000000308",
+        "binding": {
+          "ownerId": "00000000-0000-4000-8000-000000000301",
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "actionId": "00000000-0000-4000-8000-000000000306",
+          "context": {
+            "kind": "goal",
+            "goalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000302",
+              "goalId": "00000000-0000-4000-8000-000000000303"
+            }
+          },
+          "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+          "operationKind": "share.input",
+          "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "policyRef": {
+            "name": "explicit-disclosure",
+            "version": "1",
+            "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+          },
+          "authorityEndsAt": "2026-11-05T12:10:00Z"
+        },
+        "state": "consumed",
+        "revision": 2,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:30Z",
+        "grantedAt": "2026-11-05T12:00:00Z",
+        "grantedByPrincipalId": "00000000-0000-4000-8000-000000000305",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "consumedAt": "2026-11-05T12:00:30Z",
+        "actionIntentId": "00000000-0000-4000-8000-000000000306"
+      }
+    },
+    {
+      "name": "blocked readiness preserves age",
+      "schema": "SchedulingSnapshot",
+      "data": {
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "taskId": "00000000-0000-4000-8000-000000000310"
+        },
+        "ready": false,
+        "basePriority": 1,
+        "effectivePriority": 3,
+        "eligibleReadySeconds": 120,
+        "readyAt": "2026-11-05T12:00:00Z",
+        "observedAt": "2026-11-05T12:02:00Z"
+      }
+    },
+    {
+      "name": "top-up preserves manual ceiling",
+      "schema": "RenewalRecord",
+      "data": {
+        "renewalId": "00000000-0000-4000-8000-000000000309",
+        "goalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "goalId": "00000000-0000-4000-8000-000000000303"
+        },
+        "policyRef": {
+          "name": "hourly-topup",
+          "version": "1",
+          "sha256": "31c5e9a63eee43cd6356c417c814d88cfab5069a4e8f605d44359207bea336dc"
+        },
+        "intervalIndex": 1,
+        "renewedAt": "2026-11-05T13:00:00Z",
+        "requestsBefore": {
+          "ceiling": 50,
+          "used": 7
+        },
+        "requestsAfter": {
+          "ceiling": 50,
+          "used": 7
+        },
+        "revisionsBefore": {
+          "ceiling": 5,
+          "used": 2
+        },
+        "revisionsAfter": {
+          "ceiling": 7,
+          "used": 2
+        },
+        "targetRequestRemaining": 20,
+        "targetRevisionRemaining": 5
+      }
+    },
+    {
+      "name": "unused renewal does not accumulate",
+      "schema": "RenewalRecord",
+      "data": {
+        "renewalId": "00000000-0000-4000-8000-000000000309",
+        "goalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "goalId": "00000000-0000-4000-8000-000000000303"
+        },
+        "policyRef": {
+          "name": "hourly-topup",
+          "version": "1",
+          "sha256": "31c5e9a63eee43cd6356c417c814d88cfab5069a4e8f605d44359207bea336dc"
+        },
+        "intervalIndex": 2,
+        "renewedAt": "2026-11-05T13:00:00Z",
+        "requestsBefore": {
+          "ceiling": 27,
+          "used": 7
+        },
+        "requestsAfter": {
+          "ceiling": 27,
+          "used": 7
+        },
+        "revisionsBefore": {
+          "ceiling": 5,
+          "used": 2
+        },
+        "revisionsAfter": {
+          "ceiling": 7,
+          "used": 2
+        },
+        "targetRequestRemaining": 20,
+        "targetRevisionRemaining": 5
+      }
+    },
+    {
+      "name": "priority before first waiting increase",
+      "schema": "SchedulingSnapshot",
+      "data": {
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "taskId": "00000000-0000-4000-8000-000000000310"
+        },
+        "ready": true,
+        "basePriority": 1,
+        "effectivePriority": 1,
+        "eligibleReadySeconds": 59,
+        "readyAt": "2026-11-05T12:00:00Z",
+        "observedAt": "2026-11-05T12:02:00Z"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unsupported expression",
+      "schema": "PolicyCondition",
+      "data": {
+        "fact": "/data/classification",
+        "op": "eval",
+        "valueType": "string",
+        "value": "restricted"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "typed condition mismatch",
+      "schema": "PolicyCondition",
+      "data": {
+        "fact": "/data/classification",
+        "op": "eq",
+        "valueType": "string",
+        "value": 4
+      },
+      "expectedError": "condition_value_type"
+    },
+    {
+      "name": "ordering booleans",
+      "schema": "PolicyCondition",
+      "data": {
+        "fact": "/data/classification",
+        "op": "lt",
+        "valueType": "boolean",
+        "value": true
+      },
+      "expectedError": "condition_operator_type"
+    },
+    {
+      "name": "duplicate rule identity",
+      "schema": "PolicyDefinition",
+      "data": {
+        "schemaVersion": 1,
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "name": "explicit-disclosure",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "rules": [
+          {
+            "ruleId": "deny-restricted",
+            "operations": [
+              "share.input"
+            ],
+            "when": {
+              "fact": "/data/classification",
+              "op": "eq",
+              "valueType": "string",
+              "value": "restricted"
+            },
+            "effect": "deny",
+            "reasonCode": "restricted_data"
+          },
+          {
+            "ruleId": "deny-restricted",
+            "operations": [
+              "share.input"
+            ],
+            "when": {
+              "fact": "/data/classification",
+              "op": "eq",
+              "valueType": "string",
+              "value": "restricted"
+            },
+            "effect": "deny",
+            "reasonCode": "other"
+          }
+        ],
+        "customChecks": []
+      },
+      "expectedError": "duplicate_rule_id"
+    },
+    {
+      "name": "policy code injection field",
+      "schema": "PolicyDefinition",
+      "data": {
+        "schemaVersion": 1,
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "name": "explicit-disclosure",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "rules": [
+          {
+            "ruleId": "deny-restricted",
+            "operations": [
+              "share.input"
+            ],
+            "when": {
+              "fact": "/data/classification",
+              "op": "eq",
+              "valueType": "string",
+              "value": "restricted"
+            },
+            "effect": "deny",
+            "reasonCode": "restricted_data"
+          },
+          {
+            "ruleId": "approve-internal",
+            "operations": [
+              "share.input"
+            ],
+            "when": {
+              "fact": "/data/classification",
+              "op": "eq",
+              "valueType": "string",
+              "value": "internal"
+            },
+            "effect": "require_approval",
+            "reasonCode": "owner_review"
+          }
+        ],
+        "customChecks": [],
+        "code": "synthetic-forbidden"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "activation before approval",
+      "schema": "DefinitionActivation",
+      "data": {
+        "activationId": "00000000-0000-4000-8000-000000000304",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "kind": "policy",
+        "definitionRef": {
+          "name": "explicit-disclosure",
+          "version": "1",
+          "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+        },
+        "revision": 1,
+        "state": "active",
+        "activatedByPrincipalId": "00000000-0000-4000-8000-000000000305",
+        "activatedAt": "2026-11-05T12:00:00Z",
+        "changedAt": "2026-11-05T11:59:59Z"
+      },
+      "expectedError": "activation_time_order"
+    },
+    {
+      "name": "activation with changed content digest",
+      "schema": "DefinitionActivation",
+      "data": {
+        "activationId": "00000000-0000-4000-8000-000000000304",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "kind": "policy",
+        "definitionRef": {
+          "name": "explicit-disclosure",
+          "version": "1",
+          "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        },
+        "revision": 1,
+        "state": "active",
+        "activatedByPrincipalId": "00000000-0000-4000-8000-000000000305",
+        "activatedAt": "2026-11-05T12:00:00Z",
+        "changedAt": "2026-11-05T12:00:00Z"
+      },
+      "expectedError": "definition_digest_mismatch"
+    },
+    {
+      "name": "approval identity mismatch",
+      "schema": "ApprovalBinding",
+      "data": {
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000999",
+        "actionId": "00000000-0000-4000-8000-000000000306",
+        "context": {
+          "kind": "goal",
+          "goalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000302",
+            "goalId": "00000000-0000-4000-8000-000000000303"
+          }
+        },
+        "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+        "operationKind": "share.input",
+        "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "policyRef": {
+          "name": "explicit-disclosure",
+          "version": "1",
+          "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+        },
+        "authorityEndsAt": "2026-11-05T12:10:00Z"
+      },
+      "expectedError": "approval_context_agent_mismatch"
+    },
+    {
+      "name": "approval longer than authority",
+      "schema": "ApprovalRecord",
+      "data": {
+        "approvalId": "00000000-0000-4000-8000-000000000308",
+        "binding": {
+          "ownerId": "00000000-0000-4000-8000-000000000301",
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "actionId": "00000000-0000-4000-8000-000000000306",
+          "context": {
+            "kind": "goal",
+            "goalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000302",
+              "goalId": "00000000-0000-4000-8000-000000000303"
+            }
+          },
+          "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+          "operationKind": "share.input",
+          "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "policyRef": {
+            "name": "explicit-disclosure",
+            "version": "1",
+            "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+          },
+          "authorityEndsAt": "2026-11-05T12:10:00Z"
+        },
+        "state": "granted",
+        "revision": 2,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "grantedAt": "2026-11-05T12:00:00Z",
+        "grantedByPrincipalId": "00000000-0000-4000-8000-000000000305",
+        "expiresAt": "2026-11-05T12:11:00Z"
+      },
+      "expectedError": "approval_extends_authority"
+    },
+    {
+      "name": "consumption at expiry",
+      "schema": "ApprovalRecord",
+      "data": {
+        "approvalId": "00000000-0000-4000-8000-000000000308",
+        "binding": {
+          "ownerId": "00000000-0000-4000-8000-000000000301",
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "actionId": "00000000-0000-4000-8000-000000000306",
+          "context": {
+            "kind": "goal",
+            "goalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000302",
+              "goalId": "00000000-0000-4000-8000-000000000303"
+            }
+          },
+          "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+          "operationKind": "share.input",
+          "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "policyRef": {
+            "name": "explicit-disclosure",
+            "version": "1",
+            "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+          },
+          "authorityEndsAt": "2026-11-05T12:10:00Z"
+        },
+        "state": "consumed",
+        "revision": 2,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "grantedAt": "2026-11-05T12:00:00Z",
+        "grantedByPrincipalId": "00000000-0000-4000-8000-000000000305",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "consumedAt": "2026-11-05T12:01:00Z",
+        "actionIntentId": "00000000-0000-4000-8000-000000000306"
+      },
+      "expectedError": "approval_consumed_too_late"
+    },
+    {
+      "name": "different action intent",
+      "schema": "ApprovalRecord",
+      "data": {
+        "approvalId": "00000000-0000-4000-8000-000000000308",
+        "binding": {
+          "ownerId": "00000000-0000-4000-8000-000000000301",
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "actionId": "00000000-0000-4000-8000-000000000306",
+          "context": {
+            "kind": "goal",
+            "goalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000302",
+              "goalId": "00000000-0000-4000-8000-000000000303"
+            }
+          },
+          "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+          "operationKind": "share.input",
+          "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "policyRef": {
+            "name": "explicit-disclosure",
+            "version": "1",
+            "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+          },
+          "authorityEndsAt": "2026-11-05T12:10:00Z"
+        },
+        "state": "consumed",
+        "revision": 2,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "grantedAt": "2026-11-05T12:00:00Z",
+        "grantedByPrincipalId": "00000000-0000-4000-8000-000000000305",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "consumedAt": "2026-11-05T12:00:10Z",
+        "actionIntentId": "00000000-0000-4000-8000-000000000999"
+      },
+      "expectedError": "approval_action_mismatch"
+    },
+    {
+      "name": "grant without approver",
+      "schema": "ApprovalRecord",
+      "data": {
+        "approvalId": "00000000-0000-4000-8000-000000000308",
+        "binding": {
+          "ownerId": "00000000-0000-4000-8000-000000000301",
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "actionId": "00000000-0000-4000-8000-000000000306",
+          "context": {
+            "kind": "goal",
+            "goalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000302",
+              "goalId": "00000000-0000-4000-8000-000000000303"
+            }
+          },
+          "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+          "operationKind": "share.input",
+          "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "policyRef": {
+            "name": "explicit-disclosure",
+            "version": "1",
+            "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+          },
+          "authorityEndsAt": "2026-11-05T12:10:00Z"
+        },
+        "state": "granted",
+        "revision": 2,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "grantedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "impossible pending capacity",
+      "schema": "LimitsProfile",
+      "data": {
+        "name": "small-developer",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "goalRequestUnits": 20,
+        "goalRevisionUnits": 5,
+        "rootOutstandingLimit": 4,
+        "pursuedGoalLimit": 8,
+        "pendingTaskLimit": 1,
+        "runningTaskLimit": 2,
+        "decisionWorkerLimit": 2,
+        "acceptanceSeconds": 15,
+        "inputDeliverySeconds": 60,
+        "completionSeconds": 600,
+        "approvalSeconds": 60,
+        "additionalExecutionAttempts": 2,
+        "candidateProviderLimit": 3,
+        "transportRetries": 2,
+        "retryBaseSeconds": 1,
+        "retryCapSeconds": 30,
+        "delegationDepth": 3,
+        "methodDepth": 8,
+        "expandedPlanSteps": 64,
+        "plannerSeconds": 2,
+        "customCheckSeconds": 1,
+        "workerLaunchSeconds": 5,
+        "cooperativeStopSeconds": 5,
+        "decisionWorkerCpu": 1,
+        "decisionWorkerMemoryMiB": 256,
+        "decisionWorkerProcesses": 64,
+        "accessTokenSeconds": 300,
+        "proofMaxAgeSeconds": 60,
+        "clockLeewaySeconds": 5,
+        "replayRetentionSeconds": 120,
+        "jwksMaxAgeSeconds": 300,
+        "jwksRefreshSeconds": 60,
+        "membershipPollSeconds": 5,
+        "controlJsonBytes": 1048576,
+        "metadataBytes": 65536,
+        "schemaBytes": 262144,
+        "eventBytes": 65536,
+        "jsonDepth": 32,
+        "principalCallsPerSecond": 20,
+        "principalBurst": 40,
+        "serviceCallsPerSecond": 200,
+        "serviceBurst": 400,
+        "controlOperationReserve": 4,
+        "priorityDefault": 1,
+        "priorityCeiling": 3,
+        "priorityAgeSeconds": 60
+      },
+      "expectedError": "running_exceeds_pending"
+    },
+    {
+      "name": "deadline order",
+      "schema": "LimitsProfile",
+      "data": {
+        "name": "small-developer",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "goalRequestUnits": 20,
+        "goalRevisionUnits": 5,
+        "rootOutstandingLimit": 4,
+        "pursuedGoalLimit": 8,
+        "pendingTaskLimit": 16,
+        "runningTaskLimit": 2,
+        "decisionWorkerLimit": 2,
+        "acceptanceSeconds": 61,
+        "inputDeliverySeconds": 60,
+        "completionSeconds": 600,
+        "approvalSeconds": 60,
+        "additionalExecutionAttempts": 2,
+        "candidateProviderLimit": 3,
+        "transportRetries": 2,
+        "retryBaseSeconds": 1,
+        "retryCapSeconds": 30,
+        "delegationDepth": 3,
+        "methodDepth": 8,
+        "expandedPlanSteps": 64,
+        "plannerSeconds": 2,
+        "customCheckSeconds": 1,
+        "workerLaunchSeconds": 5,
+        "cooperativeStopSeconds": 5,
+        "decisionWorkerCpu": 1,
+        "decisionWorkerMemoryMiB": 256,
+        "decisionWorkerProcesses": 64,
+        "accessTokenSeconds": 300,
+        "proofMaxAgeSeconds": 60,
+        "clockLeewaySeconds": 5,
+        "replayRetentionSeconds": 120,
+        "jwksMaxAgeSeconds": 300,
+        "jwksRefreshSeconds": 60,
+        "membershipPollSeconds": 5,
+        "controlJsonBytes": 1048576,
+        "metadataBytes": 65536,
+        "schemaBytes": 262144,
+        "eventBytes": 65536,
+        "jsonDepth": 32,
+        "principalCallsPerSecond": 20,
+        "principalBurst": 40,
+        "serviceCallsPerSecond": 200,
+        "serviceBurst": 400,
+        "controlOperationReserve": 4,
+        "priorityDefault": 1,
+        "priorityCeiling": 3,
+        "priorityAgeSeconds": 60
+      },
+      "expectedError": "default_deadline_order"
+    },
+    {
+      "name": "short proof replay lifetime",
+      "schema": "LimitsProfile",
+      "data": {
+        "name": "small-developer",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "goalRequestUnits": 20,
+        "goalRevisionUnits": 5,
+        "rootOutstandingLimit": 4,
+        "pursuedGoalLimit": 8,
+        "pendingTaskLimit": 16,
+        "runningTaskLimit": 2,
+        "decisionWorkerLimit": 2,
+        "acceptanceSeconds": 15,
+        "inputDeliverySeconds": 60,
+        "completionSeconds": 600,
+        "approvalSeconds": 60,
+        "additionalExecutionAttempts": 2,
+        "candidateProviderLimit": 3,
+        "transportRetries": 2,
+        "retryBaseSeconds": 1,
+        "retryCapSeconds": 30,
+        "delegationDepth": 3,
+        "methodDepth": 8,
+        "expandedPlanSteps": 64,
+        "plannerSeconds": 2,
+        "customCheckSeconds": 1,
+        "workerLaunchSeconds": 5,
+        "cooperativeStopSeconds": 5,
+        "decisionWorkerCpu": 1,
+        "decisionWorkerMemoryMiB": 256,
+        "decisionWorkerProcesses": 64,
+        "accessTokenSeconds": 300,
+        "proofMaxAgeSeconds": 60,
+        "clockLeewaySeconds": 5,
+        "replayRetentionSeconds": 60,
+        "jwksMaxAgeSeconds": 300,
+        "jwksRefreshSeconds": 60,
+        "membershipPollSeconds": 5,
+        "controlJsonBytes": 1048576,
+        "metadataBytes": 65536,
+        "schemaBytes": 262144,
+        "eventBytes": 65536,
+        "jsonDepth": 32,
+        "principalCallsPerSecond": 20,
+        "principalBurst": 40,
+        "serviceCallsPerSecond": 200,
+        "serviceBurst": 400,
+        "controlOperationReserve": 4,
+        "priorityDefault": 1,
+        "priorityCeiling": 3,
+        "priorityAgeSeconds": 60
+      },
+      "expectedError": "replay_window_short"
+    },
+    {
+      "name": "stale proactive refresh",
+      "schema": "LimitsProfile",
+      "data": {
+        "name": "small-developer",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "goalRequestUnits": 20,
+        "goalRevisionUnits": 5,
+        "rootOutstandingLimit": 4,
+        "pursuedGoalLimit": 8,
+        "pendingTaskLimit": 16,
+        "runningTaskLimit": 2,
+        "decisionWorkerLimit": 2,
+        "acceptanceSeconds": 15,
+        "inputDeliverySeconds": 60,
+        "completionSeconds": 600,
+        "approvalSeconds": 60,
+        "additionalExecutionAttempts": 2,
+        "candidateProviderLimit": 3,
+        "transportRetries": 2,
+        "retryBaseSeconds": 1,
+        "retryCapSeconds": 30,
+        "delegationDepth": 3,
+        "methodDepth": 8,
+        "expandedPlanSteps": 64,
+        "plannerSeconds": 2,
+        "customCheckSeconds": 1,
+        "workerLaunchSeconds": 5,
+        "cooperativeStopSeconds": 5,
+        "decisionWorkerCpu": 1,
+        "decisionWorkerMemoryMiB": 256,
+        "decisionWorkerProcesses": 64,
+        "accessTokenSeconds": 300,
+        "proofMaxAgeSeconds": 60,
+        "clockLeewaySeconds": 5,
+        "replayRetentionSeconds": 120,
+        "jwksMaxAgeSeconds": 300,
+        "jwksRefreshSeconds": 301,
+        "membershipPollSeconds": 5,
+        "controlJsonBytes": 1048576,
+        "metadataBytes": 65536,
+        "schemaBytes": 262144,
+        "eventBytes": 65536,
+        "jsonDepth": 32,
+        "principalCallsPerSecond": 20,
+        "principalBurst": 40,
+        "serviceCallsPerSecond": 200,
+        "serviceBurst": 400,
+        "controlOperationReserve": 4,
+        "priorityDefault": 1,
+        "priorityCeiling": 3,
+        "priorityAgeSeconds": 60
+      },
+      "expectedError": "jwks_refresh_too_late"
+    },
+    {
+      "name": "backoff order",
+      "schema": "LimitsProfile",
+      "data": {
+        "name": "small-developer",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "goalRequestUnits": 20,
+        "goalRevisionUnits": 5,
+        "rootOutstandingLimit": 4,
+        "pursuedGoalLimit": 8,
+        "pendingTaskLimit": 16,
+        "runningTaskLimit": 2,
+        "decisionWorkerLimit": 2,
+        "acceptanceSeconds": 15,
+        "inputDeliverySeconds": 60,
+        "completionSeconds": 600,
+        "approvalSeconds": 60,
+        "additionalExecutionAttempts": 2,
+        "candidateProviderLimit": 3,
+        "transportRetries": 2,
+        "retryBaseSeconds": 1,
+        "retryCapSeconds": 0,
+        "delegationDepth": 3,
+        "methodDepth": 8,
+        "expandedPlanSteps": 64,
+        "plannerSeconds": 2,
+        "customCheckSeconds": 1,
+        "workerLaunchSeconds": 5,
+        "cooperativeStopSeconds": 5,
+        "decisionWorkerCpu": 1,
+        "decisionWorkerMemoryMiB": 256,
+        "decisionWorkerProcesses": 64,
+        "accessTokenSeconds": 300,
+        "proofMaxAgeSeconds": 60,
+        "clockLeewaySeconds": 5,
+        "replayRetentionSeconds": 120,
+        "jwksMaxAgeSeconds": 300,
+        "jwksRefreshSeconds": 60,
+        "membershipPollSeconds": 5,
+        "controlJsonBytes": 1048576,
+        "metadataBytes": 65536,
+        "schemaBytes": 262144,
+        "eventBytes": 65536,
+        "jsonDepth": 32,
+        "principalCallsPerSecond": 20,
+        "principalBurst": 40,
+        "serviceCallsPerSecond": 200,
+        "serviceBurst": 400,
+        "controlOperationReserve": 4,
+        "priorityDefault": 1,
+        "priorityCeiling": 3,
+        "priorityAgeSeconds": 60
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "unknown config setting",
+      "schema": "LimitsProfile",
+      "data": {
+        "name": "small-developer",
+        "version": "1",
+        "lastUpdatedAt": "2026-11-05T12:00:00Z",
+        "goalRequestUnits": 20,
+        "goalRevisionUnits": 5,
+        "rootOutstandingLimit": 4,
+        "pursuedGoalLimit": 8,
+        "pendingTaskLimit": 16,
+        "runningTaskLimit": 2,
+        "decisionWorkerLimit": 2,
+        "acceptanceSeconds": 15,
+        "inputDeliverySeconds": 60,
+        "completionSeconds": 600,
+        "approvalSeconds": 60,
+        "additionalExecutionAttempts": 2,
+        "candidateProviderLimit": 3,
+        "transportRetries": 2,
+        "retryBaseSeconds": 1,
+        "retryCapSeconds": 30,
+        "delegationDepth": 3,
+        "methodDepth": 8,
+        "expandedPlanSteps": 64,
+        "plannerSeconds": 2,
+        "customCheckSeconds": 1,
+        "workerLaunchSeconds": 5,
+        "cooperativeStopSeconds": 5,
+        "decisionWorkerCpu": 1,
+        "decisionWorkerMemoryMiB": 256,
+        "decisionWorkerProcesses": 64,
+        "accessTokenSeconds": 300,
+        "proofMaxAgeSeconds": 60,
+        "clockLeewaySeconds": 5,
+        "replayRetentionSeconds": 120,
+        "jwksMaxAgeSeconds": 300,
+        "jwksRefreshSeconds": 60,
+        "membershipPollSeconds": 5,
+        "controlJsonBytes": 1048576,
+        "metadataBytes": 65536,
+        "schemaBytes": 262144,
+        "eventBytes": 65536,
+        "jsonDepth": 32,
+        "principalCallsPerSecond": 20,
+        "principalBurst": 40,
+        "serviceCallsPerSecond": 200,
+        "serviceBurst": 400,
+        "controlOperationReserve": 4,
+        "priorityDefault": 1,
+        "priorityCeiling": 3,
+        "priorityAgeSeconds": 60,
+        "arbitrarySetting": 1
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "renewal without schedule",
+      "schema": "RenewalPolicy",
+      "data": {
+        "name": "hourly-topup",
+        "version": "1",
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000302",
+        "goalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "goalId": "00000000-0000-4000-8000-000000000303"
+        },
+        "enabled": true,
+        "anchorAt": "2026-11-05T12:00:00Z",
+        "targetRequestRemaining": 20,
+        "targetRevisionRemaining": 5
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "renewal changes used counter",
+      "schema": "RenewalRecord",
+      "data": {
+        "renewalId": "00000000-0000-4000-8000-000000000309",
+        "goalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "goalId": "00000000-0000-4000-8000-000000000303"
+        },
+        "policyRef": {
+          "name": "hourly-topup",
+          "version": "1",
+          "sha256": "31c5e9a63eee43cd6356c417c814d88cfab5069a4e8f605d44359207bea336dc"
+        },
+        "intervalIndex": 1,
+        "renewedAt": "2026-11-05T13:00:00Z",
+        "requestsBefore": {
+          "ceiling": 20,
+          "used": 7
+        },
+        "requestsAfter": {
+          "ceiling": 27,
+          "used": 0
+        },
+        "revisionsBefore": {
+          "ceiling": 5,
+          "used": 2
+        },
+        "revisionsAfter": {
+          "ceiling": 7,
+          "used": 2
+        },
+        "targetRequestRemaining": 20,
+        "targetRevisionRemaining": 5
+      },
+      "expectedError": "renewal_usage_changed"
+    },
+    {
+      "name": "renewal accumulates skipped periods",
+      "schema": "RenewalRecord",
+      "data": {
+        "renewalId": "00000000-0000-4000-8000-000000000309",
+        "goalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "goalId": "00000000-0000-4000-8000-000000000303"
+        },
+        "policyRef": {
+          "name": "hourly-topup",
+          "version": "1",
+          "sha256": "31c5e9a63eee43cd6356c417c814d88cfab5069a4e8f605d44359207bea336dc"
+        },
+        "intervalIndex": 1,
+        "renewedAt": "2026-11-05T13:00:00Z",
+        "requestsBefore": {
+          "ceiling": 20,
+          "used": 7
+        },
+        "requestsAfter": {
+          "ceiling": 47,
+          "used": 7
+        },
+        "revisionsBefore": {
+          "ceiling": 5,
+          "used": 2
+        },
+        "revisionsAfter": {
+          "ceiling": 7,
+          "used": 2
+        },
+        "targetRequestRemaining": 20,
+        "targetRevisionRemaining": 5
+      },
+      "expectedError": "renewal_ceiling_mismatch"
+    },
+    {
+      "name": "unearned waiting priority",
+      "schema": "SchedulingSnapshot",
+      "data": {
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "taskId": "00000000-0000-4000-8000-000000000310"
+        },
+        "ready": true,
+        "basePriority": 1,
+        "effectivePriority": 3,
+        "eligibleReadySeconds": 59,
+        "readyAt": "2026-11-05T12:00:00Z",
+        "observedAt": "2026-11-05T12:02:00Z"
+      },
+      "expectedError": "priority_arithmetic"
+    },
+    {
+      "name": "self-granted excessive priority",
+      "schema": "SchedulingSnapshot",
+      "data": {
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "taskId": "00000000-0000-4000-8000-000000000310"
+        },
+        "ready": true,
+        "basePriority": 100,
+        "effectivePriority": 3,
+        "eligibleReadySeconds": 120,
+        "readyAt": "2026-11-05T12:00:00Z",
+        "observedAt": "2026-11-05T12:02:00Z"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "future readiness",
+      "schema": "SchedulingSnapshot",
+      "data": {
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "taskId": "00000000-0000-4000-8000-000000000310"
+        },
+        "ready": true,
+        "basePriority": 1,
+        "effectivePriority": 3,
+        "eligibleReadySeconds": 120,
+        "readyAt": "2026-11-05T12:03:00Z",
+        "observedAt": "2026-11-05T12:02:00Z"
+      },
+      "expectedError": "readiness_time_order"
+    },
+    {
+      "name": "renewal ownership mismatch",
+      "schema": "RenewalPolicy",
+      "data": {
+        "name": "hourly-topup",
+        "version": "1",
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000999",
+        "goalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000302",
+          "goalId": "00000000-0000-4000-8000-000000000303"
+        },
+        "enabled": true,
+        "intervalSeconds": 3600,
+        "anchorAt": "2026-11-05T12:00:00Z",
+        "targetRequestRemaining": 20,
+        "targetRevisionRemaining": 5
+      },
+      "expectedError": "renewal_root_owner_mismatch"
+    }
+  ],
+  "policyDecisions": [
+    {
+      "name": "no permission",
+      "effects": [],
+      "failed": false,
+      "approval": false,
+      "expected": "deny"
+    },
+    {
+      "name": "allow",
+      "effects": [
+        "allow"
+      ],
+      "failed": false,
+      "approval": false,
+      "expected": "allow"
+    },
+    {
+      "name": "denial wins",
+      "effects": [
+        "allow",
+        "deny",
+        "require_approval"
+      ],
+      "failed": false,
+      "approval": true,
+      "expected": "deny"
+    },
+    {
+      "name": "approval required wins over allow",
+      "effects": [
+        "allow",
+        "require_approval"
+      ],
+      "failed": false,
+      "approval": false,
+      "expected": "require_approval"
+    },
+    {
+      "name": "valid approval resolves review",
+      "effects": [
+        "require_approval"
+      ],
+      "failed": false,
+      "approval": true,
+      "expected": "allow"
+    },
+    {
+      "name": "check failure denies",
+      "effects": [
+        "allow"
+      ],
+      "failed": true,
+      "approval": true,
+      "expected": "deny"
+    },
+    {
+      "name": "grant alone is no matching permission",
+      "effects": [],
+      "failed": false,
+      "approval": true,
+      "expected": "deny"
+    }
+  ],
+  "dispatchGuards": [
+    "grantCurrentAndUnused",
+    "bindingMatchesIntent",
+    "policyRevisionCurrent",
+    "ownerAndApproverAuthorised",
+    "mandatoryChecksPass",
+    "beforeAuthorityDeadline",
+    "intentAndConsumptionDurable",
+    "dispatchClaimCurrent"
+  ],
+  "dispatchExamples": [
+    {
+      "name": "valid dispatch claim",
+      "guards": {
+        "grantCurrentAndUnused": true,
+        "bindingMatchesIntent": true,
+        "policyRevisionCurrent": true,
+        "ownerAndApproverAuthorised": true,
+        "mandatoryChecksPass": true,
+        "beforeAuthorityDeadline": true,
+        "intentAndConsumptionDurable": true,
+        "dispatchClaimCurrent": true
+      },
+      "allowed": true
+    },
+    {
+      "name": "deny grantCurrentAndUnused",
+      "guards": {
+        "grantCurrentAndUnused": false,
+        "bindingMatchesIntent": true,
+        "policyRevisionCurrent": true,
+        "ownerAndApproverAuthorised": true,
+        "mandatoryChecksPass": true,
+        "beforeAuthorityDeadline": true,
+        "intentAndConsumptionDurable": true,
+        "dispatchClaimCurrent": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny bindingMatchesIntent",
+      "guards": {
+        "grantCurrentAndUnused": true,
+        "bindingMatchesIntent": false,
+        "policyRevisionCurrent": true,
+        "ownerAndApproverAuthorised": true,
+        "mandatoryChecksPass": true,
+        "beforeAuthorityDeadline": true,
+        "intentAndConsumptionDurable": true,
+        "dispatchClaimCurrent": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny policyRevisionCurrent",
+      "guards": {
+        "grantCurrentAndUnused": true,
+        "bindingMatchesIntent": true,
+        "policyRevisionCurrent": false,
+        "ownerAndApproverAuthorised": true,
+        "mandatoryChecksPass": true,
+        "beforeAuthorityDeadline": true,
+        "intentAndConsumptionDurable": true,
+        "dispatchClaimCurrent": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny ownerAndApproverAuthorised",
+      "guards": {
+        "grantCurrentAndUnused": true,
+        "bindingMatchesIntent": true,
+        "policyRevisionCurrent": true,
+        "ownerAndApproverAuthorised": false,
+        "mandatoryChecksPass": true,
+        "beforeAuthorityDeadline": true,
+        "intentAndConsumptionDurable": true,
+        "dispatchClaimCurrent": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny mandatoryChecksPass",
+      "guards": {
+        "grantCurrentAndUnused": true,
+        "bindingMatchesIntent": true,
+        "policyRevisionCurrent": true,
+        "ownerAndApproverAuthorised": true,
+        "mandatoryChecksPass": false,
+        "beforeAuthorityDeadline": true,
+        "intentAndConsumptionDurable": true,
+        "dispatchClaimCurrent": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny beforeAuthorityDeadline",
+      "guards": {
+        "grantCurrentAndUnused": true,
+        "bindingMatchesIntent": true,
+        "policyRevisionCurrent": true,
+        "ownerAndApproverAuthorised": true,
+        "mandatoryChecksPass": true,
+        "beforeAuthorityDeadline": false,
+        "intentAndConsumptionDurable": true,
+        "dispatchClaimCurrent": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny intentAndConsumptionDurable",
+      "guards": {
+        "grantCurrentAndUnused": true,
+        "bindingMatchesIntent": true,
+        "policyRevisionCurrent": true,
+        "ownerAndApproverAuthorised": true,
+        "mandatoryChecksPass": true,
+        "beforeAuthorityDeadline": true,
+        "intentAndConsumptionDurable": false,
+        "dispatchClaimCurrent": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny dispatchClaimCurrent",
+      "guards": {
+        "grantCurrentAndUnused": true,
+        "bindingMatchesIntent": true,
+        "policyRevisionCurrent": true,
+        "ownerAndApproverAuthorised": true,
+        "mandatoryChecksPass": true,
+        "beforeAuthorityDeadline": true,
+        "intentAndConsumptionDurable": true,
+        "dispatchClaimCurrent": false
+      },
+      "allowed": false
+    }
+  ],
+  "approvalTransitions": [
+    [
+      "pending",
+      "granted",
+      "owner grants exact current intent"
+    ],
+    [
+      "pending",
+      "revoked",
+      "owner closes request"
+    ],
+    [
+      "pending",
+      "expired",
+      "request authority deadline reached"
+    ],
+    [
+      "granted",
+      "consumed",
+      "atomic exact intent and valid dispatch claim"
+    ],
+    [
+      "granted",
+      "revoked",
+      "owner revokes or semantic policy changes"
+    ],
+    [
+      "granted",
+      "expired",
+      "grant expiry or authority deadline reached"
+    ]
+  ],
+  "prioritySelectionExamples": [
+    {
+      "name": "ready priority then FIFO then task ID",
+      "candidates": [
+        {
+          "taskId": "b",
+          "ready": true,
+          "effectivePriority": 3,
+          "readyAt": "2026-11-05T12:00:00Z"
+        },
+        {
+          "taskId": "a",
+          "ready": true,
+          "effectivePriority": 3,
+          "readyAt": "2026-11-05T12:00:00Z"
+        },
+        {
+          "taskId": "c",
+          "ready": false,
+          "effectivePriority": 3,
+          "readyAt": "2026-11-05T11:00:00Z"
+        },
+        {
+          "taskId": "d",
+          "ready": true,
+          "effectivePriority": 2,
+          "readyAt": "2026-11-05T11:00:00Z"
+        }
+      ],
+      "expectedOrder": [
+        "a",
+        "b",
+        "d"
+      ]
+    }
+  ],
+  "renewalScheduleExamples": [
+    {
+      "name": "five missed intervals yield only latest slot",
+      "anchorEpoch": 0,
+      "intervalSeconds": 3600,
+      "nowEpoch": 18000,
+      "latestInterval": 5
+    },
+    {
+      "name": "no top-up before first interval",
+      "anchorEpoch": 0,
+      "intervalSeconds": 3600,
+      "nowEpoch": 3599,
+      "latestInterval": null
+    }
+  ]
+}

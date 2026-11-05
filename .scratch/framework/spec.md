@@ -164,6 +164,13 @@ A plan does not grant authority. Execution must enforce contracts, membership, p
 - **P3:** Request operation approval only when policy provides that path. Ordinary approval cannot override explicit denial; the owner must revise the denying policy. Custom checks cannot bypass mandatory authentication, membership, or security checks.
 - **P4:** Make approvals operation-specific and time-limited by default, bound to action, relevant data or parameters, recipient, and task. Material changes require fresh approval.
 - **P5:** Express recurring permission explicitly in policy. Do not infer reusable authority from an earlier operation approval.
+- **P6:** Use strict TOML normalised into the versioned policy schema, with typed bounded declarative conditions over trusted registered facts. Reject invalid/unknown fields and missing required facts. Activate exact immutable policy, method, handler and limits identities explicitly under owner authority; cosmetic formatting does not change the semantic digest.
+- **P7:** Make ordinary operation approvals single-use. Bind each to exact action/context, recipient, canonical parameters/data and current policy identity. Atomically consume with durable action intent and a single dispatch claim; repeat submissions return ledger state rather than launch again. Failed or uncertain dispatch never refunds the grant.
+- **P8:** Owner revocation and semantic policy changes invalidate unconsumed approvals. Recheck current authority and expiry before external I/O, including after queueing; consumed authority cannot silently be reused after a crash. Preserve already-dispatched effects and uncertainty separately.
+- **P9:** Apply current security restrictions to fresh actions while preserving accepted contracts and deadlines. Capacity reductions drain existing reservations without discarding them or automatically interrupting running work. Lower budget ceilings prevent further spending without resetting cumulative usage.
+- **P10:** Optional Python policy checks run only as approved bounded decision workers, with typed results and no protected action interface. Their errors/timeouts deny and cannot override explicit denial or mandatory security controls.
+
+The [approved Q4 profile](../../docs/contracts/v1/reference-limits.json) supplies initial numeric defaults for work budgets, waits, capacity, retries, scheduling, identity freshness and resource limits. Owners may explicitly activate validated alternatives within mandatory constraints. These values are not benchmark results. Standing-goal renewal is disabled by default; an explicit interval policy tops each ceiling up to `max(currentCeiling, cumulativeUsed + targetRemaining)` without resetting usage, accumulating missed intervals, renewing suspended/terminal goals or widening tighter child constraints. The [Q4 design](../../docs/contracts/v1/policy-and-limits.md) defines approval transitions, renewal serialisation, and priority/readiness ordering.
 
 ### Identity and management
 
@@ -291,6 +298,13 @@ These are reviewable acceptance checks derived from agreed requirements, not rep
 | A61 | A suspended member's valid unexpired token does not permit affected work. Stale membership events cannot reinstate authority; live reinstatement does not revive expired approvals, terminal work or explicitly suspended goals. In-flight races remain observable. |
 | A62 | A replaced worker's old session cannot act on the new job generation. Decision workers cannot obtain action scope; knowing a job ID grants no authority. |
 | A63 | Issuer/client/proof rotation preserves authorised identity bindings. Known key compromise blocks fresh affected calls, unknown keys trigger only bounded trusted refresh, and required authority outages preserve uncertain outcomes rather than granting cached membership permission. |
+| A64 | Invalid/unknown TOML settings, duplicate declarations, type coercion and unsupported executable policy constructs are rejected before activation. Only explicitly owner-activated immutable identities govern policy/method/handler use; comments do not create a new semantic version. |
+| A65 | Denial and required-check failure prevail over allow/approval. Missing required facts cannot become permission through negation. A grant without an applicable policy permission path does not authorise work. |
+| A66 | Concurrent attempts cannot consume one approval twice. Changed recipient/data/intent/policy, expiry or revocation blocks fresh dispatch. A crash or lost dispatch reply preserves spent authority and uncertain effects; duplicate local action submission does not execute again. |
+| A67 | Default deadlines and limits match the approved reference profile. Tighter inherited constraints win; new request IDs, provider changes, restart or replanning cannot reset operation-level retry/provider counters or existing deadlines. |
+| A68 | Ready tasks use owner-controlled bounded priority increases, then readiness time and stable task ID. Blockage/downtime does not earn waiting credit; restart preserves earned credit and order. No priority update preempts running work. |
+| A69 | Standing-goal renewal requires explicit policy and root-authority serialisation. It preserves cumulative usage/manual increases, processes only the latest due interval after downtime, cannot duplicate a top-up, and cannot resume suspended or terminal goals. |
+| A70 | Lower desired capacity drains committed reservations without hiding uncertainty or erasing usage. Busy capability/decision work cannot consume the reserved control-processing capacity needed for cancellation, revocation and management. |
 
 Security verification must also cover malformed/oversized content, forbidden outbound destinations, attempts to gain authority through peer text or custom checks, and bounded resource consumption. The concrete threat-test profile remains to be reviewed alongside the engineering controls.
 
@@ -311,7 +325,7 @@ Blockchain has not been selected or made a requirement. Python, PostgreSQL, and 
 
 These items require concrete design and review. They must not be silently filled in while implementing an uncertain requirement.
 
-There are four remaining design-review groups, Q4–Q7. Each contains several
+There are three remaining design-review groups, Q5–Q7. Each contains several
 related choices; this is a group count, not a count of individual questions.
 Close each group through a coherent design proposal covering the unresolved
 items below, while preserving the behaviour already agreed in the requirements.
@@ -336,13 +350,20 @@ define trusted profiles, principal mappings, token/proof requirements, membershi
 worker sessions, role separation and key lifecycle. Actual authentication and
 cryptographic integration tests remain Q6/Q7 implementation work.
 
-Q4 has a [policy, approvals and limits proposal](policy-and-limits-proposal.md)
-awaiting review. Its numeric defaults and additional approval/renewal choices
-remain proposals, not approved requirements.
+Q4 is approved and closed at the design level. Its
+[policy, approvals and limits design](policy-and-limits-proposal.md),
+[checked records and arithmetic](../../docs/contracts/v1/policy-and-limits.md), and
+[reference limits](../../docs/contracts/v1/reference-limits.json) define policy
+activation, single-use approvals, bounded work, readiness and standing-goal renewal.
+Transactional enforcement, process/resource isolation and performance remain
+implementation/release work.
+
+Q5 has a [knowledge, artifacts and retention proposal](knowledge-and-retention-proposal.md)
+awaiting review. Its storage, validation, retention and deletion choices are not
+yet approved requirements.
 
 | ID | Decision group | What remains unresolved |
 | --- | --- | --- |
-| Q4 | Policy, approvals, and planning limits | Configuration format/schema; Python extension limits; policy and method approval/versioning; approval expiry/replay/consumption/revocation; acceptance-window, input-delivery-window, and overall task-deadline defaults; pending/running task-limit defaults; concrete priority levels, waiting-time increase formula and bounds, readiness ordering across recovery; request/revision allowance defaults and the precise schedule/accounting for explicitly configured standing-goal renewal. Decision precedence and the no-implicit-budget-reset rule are agreed; bounded capacity and scheduling are agreed in T15 and T16, and the initial budget counters are agreed in G16. |
 | Q5 | Knowledge, artifacts, and retention | Observation schemas, provenance, freshness and conflicting facts; concrete result-validation evidence/error schemas, validator resource limits and recovery triggers; local performance metrics; input and large-artifact transfer/storage mechanisms; default retention, derived data, active-task expiry, expired-result retrieval, backups and deletion confirmation. Recovery after rejected results and the distinction between rejection and validator errors are agreed in V3 and V4. Metadata-first disclosure and the policy-controlled inline-input exception are agreed in T12. |
 | Q6 | Implementation and operations | Supported Python/PostgreSQL/Keycloak versions and libraries; API/CLI schemas; migrations and pooling; physical database/credential topology; container networking, filesystem/resource restrictions, secrets, readiness and diagnostics; backup/restore procedures; concrete controlled-upgrade checks and recovery, including shared-dependency changes affecting multiple capabilities. The initial capability-upgrade behaviour is agreed in C4. |
 | Q7 | Validated workload and release checks | Reference hardware; active task/goal counts; event bursts; planning complexity and search budgets; payload sizes; latency/resource targets; exact fixtures and fault/security tests for the 50-agent profile; implementation milestones and release criteria. |

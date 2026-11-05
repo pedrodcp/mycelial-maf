@@ -148,4 +148,7 @@ The result of a requester-trusted check of a capability's output, separate from 
 An owner's rules defining what its agents may accept, share, and execute autonomously, and when approval is required.
 
 **Approval**:
-An owner's operation-specific, time-limited permission for a proposed action, bound to its task, relevant data or parameters, and recipient. Reusable permission must be defined explicitly in owner policy.
+An owner's single-use, time-limited permission for one proposed action, bound to its context, relevant data or parameters, recipient, and policy version. Reusable permission must be defined explicitly in owner policy.
+
+**Allowance renewal**:
+An explicitly authorised replenishment of a standing goal's available work allowance that preserves cumulative usage. It is distinct from freeing concurrency capacity or resuming a suspended goal.

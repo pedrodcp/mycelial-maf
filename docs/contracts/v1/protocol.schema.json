@@ -4551,6 +4551,941 @@
         "reasonCode"
       ],
       "additionalProperties": false
+    },
+    "PolicyCondition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "all": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PolicyCondition"
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "all"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "any": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/PolicyCondition"
+              },
+              "uniqueItems": true,
+              "minItems": 1
+            }
+          },
+          "required": [
+            "any"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "not": {
+              "$ref": "#/$defs/PolicyCondition"
+            }
+          },
+          "required": [
+            "not"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "fact": {
+              "$ref": "#/$defs/Pointer"
+            },
+            "op": {
+              "enum": [
+                "eq",
+                "in",
+                "lt",
+                "lte",
+                "gt",
+                "gte"
+              ]
+            },
+            "valueType": {
+              "enum": [
+                "string",
+                "number",
+                "boolean",
+                "time"
+              ]
+            },
+            "value": {
+              "$ref": "#/$defs/JsonValue"
+            }
+          },
+          "required": [
+            "fact",
+            "op",
+            "valueType",
+            "value"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "PolicyRule": {
+      "type": "object",
+      "properties": {
+        "ruleId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "when": {
+          "$ref": "#/$defs/PolicyCondition"
+        },
+        "effect": {
+          "enum": [
+            "allow",
+            "deny",
+            "require_approval"
+          ]
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "ruleId",
+        "operations",
+        "when",
+        "effect",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "PolicyDefinition": {
+      "type": "object",
+      "properties": {
+        "schemaVersion": {
+          "const": 1
+        },
+        "ownerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "lastUpdatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PolicyRule"
+          },
+          "uniqueItems": true
+        },
+        "customChecks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DefinitionRef"
+          },
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "schemaVersion",
+        "ownerId",
+        "agentId",
+        "name",
+        "version",
+        "lastUpdatedAt",
+        "rules",
+        "customChecks"
+      ],
+      "additionalProperties": false
+    },
+    "DefinitionActivation": {
+      "type": "object",
+      "properties": {
+        "activationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "ownerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "kind": {
+          "enum": [
+            "policy",
+            "planning_method",
+            "custom_handler",
+            "limits",
+            "renewal_policy"
+          ]
+        },
+        "definitionRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "state": {
+          "enum": [
+            "active",
+            "superseded",
+            "revoked"
+          ]
+        },
+        "activatedByPrincipalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "activatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "changedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "activationId",
+        "agentId",
+        "ownerId",
+        "kind",
+        "definitionRef",
+        "revision",
+        "state",
+        "activatedByPrincipalId",
+        "activatedAt",
+        "changedAt"
+      ],
+      "additionalProperties": false
+    },
+    "ApprovalBinding": {
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "actionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "context": {
+          "$ref": "#/$defs/ExecutionContext"
+        },
+        "recipientRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "operationKind": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "parametersSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "dataSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "policyRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "authorityEndsAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "agentId",
+        "actionId",
+        "context",
+        "recipientRef",
+        "operationKind",
+        "parametersSha256",
+        "dataSha256",
+        "policyRef",
+        "authorityEndsAt"
+      ],
+      "additionalProperties": false
+    },
+    "ApprovalRecord": {
+      "type": "object",
+      "properties": {
+        "approvalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "binding": {
+          "$ref": "#/$defs/ApprovalBinding"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "granted",
+            "consumed",
+            "revoked",
+            "expired"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "createdAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "grantedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "grantedByPrincipalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "consumedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "actionIntentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "revokedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "approvalId",
+        "binding",
+        "state",
+        "revision",
+        "createdAt",
+        "updatedAt"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "granted"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "grantedAt",
+              "grantedByPrincipalId",
+              "expiresAt"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "consumed"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "grantedAt",
+              "grantedByPrincipalId",
+              "expiresAt",
+              "consumedAt",
+              "actionIntentId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "revoked"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "revokedAt",
+              "reasonCode"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "expired"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "expiresAt",
+              "reasonCode"
+            ]
+          }
+        }
+      ]
+    },
+    "LimitsProfile": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "lastUpdatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "goalRequestUnits": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "goalRevisionUnits": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rootOutstandingLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pursuedGoalLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pendingTaskLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "runningTaskLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "decisionWorkerLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "acceptanceSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "inputDeliverySeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "completionSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "approvalSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "additionalExecutionAttempts": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "candidateProviderLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "transportRetries": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "retryBaseSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "retryCapSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "delegationDepth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "methodDepth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expandedPlanSteps": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "plannerSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "customCheckSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "workerLaunchSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cooperativeStopSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "decisionWorkerCpu": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "decisionWorkerMemoryMiB": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "decisionWorkerProcesses": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "accessTokenSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "proofMaxAgeSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "clockLeewaySeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "replayRetentionSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "jwksMaxAgeSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "jwksRefreshSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "membershipPollSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "controlJsonBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "metadataBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "schemaBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "eventBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "jsonDepth": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "principalCallsPerSecond": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "principalBurst": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "serviceCallsPerSecond": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "serviceBurst": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "controlOperationReserve": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "priorityDefault": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "priorityCeiling": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "priorityAgeSeconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "lastUpdatedAt",
+        "goalRequestUnits",
+        "goalRevisionUnits",
+        "rootOutstandingLimit",
+        "pursuedGoalLimit",
+        "pendingTaskLimit",
+        "runningTaskLimit",
+        "decisionWorkerLimit",
+        "acceptanceSeconds",
+        "inputDeliverySeconds",
+        "completionSeconds",
+        "approvalSeconds",
+        "additionalExecutionAttempts",
+        "candidateProviderLimit",
+        "transportRetries",
+        "retryBaseSeconds",
+        "retryCapSeconds",
+        "delegationDepth",
+        "methodDepth",
+        "expandedPlanSteps",
+        "plannerSeconds",
+        "customCheckSeconds",
+        "workerLaunchSeconds",
+        "cooperativeStopSeconds",
+        "decisionWorkerCpu",
+        "decisionWorkerMemoryMiB",
+        "decisionWorkerProcesses",
+        "accessTokenSeconds",
+        "proofMaxAgeSeconds",
+        "clockLeewaySeconds",
+        "replayRetentionSeconds",
+        "jwksMaxAgeSeconds",
+        "jwksRefreshSeconds",
+        "membershipPollSeconds",
+        "controlJsonBytes",
+        "metadataBytes",
+        "schemaBytes",
+        "eventBytes",
+        "jsonDepth",
+        "principalCallsPerSecond",
+        "principalBurst",
+        "serviceCallsPerSecond",
+        "serviceBurst",
+        "controlOperationReserve",
+        "priorityDefault",
+        "priorityCeiling",
+        "priorityAgeSeconds"
+      ],
+      "additionalProperties": false
+    },
+    "RenewalPolicy": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "ownerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalRef": {
+          "$ref": "#/$defs/GoalRef"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "intervalSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "anchorAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "targetRequestRemaining": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "targetRevisionRemaining": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "ownerId",
+        "agentId",
+        "goalRef",
+        "enabled"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            },
+            "required": [
+              "enabled"
+            ]
+          },
+          "then": {
+            "required": [
+              "intervalSeconds",
+              "anchorAt",
+              "targetRequestRemaining",
+              "targetRevisionRemaining"
+            ]
+          }
+        }
+      ]
+    },
+    "RenewalRecord": {
+      "type": "object",
+      "properties": {
+        "renewalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalRef": {
+          "$ref": "#/$defs/GoalRef"
+        },
+        "policyRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "intervalIndex": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "renewedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "requestsBefore": {
+          "type": "object",
+          "properties": {
+            "ceiling": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "used": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ceiling",
+            "used"
+          ],
+          "additionalProperties": false
+        },
+        "requestsAfter": {
+          "type": "object",
+          "properties": {
+            "ceiling": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "used": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ceiling",
+            "used"
+          ],
+          "additionalProperties": false
+        },
+        "revisionsBefore": {
+          "type": "object",
+          "properties": {
+            "ceiling": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "used": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ceiling",
+            "used"
+          ],
+          "additionalProperties": false
+        },
+        "revisionsAfter": {
+          "type": "object",
+          "properties": {
+            "ceiling": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "used": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "ceiling",
+            "used"
+          ],
+          "additionalProperties": false
+        },
+        "targetRequestRemaining": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "targetRevisionRemaining": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "renewalId",
+        "goalRef",
+        "policyRef",
+        "intervalIndex",
+        "renewedAt",
+        "requestsBefore",
+        "requestsAfter",
+        "revisionsBefore",
+        "revisionsAfter",
+        "targetRequestRemaining",
+        "targetRevisionRemaining"
+      ],
+      "additionalProperties": false
+    },
+    "SchedulingSnapshot": {
+      "type": "object",
+      "properties": {
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "basePriority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "effectivePriority": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "eligibleReadySeconds": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "readyAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "observedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "taskRef",
+        "ready",
+        "basePriority",
+        "effectivePriority",
+        "eligibleReadySeconds",
+        "observedAt"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "ready": {
+                "const": true
+              }
+            },
+            "required": [
+              "ready"
+            ]
+          },
+          "then": {
+            "required": [
+              "readyAt"
+            ]
+          }
+        }
+      ]
     }
   }
 }
