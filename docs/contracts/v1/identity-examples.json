@@ -1,0 +1,1437 @@
+{
+  "fixtures": {
+    "profile": {
+      "profileId": "00000000-0000-4000-8000-000000000101",
+      "realmKind": "network",
+      "issuer": "https://identity.example.test/realms/network",
+      "discoveryUri": "https://identity.example.test/realms/network/.well-known/openid-configuration",
+      "jwksUri": "https://identity.example.test/realms/network/protocol/openid-connect/certs",
+      "audiences": [
+        "mycelial:network:example",
+        "mycelial:peers:example"
+      ],
+      "tokenUseClaim": "mycelial_token_use",
+      "tokenUseValue": "access",
+      "clientIdClaim": "azp",
+      "issuerAlgorithm": "RS256",
+      "clientAssertionAlgorithm": "RS256",
+      "proofAlgorithm": "ES256",
+      "requireDpop": true,
+      "requiredHumanAcr": "mycelial:mfa",
+      "limitsProfileRef": {
+        "name": "identity-limits",
+        "version": "1",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "revision": 1,
+      "networkId": "00000000-0000-4000-8000-000000000102",
+      "updatedAt": "2026-11-05T12:00:00Z"
+    },
+    "principal": {
+      "principalId": "00000000-0000-4000-8000-000000000103",
+      "profileId": "00000000-0000-4000-8000-000000000101",
+      "issuer": "https://identity.example.test/realms/network",
+      "subject": "service-account-agent-a",
+      "clientId": "agent-a",
+      "kind": "agent",
+      "agentId": "00000000-0000-4000-8000-000000000104",
+      "ownerId": "00000000-0000-4000-8000-000000000105",
+      "networkId": "00000000-0000-4000-8000-000000000102",
+      "allowedScopes": [
+        "peer:work:request",
+        "network:membership:verify"
+      ],
+      "status": "active",
+      "revision": 1,
+      "updatedAt": "2026-11-05T12:00:00Z"
+    },
+    "membership": {
+      "networkId": "00000000-0000-4000-8000-000000000102",
+      "agentId": "00000000-0000-4000-8000-000000000104",
+      "ownerId": "00000000-0000-4000-8000-000000000105",
+      "principalId": "00000000-0000-4000-8000-000000000103",
+      "state": "approved",
+      "revision": 2,
+      "changedAt": "2026-11-05T12:00:00Z",
+      "changedByPrincipalId": "00000000-0000-4000-8000-000000000106",
+      "reasonCode": "admitted"
+    },
+    "job": {
+      "jobId": "00000000-0000-4000-8000-000000000065",
+      "agentId": "00000000-0000-4000-8000-000000000002",
+      "attemptId": "00000000-0000-4000-8000-000000000066",
+      "generation": 1,
+      "context": {
+        "kind": "task",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "requestId": "00000000-0000-4000-8000-00000000000d",
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "completeBy": "2026-11-05T12:10:00Z"
+      },
+      "role": "capability",
+      "handlerRef": {
+        "name": "example.approved-handler",
+        "version": "1",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "launchProfileRef": {
+        "name": "example.approved-handler",
+        "version": "1",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "contractRef": {
+        "providerAgentId": "00000000-0000-4000-8000-000000000002",
+        "name": "example.resource-check",
+        "version": "1",
+        "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+      },
+      "inputRefs": [
+        {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        }
+      ],
+      "state": "prepared",
+      "createdAt": "2026-11-05T12:00:00Z",
+      "updatedAt": "2026-11-05T12:00:00Z",
+      "completeBy": "2026-11-05T12:10:00Z"
+    }
+  },
+  "valid": [
+    {
+      "name": "identitytrustprofile",
+      "schema": "IdentityTrustProfile",
+      "data": {
+        "profileId": "00000000-0000-4000-8000-000000000101",
+        "realmKind": "network",
+        "issuer": "https://identity.example.test/realms/network",
+        "discoveryUri": "https://identity.example.test/realms/network/.well-known/openid-configuration",
+        "jwksUri": "https://identity.example.test/realms/network/protocol/openid-connect/certs",
+        "audiences": [
+          "mycelial:network:example",
+          "mycelial:peers:example"
+        ],
+        "tokenUseClaim": "mycelial_token_use",
+        "tokenUseValue": "access",
+        "clientIdClaim": "azp",
+        "issuerAlgorithm": "RS256",
+        "clientAssertionAlgorithm": "RS256",
+        "proofAlgorithm": "ES256",
+        "requireDpop": true,
+        "requiredHumanAcr": "mycelial:mfa",
+        "limitsProfileRef": {
+          "name": "identity-limits",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "revision": 1,
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "updatedAt": "2026-11-05T12:00:00Z"
+      }
+    },
+    {
+      "name": "principalbinding",
+      "schema": "PrincipalBinding",
+      "data": {
+        "principalId": "00000000-0000-4000-8000-000000000103",
+        "profileId": "00000000-0000-4000-8000-000000000101",
+        "issuer": "https://identity.example.test/realms/network",
+        "subject": "service-account-agent-a",
+        "clientId": "agent-a",
+        "kind": "agent",
+        "agentId": "00000000-0000-4000-8000-000000000104",
+        "ownerId": "00000000-0000-4000-8000-000000000105",
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "allowedScopes": [
+          "peer:work:request",
+          "network:membership:verify"
+        ],
+        "status": "active",
+        "revision": 1,
+        "updatedAt": "2026-11-05T12:00:00Z"
+      }
+    },
+    {
+      "name": "membershiprecord",
+      "schema": "MembershipRecord",
+      "data": {
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "agentId": "00000000-0000-4000-8000-000000000104",
+        "ownerId": "00000000-0000-4000-8000-000000000105",
+        "principalId": "00000000-0000-4000-8000-000000000103",
+        "state": "approved",
+        "revision": 2,
+        "changedAt": "2026-11-05T12:00:00Z",
+        "changedByPrincipalId": "00000000-0000-4000-8000-000000000106",
+        "reasonCode": "admitted"
+      }
+    },
+    {
+      "name": "networkauthorityrecord",
+      "schema": "NetworkAuthorityRecord",
+      "data": {
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "adminPrincipalId": "00000000-0000-4000-8000-000000000106",
+        "servicePrincipalId": "00000000-0000-4000-8000-000000000108",
+        "trustProfileId": "00000000-0000-4000-8000-000000000101",
+        "revision": 1,
+        "updatedAt": "2026-11-05T12:00:00Z"
+      }
+    },
+    {
+      "name": "accesstokenclaims",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      }
+    },
+    {
+      "name": "jobsessionrecord",
+      "schema": "JobSessionRecord",
+      "data": {
+        "sessionId": "00000000-0000-4000-8000-000000000107",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "scopes": [
+          "job:input:read",
+          "job:result:write",
+          "job:action:request"
+        ],
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:10:00Z",
+        "state": "active"
+      }
+    },
+    {
+      "name": "proofreplayrecord",
+      "schema": "ProofReplayRecord",
+      "data": {
+        "receiverId": "00000000-0000-4000-8000-000000000104",
+        "keyThumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "proofId": "synthetic-proof-1",
+        "seenAt": "2026-11-05T12:00:00Z",
+        "proofValidUntil": "2026-11-05T12:01:00Z",
+        "retainUntil": "2026-11-05T12:02:00Z"
+      }
+    },
+    {
+      "name": "keylifecyclerecord",
+      "schema": "KeyLifecycleRecord",
+      "data": {
+        "keyRecordId": "00000000-0000-4000-8000-000000000109",
+        "profileId": "00000000-0000-4000-8000-000000000101",
+        "subjectRef": "00000000-0000-4000-8000-000000000103",
+        "kid": "agent-a-key-1",
+        "use": "client_auth",
+        "publicKeyThumbprint": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        "state": "active",
+        "revision": 1,
+        "changedAt": "2026-11-05T12:00:00Z",
+        "changedByPrincipalId": "00000000-0000-4000-8000-000000000110",
+        "reasonCode": "owner_registered"
+      }
+    },
+    {
+      "name": "revoked worker session",
+      "schema": "JobSessionRecord",
+      "data": {
+        "sessionId": "00000000-0000-4000-8000-000000000107",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "scopes": [
+          "job:input:read",
+          "job:result:write",
+          "job:action:request"
+        ],
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:10:00Z",
+        "state": "revoked",
+        "revokedAt": "2026-11-05T12:05:00Z"
+      }
+    },
+    {
+      "name": "suspended membership is a valid record, not permission",
+      "schema": "MembershipRecord",
+      "data": {
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "agentId": "00000000-0000-4000-8000-000000000104",
+        "ownerId": "00000000-0000-4000-8000-000000000105",
+        "principalId": "00000000-0000-4000-8000-000000000103",
+        "state": "suspended",
+        "revision": 3,
+        "changedAt": "2026-11-05T12:00:00Z",
+        "changedByPrincipalId": "00000000-0000-4000-8000-000000000106",
+        "reasonCode": "admitted"
+      }
+    },
+    {
+      "name": "independent owner trust profile",
+      "schema": "IdentityTrustProfile",
+      "data": {
+        "profileId": "00000000-0000-4000-8000-000000000201",
+        "realmKind": "owner",
+        "issuer": "https://owner-id.example.test/realms/owner",
+        "discoveryUri": "https://owner-id.example.test/realms/owner/.well-known/openid-configuration",
+        "jwksUri": "https://owner-id.example.test/realms/owner/protocol/openid-connect/certs",
+        "audiences": [
+          "mycelial:owner:example"
+        ],
+        "tokenUseClaim": "mycelial_token_use",
+        "tokenUseValue": "access",
+        "clientIdClaim": "azp",
+        "issuerAlgorithm": "RS256",
+        "clientAssertionAlgorithm": "RS256",
+        "proofAlgorithm": "ES256",
+        "requireDpop": true,
+        "requiredHumanAcr": "mycelial:mfa",
+        "limitsProfileRef": {
+          "name": "identity-limits",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "revision": 1,
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "ownerId": "00000000-0000-4000-8000-000000000105"
+      }
+    },
+    {
+      "name": "registered owner human",
+      "schema": "PrincipalBinding",
+      "data": {
+        "principalId": "00000000-0000-4000-8000-000000000202",
+        "profileId": "00000000-0000-4000-8000-000000000201",
+        "issuer": "https://owner-id.example.test/realms/owner",
+        "subject": "owner-human-1",
+        "clientId": "mycelial-cli",
+        "kind": "owner_human",
+        "ownerId": "00000000-0000-4000-8000-000000000105",
+        "allowedScopes": [
+          "owner:policy:manage"
+        ],
+        "status": "active",
+        "revision": 1,
+        "updatedAt": "2026-11-05T12:00:00Z"
+      },
+      "fixtureOverrides": {
+        "profile": {
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "realmKind": "owner",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "discoveryUri": "https://owner-id.example.test/realms/owner/.well-known/openid-configuration",
+          "jwksUri": "https://owner-id.example.test/realms/owner/protocol/openid-connect/certs",
+          "audiences": [
+            "mycelial:owner:example"
+          ],
+          "tokenUseClaim": "mycelial_token_use",
+          "tokenUseValue": "access",
+          "clientIdClaim": "azp",
+          "issuerAlgorithm": "RS256",
+          "clientAssertionAlgorithm": "RS256",
+          "proofAlgorithm": "ES256",
+          "requireDpop": true,
+          "requiredHumanAcr": "mycelial:mfa",
+          "limitsProfileRef": {
+            "name": "identity-limits",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z",
+          "ownerId": "00000000-0000-4000-8000-000000000105"
+        },
+        "principal": {
+          "principalId": "00000000-0000-4000-8000-000000000202",
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "subject": "owner-human-1",
+          "clientId": "mycelial-cli",
+          "kind": "owner_human",
+          "ownerId": "00000000-0000-4000-8000-000000000105",
+          "allowedScopes": [
+            "owner:policy:manage"
+          ],
+          "status": "active",
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z"
+        },
+        "expectedAudience": "mycelial:owner:example",
+        "requiredScope": "owner:policy:manage"
+      }
+    },
+    {
+      "name": "owner MFA claim projection",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://owner-id.example.test/realms/owner",
+        "sub": "owner-human-1",
+        "azp": "mycelial-cli",
+        "aud": "mycelial:owner:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "owner:policy:manage",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "acr": "mycelial:mfa"
+      },
+      "fixtureOverrides": {
+        "profile": {
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "realmKind": "owner",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "discoveryUri": "https://owner-id.example.test/realms/owner/.well-known/openid-configuration",
+          "jwksUri": "https://owner-id.example.test/realms/owner/protocol/openid-connect/certs",
+          "audiences": [
+            "mycelial:owner:example"
+          ],
+          "tokenUseClaim": "mycelial_token_use",
+          "tokenUseValue": "access",
+          "clientIdClaim": "azp",
+          "issuerAlgorithm": "RS256",
+          "clientAssertionAlgorithm": "RS256",
+          "proofAlgorithm": "ES256",
+          "requireDpop": true,
+          "requiredHumanAcr": "mycelial:mfa",
+          "limitsProfileRef": {
+            "name": "identity-limits",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z",
+          "ownerId": "00000000-0000-4000-8000-000000000105"
+        },
+        "principal": {
+          "principalId": "00000000-0000-4000-8000-000000000202",
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "subject": "owner-human-1",
+          "clientId": "mycelial-cli",
+          "kind": "owner_human",
+          "ownerId": "00000000-0000-4000-8000-000000000105",
+          "allowedScopes": [
+            "owner:policy:manage"
+          ],
+          "status": "active",
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z"
+        },
+        "expectedAudience": "mycelial:owner:example",
+        "requiredScope": "owner:policy:manage"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "bearer downgrade",
+      "schema": "IdentityTrustProfile",
+      "data": {
+        "profileId": "00000000-0000-4000-8000-000000000101",
+        "realmKind": "network",
+        "issuer": "https://identity.example.test/realms/network",
+        "discoveryUri": "https://identity.example.test/realms/network/.well-known/openid-configuration",
+        "jwksUri": "https://identity.example.test/realms/network/protocol/openid-connect/certs",
+        "audiences": [
+          "mycelial:network:example",
+          "mycelial:peers:example"
+        ],
+        "tokenUseClaim": "mycelial_token_use",
+        "tokenUseValue": "access",
+        "clientIdClaim": "azp",
+        "issuerAlgorithm": "RS256",
+        "clientAssertionAlgorithm": "RS256",
+        "proofAlgorithm": "ES256",
+        "requireDpop": false,
+        "requiredHumanAcr": "mycelial:mfa",
+        "limitsProfileRef": {
+          "name": "identity-limits",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "revision": 1,
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "updatedAt": "2026-11-05T12:00:00Z"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "unsigned issuer algorithm",
+      "schema": "IdentityTrustProfile",
+      "data": {
+        "profileId": "00000000-0000-4000-8000-000000000101",
+        "realmKind": "network",
+        "issuer": "https://identity.example.test/realms/network",
+        "discoveryUri": "https://identity.example.test/realms/network/.well-known/openid-configuration",
+        "jwksUri": "https://identity.example.test/realms/network/protocol/openid-connect/certs",
+        "audiences": [
+          "mycelial:network:example",
+          "mycelial:peers:example"
+        ],
+        "tokenUseClaim": "mycelial_token_use",
+        "tokenUseValue": "access",
+        "clientIdClaim": "azp",
+        "issuerAlgorithm": "none",
+        "clientAssertionAlgorithm": "RS256",
+        "proofAlgorithm": "ES256",
+        "requireDpop": true,
+        "requiredHumanAcr": "mycelial:mfa",
+        "limitsProfileRef": {
+          "name": "identity-limits",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "revision": 1,
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "updatedAt": "2026-11-05T12:00:00Z"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "untrusted profile mapping",
+      "schema": "PrincipalBinding",
+      "data": {
+        "principalId": "00000000-0000-4000-8000-000000000103",
+        "profileId": "00000000-0000-4000-8000-000000000999",
+        "issuer": "https://identity.example.test/realms/network",
+        "subject": "service-account-agent-a",
+        "clientId": "agent-a",
+        "kind": "agent",
+        "agentId": "00000000-0000-4000-8000-000000000104",
+        "ownerId": "00000000-0000-4000-8000-000000000105",
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "allowedScopes": [
+          "peer:work:request",
+          "network:membership:verify"
+        ],
+        "status": "active",
+        "revision": 1,
+        "updatedAt": "2026-11-05T12:00:00Z"
+      },
+      "expectedError": "principal_profile_mismatch"
+    },
+    {
+      "name": "owner principal in network realm",
+      "schema": "PrincipalBinding",
+      "data": {
+        "principalId": "00000000-0000-4000-8000-000000000103",
+        "profileId": "00000000-0000-4000-8000-000000000101",
+        "issuer": "https://identity.example.test/realms/network",
+        "subject": "service-account-agent-a",
+        "clientId": "agent-a",
+        "kind": "owner_human",
+        "agentId": "00000000-0000-4000-8000-000000000104",
+        "ownerId": "00000000-0000-4000-8000-000000000105",
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "allowedScopes": [
+          "peer:work:request",
+          "network:membership:verify"
+        ],
+        "status": "active",
+        "revision": 1,
+        "updatedAt": "2026-11-05T12:00:00Z"
+      },
+      "expectedError": "principal_realm_mismatch"
+    },
+    {
+      "name": "membership owner changed",
+      "schema": "MembershipRecord",
+      "data": {
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "agentId": "00000000-0000-4000-8000-000000000104",
+        "ownerId": "00000000-0000-4000-8000-000000000999",
+        "principalId": "00000000-0000-4000-8000-000000000103",
+        "state": "approved",
+        "revision": 2,
+        "changedAt": "2026-11-05T12:00:00Z",
+        "changedByPrincipalId": "00000000-0000-4000-8000-000000000106",
+        "reasonCode": "admitted"
+      },
+      "expectedError": "membership_binding_mismatch"
+    },
+    {
+      "name": "two admin array",
+      "schema": "NetworkAuthorityRecord",
+      "data": {
+        "networkId": "00000000-0000-4000-8000-000000000102",
+        "adminPrincipalId": [
+          "00000000-0000-4000-8000-000000000106",
+          "00000000-0000-4000-8000-000000000107"
+        ],
+        "servicePrincipalId": "00000000-0000-4000-8000-000000000108",
+        "trustProfileId": "00000000-0000-4000-8000-000000000101",
+        "revision": 1,
+        "updatedAt": "2026-11-05T12:00:00Z"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "ID token projection",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "id",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "missing proof binding",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {}
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "issuer spoof",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://attacker.example.test",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "issuer_mismatch"
+    },
+    {
+      "name": "management audience",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:owner:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "audience_mismatch"
+    },
+    {
+      "name": "extra audience",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": [
+          "mycelial:peers:example",
+          "unregistered-api"
+        ],
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "audience_mismatch"
+    },
+    {
+      "name": "subject spoof",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "some-owner",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "principal_mapping_mismatch"
+    },
+    {
+      "name": "client spoof",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "owner-cli",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "principal_mapping_mismatch"
+    },
+    {
+      "name": "wrong scope",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "network:membership:verify",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "scope_missing"
+    },
+    {
+      "name": "expired at boundary",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880010,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "token_expired"
+    },
+    {
+      "name": "negative token lifetime",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793879999,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "token_time_order"
+    },
+    {
+      "name": "future not-before",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "nbf": 1793880200
+      },
+      "expectedError": "token_not_yet_valid"
+    },
+    {
+      "name": "replaced job generation",
+      "schema": "JobSessionRecord",
+      "data": {
+        "sessionId": "00000000-0000-4000-8000-000000000107",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "generation": 2,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "scopes": [
+          "job:input:read",
+          "job:result:write",
+          "job:action:request"
+        ],
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:10:00Z",
+        "state": "active"
+      },
+      "expectedError": "job_binding_mismatch"
+    },
+    {
+      "name": "longer worker authority",
+      "schema": "JobSessionRecord",
+      "data": {
+        "sessionId": "00000000-0000-4000-8000-000000000107",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "scopes": [
+          "job:input:read",
+          "job:result:write",
+          "job:action:request"
+        ],
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2099-01-01T00:00:00Z",
+        "state": "active"
+      },
+      "expectedError": "session_extends_job"
+    },
+    {
+      "name": "decision worker action scope",
+      "schema": "JobSessionRecord",
+      "data": {
+        "sessionId": "00000000-0000-4000-8000-000000000107",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "planner",
+        "scopes": [
+          "job:input:read",
+          "job:result:write",
+          "job:action:request"
+        ],
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:10:00Z",
+        "state": "active"
+      },
+      "expectedError": "decision_worker_action_scope"
+    },
+    {
+      "name": "revocation without timestamp",
+      "schema": "JobSessionRecord",
+      "data": {
+        "sessionId": "00000000-0000-4000-8000-000000000107",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "scopes": [
+          "job:input:read",
+          "job:result:write",
+          "job:action:request"
+        ],
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:10:00Z",
+        "state": "revoked"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "private key injection",
+      "schema": "KeyLifecycleRecord",
+      "data": {
+        "keyRecordId": "00000000-0000-4000-8000-000000000109",
+        "profileId": "00000000-0000-4000-8000-000000000101",
+        "subjectRef": "00000000-0000-4000-8000-000000000103",
+        "kid": "agent-a-key-1",
+        "use": "client_auth",
+        "publicKeyThumbprint": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        "state": "active",
+        "revision": 1,
+        "changedAt": "2026-11-05T12:00:00Z",
+        "changedByPrincipalId": "00000000-0000-4000-8000-000000000110",
+        "reasonCode": "owner_registered",
+        "privateKey": "synthetic-forbidden-field"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "short replay retention",
+      "schema": "ProofReplayRecord",
+      "data": {
+        "receiverId": "00000000-0000-4000-8000-000000000104",
+        "keyThumbprint": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "proofId": "synthetic-proof-1",
+        "seenAt": "2026-11-05T12:00:00Z",
+        "proofValidUntil": "2026-11-05T12:01:00Z",
+        "retainUntil": "2026-11-05T12:00:00Z"
+      },
+      "expectedError": "replay_retention_too_short"
+    },
+    {
+      "name": "human missing MFA",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://owner-id.example.test/realms/owner",
+        "sub": "owner-human-1",
+        "azp": "mycelial-cli",
+        "aud": "mycelial:owner:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "owner:policy:manage",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "acr": "password"
+      },
+      "expectedError": "human_mfa_missing",
+      "fixtureOverrides": {
+        "profile": {
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "realmKind": "owner",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "discoveryUri": "https://owner-id.example.test/realms/owner/.well-known/openid-configuration",
+          "jwksUri": "https://owner-id.example.test/realms/owner/protocol/openid-connect/certs",
+          "audiences": [
+            "mycelial:owner:example"
+          ],
+          "tokenUseClaim": "mycelial_token_use",
+          "tokenUseValue": "access",
+          "clientIdClaim": "azp",
+          "issuerAlgorithm": "RS256",
+          "clientAssertionAlgorithm": "RS256",
+          "proofAlgorithm": "ES256",
+          "requireDpop": true,
+          "requiredHumanAcr": "mycelial:mfa",
+          "limitsProfileRef": {
+            "name": "identity-limits",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z",
+          "ownerId": "00000000-0000-4000-8000-000000000105"
+        },
+        "principal": {
+          "principalId": "00000000-0000-4000-8000-000000000202",
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "subject": "owner-human-1",
+          "clientId": "mycelial-cli",
+          "kind": "owner_human",
+          "ownerId": "00000000-0000-4000-8000-000000000105",
+          "allowedScopes": [
+            "owner:policy:manage"
+          ],
+          "status": "active",
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z"
+        },
+        "expectedAudience": "mycelial:owner:example",
+        "requiredScope": "owner:policy:manage"
+      }
+    },
+    {
+      "name": "agent projection at owner endpoint",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://identity.example.test/realms/network",
+        "sub": "service-account-agent-a",
+        "azp": "agent-a",
+        "aud": "mycelial:peers:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "peer:work:request",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      "expectedError": "issuer_mismatch",
+      "fixtureOverrides": {
+        "profile": {
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "realmKind": "owner",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "discoveryUri": "https://owner-id.example.test/realms/owner/.well-known/openid-configuration",
+          "jwksUri": "https://owner-id.example.test/realms/owner/protocol/openid-connect/certs",
+          "audiences": [
+            "mycelial:owner:example"
+          ],
+          "tokenUseClaim": "mycelial_token_use",
+          "tokenUseValue": "access",
+          "clientIdClaim": "azp",
+          "issuerAlgorithm": "RS256",
+          "clientAssertionAlgorithm": "RS256",
+          "proofAlgorithm": "ES256",
+          "requireDpop": true,
+          "requiredHumanAcr": "mycelial:mfa",
+          "limitsProfileRef": {
+            "name": "identity-limits",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z",
+          "ownerId": "00000000-0000-4000-8000-000000000105"
+        },
+        "principal": {
+          "principalId": "00000000-0000-4000-8000-000000000202",
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "subject": "owner-human-1",
+          "clientId": "mycelial-cli",
+          "kind": "owner_human",
+          "ownerId": "00000000-0000-4000-8000-000000000105",
+          "allowedScopes": [
+            "owner:policy:manage"
+          ],
+          "status": "active",
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z"
+        },
+        "expectedAudience": "mycelial:owner:example",
+        "requiredScope": "owner:policy:manage"
+      }
+    },
+    {
+      "name": "disabled owner principal",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://owner-id.example.test/realms/owner",
+        "sub": "owner-human-1",
+        "azp": "mycelial-cli",
+        "aud": "mycelial:owner:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "owner:policy:manage",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "acr": "mycelial:mfa"
+      },
+      "expectedError": "principal_disabled",
+      "fixtureOverrides": {
+        "profile": {
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "realmKind": "owner",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "discoveryUri": "https://owner-id.example.test/realms/owner/.well-known/openid-configuration",
+          "jwksUri": "https://owner-id.example.test/realms/owner/protocol/openid-connect/certs",
+          "audiences": [
+            "mycelial:owner:example"
+          ],
+          "tokenUseClaim": "mycelial_token_use",
+          "tokenUseValue": "access",
+          "clientIdClaim": "azp",
+          "issuerAlgorithm": "RS256",
+          "clientAssertionAlgorithm": "RS256",
+          "proofAlgorithm": "ES256",
+          "requireDpop": true,
+          "requiredHumanAcr": "mycelial:mfa",
+          "limitsProfileRef": {
+            "name": "identity-limits",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z",
+          "ownerId": "00000000-0000-4000-8000-000000000105"
+        },
+        "principal": {
+          "principalId": "00000000-0000-4000-8000-000000000202",
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "subject": "owner-human-1",
+          "clientId": "mycelial-cli",
+          "kind": "owner_human",
+          "ownerId": "00000000-0000-4000-8000-000000000105",
+          "allowedScopes": [
+            "owner:policy:manage"
+          ],
+          "status": "disabled",
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z"
+        },
+        "expectedAudience": "mycelial:owner:example",
+        "requiredScope": "owner:policy:manage"
+      }
+    },
+    {
+      "name": "ID token with forged extra role",
+      "schema": "AccessTokenClaims",
+      "data": {
+        "iss": "https://owner-id.example.test/realms/owner",
+        "sub": "owner-human-1",
+        "azp": "mycelial-cli",
+        "aud": "mycelial:owner:example",
+        "iat": 1793880000,
+        "exp": 1793880300,
+        "jti": "synthetic-access-1",
+        "scope": "owner:policy:manage",
+        "mycelial_token_use": "access",
+        "cnf": {
+          "jkt": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        },
+        "acr": "mycelial:mfa",
+        "role": "owner"
+      },
+      "expectedError": "shape",
+      "fixtureOverrides": {
+        "profile": {
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "realmKind": "owner",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "discoveryUri": "https://owner-id.example.test/realms/owner/.well-known/openid-configuration",
+          "jwksUri": "https://owner-id.example.test/realms/owner/protocol/openid-connect/certs",
+          "audiences": [
+            "mycelial:owner:example"
+          ],
+          "tokenUseClaim": "mycelial_token_use",
+          "tokenUseValue": "access",
+          "clientIdClaim": "azp",
+          "issuerAlgorithm": "RS256",
+          "clientAssertionAlgorithm": "RS256",
+          "proofAlgorithm": "ES256",
+          "requireDpop": true,
+          "requiredHumanAcr": "mycelial:mfa",
+          "limitsProfileRef": {
+            "name": "identity-limits",
+            "version": "1",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z",
+          "ownerId": "00000000-0000-4000-8000-000000000105"
+        },
+        "principal": {
+          "principalId": "00000000-0000-4000-8000-000000000202",
+          "profileId": "00000000-0000-4000-8000-000000000201",
+          "issuer": "https://owner-id.example.test/realms/owner",
+          "subject": "owner-human-1",
+          "clientId": "mycelial-cli",
+          "kind": "owner_human",
+          "ownerId": "00000000-0000-4000-8000-000000000105",
+          "allowedScopes": [
+            "owner:policy:manage"
+          ],
+          "status": "active",
+          "revision": 1,
+          "updatedAt": "2026-11-05T12:00:00Z"
+        },
+        "expectedAudience": "mycelial:owner:example",
+        "requiredScope": "owner:policy:manage"
+      }
+    }
+  ],
+  "requiredPeerGuards": [
+    "signatureAndProofValid",
+    "profileAndMappingValid",
+    "scopeAndRelationshipValid",
+    "senderAndRecipientBound",
+    "membershipLiveApproved",
+    "keyNotRevoked",
+    "proofUnused",
+    "replayStoreAvailable",
+    "policyAndDeadlinesValid"
+  ],
+  "guardExamples": [
+    {
+      "name": "protected peer exchange",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": true,
+        "proofUnused": true,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": true
+    },
+    {
+      "name": "deny when signatureAndProofValid fails",
+      "guards": {
+        "signatureAndProofValid": false,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": true,
+        "proofUnused": true,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny when profileAndMappingValid fails",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": false,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": true,
+        "proofUnused": true,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny when scopeAndRelationshipValid fails",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": false,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": true,
+        "proofUnused": true,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny when senderAndRecipientBound fails",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": false,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": true,
+        "proofUnused": true,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny when membershipLiveApproved fails",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": false,
+        "keyNotRevoked": true,
+        "proofUnused": true,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny when keyNotRevoked fails",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": false,
+        "proofUnused": true,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny when proofUnused fails",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": true,
+        "proofUnused": false,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny when replayStoreAvailable fails",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": true,
+        "proofUnused": true,
+        "replayStoreAvailable": false,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": false
+    },
+    {
+      "name": "deny when policyAndDeadlinesValid fails",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": true,
+        "proofUnused": true,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": false
+      },
+      "allowed": false
+    },
+    {
+      "name": "fresh proof on identical business retry",
+      "guards": {
+        "signatureAndProofValid": true,
+        "profileAndMappingValid": true,
+        "scopeAndRelationshipValid": true,
+        "senderAndRecipientBound": true,
+        "membershipLiveApproved": true,
+        "keyNotRevoked": true,
+        "proofUnused": true,
+        "replayStoreAvailable": true,
+        "policyAndDeadlinesValid": true
+      },
+      "allowed": true
+    }
+  ]
+}

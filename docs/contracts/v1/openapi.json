@@ -1,0 +1,2920 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Mycelial v0.1 API specification",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/v1/networks/{networkId}/enrollment": {
+      "post": {
+        "operationId": "enrollAgent",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "network",
+        "x-mycelial-scope": "network:membership:enroll",
+        "responses": {
+          "202": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "networkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EnrollmentRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/networks/{networkId}/membership/status": {
+      "post": {
+        "operationId": "verifyMembership",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "network",
+        "x-mycelial-scope": "network:membership:verify",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipStatusResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "networkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MembershipQuery"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/networks/{networkId}/membership/commands": {
+      "post": {
+        "operationId": "manageMembership",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "network",
+        "x-mycelial-scope": "network:membership:admin",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "networkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MembershipCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/networks/{networkId}/membership": {
+      "get": {
+        "operationId": "listMembership",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "network",
+        "x-mycelial-scope": "network:membership:admin",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipRecordPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "networkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/v1/networks/{networkId}/directory": {
+      "get": {
+        "operationId": "listDirectory",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "network",
+        "x-mycelial-scope": "network:directory:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "networkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/v1/networks/{networkId}/directory/{agentId}": {
+      "put": {
+        "operationId": "publishEndpoint",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "network",
+        "x-mycelial-scope": "network:directory:publish",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DirectoryEntry"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "networkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DirectoryPublication"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/networks/{networkId}/capabilities": {
+      "post": {
+        "operationId": "publishCapability",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "network",
+        "x-mycelial-scope": "network:directory:publish",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityPublication"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "networkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CapabilityPublication"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/networks/{networkId}/capabilities/{agentId}/{name}/{version}/{sha256}": {
+      "get": {
+        "operationId": "getCapability",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "network",
+        "x-mycelial-scope": "network:directory:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapabilityPublication"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "networkId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agentId}/messages": {
+      "post": {
+        "operationId": "receiveMessage",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:message:deliver",
+        "responses": {
+          "202": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProtocolMessage"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{agentId}/receipts/{commandId}": {
+      "get": {
+        "operationId": "readPeerReceipt",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:task:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "commandId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agentId}/requests/{requestId}": {
+      "get": {
+        "operationId": "readRequest",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:task:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestDecision"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agentId}/tasks/{taskId}": {
+      "get": {
+        "operationId": "readPeerTask",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:task:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agentId}/events": {
+      "post": {
+        "operationId": "ingestEvent",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:event:publish",
+        "responses": {
+          "202": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "x-mycelial-accepted-scopes": [
+          "peer:event:publish",
+          "network:membership:publish"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventSubmission"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{agentId}/allocations": {
+      "post": {
+        "operationId": "allocateUnit",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:budget:allocate",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllocationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{agentId}/allocations/claims": {
+      "post": {
+        "operationId": "claimUnit",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:budget:claim",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllocationClaim"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{agentId}/disclosures": {
+      "post": {
+        "operationId": "requestDisclosure",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:disclosure:request",
+        "responses": {
+          "202": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisclosureRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisclosureRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{agentId}/disclosures/claims": {
+      "post": {
+        "operationId": "claimDisclosure",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:disclosure:claim",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisclosureRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisclosureClaim"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{agentId}/disclosures/{disclosureId}": {
+      "get": {
+        "operationId": "readDisclosure",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:disclosure:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisclosureRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "disclosureId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agentId}/artifacts": {
+      "post": {
+        "operationId": "declareArtifactPeer",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:artifact:transfer",
+        "responses": {
+          "201": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactManifest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactDeclaration"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/agents/{agentId}/artifacts/{artifactId}/content": {
+      "put": {
+        "operationId": "uploadArtifactPeer",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:artifact:transfer",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactManifest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "downloadArtifactPeer",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:artifact:transfer",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/agents/{agentId}/artifacts/{artifactId}": {
+      "get": {
+        "operationId": "readArtifactPeer",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:artifact:transfer",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactManifest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/artifacts": {
+      "post": {
+        "operationId": "declareArtifactOwner",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:artifact:manage",
+        "responses": {
+          "201": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactManifest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtifactDeclaration"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/owner/agents/{agentId}/artifacts/{artifactId}/content": {
+      "put": {
+        "operationId": "uploadArtifactOwner",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:artifact:manage",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactManifest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "downloadArtifactOwner",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:artifact:manage",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/artifacts/{artifactId}": {
+      "get": {
+        "operationId": "readArtifactOwner",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:artifact:manage",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactManifest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "artifactId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/goals": {
+      "post": {
+        "operationId": "submitGoal",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:goal:manage",
+        "responses": {
+          "201": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalSubmission"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listOwnerGoals",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalRecordPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/events": {
+      "post": {
+        "operationId": "ingestOwnerEvent",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:event:publish",
+        "responses": {
+          "202": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EventSubmission"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/owner/agents/{agentId}/goals/{goalId}": {
+      "get": {
+        "operationId": "readGoal",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/goals/{goalId}/commands": {
+      "post": {
+        "operationId": "commandGoal",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:goal:manage",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/owner/agents/{agentId}/tasks/{taskId}": {
+      "get": {
+        "operationId": "readOwnerTask",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/tasks/{taskId}/result": {
+      "get": {
+        "operationId": "readOwnerResult",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/tasks/{taskId}/commands": {
+      "post": {
+        "operationId": "commandTask",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:task:manage",
+        "responses": {
+          "202": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskControlCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/owner/agents/{agentId}/approvals/{approvalId}": {
+      "get": {
+        "operationId": "readApproval",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "approvalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/approvals/{approvalId}/commands": {
+      "post": {
+        "operationId": "commandApproval",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:approval:manage",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "approvalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/owner/agents/{agentId}/definitions": {
+      "post": {
+        "operationId": "registerDefinition",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:policy:manage",
+        "responses": {
+          "201": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DefinitionRegistration"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/owner/agents/{agentId}/definitions/{name}/{version}/{sha256}": {
+      "get": {
+        "operationId": "readDefinition",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefinitionRegistration"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/receipts/{commandId}": {
+      "get": {
+        "operationId": "readOwnerReceipt",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "commandId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/activations": {
+      "post": {
+        "operationId": "activateDefinition",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:policy:manage",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefinitionActivation"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivationCommand"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listOwnerActivations",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DefinitionActivationPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/observations/{observationId}": {
+      "get": {
+        "operationId": "readObservation",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "observationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/deletions/{reportId}": {
+      "get": {
+        "operationId": "readDeletion",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionReport"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/tasks": {
+      "get": {
+        "operationId": "listOwnerTasks",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskViewPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/approvals": {
+      "get": {
+        "operationId": "listOwnerApprovals",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalRecordPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/observations": {
+      "get": {
+        "operationId": "listOwnerObservations",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationRecordPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/performance": {
+      "get": {
+        "operationId": "listOwnerPerformance",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PerformanceSamplePage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/diagnostics": {
+      "get": {
+        "operationId": "readDiagnostics",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DiagnosticsRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActivationCommand": {
+        "$ref": "./protocol.schema.json#/$defs/ActivationCommand"
+      },
+      "AllocationClaim": {
+        "$ref": "./protocol.schema.json#/$defs/AllocationClaim"
+      },
+      "AllocationRecord": {
+        "$ref": "./protocol.schema.json#/$defs/AllocationRecord"
+      },
+      "AllocationRequest": {
+        "$ref": "./protocol.schema.json#/$defs/AllocationRequest"
+      },
+      "ApiReceipt": {
+        "$ref": "./protocol.schema.json#/$defs/ApiReceipt"
+      },
+      "ApprovalCommand": {
+        "$ref": "./protocol.schema.json#/$defs/ApprovalCommand"
+      },
+      "ApprovalRecord": {
+        "$ref": "./protocol.schema.json#/$defs/ApprovalRecord"
+      },
+      "ApprovalRecordPage": {
+        "$ref": "./protocol.schema.json#/$defs/ApprovalRecordPage"
+      },
+      "ArtifactDeclaration": {
+        "$ref": "./protocol.schema.json#/$defs/ArtifactDeclaration"
+      },
+      "ArtifactManifest": {
+        "$ref": "./protocol.schema.json#/$defs/ArtifactManifest"
+      },
+      "CapabilityPublication": {
+        "$ref": "./protocol.schema.json#/$defs/CapabilityPublication"
+      },
+      "DefinitionActivation": {
+        "$ref": "./protocol.schema.json#/$defs/DefinitionActivation"
+      },
+      "DefinitionActivationPage": {
+        "$ref": "./protocol.schema.json#/$defs/DefinitionActivationPage"
+      },
+      "DefinitionRegistration": {
+        "$ref": "./protocol.schema.json#/$defs/DefinitionRegistration"
+      },
+      "DeletionReport": {
+        "$ref": "./protocol.schema.json#/$defs/DeletionReport"
+      },
+      "DiagnosticsRecord": {
+        "$ref": "./protocol.schema.json#/$defs/DiagnosticsRecord"
+      },
+      "DirectoryEntry": {
+        "$ref": "./protocol.schema.json#/$defs/DirectoryEntry"
+      },
+      "DirectoryPage": {
+        "$ref": "./protocol.schema.json#/$defs/DirectoryPage"
+      },
+      "DirectoryPublication": {
+        "$ref": "./protocol.schema.json#/$defs/DirectoryPublication"
+      },
+      "DisclosureClaim": {
+        "$ref": "./protocol.schema.json#/$defs/DisclosureClaim"
+      },
+      "DisclosureRecord": {
+        "$ref": "./protocol.schema.json#/$defs/DisclosureRecord"
+      },
+      "DisclosureRequest": {
+        "$ref": "./protocol.schema.json#/$defs/DisclosureRequest"
+      },
+      "EnrollmentRequest": {
+        "$ref": "./protocol.schema.json#/$defs/EnrollmentRequest"
+      },
+      "EventReceipt": {
+        "$ref": "./protocol.schema.json#/$defs/EventReceipt"
+      },
+      "EventSubmission": {
+        "$ref": "./protocol.schema.json#/$defs/EventSubmission"
+      },
+      "GoalCommand": {
+        "$ref": "./protocol.schema.json#/$defs/GoalCommand"
+      },
+      "GoalRecord": {
+        "$ref": "./protocol.schema.json#/$defs/GoalRecord"
+      },
+      "GoalRecordPage": {
+        "$ref": "./protocol.schema.json#/$defs/GoalRecordPage"
+      },
+      "GoalSubmission": {
+        "$ref": "./protocol.schema.json#/$defs/GoalSubmission"
+      },
+      "MembershipCommand": {
+        "$ref": "./protocol.schema.json#/$defs/MembershipCommand"
+      },
+      "MembershipQuery": {
+        "$ref": "./protocol.schema.json#/$defs/MembershipQuery"
+      },
+      "MembershipRecord": {
+        "$ref": "./protocol.schema.json#/$defs/MembershipRecord"
+      },
+      "MembershipRecordPage": {
+        "$ref": "./protocol.schema.json#/$defs/MembershipRecordPage"
+      },
+      "MembershipStatusResponse": {
+        "$ref": "./protocol.schema.json#/$defs/MembershipStatusResponse"
+      },
+      "ObservationRecord": {
+        "$ref": "./protocol.schema.json#/$defs/ObservationRecord"
+      },
+      "ObservationRecordPage": {
+        "$ref": "./protocol.schema.json#/$defs/ObservationRecordPage"
+      },
+      "PerformanceSamplePage": {
+        "$ref": "./protocol.schema.json#/$defs/PerformanceSamplePage"
+      },
+      "ProtocolMessage": {
+        "$ref": "./protocol.schema.json#/$defs/ProtocolMessage"
+      },
+      "RequestDecision": {
+        "$ref": "./protocol.schema.json#/$defs/RequestDecision"
+      },
+      "TaskControlCommand": {
+        "$ref": "./protocol.schema.json#/$defs/TaskControlCommand"
+      },
+      "TaskView": {
+        "$ref": "./protocol.schema.json#/$defs/TaskView"
+      },
+      "TaskViewPage": {
+        "$ref": "./protocol.schema.json#/$defs/TaskViewPage"
+      },
+      "ApiError": {
+        "$ref": "./protocol.schema.json#/$defs/ApiError"
+      }
+    },
+    "securitySchemes": {
+      "DPoP": {
+        "type": "http",
+        "scheme": "DPoP",
+        "description": "Key-bound access token plus per-request DPoP proof. Scope alone grants no authority."
+      }
+    }
+  }
+}

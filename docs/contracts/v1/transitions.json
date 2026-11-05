@@ -1,0 +1,1111 @@
+{
+  "description": "Declarative Q1 transition rules and guard examples, not an executable runtime.",
+  "guards": {
+    "authenticated": "The acting identity has been authenticated by the receiving service.",
+    "authorised": "Current owner policy and role checks permit this action; ordinary approval cannot override deny.",
+    "membership_current": "Required online membership checks succeeded for the affected participants.",
+    "contract_exact": "The requested immutable contract is available and matches the request.",
+    "admission_open": "The capability is accepting new work and is not draining for an upgrade.",
+    "pending_capacity": "The pending-task limit can accommodate this acceptance atomically.",
+    "unit_verified": "The original goal agent allocated this request unit and its binding is valid under Q2/Q3.",
+    "before_acceptance_deadline": "The local decision time is strictly before acceptBy.",
+    "deadline_reached": "The applicable input/work/finite-goal deadline has been reached.",
+    "before_work_deadline": "The deciding runtime is strictly before every applicable deadline; tasks always have one, while a goal may lack its own overall deadline.",
+    "finite_goal": "The goal kind is finite.",
+    "standing_goal": "The goal kind is standing.",
+    "goal_deadline_configured": "The finite goal has an explicit or inherited effective deadline.",
+    "inputs_valid": "Required input is available and satisfies its accepted schema.",
+    "approvals_valid": "Every required operation-specific approval is valid for this action now.",
+    "running_capacity": "A running-task slot can be obtained within the owner limit.",
+    "no_stop_request": "Cancellation and security controls do not prohibit beginning this work.",
+    "reconciled_safe": "Interrupted work has a reconciled outcome permitting this continuation without unsafe replay.",
+    "cessation_confirmed": "Stopping or never-starting is confirmed, including affected delegated work.",
+    "not_already_completed": "Work has not already completed; already-finished execution is not rewritten as cancellation.",
+    "completion_reported": "The provider durably reported completion in time; this is not result validation.",
+    "definitive_failure": "A declared failure or definitive inability is established, not merely lost contact.",
+    "owner_command": "An authorised owner issued the management command.",
+    "revision_matches": "The owner command targets the current revision; serialisation prevents lost updates.",
+    "criteria_pass": "The owner-approved satisfaction criteria pass with recorded evidence.",
+    "no_progress_possible": "No new permitted plan step can proceed; a temporary reason is recorded.",
+    "blockers_cleared": "The relevant temporary blockers are cleared under current permissions and limits.",
+    "blockers_remain": "The owner resumed pursuit but another temporary blocker remains.",
+    "allowance_increased": "The owner explicitly raised the total limit without resetting used units.",
+    "event_schema_valid": "The authorised source event matches its registered type/schema and content limits.",
+    "same_event_content": "The authenticated source/event ID already has identical content.",
+    "new_event_identity": "The source/event ID is new within the deduplication guarantee.",
+    "processing_pending": "The inbox item has not already produced its recorded work intents.",
+    "dispatch_scope_permitted": "The current goal/accepted-task scope permits this intent; terminal goal results cannot create fresh goal-plan work.",
+    "required_validation_passes": "The step dependency has the required completion, schema and application checks.",
+    "same_request_content": "The authenticated requester/request ID has the same semantic content as the stored request.",
+    "prerequisites_unmet": "A current execution prerequisite is unmet and a wait reason is recorded.",
+    "security_stop_applies": "A known security suspension or revocation requires affected work to pause at safe points.",
+    "methods_approved": "Every method/check reference used for the plan is currently owner-approved.",
+    "graph_valid": "Step identities, dependencies, acyclicity and explicit input bindings are valid.",
+    "revision_allowance_available": "The goal can record another revision attempt without resetting or exceeding its allowance."
+  },
+  "rules": [
+    {
+      "id": "R01",
+      "entity": "request",
+      "from": [
+        "pending"
+      ],
+      "event": "accept",
+      "to": "accepted",
+      "guards": [
+        "authenticated",
+        "authorised",
+        "membership_current",
+        "contract_exact",
+        "admission_open",
+        "pending_capacity",
+        "unit_verified",
+        "before_acceptance_deadline"
+      ],
+      "effects": [
+        "Persist request decision, accepted terms and task identity together before acknowledgement."
+      ]
+    },
+    {
+      "id": "R02",
+      "entity": "request",
+      "from": [
+        "pending",
+        "absent"
+      ],
+      "event": "withdraw",
+      "to": "withdrawn",
+      "guards": [
+        "authenticated",
+        "authorised"
+      ],
+      "effects": [
+        "Persist closure; delayed delivery cannot start work."
+      ]
+    },
+    {
+      "id": "R03",
+      "entity": "request",
+      "from": [
+        "accepted"
+      ],
+      "event": "withdraw",
+      "to": "accepted",
+      "guards": [
+        "authenticated",
+        "authorised"
+      ],
+      "effects": [
+        "Return existing task reference; do not fabricate an unaccepted request."
+      ]
+    },
+    {
+      "id": "R04",
+      "entity": "request",
+      "from": [
+        "pending"
+      ],
+      "event": "decline",
+      "to": "declined",
+      "guards": [
+        "authenticated"
+      ],
+      "effects": [
+        "Persist safe refusal reason; no task is created."
+      ]
+    },
+    {
+      "id": "R05",
+      "entity": "request",
+      "from": [
+        "pending"
+      ],
+      "event": "acceptance_deadline",
+      "to": "expired",
+      "guards": [
+        "deadline_reached"
+      ],
+      "effects": [
+        "Close pending acceptance; requester still needs the provider decision to resolve a missing reply."
+      ]
+    },
+    {
+      "id": "R06",
+      "entity": "request",
+      "from": [
+        "accepted",
+        "declined",
+        "withdrawn",
+        "expired"
+      ],
+      "event": "redeliver",
+      "to": "unchanged",
+      "guards": [
+        "authenticated",
+        "authorised",
+        "same_request_content"
+      ],
+      "effects": [
+        "Return stored decision after current access checks; never create another task."
+      ]
+    },
+    {
+      "id": "T01",
+      "entity": "task_progress",
+      "from": [
+        "waiting"
+      ],
+      "event": "prerequisites_ready",
+      "to": "ready",
+      "guards": [
+        "inputs_valid",
+        "approvals_valid",
+        "authorised",
+        "before_work_deadline"
+      ],
+      "effects": [
+        "Persist readyAt and readiness order."
+      ]
+    },
+    {
+      "id": "T02",
+      "entity": "task_progress",
+      "from": [
+        "ready"
+      ],
+      "event": "start",
+      "to": "running",
+      "guards": [
+        "authenticated",
+        "authorised",
+        "membership_current",
+        "inputs_valid",
+        "approvals_valid",
+        "running_capacity",
+        "no_stop_request",
+        "before_work_deadline"
+      ],
+      "effects": [
+        "Recheck execution boundaries; obtain a running slot."
+      ]
+    },
+    {
+      "id": "T03",
+      "entity": "task_progress",
+      "from": [
+        "waiting",
+        "ready",
+        "running"
+      ],
+      "event": "interrupted",
+      "to": "recovering",
+      "guards": [],
+      "effects": [
+        "Preserve records and uncertain effects; do not replay automatically."
+      ]
+    },
+    {
+      "id": "T04",
+      "entity": "task_progress",
+      "from": [
+        "recovering"
+      ],
+      "event": "reconcile",
+      "to": "waiting",
+      "guards": [
+        "reconciled_safe",
+        "authorised",
+        "before_work_deadline"
+      ],
+      "effects": [
+        "Reevaluate prerequisites under the original terms."
+      ]
+    },
+    {
+      "id": "T05",
+      "entity": "task",
+      "from": [
+        "open"
+      ],
+      "event": "complete",
+      "to": "completed",
+      "guards": [
+        "authenticated",
+        "completion_reported",
+        "before_work_deadline"
+      ],
+      "effects": [
+        "Record provider completion independently of validation."
+      ]
+    },
+    {
+      "id": "T06",
+      "entity": "task",
+      "from": [
+        "open"
+      ],
+      "event": "fail",
+      "to": "failed",
+      "guards": [
+        "definitive_failure"
+      ],
+      "effects": [
+        "Preserve failure reason and any uncertain external effects."
+      ]
+    },
+    {
+      "id": "T07",
+      "entity": "task",
+      "from": [
+        "open"
+      ],
+      "event": "expire",
+      "to": "expired",
+      "guards": [
+        "deadline_reached"
+      ],
+      "effects": [
+        "Stop new work; request cancellation where execution/delegation may remain unfinished."
+      ]
+    },
+    {
+      "id": "T08",
+      "entity": "task",
+      "from": [
+        "open"
+      ],
+      "event": "confirm_cancel",
+      "to": "cancelled",
+      "guards": [
+        "authenticated",
+        "cessation_confirmed",
+        "not_already_completed"
+      ],
+      "effects": [
+        "Preserve actual stop evidence; completion racing first remains completed."
+      ]
+    },
+    {
+      "id": "T09",
+      "entity": "task",
+      "from": [
+        "expired"
+      ],
+      "event": "late_observation",
+      "to": "expired",
+      "guards": [
+        "authenticated"
+      ],
+      "effects": [
+        "Record actual completion/stopping evidence or result; never reopen expired work."
+      ]
+    },
+    {
+      "id": "T10",
+      "entity": "task",
+      "from": [
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "event": "late_observation",
+      "to": "unchanged",
+      "guards": [
+        "authenticated"
+      ],
+      "effects": [
+        "Preserve terminal lifecycle; update permitted observations and validation evidence independently."
+      ]
+    },
+    {
+      "id": "T11",
+      "entity": "task",
+      "from": [
+        "open"
+      ],
+      "event": "request_cancel",
+      "to": "open",
+      "guards": [
+        "authenticated",
+        "authorised"
+      ],
+      "effects": [
+        "Record cancellation request and propagate to unfinished children; do not claim stopping is confirmed."
+      ]
+    },
+    {
+      "id": "T12",
+      "entity": "task_progress",
+      "from": [
+        "waiting",
+        "ready"
+      ],
+      "event": "prerequisite_lost",
+      "to": "waiting",
+      "guards": [
+        "prerequisites_unmet"
+      ],
+      "effects": [
+        "Record blockers and prevent execution until current checks pass."
+      ]
+    },
+    {
+      "id": "T13",
+      "entity": "task_progress",
+      "from": [
+        "running"
+      ],
+      "event": "security_stop",
+      "to": "recovering",
+      "guards": [
+        "security_stop_applies"
+      ],
+      "effects": [
+        "Block affected operations immediately and arrange a safe pause; retain actual running/stopping observations under Q2."
+      ]
+    },
+    {
+      "id": "G01",
+      "entity": "goal",
+      "from": [
+        "active",
+        "blocked",
+        "suspended"
+      ],
+      "event": "finite_satisfaction",
+      "to": "achieved",
+      "guards": [
+        "finite_goal",
+        "criteria_pass",
+        "before_work_deadline"
+      ],
+      "effects": [
+        "Stop plan dispatch; withdraw unanswered requests; valid accepted tasks may finish."
+      ]
+    },
+    {
+      "id": "G02",
+      "entity": "goal",
+      "from": [
+        "active",
+        "blocked"
+      ],
+      "event": "standing_satisfaction",
+      "to": "active",
+      "guards": [
+        "standing_goal",
+        "criteria_pass"
+      ],
+      "effects": [
+        "Report satisfaction and continue monitoring; standing goals do not become achieved."
+      ]
+    },
+    {
+      "id": "G03",
+      "entity": "goal",
+      "from": [
+        "active"
+      ],
+      "event": "temporary_obstacle",
+      "to": "blocked",
+      "guards": [
+        "no_progress_possible"
+      ],
+      "effects": [
+        "Record blockers and bounded reassessment; keep accepted task outcomes visible."
+      ]
+    },
+    {
+      "id": "G04",
+      "entity": "goal",
+      "from": [
+        "blocked"
+      ],
+      "event": "reassess",
+      "to": "active",
+      "guards": [
+        "blockers_cleared",
+        "authorised",
+        "before_work_deadline"
+      ],
+      "effects": [
+        "Resume only permitted pursuit; do not reset allowance counters."
+      ]
+    },
+    {
+      "id": "G05",
+      "entity": "goal",
+      "from": [
+        "active",
+        "blocked"
+      ],
+      "event": "suspend",
+      "to": "suspended",
+      "guards": [
+        "owner_command",
+        "revision_matches"
+      ],
+      "effects": [
+        "Stop plan dispatch and withdraw unanswered requests; accepted tasks may finish."
+      ]
+    },
+    {
+      "id": "G06",
+      "entity": "goal",
+      "from": [
+        "suspended"
+      ],
+      "event": "resume",
+      "to": "active",
+      "guards": [
+        "owner_command",
+        "revision_matches",
+        "blockers_cleared",
+        "authorised",
+        "before_work_deadline"
+      ],
+      "effects": [
+        "Explicitly resume pursuit under current constraints."
+      ]
+    },
+    {
+      "id": "G07",
+      "entity": "goal",
+      "from": [
+        "suspended"
+      ],
+      "event": "resume_with_blocker",
+      "to": "blocked",
+      "guards": [
+        "owner_command",
+        "revision_matches",
+        "blockers_remain"
+      ],
+      "effects": [
+        "Resume owner permission to pursue; record the remaining blocker."
+      ]
+    },
+    {
+      "id": "G08",
+      "entity": "goal",
+      "from": [
+        "active",
+        "blocked",
+        "suspended"
+      ],
+      "event": "cancel",
+      "to": "cancelled",
+      "guards": [
+        "owner_command",
+        "revision_matches"
+      ],
+      "effects": [
+        "End goal pursuit; withdraw unanswered requests and request child cancellation; track uncertain stopping separately."
+      ]
+    },
+    {
+      "id": "G09",
+      "entity": "goal",
+      "from": [
+        "active",
+        "blocked",
+        "suspended"
+      ],
+      "event": "fail",
+      "to": "failed",
+      "guards": [
+        "definitive_failure"
+      ],
+      "effects": [
+        "End pursuit, withdraw unanswered requests, request cancellation of unfinished tasks, and preserve effects."
+      ]
+    },
+    {
+      "id": "G10",
+      "entity": "goal",
+      "from": [
+        "active",
+        "blocked",
+        "suspended"
+      ],
+      "event": "finite_deadline",
+      "to": "expired",
+      "guards": [
+        "finite_goal",
+        "goal_deadline_configured",
+        "deadline_reached"
+      ],
+      "effects": [
+        "End pursuit; apply expiry cleanup without claiming child work stopped."
+      ]
+    },
+    {
+      "id": "G11",
+      "entity": "goal",
+      "from": [
+        "blocked"
+      ],
+      "event": "increase_allowance_and_reassess",
+      "to": "active",
+      "guards": [
+        "owner_command",
+        "revision_matches",
+        "allowance_increased",
+        "blockers_cleared",
+        "authorised",
+        "before_work_deadline"
+      ],
+      "effects": [
+        "Keep requestsUsed unchanged; preserve all permissions and deadlines."
+      ]
+    },
+    {
+      "id": "E01",
+      "entity": "event_receipt",
+      "from": [
+        "absent"
+      ],
+      "event": "receive",
+      "to": "pending",
+      "guards": [
+        "authenticated",
+        "authorised",
+        "event_schema_valid",
+        "new_event_identity"
+      ],
+      "effects": [
+        "Persist receipt and inbox item before acknowledgement."
+      ]
+    },
+    {
+      "id": "E02",
+      "entity": "event_receipt",
+      "from": [
+        "pending",
+        "processed",
+        "ignored"
+      ],
+      "event": "redeliver",
+      "to": "unchanged",
+      "guards": [
+        "authenticated",
+        "same_event_content"
+      ],
+      "effects": [
+        "Return original receipt; do not create another work instance."
+      ]
+    },
+    {
+      "id": "E03",
+      "entity": "event_receipt",
+      "from": [
+        "pending"
+      ],
+      "event": "process",
+      "to": "processed",
+      "guards": [
+        "processing_pending"
+      ],
+      "effects": [
+        "Persist goal updates, work intents and processing marker in one local transaction."
+      ]
+    },
+    {
+      "id": "O01",
+      "entity": "outgoing_intent",
+      "from": [
+        "pending"
+      ],
+      "event": "claim_dispatch",
+      "to": "claimed",
+      "guards": [
+        "authenticated",
+        "authorised",
+        "membership_current",
+        "dispatch_scope_permitted"
+      ],
+      "effects": [
+        "Serialise claim with local goal changes; afterward an in-flight race requires withdrawal/reconciliation."
+      ]
+    },
+    {
+      "id": "P01",
+      "entity": "plan_step",
+      "from": [
+        "waiting"
+      ],
+      "event": "dependencies_pass",
+      "to": "ready",
+      "guards": [
+        "required_validation_passes",
+        "authorised"
+      ],
+      "effects": [
+        "Permit scheduling subject to current goal, deadline and capacity checks."
+      ]
+    },
+    {
+      "id": "P02",
+      "entity": "plan_activation",
+      "from": [
+        "candidate"
+      ],
+      "event": "activate",
+      "to": "active",
+      "guards": [
+        "methods_approved",
+        "graph_valid",
+        "authorised",
+        "dispatch_scope_permitted"
+      ],
+      "effects": [
+        "Atomically update the goal plan reference; preserve accepted work and prevent two active revisions."
+      ]
+    },
+    {
+      "id": "P03",
+      "entity": "plan_revision_attempt",
+      "from": [
+        "eligible"
+      ],
+      "event": "begin_replanning",
+      "to": "counted",
+      "guards": [
+        "revision_allowance_available",
+        "authorised",
+        "dispatch_scope_permitted"
+      ],
+      "effects": [
+        "Record a consumed revision attempt before planning; a failed attempt does not reset usage."
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "name": "Timely approved admission",
+      "ruleId": "R01",
+      "from": "pending",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": true,
+        "contract_exact": true,
+        "admission_open": true,
+        "pending_capacity": true,
+        "unit_verified": true,
+        "before_acceptance_deadline": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Full queue prevents admission",
+      "ruleId": "R01",
+      "from": "pending",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": true,
+        "contract_exact": true,
+        "admission_open": true,
+        "pending_capacity": false,
+        "unit_verified": true,
+        "before_acceptance_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Expired acceptance window prevents admission",
+      "ruleId": "R01",
+      "from": "pending",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": true,
+        "contract_exact": true,
+        "admission_open": true,
+        "pending_capacity": true,
+        "unit_verified": true,
+        "before_acceptance_deadline": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Old contract cannot be substituted",
+      "ruleId": "R01",
+      "from": "pending",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": true,
+        "contract_exact": false,
+        "admission_open": true,
+        "pending_capacity": true,
+        "unit_verified": true,
+        "before_acceptance_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Withdrawn request cannot later be accepted",
+      "ruleId": "R01",
+      "from": "withdrawn",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": true,
+        "contract_exact": true,
+        "admission_open": true,
+        "pending_capacity": true,
+        "unit_verified": true,
+        "before_acceptance_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Withdrawal can precede request delivery",
+      "ruleId": "R02",
+      "from": "absent",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Withdrawal after acceptance returns accepted work",
+      "ruleId": "R03",
+      "from": "accepted",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Missing input prevents execution",
+      "ruleId": "T02",
+      "from": "ready",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": true,
+        "inputs_valid": false,
+        "approvals_valid": true,
+        "running_capacity": true,
+        "no_stop_request": true,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Expired approval prevents execution",
+      "ruleId": "T02",
+      "from": "ready",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": true,
+        "inputs_valid": true,
+        "approvals_valid": false,
+        "running_capacity": true,
+        "no_stop_request": true,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Security suspension prevents execution",
+      "ruleId": "T02",
+      "from": "ready",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": false,
+        "inputs_valid": true,
+        "approvals_valid": true,
+        "running_capacity": true,
+        "no_stop_request": true,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Cancel request prevents queued task starting",
+      "ruleId": "T02",
+      "from": "ready",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": true,
+        "inputs_valid": true,
+        "approvals_valid": true,
+        "running_capacity": true,
+        "no_stop_request": false,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Unknown external effects prevent replay",
+      "ruleId": "T04",
+      "from": "recovering",
+      "guardValues": {
+        "reconciled_safe": false,
+        "authorised": true,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Unconfirmed remote stopping is not cancellation",
+      "ruleId": "T08",
+      "from": "open",
+      "guardValues": {
+        "authenticated": true,
+        "cessation_confirmed": false,
+        "not_already_completed": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Already-finished work cannot be called cancelled",
+      "ruleId": "T08",
+      "from": "open",
+      "guardValues": {
+        "authenticated": true,
+        "cessation_confirmed": true,
+        "not_already_completed": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Late result preserves expired task",
+      "ruleId": "T09",
+      "from": "expired",
+      "guardValues": {
+        "authenticated": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Terminal task cannot return to completion lifecycle",
+      "ruleId": "T05",
+      "from": "expired",
+      "guardValues": {
+        "authenticated": true,
+        "completion_reported": true,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Finite goal can achieve from accepted work while suspended",
+      "ruleId": "G01",
+      "from": "suspended",
+      "guardValues": {
+        "finite_goal": true,
+        "criteria_pass": true,
+        "before_work_deadline": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Missing evidence cannot achieve goal",
+      "ruleId": "G01",
+      "from": "active",
+      "guardValues": {
+        "finite_goal": true,
+        "criteria_pass": false,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Late evidence cannot achieve expired goal",
+      "ruleId": "G01",
+      "from": "expired",
+      "guardValues": {
+        "finite_goal": true,
+        "criteria_pass": true,
+        "before_work_deadline": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Standing satisfaction does not end pursuit",
+      "ruleId": "G02",
+      "from": "active",
+      "guardValues": {
+        "standing_goal": true,
+        "criteria_pass": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Standing goal cannot use finite achievement transition",
+      "ruleId": "G01",
+      "from": "active",
+      "guardValues": {
+        "finite_goal": false,
+        "criteria_pass": true,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Ordinary unblock event cannot resume explicit suspension",
+      "ruleId": "G04",
+      "from": "suspended",
+      "guardValues": {
+        "blockers_cleared": true,
+        "authorised": true,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Owner cancellation ends pursuit with child outcomes separate",
+      "ruleId": "G08",
+      "from": "active",
+      "guardValues": {
+        "owner_command": true,
+        "revision_matches": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Stale owner command cannot overwrite a new revision",
+      "ruleId": "G05",
+      "from": "active",
+      "guardValues": {
+        "owner_command": true,
+        "revision_matches": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Suspension does not stop finite goal expiry",
+      "ruleId": "G10",
+      "from": "suspended",
+      "guardValues": {
+        "finite_goal": true,
+        "goal_deadline_configured": true,
+        "deadline_reached": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Budget increase cannot resurrect cancelled goal",
+      "ruleId": "G11",
+      "from": "cancelled",
+      "guardValues": {
+        "owner_command": true,
+        "revision_matches": true,
+        "allowance_increased": true,
+        "blockers_cleared": true,
+        "authorised": true,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Budget increase cannot bypass another blocker",
+      "ruleId": "G11",
+      "from": "blocked",
+      "guardValues": {
+        "owner_command": true,
+        "revision_matches": true,
+        "allowance_increased": true,
+        "blockers_cleared": false,
+        "authorised": true,
+        "before_work_deadline": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Duplicate event returns same processed receipt",
+      "ruleId": "E02",
+      "from": "processed",
+      "guardValues": {
+        "authenticated": true,
+        "same_event_content": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Changed payload under same event ID is not a duplicate",
+      "ruleId": "E02",
+      "from": "processed",
+      "guardValues": {
+        "authenticated": true,
+        "same_event_content": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Completed inbox item cannot create work again",
+      "ruleId": "E03",
+      "from": "processed",
+      "guardValues": {
+        "processing_pending": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Terminal goal plan cannot claim fresh dispatch",
+      "ruleId": "O01",
+      "from": "pending",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "membership_current": true,
+        "dispatch_scope_permitted": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Failed application validation blocks dependent step",
+      "ruleId": "P01",
+      "from": "waiting",
+      "guardValues": {
+        "required_validation_passes": false,
+        "authorised": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Changed payload cannot reuse an accepted request identity",
+      "ruleId": "R06",
+      "from": "accepted",
+      "guardValues": {
+        "authenticated": true,
+        "authorised": true,
+        "same_request_content": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Unapproved method cannot become an active plan",
+      "ruleId": "P02",
+      "from": "candidate",
+      "guardValues": {
+        "methods_approved": false,
+        "graph_valid": true,
+        "authorised": true,
+        "dispatch_scope_permitted": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Exhausted revisions prevent another planning attempt",
+      "ruleId": "P03",
+      "from": "eligible",
+      "guardValues": {
+        "revision_allowance_available": false,
+        "authorised": true,
+        "dispatch_scope_permitted": true
+      },
+      "permitted": false
+    }
+  ]
+}

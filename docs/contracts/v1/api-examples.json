@@ -1,0 +1,691 @@
+{
+  "valid": [
+    {
+      "name": "online disclosure request",
+      "schema": "DisclosureRequest",
+      "data": {
+        "transferId": "00000000-0000-4000-8000-000000000604",
+        "actionId": "00000000-0000-4000-8000-000000000617",
+        "originRef": {
+          "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+          "artifactId": "00000000-0000-4000-8000-000000000602",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+        },
+        "senderAgentId": "00000000-0000-4000-8000-000000000605",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+        "context": {
+          "kind": "request",
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000605",
+            "goalId": "00000000-0000-4000-8000-000000000607"
+          },
+          "requestId": "00000000-0000-4000-8000-000000000608",
+          "operationId": "00000000-0000-4000-8000-000000000609"
+        },
+        "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "purpose": "reference-check",
+        "deleteBy": "2026-11-06T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z"
+      }
+    },
+    {
+      "name": "pending authority is not a grant",
+      "schema": "DisclosureRecord",
+      "data": {
+        "disclosureId": "00000000-0000-4000-8000-000000000610",
+        "request": {
+          "transferId": "00000000-0000-4000-8000-000000000604",
+          "actionId": "00000000-0000-4000-8000-000000000617",
+          "originRef": {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+            "artifactId": "00000000-0000-4000-8000-000000000602",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+          },
+          "senderAgentId": "00000000-0000-4000-8000-000000000605",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+          "context": {
+            "kind": "request",
+            "rootGoalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000605",
+              "goalId": "00000000-0000-4000-8000-000000000607"
+            },
+            "requestId": "00000000-0000-4000-8000-000000000608",
+            "operationId": "00000000-0000-4000-8000-000000000609"
+          },
+          "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "purpose": "reference-check",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+        "state": "pending",
+        "revision": 1,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "policyRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "claimState": "unclaimed"
+      }
+    },
+    {
+      "name": "approved disclosure metadata",
+      "schema": "DisclosureRecord",
+      "data": {
+        "disclosureId": "00000000-0000-4000-8000-000000000610",
+        "request": {
+          "transferId": "00000000-0000-4000-8000-000000000604",
+          "actionId": "00000000-0000-4000-8000-000000000617",
+          "originRef": {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+            "artifactId": "00000000-0000-4000-8000-000000000602",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+          },
+          "senderAgentId": "00000000-0000-4000-8000-000000000605",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+          "context": {
+            "kind": "request",
+            "rootGoalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000605",
+              "goalId": "00000000-0000-4000-8000-000000000607"
+            },
+            "requestId": "00000000-0000-4000-8000-000000000608",
+            "operationId": "00000000-0000-4000-8000-000000000609"
+          },
+          "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "purpose": "reference-check",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+        "state": "approved",
+        "revision": 1,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "policyRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "claimState": "unclaimed"
+      }
+    },
+    {
+      "name": "recipient claim reference",
+      "schema": "DisclosureClaim",
+      "data": {
+        "disclosureId": "00000000-0000-4000-8000-000000000610",
+        "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+        "transferId": "00000000-0000-4000-8000-000000000604"
+      }
+    },
+    {
+      "name": "claimed exact recipient",
+      "schema": "DisclosureRecord",
+      "data": {
+        "disclosureId": "00000000-0000-4000-8000-000000000610",
+        "request": {
+          "transferId": "00000000-0000-4000-8000-000000000604",
+          "actionId": "00000000-0000-4000-8000-000000000617",
+          "originRef": {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+            "artifactId": "00000000-0000-4000-8000-000000000602",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+          },
+          "senderAgentId": "00000000-0000-4000-8000-000000000605",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+          "context": {
+            "kind": "request",
+            "rootGoalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000605",
+              "goalId": "00000000-0000-4000-8000-000000000607"
+            },
+            "requestId": "00000000-0000-4000-8000-000000000608",
+            "operationId": "00000000-0000-4000-8000-000000000609"
+          },
+          "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "purpose": "reference-check",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+        "state": "approved",
+        "revision": 1,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "policyRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "claimState": "claimed",
+        "claimedByAgentId": "00000000-0000-4000-8000-000000000606",
+        "claimedAt": "2026-11-05T12:00:30Z"
+      }
+    },
+    {
+      "name": "safe API error",
+      "schema": "ApiError",
+      "data": {
+        "requestId": "00000000-0000-4000-8000-000000000613",
+        "code": "conflict",
+        "message": "Revision conflict."
+      }
+    },
+    {
+      "name": "bounded membership query",
+      "schema": "MembershipQuery",
+      "data": {
+        "queryId": "00000000-0000-4000-8000-000000000614",
+        "agentIds": [
+          "00000000-0000-4000-8000-000000000601",
+          "00000000-0000-4000-8000-000000000605"
+        ]
+      }
+    },
+    {
+      "name": "goal create uses registered definition",
+      "schema": "GoalSubmission",
+      "data": {
+        "commandId": "00000000-0000-4000-8000-000000000615",
+        "goalId": "00000000-0000-4000-8000-000000000607",
+        "goalTypeRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      }
+    },
+    {
+      "name": "supervisor frame is scoped by channel",
+      "schema": "WorkerChannelFrame",
+      "data": {
+        "jobId": "00000000-0000-4000-8000-000000000611",
+        "generation": 1,
+        "sequence": 0,
+        "kind": "result",
+        "payload": {
+          "status": "done"
+        }
+      }
+    },
+    {
+      "name": "control backup manifest",
+      "schema": "BackupControlManifest",
+      "data": {
+        "backupId": "00000000-0000-4000-8000-000000000612",
+        "authorityRef": {
+          "kind": "agent",
+          "id": "00000000-0000-4000-8000-000000000601"
+        },
+        "createdAt": "2026-11-05T12:00:00Z",
+        "deleteBy": "2026-11-12T12:00:00Z",
+        "schemaRevision": "0001",
+        "buildVersion": "0.1.0",
+        "controlContentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "ciphertextSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "payloadIncluded": false,
+        "tableSetVersion": "control-v1",
+        "signingKeyId": "owner-backup-1"
+      }
+    },
+    {
+      "name": "activate registered goal type",
+      "schema": "ActivationCommand",
+      "data": {
+        "commandId": "00000000-0000-4000-8000-000000000616",
+        "expectedRevision": 0,
+        "kind": "goal_type",
+        "definitionRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "command": "activate"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "disclosure request changed after approval",
+      "schema": "DisclosureRecord",
+      "data": {
+        "disclosureId": "00000000-0000-4000-8000-000000000610",
+        "request": {
+          "transferId": "00000000-0000-4000-8000-000000000604",
+          "actionId": "00000000-0000-4000-8000-000000000617",
+          "originRef": {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+            "artifactId": "00000000-0000-4000-8000-000000000602",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+          },
+          "senderAgentId": "00000000-0000-4000-8000-000000000605",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000999",
+          "context": {
+            "kind": "request",
+            "rootGoalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000605",
+              "goalId": "00000000-0000-4000-8000-000000000607"
+            },
+            "requestId": "00000000-0000-4000-8000-000000000608",
+            "operationId": "00000000-0000-4000-8000-000000000609"
+          },
+          "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "purpose": "reference-check",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+        "state": "approved",
+        "revision": 1,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "policyRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "claimState": "unclaimed"
+      },
+      "expectedError": "disclosure_digest_mismatch"
+    },
+    {
+      "name": "wrong disclosure claimant",
+      "schema": "DisclosureRecord",
+      "data": {
+        "disclosureId": "00000000-0000-4000-8000-000000000610",
+        "request": {
+          "transferId": "00000000-0000-4000-8000-000000000604",
+          "actionId": "00000000-0000-4000-8000-000000000617",
+          "originRef": {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+            "artifactId": "00000000-0000-4000-8000-000000000602",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+          },
+          "senderAgentId": "00000000-0000-4000-8000-000000000605",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+          "context": {
+            "kind": "request",
+            "rootGoalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000605",
+              "goalId": "00000000-0000-4000-8000-000000000607"
+            },
+            "requestId": "00000000-0000-4000-8000-000000000608",
+            "operationId": "00000000-0000-4000-8000-000000000609"
+          },
+          "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "purpose": "reference-check",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+        "state": "approved",
+        "revision": 1,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "policyRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "claimState": "claimed",
+        "claimedByAgentId": "00000000-0000-4000-8000-000000000999",
+        "claimedAt": "2026-11-05T12:00:30Z"
+      },
+      "expectedError": "disclosure_claimant_mismatch"
+    },
+    {
+      "name": "claim after expiry",
+      "schema": "DisclosureRecord",
+      "data": {
+        "disclosureId": "00000000-0000-4000-8000-000000000610",
+        "request": {
+          "transferId": "00000000-0000-4000-8000-000000000604",
+          "actionId": "00000000-0000-4000-8000-000000000617",
+          "originRef": {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+            "artifactId": "00000000-0000-4000-8000-000000000602",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+          },
+          "senderAgentId": "00000000-0000-4000-8000-000000000605",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+          "context": {
+            "kind": "request",
+            "rootGoalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000605",
+              "goalId": "00000000-0000-4000-8000-000000000607"
+            },
+            "requestId": "00000000-0000-4000-8000-000000000608",
+            "operationId": "00000000-0000-4000-8000-000000000609"
+          },
+          "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "purpose": "reference-check",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+        "state": "approved",
+        "revision": 1,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "policyRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "claimState": "claimed",
+        "claimedByAgentId": "00000000-0000-4000-8000-000000000606",
+        "claimedAt": "2026-11-05T12:01:00Z"
+      },
+      "expectedError": "disclosure_claim_after_expiry"
+    },
+    {
+      "name": "disclosure extends data lifetime",
+      "schema": "DisclosureRecord",
+      "data": {
+        "disclosureId": "00000000-0000-4000-8000-000000000610",
+        "request": {
+          "transferId": "00000000-0000-4000-8000-000000000604",
+          "actionId": "00000000-0000-4000-8000-000000000617",
+          "originRef": {
+            "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+            "artifactId": "00000000-0000-4000-8000-000000000602",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+          },
+          "senderAgentId": "00000000-0000-4000-8000-000000000605",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+          "context": {
+            "kind": "request",
+            "rootGoalRef": {
+              "agentId": "00000000-0000-4000-8000-000000000605",
+              "goalId": "00000000-0000-4000-8000-000000000607"
+            },
+            "requestId": "00000000-0000-4000-8000-000000000608",
+            "operationId": "00000000-0000-4000-8000-000000000609"
+          },
+          "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "purpose": "reference-check",
+          "deleteBy": "2026-11-06T12:00:00Z",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+        "state": "approved",
+        "revision": 1,
+        "createdAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-07T12:00:00Z",
+        "policyRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "claimState": "unclaimed"
+      },
+      "expectedError": "disclosure_extends_authority"
+    },
+    {
+      "name": "unsigned origin override",
+      "schema": "DisclosureRequest",
+      "data": {
+        "transferId": "00000000-0000-4000-8000-000000000604",
+        "actionId": "00000000-0000-4000-8000-000000000617",
+        "originRef": {
+          "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+          "artifactId": "00000000-0000-4000-8000-000000000602",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+        },
+        "senderAgentId": "00000000-0000-4000-8000-000000000605",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+        "context": {
+          "kind": "request",
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000605",
+            "goalId": "00000000-0000-4000-8000-000000000607"
+          },
+          "requestId": "00000000-0000-4000-8000-000000000608",
+          "operationId": "00000000-0000-4000-8000-000000000609"
+        },
+        "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "purpose": "reference-check",
+        "deleteBy": "2026-11-06T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "originTrusted": true
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "arbitrary redirect target",
+      "schema": "DisclosureRequest",
+      "data": {
+        "transferId": "00000000-0000-4000-8000-000000000604",
+        "actionId": "00000000-0000-4000-8000-000000000617",
+        "originRef": {
+          "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+          "artifactId": "00000000-0000-4000-8000-000000000602",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+        },
+        "senderAgentId": "00000000-0000-4000-8000-000000000605",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+        "context": {
+          "kind": "request",
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000605",
+            "goalId": "00000000-0000-4000-8000-000000000607"
+          },
+          "requestId": "00000000-0000-4000-8000-000000000608",
+          "operationId": "00000000-0000-4000-8000-000000000609"
+        },
+        "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "purpose": "reference-check",
+        "deleteBy": "2026-11-06T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "originUrl": "https://untrusted.example.test"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "claim repurposed to another transfer",
+      "schema": "DisclosureClaim",
+      "data": {
+        "disclosureId": "00000000-0000-4000-8000-000000000610",
+        "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+        "transferId": "00000000-0000-4000-8000-000000000999"
+      },
+      "expectedError": "disclosure_claim_binding_mismatch"
+    },
+    {
+      "name": "secret API traceback",
+      "schema": "ApiError",
+      "data": {
+        "requestId": "00000000-0000-4000-8000-000000000613",
+        "code": "conflict",
+        "message": "Revision conflict.",
+        "traceback": "synthetic-forbidden"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "unbounded status batch",
+      "schema": "MembershipQuery",
+      "data": {
+        "queryId": "00000000-0000-4000-8000-000000000614",
+        "agentIds": [
+          "00000000-0000-4000-8000-000000000700",
+          "00000000-0000-4000-8000-000000000701",
+          "00000000-0000-4000-8000-000000000702",
+          "00000000-0000-4000-8000-000000000703",
+          "00000000-0000-4000-8000-000000000704",
+          "00000000-0000-4000-8000-000000000705",
+          "00000000-0000-4000-8000-000000000706",
+          "00000000-0000-4000-8000-000000000707",
+          "00000000-0000-4000-8000-000000000708",
+          "00000000-0000-4000-8000-000000000709",
+          "00000000-0000-4000-8000-000000000710",
+          "00000000-0000-4000-8000-000000000711",
+          "00000000-0000-4000-8000-000000000712",
+          "00000000-0000-4000-8000-000000000713",
+          "00000000-0000-4000-8000-000000000714",
+          "00000000-0000-4000-8000-000000000715",
+          "00000000-0000-4000-8000-000000000716",
+          "00000000-0000-4000-8000-000000000717",
+          "00000000-0000-4000-8000-000000000718",
+          "00000000-0000-4000-8000-000000000719",
+          "00000000-0000-4000-8000-000000000720",
+          "00000000-0000-4000-8000-000000000721",
+          "00000000-0000-4000-8000-000000000722",
+          "00000000-0000-4000-8000-000000000723",
+          "00000000-0000-4000-8000-000000000724",
+          "00000000-0000-4000-8000-000000000725",
+          "00000000-0000-4000-8000-000000000726",
+          "00000000-0000-4000-8000-000000000727",
+          "00000000-0000-4000-8000-000000000728",
+          "00000000-0000-4000-8000-000000000729",
+          "00000000-0000-4000-8000-000000000730",
+          "00000000-0000-4000-8000-000000000731",
+          "00000000-0000-4000-8000-000000000732",
+          "00000000-0000-4000-8000-000000000733",
+          "00000000-0000-4000-8000-000000000734",
+          "00000000-0000-4000-8000-000000000735",
+          "00000000-0000-4000-8000-000000000736",
+          "00000000-0000-4000-8000-000000000737",
+          "00000000-0000-4000-8000-000000000738",
+          "00000000-0000-4000-8000-000000000739",
+          "00000000-0000-4000-8000-000000000740",
+          "00000000-0000-4000-8000-000000000741",
+          "00000000-0000-4000-8000-000000000742",
+          "00000000-0000-4000-8000-000000000743",
+          "00000000-0000-4000-8000-000000000744",
+          "00000000-0000-4000-8000-000000000745",
+          "00000000-0000-4000-8000-000000000746",
+          "00000000-0000-4000-8000-000000000747",
+          "00000000-0000-4000-8000-000000000748",
+          "00000000-0000-4000-8000-000000000749",
+          "00000000-0000-4000-8000-000000000750"
+        ]
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "self-assigned goal owner",
+      "schema": "GoalSubmission",
+      "data": {
+        "commandId": "00000000-0000-4000-8000-000000000615",
+        "goalId": "00000000-0000-4000-8000-000000000607",
+        "goalTypeRef": {
+          "name": "disclosure",
+          "version": "1",
+          "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "ownerId": "00000000-0000-4000-8000-000000000999"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "launcher arbitrary command",
+      "schema": "WorkerChannelFrame",
+      "data": {
+        "jobId": "00000000-0000-4000-8000-000000000611",
+        "generation": 1,
+        "sequence": 0,
+        "kind": "result",
+        "payload": {
+          "status": "done"
+        },
+        "shell": "synthetic-forbidden"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "implicit payload backup",
+      "schema": "BackupControlManifest",
+      "data": {
+        "backupId": "00000000-0000-4000-8000-000000000612",
+        "authorityRef": {
+          "kind": "agent",
+          "id": "00000000-0000-4000-8000-000000000601"
+        },
+        "createdAt": "2026-11-05T12:00:00Z",
+        "deleteBy": "2026-11-12T12:00:00Z",
+        "schemaRevision": "0001",
+        "buildVersion": "0.1.0",
+        "controlContentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "ciphertextSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "payloadIncluded": true,
+        "tableSetVersion": "control-v1",
+        "signingKeyId": "owner-backup-1"
+      },
+      "expectedError": "shape"
+    },
+    {
+      "name": "backup lifetime reversed",
+      "schema": "BackupControlManifest",
+      "data": {
+        "backupId": "00000000-0000-4000-8000-000000000612",
+        "authorityRef": {
+          "kind": "agent",
+          "id": "00000000-0000-4000-8000-000000000601"
+        },
+        "createdAt": "2026-11-05T12:00:00Z",
+        "deleteBy": "2026-11-05T12:00:00Z",
+        "schemaRevision": "0001",
+        "buildVersion": "0.1.0",
+        "controlContentSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "ciphertextSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "payloadIncluded": false,
+        "tableSetVersion": "control-v1",
+        "signingKeyId": "owner-backup-1"
+      },
+      "expectedError": "backup_time_order"
+    }
+  ],
+  "disclosureRecord": {
+    "disclosureId": "00000000-0000-4000-8000-000000000610",
+    "request": {
+      "transferId": "00000000-0000-4000-8000-000000000604",
+      "actionId": "00000000-0000-4000-8000-000000000617",
+      "originRef": {
+        "authorityAgentId": "00000000-0000-4000-8000-000000000601",
+        "artifactId": "00000000-0000-4000-8000-000000000602",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "originalOwnerId": "00000000-0000-4000-8000-000000000603"
+      },
+      "senderAgentId": "00000000-0000-4000-8000-000000000605",
+      "recipientAgentId": "00000000-0000-4000-8000-000000000606",
+      "context": {
+        "kind": "request",
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000605",
+          "goalId": "00000000-0000-4000-8000-000000000607"
+        },
+        "requestId": "00000000-0000-4000-8000-000000000608",
+        "operationId": "00000000-0000-4000-8000-000000000609"
+      },
+      "dataSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "purpose": "reference-check",
+      "deleteBy": "2026-11-06T12:00:00Z",
+      "completeBy": "2026-11-05T12:10:00Z"
+    },
+    "requestSha256": "9c469f3780f83edfde8d6256aee0feeae6250d7de169630db3d1b6a27c29eefa",
+    "state": "approved",
+    "revision": 1,
+    "createdAt": "2026-11-05T12:00:00Z",
+    "expiresAt": "2026-11-05T12:01:00Z",
+    "policyRef": {
+      "name": "disclosure",
+      "version": "1",
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    "claimState": "unclaimed"
+  }
+}

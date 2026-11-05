@@ -1,0 +1,40 @@
+# 31: Restore into quarantine and reconcile authority
+
+Type: task
+Status: ready-for-agent
+Blocked by: 30
+Milestone: M5
+Execution: Not started.
+Updated: 2026-11-05
+
+**What to build:** An operator restores verified control records into isolated read-only service and enables only work whose current authority, accounting and effects can be reconciled.
+
+## Acceptance criteria
+
+- [ ] Restore into isolated storage with egress/dispatch disabled; reject tampered, wrong-signer, expired or incompatible archives and verify the independent trusted signer registry.
+- [ ] Apply independently retained current deletion/revocation/fencing records, expire restored authority and revoke old sessions/coordinator claims before considering fresh work.
+- [ ] Missing latest usage/action/child ledgers or deletion history quarantines affected state; payload loss stays explicit and missing records never prove non-execution.
+- [ ] Requery live identity/membership and reconcile supervisor, allocations, child tasks and external effects before enabling proven-safe operations; unknown effects retain reservations/tombstones.
+- [ ] Run the specified disk-loss drill with known control/payload records, verify excluded payloads stay excluded and measure control RPO/read-only RTO against the one-hour gates without inventing a full-work recovery bound.
+- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
+- [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
+
+## Verification scope
+
+Acceptance IDs: A55, A77, A82. This ticket contributes its stated slice of
+these checks; cross-cutting acceptance remains pending until all required
+slices and integrated qualification pass. The approved specification and
+versioned profiles supply exact schemas, limits, invariants and test cases.
+
+## Design basis
+
+- Source milestone: [M5: Knowledge and artifacts](../../framework/issues/06-knowledge-and-artifacts.md).
+- [Approved v0.1 specification](../../framework/spec.md).
+- [Implementation and operations](../../framework/implementation-and-operations.md).
+- [Workload and release gates](../../framework/workload-and-release.md).
+- [Requirement/acceptance/test-family mapping](../../framework/traceability.json).
+- [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
+
+## Comments
+
+- 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.

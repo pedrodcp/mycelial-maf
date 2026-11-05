@@ -1,0 +1,482 @@
+[
+  {
+    "method": "POST",
+    "path": "/v1/networks/{networkId}/enrollment",
+    "operationId": "enrollAgent",
+    "audience": "network",
+    "scope": "network:membership:enroll",
+    "requestSchema": "EnrollmentRequest",
+    "responseSchema": "MembershipRecord",
+    "status": 202
+  },
+  {
+    "method": "POST",
+    "path": "/v1/networks/{networkId}/membership/status",
+    "operationId": "verifyMembership",
+    "audience": "network",
+    "scope": "network:membership:verify",
+    "requestSchema": "MembershipQuery",
+    "responseSchema": "MembershipStatusResponse",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/networks/{networkId}/membership/commands",
+    "operationId": "manageMembership",
+    "audience": "network",
+    "scope": "network:membership:admin",
+    "requestSchema": "MembershipCommand",
+    "responseSchema": "MembershipRecord",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/networks/{networkId}/membership",
+    "operationId": "listMembership",
+    "audience": "network",
+    "scope": "network:membership:admin",
+    "requestSchema": null,
+    "responseSchema": "MembershipRecordPage",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/networks/{networkId}/directory",
+    "operationId": "listDirectory",
+    "audience": "network",
+    "scope": "network:directory:read",
+    "requestSchema": null,
+    "responseSchema": "DirectoryPage",
+    "status": 200
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/networks/{networkId}/directory/{agentId}",
+    "operationId": "publishEndpoint",
+    "audience": "network",
+    "scope": "network:directory:publish",
+    "requestSchema": "DirectoryPublication",
+    "responseSchema": "DirectoryEntry",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/networks/{networkId}/capabilities",
+    "operationId": "publishCapability",
+    "audience": "network",
+    "scope": "network:directory:publish",
+    "requestSchema": "CapabilityPublication",
+    "responseSchema": "CapabilityPublication",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/networks/{networkId}/capabilities/{agentId}/{name}/{version}/{sha256}",
+    "operationId": "getCapability",
+    "audience": "network",
+    "scope": "network:directory:read",
+    "requestSchema": null,
+    "responseSchema": "CapabilityPublication",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/messages",
+    "operationId": "receiveMessage",
+    "audience": "peer",
+    "scope": "peer:message:deliver",
+    "requestSchema": "ProtocolMessage",
+    "responseSchema": "ApiReceipt",
+    "status": 202
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{agentId}/receipts/{commandId}",
+    "operationId": "readPeerReceipt",
+    "audience": "peer",
+    "scope": "peer:task:read",
+    "requestSchema": null,
+    "responseSchema": "ApiReceipt",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{agentId}/requests/{requestId}",
+    "operationId": "readRequest",
+    "audience": "peer",
+    "scope": "peer:task:read",
+    "requestSchema": null,
+    "responseSchema": "RequestDecision",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{agentId}/tasks/{taskId}",
+    "operationId": "readPeerTask",
+    "audience": "peer",
+    "scope": "peer:task:read",
+    "requestSchema": null,
+    "responseSchema": "TaskView",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/events",
+    "operationId": "ingestEvent",
+    "audience": "peer",
+    "scope": "peer:event:publish",
+    "requestSchema": "EventSubmission",
+    "responseSchema": "EventReceipt",
+    "status": 202
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/allocations",
+    "operationId": "allocateUnit",
+    "audience": "peer",
+    "scope": "peer:budget:allocate",
+    "requestSchema": "AllocationRequest",
+    "responseSchema": "AllocationRecord",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/allocations/claims",
+    "operationId": "claimUnit",
+    "audience": "peer",
+    "scope": "peer:budget:claim",
+    "requestSchema": "AllocationClaim",
+    "responseSchema": "AllocationRecord",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/disclosures",
+    "operationId": "requestDisclosure",
+    "audience": "peer",
+    "scope": "peer:disclosure:request",
+    "requestSchema": "DisclosureRequest",
+    "responseSchema": "DisclosureRecord",
+    "status": 202
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/disclosures/claims",
+    "operationId": "claimDisclosure",
+    "audience": "peer",
+    "scope": "peer:disclosure:claim",
+    "requestSchema": "DisclosureClaim",
+    "responseSchema": "DisclosureRecord",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{agentId}/disclosures/{disclosureId}",
+    "operationId": "readDisclosure",
+    "audience": "peer",
+    "scope": "peer:disclosure:read",
+    "requestSchema": null,
+    "responseSchema": "DisclosureRecord",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/artifacts",
+    "operationId": "declareArtifactPeer",
+    "audience": "peer",
+    "scope": "peer:artifact:transfer",
+    "requestSchema": "ArtifactDeclaration",
+    "responseSchema": "ArtifactManifest",
+    "status": 201
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/agents/{agentId}/artifacts/{artifactId}/content",
+    "operationId": "uploadArtifactPeer",
+    "audience": "peer",
+    "scope": "peer:artifact:transfer",
+    "requestSchema": "binary",
+    "responseSchema": "ArtifactManifest",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{agentId}/artifacts/{artifactId}",
+    "operationId": "readArtifactPeer",
+    "audience": "peer",
+    "scope": "peer:artifact:transfer",
+    "requestSchema": null,
+    "responseSchema": "ArtifactManifest",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{agentId}/artifacts/{artifactId}/content",
+    "operationId": "downloadArtifactPeer",
+    "audience": "peer",
+    "scope": "peer:artifact:transfer",
+    "requestSchema": null,
+    "responseSchema": "binary",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/owner/agents/{agentId}/artifacts",
+    "operationId": "declareArtifactOwner",
+    "audience": "owner",
+    "scope": "owner:artifact:manage",
+    "requestSchema": "ArtifactDeclaration",
+    "responseSchema": "ArtifactManifest",
+    "status": 201
+  },
+  {
+    "method": "PUT",
+    "path": "/v1/owner/agents/{agentId}/artifacts/{artifactId}/content",
+    "operationId": "uploadArtifactOwner",
+    "audience": "owner",
+    "scope": "owner:artifact:manage",
+    "requestSchema": "binary",
+    "responseSchema": "ArtifactManifest",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/artifacts/{artifactId}",
+    "operationId": "readArtifactOwner",
+    "audience": "owner",
+    "scope": "owner:artifact:manage",
+    "requestSchema": null,
+    "responseSchema": "ArtifactManifest",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/artifacts/{artifactId}/content",
+    "operationId": "downloadArtifactOwner",
+    "audience": "owner",
+    "scope": "owner:artifact:manage",
+    "requestSchema": null,
+    "responseSchema": "binary",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/owner/agents/{agentId}/goals",
+    "operationId": "submitGoal",
+    "audience": "owner",
+    "scope": "owner:goal:manage",
+    "requestSchema": "GoalSubmission",
+    "responseSchema": "GoalRecord",
+    "status": 201
+  },
+  {
+    "method": "POST",
+    "path": "/v1/owner/agents/{agentId}/events",
+    "operationId": "ingestOwnerEvent",
+    "audience": "owner",
+    "scope": "owner:event:publish",
+    "requestSchema": "EventSubmission",
+    "responseSchema": "EventReceipt",
+    "status": 202
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/goals/{goalId}",
+    "operationId": "readGoal",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "GoalRecord",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/owner/agents/{agentId}/goals/{goalId}/commands",
+    "operationId": "commandGoal",
+    "audience": "owner",
+    "scope": "owner:goal:manage",
+    "requestSchema": "GoalCommand",
+    "responseSchema": "GoalRecord",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/tasks/{taskId}",
+    "operationId": "readOwnerTask",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "TaskView",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/tasks/{taskId}/result",
+    "operationId": "readOwnerResult",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "binary",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/owner/agents/{agentId}/tasks/{taskId}/commands",
+    "operationId": "commandTask",
+    "audience": "owner",
+    "scope": "owner:task:manage",
+    "requestSchema": "TaskControlCommand",
+    "responseSchema": "TaskView",
+    "status": 202
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/approvals/{approvalId}",
+    "operationId": "readApproval",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "ApprovalRecord",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/owner/agents/{agentId}/approvals/{approvalId}/commands",
+    "operationId": "commandApproval",
+    "audience": "owner",
+    "scope": "owner:approval:manage",
+    "requestSchema": "ApprovalCommand",
+    "responseSchema": "ApprovalRecord",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/owner/agents/{agentId}/definitions",
+    "operationId": "registerDefinition",
+    "audience": "owner",
+    "scope": "owner:policy:manage",
+    "requestSchema": "DefinitionRegistration",
+    "responseSchema": "ApiReceipt",
+    "status": 201
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/definitions/{name}/{version}/{sha256}",
+    "operationId": "readDefinition",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "DefinitionRegistration",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/receipts/{commandId}",
+    "operationId": "readOwnerReceipt",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "ApiReceipt",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/owner/agents/{agentId}/activations",
+    "operationId": "activateDefinition",
+    "audience": "owner",
+    "scope": "owner:policy:manage",
+    "requestSchema": "ActivationCommand",
+    "responseSchema": "DefinitionActivation",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/observations/{observationId}",
+    "operationId": "readObservation",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "ObservationRecord",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/deletions/{reportId}",
+    "operationId": "readDeletion",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "DeletionReport",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/goals",
+    "operationId": "listOwnerGoals",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "GoalRecordPage",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/tasks",
+    "operationId": "listOwnerTasks",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "TaskViewPage",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/approvals",
+    "operationId": "listOwnerApprovals",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "ApprovalRecordPage",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/observations",
+    "operationId": "listOwnerObservations",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "ObservationRecordPage",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/performance",
+    "operationId": "listOwnerPerformance",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "PerformanceSamplePage",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/activations",
+    "operationId": "listOwnerActivations",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "DefinitionActivationPage",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/diagnostics",
+    "operationId": "readDiagnostics",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "DiagnosticsRecord",
+    "status": 200
+  }
+]

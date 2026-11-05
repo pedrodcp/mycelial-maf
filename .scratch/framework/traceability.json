@@ -1,0 +1,1487 @@
+{
+  "version": 1,
+  "updated": "2026-11-05",
+  "evidenceStatus": "planned-runtime-tests",
+  "requirements": [
+    {
+      "id": "N1",
+      "acceptanceIds": [
+        "A02",
+        "A12",
+        "A24",
+        "A61"
+      ]
+    },
+    {
+      "id": "N2",
+      "acceptanceIds": [
+        "A01",
+        "A17"
+      ]
+    },
+    {
+      "id": "N3",
+      "acceptanceIds": [
+        "A12",
+        "A13",
+        "A61"
+      ]
+    },
+    {
+      "id": "N4",
+      "acceptanceIds": [
+        "A12",
+        "A54",
+        "A61"
+      ]
+    },
+    {
+      "id": "N5",
+      "acceptanceIds": [
+        "A24"
+      ]
+    },
+    {
+      "id": "C1",
+      "acceptanceIds": [
+        "A01",
+        "A14",
+        "A40",
+        "A41"
+      ]
+    },
+    {
+      "id": "C2",
+      "acceptanceIds": [
+        "A05",
+        "A39"
+      ]
+    },
+    {
+      "id": "C3",
+      "acceptanceIds": [
+        "A05",
+        "A12"
+      ]
+    },
+    {
+      "id": "C4",
+      "acceptanceIds": [
+        "A39",
+        "A82"
+      ]
+    },
+    {
+      "id": "C5",
+      "acceptanceIds": [
+        "A40"
+      ]
+    },
+    {
+      "id": "T1",
+      "acceptanceIds": [
+        "A03",
+        "A49"
+      ]
+    },
+    {
+      "id": "T2",
+      "acceptanceIds": [
+        "A01",
+        "A04",
+        "A14"
+      ]
+    },
+    {
+      "id": "T3",
+      "acceptanceIds": [
+        "A04",
+        "A13"
+      ]
+    },
+    {
+      "id": "T4",
+      "acceptanceIds": [
+        "A04",
+        "A55"
+      ]
+    },
+    {
+      "id": "T5",
+      "acceptanceIds": [
+        "A07",
+        "A28",
+        "A54"
+      ]
+    },
+    {
+      "id": "T6",
+      "acceptanceIds": [
+        "A03",
+        "A06",
+        "A67"
+      ]
+    },
+    {
+      "id": "T7",
+      "acceptanceIds": [
+        "A06",
+        "A55"
+      ]
+    },
+    {
+      "id": "T8",
+      "acceptanceIds": [
+        "A09",
+        "A73"
+      ]
+    },
+    {
+      "id": "T9",
+      "acceptanceIds": [
+        "A29",
+        "A46"
+      ]
+    },
+    {
+      "id": "T10",
+      "acceptanceIds": [
+        "A35",
+        "A51"
+      ]
+    },
+    {
+      "id": "T11",
+      "acceptanceIds": [
+        "A36"
+      ]
+    },
+    {
+      "id": "T12",
+      "acceptanceIds": [
+        "A41",
+        "A73"
+      ]
+    },
+    {
+      "id": "T13",
+      "acceptanceIds": [
+        "A42"
+      ]
+    },
+    {
+      "id": "T14",
+      "acceptanceIds": [
+        "A43",
+        "A54"
+      ]
+    },
+    {
+      "id": "T15",
+      "acceptanceIds": [
+        "A44",
+        "A57",
+        "A70"
+      ]
+    },
+    {
+      "id": "T16",
+      "acceptanceIds": [
+        "A45",
+        "A68"
+      ]
+    },
+    {
+      "id": "T17",
+      "acceptanceIds": [
+        "A49"
+      ]
+    },
+    {
+      "id": "X1",
+      "acceptanceIds": [
+        "A52",
+        "A79"
+      ]
+    },
+    {
+      "id": "X2",
+      "acceptanceIds": [
+        "A53",
+        "A66"
+      ]
+    },
+    {
+      "id": "X3",
+      "acceptanceIds": [
+        "A54"
+      ]
+    },
+    {
+      "id": "X4",
+      "acceptanceIds": [
+        "A55"
+      ]
+    },
+    {
+      "id": "X5",
+      "acceptanceIds": [
+        "A48",
+        "A56"
+      ]
+    },
+    {
+      "id": "X6",
+      "acceptanceIds": [
+        "A57"
+      ]
+    },
+    {
+      "id": "G1",
+      "acceptanceIds": [
+        "A23"
+      ]
+    },
+    {
+      "id": "G2",
+      "acceptanceIds": [
+        "A10",
+        "A32",
+        "A34"
+      ]
+    },
+    {
+      "id": "G3",
+      "acceptanceIds": [
+        "A23"
+      ]
+    },
+    {
+      "id": "G4",
+      "acceptanceIds": [
+        "A11",
+        "A23"
+      ]
+    },
+    {
+      "id": "G5",
+      "acceptanceIds": [
+        "A22",
+        "A46"
+      ]
+    },
+    {
+      "id": "G6",
+      "acceptanceIds": [
+        "A22",
+        "A44"
+      ]
+    },
+    {
+      "id": "G7",
+      "acceptanceIds": [
+        "A10",
+        "A45"
+      ]
+    },
+    {
+      "id": "G8",
+      "acceptanceIds": [
+        "A11",
+        "A64"
+      ]
+    },
+    {
+      "id": "G9",
+      "acceptanceIds": [
+        "A26"
+      ]
+    },
+    {
+      "id": "G10",
+      "acceptanceIds": [
+        "A27"
+      ]
+    },
+    {
+      "id": "G11",
+      "acceptanceIds": [
+        "A28",
+        "A51"
+      ]
+    },
+    {
+      "id": "G12",
+      "acceptanceIds": [
+        "A31",
+        "A69"
+      ]
+    },
+    {
+      "id": "G13",
+      "acceptanceIds": [
+        "A32"
+      ]
+    },
+    {
+      "id": "G14",
+      "acceptanceIds": [
+        "A33"
+      ]
+    },
+    {
+      "id": "G15",
+      "acceptanceIds": [
+        "A34"
+      ]
+    },
+    {
+      "id": "G16",
+      "acceptanceIds": [
+        "A46"
+      ]
+    },
+    {
+      "id": "G17",
+      "acceptanceIds": [
+        "A47"
+      ]
+    },
+    {
+      "id": "G18",
+      "acceptanceIds": [
+        "A48",
+        "A56"
+      ]
+    },
+    {
+      "id": "G19",
+      "acceptanceIds": [
+        "A50"
+      ]
+    },
+    {
+      "id": "E1",
+      "acceptanceIds": [
+        "A10",
+        "A21"
+      ]
+    },
+    {
+      "id": "E2",
+      "acceptanceIds": [
+        "A21"
+      ]
+    },
+    {
+      "id": "E3",
+      "acceptanceIds": [
+        "A21",
+        "A22"
+      ]
+    },
+    {
+      "id": "E4",
+      "acceptanceIds": [
+        "A22",
+        "A46"
+      ]
+    },
+    {
+      "id": "P1",
+      "acceptanceIds": [
+        "A18",
+        "A64"
+      ]
+    },
+    {
+      "id": "P2",
+      "acceptanceIds": [
+        "A18",
+        "A30",
+        "A65"
+      ]
+    },
+    {
+      "id": "P3",
+      "acceptanceIds": [
+        "A18",
+        "A30",
+        "A65"
+      ]
+    },
+    {
+      "id": "P4",
+      "acceptanceIds": [
+        "A08",
+        "A66"
+      ]
+    },
+    {
+      "id": "P5",
+      "acceptanceIds": [
+        "A30",
+        "A66"
+      ]
+    },
+    {
+      "id": "P6",
+      "acceptanceIds": [
+        "A64",
+        "A65"
+      ]
+    },
+    {
+      "id": "P7",
+      "acceptanceIds": [
+        "A66"
+      ]
+    },
+    {
+      "id": "P8",
+      "acceptanceIds": [
+        "A66"
+      ]
+    },
+    {
+      "id": "P9",
+      "acceptanceIds": [
+        "A67",
+        "A70"
+      ]
+    },
+    {
+      "id": "P10",
+      "acceptanceIds": [
+        "A65",
+        "A79"
+      ]
+    },
+    {
+      "id": "I1",
+      "acceptanceIds": [
+        "A17",
+        "A58"
+      ]
+    },
+    {
+      "id": "I2",
+      "acceptanceIds": [
+        "A58",
+        "A59"
+      ]
+    },
+    {
+      "id": "I3",
+      "acceptanceIds": [
+        "A17",
+        "A79"
+      ]
+    },
+    {
+      "id": "I4",
+      "acceptanceIds": [
+        "A17",
+        "A80"
+      ]
+    },
+    {
+      "id": "I5",
+      "acceptanceIds": [
+        "A80"
+      ]
+    },
+    {
+      "id": "I6",
+      "acceptanceIds": [
+        "A58",
+        "A78"
+      ]
+    },
+    {
+      "id": "I7",
+      "acceptanceIds": [
+        "A59",
+        "A81"
+      ]
+    },
+    {
+      "id": "I8",
+      "acceptanceIds": [
+        "A60",
+        "A81"
+      ]
+    },
+    {
+      "id": "I9",
+      "acceptanceIds": [
+        "A61",
+        "A82"
+      ]
+    },
+    {
+      "id": "I10",
+      "acceptanceIds": [
+        "A62",
+        "A79"
+      ]
+    },
+    {
+      "id": "I11",
+      "acceptanceIds": [
+        "A63",
+        "A81"
+      ]
+    },
+    {
+      "id": "K1",
+      "acceptanceIds": [
+        "A15",
+        "A71"
+      ]
+    },
+    {
+      "id": "K2",
+      "acceptanceIds": [
+        "A71"
+      ]
+    },
+    {
+      "id": "K3",
+      "acceptanceIds": [
+        "A71",
+        "A76"
+      ]
+    },
+    {
+      "id": "K4",
+      "acceptanceIds": [
+        "A71"
+      ]
+    },
+    {
+      "id": "V1",
+      "acceptanceIds": [
+        "A14",
+        "A37"
+      ]
+    },
+    {
+      "id": "V2",
+      "acceptanceIds": [
+        "A14"
+      ]
+    },
+    {
+      "id": "V3",
+      "acceptanceIds": [
+        "A37"
+      ]
+    },
+    {
+      "id": "V4",
+      "acceptanceIds": [
+        "A38"
+      ]
+    },
+    {
+      "id": "V5",
+      "acceptanceIds": [
+        "A74"
+      ]
+    },
+    {
+      "id": "R1",
+      "acceptanceIds": [
+        "A15",
+        "A75"
+      ]
+    },
+    {
+      "id": "R2",
+      "acceptanceIds": [
+        "A75"
+      ]
+    },
+    {
+      "id": "R3",
+      "acceptanceIds": [
+        "A75"
+      ]
+    },
+    {
+      "id": "O1",
+      "acceptanceIds": [
+        "A04",
+        "A78"
+      ]
+    },
+    {
+      "id": "O2",
+      "acceptanceIds": [
+        "A13",
+        "A63"
+      ]
+    },
+    {
+      "id": "O3",
+      "acceptanceIds": [
+        "A13",
+        "A78"
+      ]
+    },
+    {
+      "id": "D1",
+      "acceptanceIds": [
+        "A19",
+        "A76"
+      ]
+    },
+    {
+      "id": "D2",
+      "acceptanceIds": [
+        "A19",
+        "A76"
+      ]
+    },
+    {
+      "id": "D3",
+      "acceptanceIds": [
+        "A73"
+      ]
+    },
+    {
+      "id": "D4",
+      "acceptanceIds": [
+        "A72"
+      ]
+    },
+    {
+      "id": "D5",
+      "acceptanceIds": [
+        "A76"
+      ]
+    },
+    {
+      "id": "D6",
+      "acceptanceIds": [
+        "A77"
+      ]
+    },
+    {
+      "id": "O4",
+      "acceptanceIds": [
+        "A78"
+      ]
+    },
+    {
+      "id": "O5",
+      "acceptanceIds": [
+        "A81",
+        "A85"
+      ]
+    },
+    {
+      "id": "O6",
+      "acceptanceIds": [
+        "A21",
+        "A55",
+        "A79"
+      ]
+    },
+    {
+      "id": "O7",
+      "acceptanceIds": [
+        "A77",
+        "A82"
+      ]
+    },
+    {
+      "id": "H1",
+      "acceptanceIds": [
+        "A80"
+      ]
+    },
+    {
+      "id": "H2",
+      "acceptanceIds": [
+        "A70",
+        "A72",
+        "A79"
+      ]
+    },
+    {
+      "id": "F1",
+      "acceptanceIds": [
+        "A16",
+        "A83"
+      ]
+    },
+    {
+      "id": "F2",
+      "acceptanceIds": [
+        "A20",
+        "A84"
+      ]
+    },
+    {
+      "id": "F3",
+      "acceptanceIds": [
+        "A85"
+      ]
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "A01",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-APPLICATIONS"
+      ]
+    },
+    {
+      "id": "A02",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-IDENTITY"
+      ]
+    },
+    {
+      "id": "A03",
+      "testFamilies": [
+        "TC-COLLAB"
+      ]
+    },
+    {
+      "id": "A04",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A05",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A06",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A07",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A08",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-POLICY"
+      ]
+    },
+    {
+      "id": "A09",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-POLICY"
+      ]
+    },
+    {
+      "id": "A10",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A11",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A12",
+      "testFamilies": [
+        "TC-IDENTITY"
+      ]
+    },
+    {
+      "id": "A13",
+      "testFamilies": [
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A14",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A15",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A16",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-APPLICATIONS"
+      ]
+    },
+    {
+      "id": "A17",
+      "testFamilies": [
+        "TC-IDENTITY",
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A18",
+      "testFamilies": [
+        "TC-POLICY"
+      ]
+    },
+    {
+      "id": "A19",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A20",
+      "testFamilies": [
+        "TC-CAPACITY"
+      ]
+    },
+    {
+      "id": "A21",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A22",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A23",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A24",
+      "testFamilies": [
+        "TC-GOALS",
+        "TC-IDENTITY"
+      ]
+    },
+    {
+      "id": "A25",
+      "testFamilies": [
+        "TC-GOALS",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A26",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A27",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A28",
+      "testFamilies": [
+        "TC-GOALS",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A29",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-GOALS",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A30",
+      "testFamilies": [
+        "TC-GOALS",
+        "TC-POLICY"
+      ]
+    },
+    {
+      "id": "A31",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A32",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A33",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A34",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A35",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A36",
+      "testFamilies": [
+        "TC-COLLAB"
+      ]
+    },
+    {
+      "id": "A37",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A38",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A39",
+      "testFamilies": [
+        "TC-EXECUTION",
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A40",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A41",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A42",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-EXECUTION",
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A43",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A44",
+      "testFamilies": [
+        "TC-EXECUTION",
+        "TC-CAPACITY"
+      ]
+    },
+    {
+      "id": "A45",
+      "testFamilies": [
+        "TC-EXECUTION",
+        "TC-CAPACITY"
+      ]
+    },
+    {
+      "id": "A46",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A47",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A48",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A49",
+      "testFamilies": [
+        "TC-COLLAB"
+      ]
+    },
+    {
+      "id": "A50",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A51",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A52",
+      "testFamilies": [
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A53",
+      "testFamilies": [
+        "TC-POLICY",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A54",
+      "testFamilies": [
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A55",
+      "testFamilies": [
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A56",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A57",
+      "testFamilies": [
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A58",
+      "testFamilies": [
+        "TC-IDENTITY"
+      ]
+    },
+    {
+      "id": "A59",
+      "testFamilies": [
+        "TC-IDENTITY"
+      ]
+    },
+    {
+      "id": "A60",
+      "testFamilies": [
+        "TC-IDENTITY"
+      ]
+    },
+    {
+      "id": "A61",
+      "testFamilies": [
+        "TC-IDENTITY"
+      ]
+    },
+    {
+      "id": "A62",
+      "testFamilies": [
+        "TC-IDENTITY",
+        "TC-EXECUTION"
+      ]
+    },
+    {
+      "id": "A63",
+      "testFamilies": [
+        "TC-IDENTITY",
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A64",
+      "testFamilies": [
+        "TC-POLICY"
+      ]
+    },
+    {
+      "id": "A65",
+      "testFamilies": [
+        "TC-POLICY"
+      ]
+    },
+    {
+      "id": "A66",
+      "testFamilies": [
+        "TC-POLICY"
+      ]
+    },
+    {
+      "id": "A67",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A68",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A69",
+      "testFamilies": [
+        "TC-GOALS"
+      ]
+    },
+    {
+      "id": "A70",
+      "testFamilies": [
+        "TC-EXECUTION",
+        "TC-OPERATIONS",
+        "TC-CAPACITY"
+      ]
+    },
+    {
+      "id": "A71",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A72",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A73",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-IDENTITY",
+        "TC-POLICY",
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A74",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A75",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A76",
+      "testFamilies": [
+        "TC-DATA"
+      ]
+    },
+    {
+      "id": "A77",
+      "testFamilies": [
+        "TC-DATA",
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A78",
+      "testFamilies": [
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A79",
+      "testFamilies": [
+        "TC-EXECUTION",
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A80",
+      "testFamilies": [
+        "TC-COLLAB",
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A81",
+      "testFamilies": [
+        "TC-IDENTITY",
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A82",
+      "testFamilies": [
+        "TC-OPERATIONS"
+      ]
+    },
+    {
+      "id": "A83",
+      "testFamilies": [
+        "TC-APPLICATIONS"
+      ]
+    },
+    {
+      "id": "A84",
+      "testFamilies": [
+        "TC-CAPACITY"
+      ]
+    },
+    {
+      "id": "A85",
+      "testFamilies": [
+        "TC-OPERATIONS"
+      ]
+    }
+  ],
+  "testFamilies": [
+    {
+      "id": "TC-COLLAB",
+      "description": "Exact contracts, acceptance, transfer and asynchronous task collaboration",
+      "status": "planned",
+      "acceptanceIds": [
+        "A01",
+        "A02",
+        "A03",
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A08",
+        "A09",
+        "A16",
+        "A29",
+        "A35",
+        "A36",
+        "A40",
+        "A41",
+        "A42",
+        "A43",
+        "A46",
+        "A48",
+        "A49",
+        "A56",
+        "A67",
+        "A73",
+        "A80"
+      ],
+      "procedure": "workload-and-release.md"
+    },
+    {
+      "id": "TC-GOALS",
+      "description": "Structured methods, lifecycle, events, budgets, scheduling and renewal",
+      "status": "planned",
+      "acceptanceIds": [
+        "A10",
+        "A11",
+        "A21",
+        "A22",
+        "A23",
+        "A24",
+        "A25",
+        "A26",
+        "A27",
+        "A28",
+        "A29",
+        "A30",
+        "A31",
+        "A32",
+        "A33",
+        "A34",
+        "A35",
+        "A46",
+        "A47",
+        "A48",
+        "A50",
+        "A51",
+        "A67",
+        "A68",
+        "A69"
+      ],
+      "procedure": "workload-and-release.md"
+    },
+    {
+      "id": "TC-IDENTITY",
+      "description": "Real issuer/PKCE/MFA/DPoP, membership and principal separation",
+      "status": "planned",
+      "acceptanceIds": [
+        "A02",
+        "A12",
+        "A17",
+        "A24",
+        "A58",
+        "A59",
+        "A60",
+        "A61",
+        "A62",
+        "A63",
+        "A73",
+        "A81"
+      ],
+      "procedure": "workload-and-release.md"
+    },
+    {
+      "id": "TC-POLICY",
+      "description": "Policy precedence, exact approval consumption/revocation and broker authority",
+      "status": "planned",
+      "acceptanceIds": [
+        "A08",
+        "A09",
+        "A18",
+        "A30",
+        "A53",
+        "A64",
+        "A65",
+        "A66",
+        "A73"
+      ],
+      "procedure": "workload-and-release.md"
+    },
+    {
+      "id": "TC-EXECUTION",
+      "description": "Workers, action ledger, checkpoints, capacity and uncertain stopping",
+      "status": "planned",
+      "acceptanceIds": [
+        "A04",
+        "A05",
+        "A06",
+        "A07",
+        "A25",
+        "A28",
+        "A29",
+        "A39",
+        "A42",
+        "A43",
+        "A44",
+        "A45",
+        "A52",
+        "A53",
+        "A54",
+        "A55",
+        "A56",
+        "A57",
+        "A62",
+        "A70",
+        "A79"
+      ],
+      "procedure": "workload-and-release.md"
+    },
+    {
+      "id": "TC-DATA",
+      "description": "Provenance, artifact transfer, validation, performance, retention and deletion",
+      "status": "planned",
+      "acceptanceIds": [
+        "A14",
+        "A15",
+        "A19",
+        "A37",
+        "A38",
+        "A41",
+        "A42",
+        "A71",
+        "A72",
+        "A73",
+        "A74",
+        "A75",
+        "A76",
+        "A77"
+      ],
+      "procedure": "workload-and-release.md"
+    },
+    {
+      "id": "TC-OPERATIONS",
+      "description": "Persistence/authority outage, roles, controlled upgrades and safe restore",
+      "status": "planned",
+      "acceptanceIds": [
+        "A13",
+        "A17",
+        "A39",
+        "A40",
+        "A63",
+        "A70",
+        "A77",
+        "A78",
+        "A79",
+        "A80",
+        "A81",
+        "A82",
+        "A85"
+      ],
+      "procedure": "workload-and-release.md"
+    },
+    {
+      "id": "TC-APPLICATIONS",
+      "description": "Independent CSV and checksum fixtures through SDK/API/CLI across owners",
+      "status": "planned",
+      "acceptanceIds": [
+        "A01",
+        "A16",
+        "A83"
+      ],
+      "procedure": "workload-and-release.md"
+    },
+    {
+      "id": "TC-CAPACITY",
+      "description": "Recorded 50-agent load, bounded overload, latency/resource/soak gates",
+      "status": "planned",
+      "acceptanceIds": [
+        "A20",
+        "A44",
+        "A45",
+        "A70",
+        "A84"
+      ],
+      "procedure": "workload-and-release.md"
+    }
+  ]
+}

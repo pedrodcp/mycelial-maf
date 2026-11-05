@@ -1,0 +1,1779 @@
+{
+  "description": "Synthetic Q2 design examples, not authentication or host-isolation tests.",
+  "requestMessage": {
+    "protocolVersion": "1",
+    "kind": "work.request",
+    "messageId": "00000000-0000-4000-8000-000000000012",
+    "sentAt": "2026-11-05T12:00:00Z",
+    "networkId": "00000000-0000-4000-8000-000000000004",
+    "senderAgentId": "00000000-0000-4000-8000-000000000001",
+    "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+    "payload": {
+      "requestId": "00000000-0000-4000-8000-00000000000d",
+      "operationId": "00000000-0000-4000-8000-00000000000e",
+      "rootGoalRef": {
+        "agentId": "00000000-0000-4000-8000-000000000001",
+        "goalId": "00000000-0000-4000-8000-00000000000a"
+      },
+      "capabilityRef": {
+        "providerAgentId": "00000000-0000-4000-8000-000000000002",
+        "name": "example.resource-check",
+        "version": "1",
+        "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+      },
+      "decisionMetadata": {
+        "resourceKind": "synthetic"
+      },
+      "inputDelivery": {
+        "mode": "deferred",
+        "inputRequired": true
+      },
+      "acceptBy": "2026-11-05T12:01:00Z",
+      "inputDueBy": "2026-11-05T12:02:00Z",
+      "completeBy": "2026-11-05T12:10:00Z",
+      "requestUnitRef": {
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "goalId": "00000000-0000-4000-8000-00000000000a",
+        "allocationId": "00000000-0000-4000-8000-00000000000f"
+      }
+    }
+  },
+  "valid": [
+    {
+      "name": "Prepared task worker has no launcher commands or credentials",
+      "schema": "WorkerJob",
+      "data": {
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "attemptId": "00000000-0000-4000-8000-000000000066",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "handlerRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "launchProfileRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "inputRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "state": "prepared",
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z"
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "Local supervisor confirms stopping",
+      "schema": "SupervisorStopEvidence",
+      "data": {
+        "observationId": "00000000-0000-4000-8000-000000000067",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "supervisorId": "00000000-0000-4000-8000-000000000068",
+        "generation": 1,
+        "observedAt": "2026-11-05T12:00:30Z",
+        "state": "stopped",
+        "workerInstanceId": "owner-worker-instance-1"
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "Never-started evidence closes delayed launch",
+      "schema": "SupervisorStopEvidence",
+      "data": {
+        "observationId": "00000000-0000-4000-8000-000000000067",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "supervisorId": "00000000-0000-4000-8000-000000000068",
+        "generation": 1,
+        "observedAt": "2026-11-05T12:00:30Z",
+        "state": "never_started",
+        "launchClosed": true
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "External action intent precedes dispatch",
+      "schema": "ActionIntent",
+      "data": {
+        "actionId": "00000000-0000-4000-8000-000000000069",
+        "actionKey": "inspect-resource",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "generation": 1,
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "adapterRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "purpose": "work",
+        "parametersRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        },
+        "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "state": "recorded",
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z"
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "Failed response can leave effect unknown",
+      "schema": "ActionReceipt",
+      "data": {
+        "receiptId": "00000000-0000-4000-8000-00000000006d",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "actionId": "00000000-0000-4000-8000-000000000069",
+        "observedAt": "2026-11-05T12:00:30Z",
+        "outcome": "failed",
+        "effectState": "unknown",
+        "evidenceRefs": []
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "Validated checkpoint references private state",
+      "schema": "CheckpointRecord",
+      "data": {
+        "checkpointId": "00000000-0000-4000-8000-00000000006a",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "handlerRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "stateRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        },
+        "stateSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "createdAt": "2026-11-05T12:00:30Z",
+        "validation": "validated",
+        "validatorRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "actionReceiptRefs": []
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "Exact allocation binding matches private request intent",
+      "schema": "AllocationBinding",
+      "data": {
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "requestId": "00000000-0000-4000-8000-00000000000d",
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "capabilityRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "acceptBy": "2026-11-05T12:01:00Z",
+        "inputDueBy": "2026-11-05T12:02:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "networkId": "00000000-0000-4000-8000-000000000004",
+        "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+        "scope": "goal_plan",
+        "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+      },
+      "compareRequest": true
+    },
+    {
+      "name": "Allocation request contains binding metadata without raw input",
+      "schema": "AllocationRequest",
+      "data": {
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        }
+      },
+      "compareRequest": true
+    },
+    {
+      "name": "Issued unit remains charged",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 1,
+        "state": "issued",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "unknown"
+        }
+      },
+      "compareRequest": true
+    },
+    {
+      "name": "Claim alone leaves acceptance unknown",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 1,
+        "state": "claimed",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "unknown"
+        },
+        "claimedAt": "2026-11-05T12:00:30Z",
+        "claimedByAgentId": "00000000-0000-4000-8000-000000000002"
+      },
+      "compareRequest": true
+    },
+    {
+      "name": "Provider claims exact bound allocation",
+      "schema": "AllocationClaim",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        }
+      },
+      "compareRequest": true
+    },
+    {
+      "name": "Acceptance is recorded separately from claim",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 1,
+        "state": "claimed",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "accepted",
+          "reportedByAgentId": "00000000-0000-4000-8000-000000000002",
+          "observedAt": "2026-11-05T12:00:30Z",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          }
+        },
+        "claimedAt": "2026-11-05T12:00:30Z",
+        "claimedByAgentId": "00000000-0000-4000-8000-000000000002"
+      },
+      "compareRequest": true
+    },
+    {
+      "name": "Expired unclaimed unit is closed but remains charged",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 1,
+        "state": "issued",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "unknown"
+        },
+        "claimClosedAt": "2026-11-05T12:01:00Z",
+        "closeReason": "acceptance_elapsed"
+      },
+      "compareRequest": true
+    },
+    {
+      "name": "Return reservation is included in pending capacity",
+      "schema": "CapacitySnapshot",
+      "data": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 0
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "Unknown remote work retains shared reservation",
+      "schema": "RemoteConcurrencyReservation",
+      "data": {
+        "reservationId": "00000000-0000-4000-8000-00000000006b",
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "requestId": "00000000-0000-4000-8000-00000000000d",
+        "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+        "state": "held",
+        "uncertain": true,
+        "updatedAt": "2026-11-05T12:00:30Z",
+        "evidenceRefs": []
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "Checkpoint continuation uses provider authority",
+      "schema": "RecoveryDecision",
+      "data": {
+        "decisionId": "00000000-0000-4000-8000-00000000006c",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "originalRequestId": "00000000-0000-4000-8000-00000000000d",
+        "mode": "continue_checkpoint",
+        "safetyBasis": "reconciled",
+        "decidedAt": "2026-11-05T12:00:30Z",
+        "originalCompleteBy": "2026-11-05T12:10:00Z",
+        "checkpointRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        },
+        "supervisorEvidenceRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        },
+        "evidenceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "checkRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "reason": "Local supervisor and action receipts allow safe continuation."
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "Requester can request a safe new attempt with new unit",
+      "schema": "RecoveryDecision",
+      "data": {
+        "decisionId": "00000000-0000-4000-8000-00000000006c",
+        "agentId": "00000000-0000-4000-8000-000000000001",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "originalRequestId": "00000000-0000-4000-8000-00000000000d",
+        "mode": "request_new_attempt",
+        "safetyBasis": "repeat_safe_check",
+        "decidedAt": "2026-11-05T12:00:30Z",
+        "originalCompleteBy": "2026-11-05T12:10:00Z",
+        "evidenceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "checkRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "newRequestId": "00000000-0000-4000-8000-00000000006e",
+        "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000001",
+        "newRequestUnitRef": {
+          "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a",
+          "allocationId": "00000000-0000-4000-8000-00000000006f"
+        },
+        "proposedCompleteBy": "2026-11-05T12:10:00Z"
+      },
+      "compareRequest": false
+    },
+    {
+      "name": "Policy extension uses a bounded decision job",
+      "schema": "WorkerJob",
+      "data": {
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "attemptId": "00000000-0000-4000-8000-000000000066",
+        "generation": 1,
+        "context": {
+          "kind": "request",
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e"
+        },
+        "role": "policy_check",
+        "handlerRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "launchProfileRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "inputRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "state": "prepared",
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z"
+      },
+      "compareRequest": false
+    }
+  ],
+  "invalid": [
+    {
+      "name": "Peer cannot select an arbitrary launcher command",
+      "schema": "WorkerJob",
+      "data": {
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "attemptId": "00000000-0000-4000-8000-000000000066",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "handlerRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "launchProfileRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "inputRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "state": "prepared",
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "command": [
+          "sh",
+          "-c",
+          "untrusted"
+        ]
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Worker record cannot carry arbitrary environment credentials",
+      "schema": "WorkerJob",
+      "data": {
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "attemptId": "00000000-0000-4000-8000-000000000066",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "handlerRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "launchProfileRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "inputRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "state": "prepared",
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "environment": {
+          "AGENT_SECRET": "untrusted"
+        }
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Worker cannot extend task deadline",
+      "schema": "WorkerJob",
+      "data": {
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "attemptId": "00000000-0000-4000-8000-000000000066",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "handlerRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "launchProfileRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "inputRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "state": "prepared",
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "completeBy": "2026-11-05T12:11:00Z"
+      },
+      "expectedError": "worker_extends_task_deadline",
+      "compareRequest": false
+    },
+    {
+      "name": "Yield requires checkpoint and supervisor evidence",
+      "schema": "WorkerJob",
+      "data": {
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "attemptId": "00000000-0000-4000-8000-000000000066",
+        "generation": 1,
+        "context": {
+          "kind": "task",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          },
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "completeBy": "2026-11-05T12:10:00Z"
+        },
+        "role": "capability",
+        "handlerRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "launchProfileRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "contractRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "inputRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "state": "yielded",
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z"
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "An open delayed launch cannot be called never started",
+      "schema": "SupervisorStopEvidence",
+      "data": {
+        "observationId": "00000000-0000-4000-8000-000000000067",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "supervisorId": "00000000-0000-4000-8000-000000000068",
+        "generation": 1,
+        "observedAt": "2026-11-05T12:00:30Z",
+        "state": "never_started",
+        "launchClosed": false
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Unknown worker status is not stopping evidence",
+      "schema": "SupervisorStopEvidence",
+      "data": {
+        "observationId": "00000000-0000-4000-8000-000000000067",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "supervisorId": "00000000-0000-4000-8000-000000000068",
+        "generation": 1,
+        "observedAt": "2026-11-05T12:00:30Z",
+        "state": "unknown",
+        "workerInstanceId": "owner-worker-instance-1"
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Action cannot begin after its deadline",
+      "schema": "ActionIntent",
+      "data": {
+        "actionId": "00000000-0000-4000-8000-000000000069",
+        "actionKey": "inspect-resource",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "generation": 1,
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "adapterRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "purpose": "work",
+        "parametersRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        },
+        "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "state": "dispatched",
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "dispatchedAt": "2026-11-05T12:11:00Z"
+      },
+      "expectedError": "action_dispatched_after_deadline",
+      "compareRequest": false
+    },
+    {
+      "name": "Dispatch requires a durable dispatch marker",
+      "schema": "ActionIntent",
+      "data": {
+        "actionId": "00000000-0000-4000-8000-000000000069",
+        "actionKey": "inspect-resource",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "jobId": "00000000-0000-4000-8000-000000000065",
+        "generation": 1,
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "adapterRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "purpose": "work",
+        "parametersRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        },
+        "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "state": "dispatched",
+        "createdAt": "2026-11-05T12:00:00Z",
+        "updatedAt": "2026-11-05T12:00:00Z",
+        "completeBy": "2026-11-05T12:10:00Z"
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Allocation cannot authorise changed request parameters",
+      "schema": "AllocationBinding",
+      "data": {
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "requestId": "00000000-0000-4000-8000-00000000000d",
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "capabilityRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "acceptBy": "2026-11-05T12:01:00Z",
+        "inputDueBy": "2026-11-05T12:02:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "networkId": "00000000-0000-4000-8000-000000000004",
+        "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+        "scope": "goal_plan",
+        "intentSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "expectedError": "request_intent_digest_mismatch",
+      "compareRequest": true
+    },
+    {
+      "name": "Grant recipient must match requested provider",
+      "schema": "AllocationBinding",
+      "data": {
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "requestId": "00000000-0000-4000-8000-00000000000d",
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "capabilityRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "acceptBy": "2026-11-05T12:01:00Z",
+        "inputDueBy": "2026-11-05T12:02:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "networkId": "00000000-0000-4000-8000-000000000004",
+        "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000001",
+        "scope": "goal_plan",
+        "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+      },
+      "expectedError": "allocation_recipient_mismatch",
+      "compareRequest": false
+    },
+    {
+      "name": "Accepted-task continuation requires recorded parent",
+      "schema": "AllocationBinding",
+      "data": {
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "requestId": "00000000-0000-4000-8000-00000000000d",
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "capabilityRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "acceptBy": "2026-11-05T12:01:00Z",
+        "inputDueBy": "2026-11-05T12:02:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "networkId": "00000000-0000-4000-8000-000000000004",
+        "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+        "scope": "accepted_task",
+        "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Fresh goal-plan requester must be goal agent",
+      "schema": "AllocationBinding",
+      "data": {
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "requestId": "00000000-0000-4000-8000-00000000000d",
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "capabilityRef": {
+          "providerAgentId": "00000000-0000-4000-8000-000000000002",
+          "name": "example.resource-check",
+          "version": "1",
+          "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+        },
+        "acceptBy": "2026-11-05T12:01:00Z",
+        "inputDueBy": "2026-11-05T12:02:00Z",
+        "completeBy": "2026-11-05T12:10:00Z",
+        "networkId": "00000000-0000-4000-8000-000000000004",
+        "requesterAgentId": "00000000-0000-4000-8000-000000000002",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+        "scope": "goal_plan",
+        "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+      },
+      "expectedError": "fresh_goal_plan_requester_mismatch",
+      "compareRequest": false
+    },
+    {
+      "name": "Issued units cannot be silently refunded",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 0,
+        "state": "issued",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "unknown"
+        }
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Allocation authority must be original goal agent",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000002",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 1,
+        "state": "issued",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "unknown"
+        }
+      },
+      "expectedError": "allocation_authority_mismatch",
+      "compareRequest": false
+    },
+    {
+      "name": "Another participant cannot claim the unit",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 1,
+        "state": "claimed",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "unknown"
+        },
+        "claimedAt": "2026-11-05T12:00:30Z",
+        "claimedByAgentId": "00000000-0000-4000-8000-000000000001"
+      },
+      "expectedError": "allocation_claimant_mismatch",
+      "compareRequest": false
+    },
+    {
+      "name": "Claim at acceptance deadline is too late",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 1,
+        "state": "claimed",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "unknown"
+        },
+        "claimedAt": "2026-11-05T12:01:00Z",
+        "claimedByAgentId": "00000000-0000-4000-8000-000000000002"
+      },
+      "expectedError": "allocation_claim_time_invalid",
+      "compareRequest": false
+    },
+    {
+      "name": "Closure prevents a later claim",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 1,
+        "state": "claimed",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "unknown"
+        },
+        "claimedAt": "2026-11-05T12:00:30Z",
+        "claimedByAgentId": "00000000-0000-4000-8000-000000000002",
+        "claimClosedAt": "2026-11-05T12:00:00Z",
+        "closeReason": "goal_stopped"
+      },
+      "expectedError": "claim_after_closure",
+      "compareRequest": false
+    },
+    {
+      "name": "Accepted observation cannot omit online claim",
+      "schema": "AllocationRecord",
+      "data": {
+        "allocationId": "00000000-0000-4000-8000-00000000000f",
+        "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+        "binding": {
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000001",
+            "goalId": "00000000-0000-4000-8000-00000000000a"
+          },
+          "requestId": "00000000-0000-4000-8000-00000000000d",
+          "operationId": "00000000-0000-4000-8000-00000000000e",
+          "capabilityRef": {
+            "providerAgentId": "00000000-0000-4000-8000-000000000002",
+            "name": "example.resource-check",
+            "version": "1",
+            "sha256": "a7e710618ee7d041aaf7339d826741d1debacdda2cd290ecbfb448f03e16137b"
+          },
+          "acceptBy": "2026-11-05T12:01:00Z",
+          "inputDueBy": "2026-11-05T12:02:00Z",
+          "completeBy": "2026-11-05T12:10:00Z",
+          "networkId": "00000000-0000-4000-8000-000000000004",
+          "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+          "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+          "scope": "goal_plan",
+          "intentSha256": "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+        },
+        "revision": 1,
+        "unitsCharged": 1,
+        "state": "issued",
+        "issuedAt": "2026-11-05T12:00:00Z",
+        "expiresAt": "2026-11-05T12:01:00Z",
+        "acceptanceObservation": {
+          "state": "accepted",
+          "reportedByAgentId": "00000000-0000-4000-8000-000000000002",
+          "observedAt": "2026-11-05T12:00:30Z",
+          "taskRef": {
+            "agentId": "00000000-0000-4000-8000-000000000002",
+            "taskId": "00000000-0000-4000-8000-00000000000b"
+          }
+        }
+      },
+      "expectedError": "acceptance_without_claim",
+      "compareRequest": false
+    },
+    {
+      "name": "Admission must include reserved return places",
+      "schema": "CapacitySnapshot",
+      "data": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 4,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 0
+      },
+      "expectedError": "pending_capacity_exceeded",
+      "compareRequest": false
+    },
+    {
+      "name": "Running task must retain a return place",
+      "schema": "CapacitySnapshot",
+      "data": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 0,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 0
+      },
+      "expectedError": "missing_return_reservation",
+      "compareRequest": false
+    },
+    {
+      "name": "Unknown workers cannot disappear from running accounting",
+      "schema": "CapacitySnapshot",
+      "data": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 2
+      },
+      "expectedError": "uncertain_running_not_counted",
+      "compareRequest": false
+    },
+    {
+      "name": "Uncertain remote execution cannot release reservation",
+      "schema": "RemoteConcurrencyReservation",
+      "data": {
+        "reservationId": "00000000-0000-4000-8000-00000000006b",
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "requestId": "00000000-0000-4000-8000-00000000000d",
+        "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+        "state": "released",
+        "uncertain": true,
+        "updatedAt": "2026-11-05T12:00:30Z",
+        "evidenceRefs": [],
+        "releaseReason": "execution_stopped"
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Deadline alone is not a release reason",
+      "schema": "RemoteConcurrencyReservation",
+      "data": {
+        "reservationId": "00000000-0000-4000-8000-00000000006b",
+        "rootGoalRef": {
+          "agentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a"
+        },
+        "requestId": "00000000-0000-4000-8000-00000000000d",
+        "requesterAgentId": "00000000-0000-4000-8000-000000000001",
+        "recipientAgentId": "00000000-0000-4000-8000-000000000002",
+        "state": "released",
+        "uncertain": false,
+        "updatedAt": "2026-11-05T12:00:30Z",
+        "evidenceRefs": [],
+        "releaseReason": "deadline_elapsed"
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Unknown effects cannot justify checkpoint continuation",
+      "schema": "RecoveryDecision",
+      "data": {
+        "decisionId": "00000000-0000-4000-8000-00000000006c",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "originalRequestId": "00000000-0000-4000-8000-00000000000d",
+        "mode": "continue_checkpoint",
+        "safetyBasis": "unknown",
+        "decidedAt": "2026-11-05T12:00:30Z",
+        "originalCompleteBy": "2026-11-05T12:10:00Z",
+        "checkpointRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        },
+        "supervisorEvidenceRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        },
+        "evidenceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "checkRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "reason": "Local supervisor and action receipts allow safe continuation."
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Checkpoint continuation requires old-worker evidence",
+      "schema": "RecoveryDecision",
+      "data": {
+        "decisionId": "00000000-0000-4000-8000-00000000006c",
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "originalRequestId": "00000000-0000-4000-8000-00000000000d",
+        "mode": "continue_checkpoint",
+        "safetyBasis": "reconciled",
+        "decidedAt": "2026-11-05T12:00:30Z",
+        "originalCompleteBy": "2026-11-05T12:10:00Z",
+        "checkpointRef": {
+          "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+          "artifactId": "00000000-0000-4000-8000-000000000064"
+        },
+        "evidenceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "checkRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "reason": "Local supervisor and action receipts allow safe continuation."
+      },
+      "expectedError": "shape",
+      "compareRequest": false
+    },
+    {
+      "name": "Re-execution requires a new request identity",
+      "schema": "RecoveryDecision",
+      "data": {
+        "decisionId": "00000000-0000-4000-8000-00000000006c",
+        "agentId": "00000000-0000-4000-8000-000000000001",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "originalRequestId": "00000000-0000-4000-8000-00000000000d",
+        "mode": "request_new_attempt",
+        "safetyBasis": "repeat_safe_check",
+        "decidedAt": "2026-11-05T12:00:30Z",
+        "originalCompleteBy": "2026-11-05T12:10:00Z",
+        "evidenceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "checkRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "newRequestId": "00000000-0000-4000-8000-00000000000d",
+        "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000001",
+        "newRequestUnitRef": {
+          "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a",
+          "allocationId": "00000000-0000-4000-8000-00000000006f"
+        },
+        "proposedCompleteBy": "2026-11-05T12:10:00Z"
+      },
+      "expectedError": "reexecution_reuses_request_id",
+      "compareRequest": false
+    },
+    {
+      "name": "Recovery does not reset completion deadline",
+      "schema": "RecoveryDecision",
+      "data": {
+        "decisionId": "00000000-0000-4000-8000-00000000006c",
+        "agentId": "00000000-0000-4000-8000-000000000001",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "originalRequestId": "00000000-0000-4000-8000-00000000000d",
+        "mode": "request_new_attempt",
+        "safetyBasis": "repeat_safe_check",
+        "decidedAt": "2026-11-05T12:00:30Z",
+        "originalCompleteBy": "2026-11-05T12:10:00Z",
+        "evidenceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "checkRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "newRequestId": "00000000-0000-4000-8000-00000000006e",
+        "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000001",
+        "newRequestUnitRef": {
+          "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a",
+          "allocationId": "00000000-0000-4000-8000-00000000006f"
+        },
+        "proposedCompleteBy": "2026-11-05T12:11:00Z"
+      },
+      "expectedError": "reexecution_extends_deadline",
+      "compareRequest": false
+    },
+    {
+      "name": "No new attempt after original deadline",
+      "schema": "RecoveryDecision",
+      "data": {
+        "decisionId": "00000000-0000-4000-8000-00000000006c",
+        "agentId": "00000000-0000-4000-8000-000000000001",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "originalRequestId": "00000000-0000-4000-8000-00000000000d",
+        "mode": "request_new_attempt",
+        "safetyBasis": "repeat_safe_check",
+        "decidedAt": "2026-11-05T12:11:00Z",
+        "originalCompleteBy": "2026-11-05T12:10:00Z",
+        "evidenceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "checkRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "newRequestId": "00000000-0000-4000-8000-00000000006e",
+        "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000001",
+        "newRequestUnitRef": {
+          "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a",
+          "allocationId": "00000000-0000-4000-8000-00000000006f"
+        },
+        "proposedCompleteBy": "2026-11-05T12:10:00Z"
+      },
+      "expectedError": "recovery_after_deadline",
+      "compareRequest": false
+    },
+    {
+      "name": "Recovery cannot create a request as another agent",
+      "schema": "RecoveryDecision",
+      "data": {
+        "decisionId": "00000000-0000-4000-8000-00000000006c",
+        "agentId": "00000000-0000-4000-8000-000000000001",
+        "taskRef": {
+          "agentId": "00000000-0000-4000-8000-000000000002",
+          "taskId": "00000000-0000-4000-8000-00000000000b"
+        },
+        "operationId": "00000000-0000-4000-8000-00000000000e",
+        "originalRequestId": "00000000-0000-4000-8000-00000000000d",
+        "mode": "request_new_attempt",
+        "safetyBasis": "repeat_safe_check",
+        "decidedAt": "2026-11-05T12:00:30Z",
+        "originalCompleteBy": "2026-11-05T12:10:00Z",
+        "evidenceRefs": [
+          {
+            "ownerAgentId": "00000000-0000-4000-8000-000000000002",
+            "artifactId": "00000000-0000-4000-8000-000000000064"
+          }
+        ],
+        "checkRef": {
+          "name": "example.approved-handler",
+          "version": "1",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "newRequestId": "00000000-0000-4000-8000-00000000006e",
+        "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000002",
+        "newRequestUnitRef": {
+          "authorityAgentId": "00000000-0000-4000-8000-000000000001",
+          "goalId": "00000000-0000-4000-8000-00000000000a",
+          "allocationId": "00000000-0000-4000-8000-00000000006f"
+        },
+        "proposedCompleteBy": "2026-11-05T12:10:00Z"
+      },
+      "expectedError": "recovery_request_sender_mismatch",
+      "compareRequest": false
+    }
+  ],
+  "capacityTransitions": [
+    {
+      "name": "Start reserves the freed pending place",
+      "before": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 0
+      },
+      "delta": {
+        "pendingUsed": -1,
+        "returnReservations": 1,
+        "runningUsed": 1
+      },
+      "after": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 1,
+        "returnReservations": 2,
+        "runningLimit": 2,
+        "runningUsed": 2,
+        "uncertainRunning": 0
+      },
+      "valid": true
+    },
+    {
+      "name": "Confirmed yield restores pending place",
+      "before": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 0
+      },
+      "delta": {
+        "pendingUsed": 1,
+        "returnReservations": -1,
+        "runningUsed": -1
+      },
+      "after": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 3,
+        "returnReservations": 0,
+        "runningLimit": 2,
+        "runningUsed": 0,
+        "uncertainRunning": 0
+      },
+      "valid": true
+    },
+    {
+      "name": "Lost contact retains both running and return reservations",
+      "before": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 0
+      },
+      "delta": {
+        "uncertainRunning": 1
+      },
+      "after": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 1
+      },
+      "valid": true
+    },
+    {
+      "name": "Premature slot release breaks the reservation invariant",
+      "before": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 0
+      },
+      "delta": {
+        "runningUsed": -1
+      },
+      "after": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 0,
+        "uncertainRunning": 0
+      },
+      "valid": false
+    },
+    {
+      "name": "New admission cannot use a reserved return place",
+      "before": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 2,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 0
+      },
+      "delta": {
+        "pendingUsed": 2
+      },
+      "after": {
+        "agentId": "00000000-0000-4000-8000-000000000002",
+        "revision": 1,
+        "observedAt": "2026-11-05T12:00:00Z",
+        "pendingLimit": 4,
+        "pendingUsed": 4,
+        "returnReservations": 1,
+        "runningLimit": 2,
+        "runningUsed": 1,
+        "uncertainRunning": 0
+      },
+      "valid": false
+    }
+  ]
+}

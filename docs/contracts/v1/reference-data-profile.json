@@ -1,0 +1,21 @@
+{
+  "name": "small-developer-data",
+  "version": "1",
+  "lastUpdatedAt": "2026-11-05T12:00:00Z",
+  "observationFreshSeconds": 300,
+  "inputSeconds": 86400,
+  "resultSeconds": 604800,
+  "observationSeconds": 604800,
+  "settledHistorySeconds": 2592000,
+  "controlBackupSeconds": 604800,
+  "artifactBytes": 67108864,
+  "agentArtifactBytes": 1073741824,
+  "concurrentTransfers": 2,
+  "transferIdleSeconds": 30,
+  "transferTotalSeconds": 120,
+  "partialCleanupSeconds": 900,
+  "validatorSeconds": 2,
+  "validationMetadataBytes": 65536,
+  "additionalValidationAttempts": 1,
+  "payloadBackupsDefault": false
+}

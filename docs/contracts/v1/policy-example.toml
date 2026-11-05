@@ -1,0 +1,30 @@
+# Synthetic owner policy; not active until explicitly authorised.
+schemaVersion = 1
+ownerId = "00000000-0000-4000-8000-000000000301"
+agentId = "00000000-0000-4000-8000-000000000302"
+name = "explicit-disclosure"
+version = "1"
+lastUpdatedAt = "2026-11-05T12:00:00Z"
+customChecks = []
+
+[[rules]]
+ruleId = "deny-restricted"
+operations = ["share.input"]
+effect = "deny"
+reasonCode = "restricted_data"
+[rules.when]
+fact = "/data/classification"
+op = "eq"
+valueType = "string"
+value = "restricted"
+
+[[rules]]
+ruleId = "approve-internal"
+operations = ["share.input"]
+effect = "require_approval"
+reasonCode = "owner_review"
+[rules.when]
+fact = "/data/classification"
+op = "eq"
+valueType = "string"
+value = "internal"
