@@ -3,7 +3,9 @@
 A developer-focused, self-hosted framework for independent agents to discover capabilities, collaborate, and pursue goals within owner-defined policies.
 
 The v0.1 specification is implementation-ready: Q1–Q7 design decisions are closed.
-Application implementation and release qualification have not started.
+Build and verification tooling is being implemented through the
+[40-ticket implementation map](.scratch/framework-implementation/map.md).
+Application runtime implementation and release qualification remain pending.
 
 - [Product specification](.scratch/framework/spec.md): complete scope, behaviour, security boundaries and acceptance criteria.
 - [Implementation map](.scratch/framework/map.md): seven specified milestones and their dependency order.
@@ -15,6 +17,8 @@ Application implementation and release qualification have not started.
 - [Implementation instructions](AGENTS.md): security, readability, verification, and clarification rules.
 - [Contribution workflow](CONTRIBUTING.md): branches, pull requests, and verification.
 - [Repository setup](docs/repository-setup.md): repository configuration and limitations.
+- [Build and verification](docs/toolchain/README.md): frozen development installation,
+  project checks, dependency/native-library inventory and qualification limits.
 
 Offline specification checks do not establish runtime security or measured capacity.
 The [Q7 release gates](.scratch/framework/workload-and-release.md) define the evidence
