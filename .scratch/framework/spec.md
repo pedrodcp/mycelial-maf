@@ -172,6 +172,12 @@ A plan does not grant authority. Execution must enforce contracts, membership, p
 - **I3:** Keep credentials and tokens in runtime credential handling, outside planner/model context and general knowledge stores.
 - **I4:** Provide authenticated management APIs and a CLI using those APIs. Enforce caller roles for agent registration and membership administration; goal submission/inspection/suspension/withdrawal; task cancellation and status/results; approval review; and authorised records/diagnostics.
 - **I5:** Make the same controls available programmatically through the SDK. A framework web dashboard is not required initially. Keycloak's own administration tooling is separate.
+- **I6:** Separate the trusted network issuer from independently controlled owner-management issuers. Map exact issuer/subject/client identities to stored principals and owner/agent/network relationships. A network token or network-administrator role grants no private owner-management authority.
+- **I7:** Use private-key client authentication for agents and require DPoP-bound short-lived tokens for the reference API profiles. Validate the complete token/proof profile, addressed resource and body identity bindings with established implementations. Reject bearer downgrade, proof replay and unavailable required replay storage; transport retries use fresh proofs with unchanged business request identities.
+- **I8:** Human owner/admin CLI access uses browser authorization code with PKCE S256 and enforced MFA. Provision unattended owner automation separately with limited scopes; agent identities cannot promote themselves to management authority.
+- **I9:** Maintain revisioned requested/approved/suspended/removed membership, one current administrator and explicit identity/key changes. Verify affected memberships live at protected exchange boundaries; authenticated suspension events and periodic reconciliation stop new affected actions once known. Document unavoidable in-flight cross-host races without claiming instantaneous global revocation.
+- **I10:** Workers use expiring local sessions bound to their exact job, generation and context. Closing/replacing a job revokes its sessions; decision workers receive no protected work-action scope. The launcher/supervisor uses a separate narrow local identity.
+- **I11:** Bound trusted public-key freshness and explicit rotation overlap independently of token lifetime. Known compromise/revocation blocks affected fresh operations. Required identity, membership or allocation authority loss pauses new affected actions without fabricating stopping; token leeway never extends business deadlines.
 
 ### Knowledge, validation, and performance history
 
@@ -279,6 +285,12 @@ These are reviewable acceptance checks derived from agreed requirements, not rep
 | A55 | A restart reconciles the original job/action identity rather than blindly launching or replaying. Checkpoint continuation requires validated state and confirmed local stopping/yielding; another execution attempt needs a new request/unit, current safety/authority checks and the original deadline. |
 | A56 | Concurrent/repeated allocation and claim requests cannot overspend or repurpose a unit. Lost replies return the same charged record; a claim does not fabricate acceptance. Failed/uncertain delivery does not refund usage. Only valid accepted-task continuation may receive new units after goal achievement/suspension. |
 | A57 | A running task can safely return to its reserved pending place without overflowing the queue. Starting/lost work retains its running reservation until local supervisor evidence permits release; timed-out unknown remote work retains its shared reservation until reconciled. |
+| A58 | Tokens with wrong issuer, audience, token purpose, client mapping, proof/key binding or addressed identity are rejected. An agent token cannot manage owner records even if a body or extra claim alleges an owner role. |
+| A59 | Missing/replayed DPoP proofs and unavailable required replay storage deny protected calls. A fresh valid proof on an identical business retry preserves task/request deduplication and allocation accounting. |
+| A60 | Human CLI login enforces browser PKCE and the configured MFA assurance flow. Missing assurance denies management access; owner automation is independently registered with limited rights. |
+| A61 | A suspended member's valid unexpired token does not permit affected work. Stale membership events cannot reinstate authority; live reinstatement does not revive expired approvals, terminal work or explicitly suspended goals. In-flight races remain observable. |
+| A62 | A replaced worker's old session cannot act on the new job generation. Decision workers cannot obtain action scope; knowing a job ID grants no authority. |
+| A63 | Issuer/client/proof rotation preserves authorised identity bindings. Known key compromise blocks fresh affected calls, unknown keys trigger only bounded trusted refresh, and required authority outages preserve uncertain outcomes rather than granting cached membership permission. |
 
 Security verification must also cover malformed/oversized content, forbidden outbound destinations, attempts to gain authority through peer text or custom checks, and bounded resource consumption. The concrete threat-test profile remains to be reviewed alongside the engineering controls.
 
@@ -299,7 +311,7 @@ Blockchain has not been selected or made a requirement. Python, PostgreSQL, and 
 
 These items require concrete design and review. They must not be silently filled in while implementing an uncertain requirement.
 
-There are five remaining design-review groups, Q3–Q7. Each contains several
+There are four remaining design-review groups, Q4–Q7. Each contains several
 related choices; this is a group count, not a count of individual questions.
 Close each group through a coherent design proposal covering the unresolved
 items below, while preserving the behaviour already agreed in the requirements.
@@ -317,13 +329,19 @@ define the worker/action boundary, allocation/recovery protocol, cancellation
 evidence, and reservation accounting. Physical isolation, authentication,
 storage and runtime fault tests remain work for the groups below.
 
-Q3 has an [identity-and-membership proposal](identity-and-membership-proposal.md)
-awaiting user review. Its realm separation, request-proof, login and rotation
-choices are not yet approved requirements.
+Q3 is approved and closed at the design level. Its
+[identity-and-membership design](identity-and-membership-proposal.md) and
+[checked identity records and security boundaries](../../docs/contracts/v1/identity-and-membership.md)
+define trusted profiles, principal mappings, token/proof requirements, membership,
+worker sessions, role separation and key lifecycle. Actual authentication and
+cryptographic integration tests remain Q6/Q7 implementation work.
+
+Q4 has a [policy, approvals and limits proposal](policy-and-limits-proposal.md)
+awaiting review. Its numeric defaults and additional approval/renewal choices
+remain proposals, not approved requirements.
 
 | ID | Decision group | What remains unresolved |
 | --- | --- | --- |
-| Q3 | Identity, membership, and administration | OAuth flows/token profile; user and service identities mapped to owner/agent/network; issuer/audience/scopes; key lifecycle and replay protection; both-counterparty membership verification and race windows; suspension/reinstatement timing; identity-service outage behaviour. |
 | Q4 | Policy, approvals, and planning limits | Configuration format/schema; Python extension limits; policy and method approval/versioning; approval expiry/replay/consumption/revocation; acceptance-window, input-delivery-window, and overall task-deadline defaults; pending/running task-limit defaults; concrete priority levels, waiting-time increase formula and bounds, readiness ordering across recovery; request/revision allowance defaults and the precise schedule/accounting for explicitly configured standing-goal renewal. Decision precedence and the no-implicit-budget-reset rule are agreed; bounded capacity and scheduling are agreed in T15 and T16, and the initial budget counters are agreed in G16. |
 | Q5 | Knowledge, artifacts, and retention | Observation schemas, provenance, freshness and conflicting facts; concrete result-validation evidence/error schemas, validator resource limits and recovery triggers; local performance metrics; input and large-artifact transfer/storage mechanisms; default retention, derived data, active-task expiry, expired-result retrieval, backups and deletion confirmation. Recovery after rejected results and the distinction between rejection and validator errors are agreed in V3 and V4. Metadata-first disclosure and the policy-controlled inline-input exception are agreed in T12. |
 | Q6 | Implementation and operations | Supported Python/PostgreSQL/Keycloak versions and libraries; API/CLI schemas; migrations and pooling; physical database/credential topology; container networking, filesystem/resource restrictions, secrets, readiness and diagnostics; backup/restore procedures; concrete controlled-upgrade checks and recovery, including shared-dependency changes affecting multiple capabilities. The initial capability-upgrade behaviour is agreed in C4. |

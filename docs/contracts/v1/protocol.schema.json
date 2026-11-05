@@ -3875,6 +3875,682 @@
           }
         }
       ]
+    },
+    "IdentityTrustProfile": {
+      "type": "object",
+      "properties": {
+        "profileId": {
+          "$ref": "#/$defs/Id"
+        },
+        "realmKind": {
+          "enum": [
+            "network",
+            "owner"
+          ]
+        },
+        "issuer": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "discoveryUri": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "jwksUri": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "audiences": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "uniqueItems": true,
+          "minItems": 1
+        },
+        "tokenUseClaim": {
+          "const": "mycelial_token_use"
+        },
+        "tokenUseValue": {
+          "const": "access"
+        },
+        "clientIdClaim": {
+          "const": "azp"
+        },
+        "issuerAlgorithm": {
+          "const": "RS256"
+        },
+        "clientAssertionAlgorithm": {
+          "const": "RS256"
+        },
+        "proofAlgorithm": {
+          "const": "ES256"
+        },
+        "requireDpop": {
+          "const": true
+        },
+        "requiredHumanAcr": {
+          "const": "mycelial:mfa"
+        },
+        "limitsProfileRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "ownerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "profileId",
+        "realmKind",
+        "issuer",
+        "discoveryUri",
+        "jwksUri",
+        "audiences",
+        "tokenUseClaim",
+        "tokenUseValue",
+        "clientIdClaim",
+        "issuerAlgorithm",
+        "clientAssertionAlgorithm",
+        "proofAlgorithm",
+        "requireDpop",
+        "requiredHumanAcr",
+        "limitsProfileRef",
+        "revision",
+        "updatedAt"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "realmKind": {
+                "const": "network"
+              }
+            },
+            "required": [
+              "realmKind"
+            ]
+          },
+          "then": {
+            "required": [
+              "networkId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "realmKind": {
+                "const": "owner"
+              }
+            },
+            "required": [
+              "realmKind"
+            ]
+          },
+          "then": {
+            "required": [
+              "ownerId"
+            ]
+          }
+        }
+      ]
+    },
+    "PrincipalBinding": {
+      "type": "object",
+      "properties": {
+        "principalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "profileId": {
+          "$ref": "#/$defs/Id"
+        },
+        "issuer": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "kind": {
+          "enum": [
+            "agent",
+            "network_service",
+            "network_admin",
+            "owner_human",
+            "owner_service"
+          ]
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "ownerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "allowedScopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "uniqueItems": true
+        },
+        "status": {
+          "enum": [
+            "active",
+            "disabled"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "principalId",
+        "profileId",
+        "issuer",
+        "subject",
+        "clientId",
+        "kind",
+        "allowedScopes",
+        "status",
+        "revision",
+        "updatedAt"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "agent"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "agentId",
+              "ownerId",
+              "networkId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "network_admin"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "networkId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "network_service"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "networkId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "owner_human"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "ownerId"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "owner_service"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "required": [
+              "ownerId"
+            ]
+          }
+        }
+      ]
+    },
+    "MembershipRecord": {
+      "type": "object",
+      "properties": {
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "ownerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "principalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "state": {
+          "enum": [
+            "requested",
+            "approved",
+            "suspended",
+            "removed"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "changedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "changedByPrincipalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "networkId",
+        "agentId",
+        "ownerId",
+        "principalId",
+        "state",
+        "revision",
+        "changedAt",
+        "changedByPrincipalId",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkAuthorityRecord": {
+      "type": "object",
+      "properties": {
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "adminPrincipalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "servicePrincipalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "trustProfileId": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "networkId",
+        "adminPrincipalId",
+        "servicePrincipalId",
+        "trustProfileId",
+        "revision",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "AccessTokenClaims": {
+      "type": "object",
+      "properties": {
+        "iss": {
+          "type": "string",
+          "format": "uri",
+          "pattern": "^https://"
+        },
+        "sub": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "azp": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "aud": {
+          "oneOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 256
+              },
+              "minItems": 1,
+              "uniqueItems": true
+            }
+          ]
+        },
+        "iat": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "exp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "nbf": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "jti": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "scope": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9:_-]+(?: [A-Za-z0-9:_-]+)*$"
+        },
+        "mycelial_token_use": {
+          "const": "access"
+        },
+        "cnf": {
+          "type": "object",
+          "properties": {
+            "jkt": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{43}$"
+            }
+          },
+          "required": [
+            "jkt"
+          ],
+          "additionalProperties": false
+        },
+        "acr": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "iss",
+        "sub",
+        "azp",
+        "aud",
+        "iat",
+        "exp",
+        "jti",
+        "scope",
+        "mycelial_token_use",
+        "cnf"
+      ],
+      "additionalProperties": false
+    },
+    "JobSessionRecord": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "jobId": {
+          "$ref": "#/$defs/Id"
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "context": {
+          "$ref": "#/$defs/ExecutionContext"
+        },
+        "role": {
+          "enum": [
+            "capability",
+            "planner",
+            "planning_condition",
+            "goal_check",
+            "result_validator",
+            "schema_validator",
+            "policy_check"
+          ]
+        },
+        "scopes": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "job:input:read",
+              "job:result:write",
+              "job:action:request"
+            ]
+          }
+        },
+        "issuedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "state": {
+          "enum": [
+            "active",
+            "revoked"
+          ]
+        },
+        "revokedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "sessionId",
+        "agentId",
+        "jobId",
+        "generation",
+        "context",
+        "role",
+        "scopes",
+        "issuedAt",
+        "expiresAt",
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "revoked"
+              }
+            },
+            "required": [
+              "state"
+            ]
+          },
+          "then": {
+            "required": [
+              "revokedAt"
+            ]
+          }
+        }
+      ]
+    },
+    "ProofReplayRecord": {
+      "type": "object",
+      "properties": {
+        "receiverId": {
+          "$ref": "#/$defs/Id"
+        },
+        "keyThumbprint": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "proofId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "seenAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "proofValidUntil": {
+          "$ref": "#/$defs/Time"
+        },
+        "retainUntil": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "receiverId",
+        "keyThumbprint",
+        "proofId",
+        "seenAt",
+        "proofValidUntil",
+        "retainUntil"
+      ],
+      "additionalProperties": false
+    },
+    "KeyLifecycleRecord": {
+      "type": "object",
+      "properties": {
+        "keyRecordId": {
+          "$ref": "#/$defs/Id"
+        },
+        "profileId": {
+          "$ref": "#/$defs/Id"
+        },
+        "subjectRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "kid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "use": {
+          "enum": [
+            "issuer_signing",
+            "client_auth",
+            "dpop"
+          ]
+        },
+        "publicKeyThumbprint": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "state": {
+          "enum": [
+            "staged",
+            "active",
+            "retiring",
+            "revoked"
+          ]
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "changedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "changedByPrincipalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "keyRecordId",
+        "profileId",
+        "subjectRef",
+        "kid",
+        "use",
+        "publicKeyThumbprint",
+        "state",
+        "revision",
+        "changedAt",
+        "changedByPrincipalId",
+        "reasonCode"
+      ],
+      "additionalProperties": false
     }
   }
 }

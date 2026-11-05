@@ -60,6 +60,15 @@ A group of approved agents within which participants can discover capabilities a
 **Network administrator**:
 The authority responsible for approving, suspending, and removing agents in a network. Membership authority is separate from an owner's control over its agents' data, policies, and actions.
 
+**Principal**:
+A registered human or service identity whose permitted role and relationships are explicitly established. Identifying a principal does not itself grant permission to act.
+
+**Membership**:
+An agent's recorded relationship with its network, including whether participation is requested, approved, suspended, or removed. An identity credential does not itself establish approved membership.
+
+**Worker session**:
+Temporary authority granted to one worker for its current job. It ends when the job's authority expires, is revoked, or is replaced.
+
 **Suspension**:
 Withdrawal of an agent's permission to participate in its network, applying to active collaborations as well as new requests. Compliant participants block further affected operations once the suspension is known and preserve records for investigation and recovery.
 

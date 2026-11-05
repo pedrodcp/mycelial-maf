@@ -1,11 +1,11 @@
-# Q3 proposal: identity and membership
+# Q3 approved design: identity and membership
 
-Review: Awaiting user decision.
+Review: Approved on 2026-11-05. Closed at the design level.
 Updated: 2026-11-05
 
 Q1 and Q2 are approved and [formalised](../../docs/contracts/v1/README.md).
-This is the proposed Q3 package under the [product specification](spec.md).
-The choices below are not approved requirements. They use OAuth/OIDC and existing
+This is the approved Q3 package under the [product specification](spec.md).
+The choices below use OAuth/OIDC and existing
 proof standards; Mycelial does not invent its own authentication/signature scheme.
 
 ## Decision package
@@ -165,12 +165,14 @@ directory entry changed. Revoke affected sessions and deny fresh operations when
 compromise is known. Define grace/freshness/polling intervals in Q4. Token clock
 leeway does not extend task, input, approval or allocation deadlines.
 
-## Before closing Q3
+## Concrete design and completion boundary
 
-After review, specify token/trust profiles, principal and membership records,
-job-session bindings, role/scope matrices, key lifecycle and revocation traces.
-Check positive/negative profile examples, wrong-audience/issuer/body identity,
-reused proofs, actor separation, suspended identities and authority outages.
+[Identity and membership records](../../docs/contracts/v1/identity-and-membership.md)
+define the token/trust profile, principal and membership records, job-session
+bindings, role/scope matrix, key lifecycle and revocation traces.
+The [offline checker](../../docs/contracts/v1/verify_identity.py) checks synthetic
+profile/record examples and declared guards. These include wrong issuer/audience,
+actor separation, stale worker bindings, replay retention and denied authority.
 Actual Keycloak integration, cryptographic-library conformance and deployed TLS
 verification remain Q6/Q7 implementation evidence, not claims from JSON fixtures.
 

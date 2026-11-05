@@ -1,7 +1,7 @@
 # Mycelial contract design v1
 
 Design status: Q1 approved on 2026-11-05; concrete design artifacts verified.
-Q2 execution/recovery design is also approved and formalised.
+Q2 execution/recovery and Q3 identity/membership designs are also approved and formalised.
 Protocol version: `1`. This is not a software release or implemented service.
 
 This directory formalises the approved
@@ -29,6 +29,10 @@ A structurally valid message is not automatically authorised or safe to repeat.
 - [execution-examples.json](execution-examples.json) and
   [execution-transitions.json](execution-transitions.json): Q2 record/failure examples.
 - [verify_execution.py](verify_execution.py): offline verification of those Q2 artifacts.
+- [identity-and-membership.md](identity-and-membership.md): approved Q3 token/trust
+  profiles, mappings, scope matrix, memberships, sessions and key lifecycle.
+- [identity-examples.json](identity-examples.json) and
+  [verify_identity.py](verify_identity.py): synthetic Q3 records and offline checks.
 
 Primary record entry points are `CapabilityPublication`, `WorkRequest`,
 `WorkTerms`, `RequestDecision`, `ProviderTaskObservation`, `TaskView`, `GoalRecord`,
@@ -85,6 +89,7 @@ python3 -m venv /tmp/mycelial-contract-check
 /tmp/mycelial-contract-check/bin/python -m pip install --only-binary=:all: -r docs/contracts/v1/verification-requirements.txt
 /tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify.py
 /tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_execution.py
+/tmp/mycelial-contract-check/bin/python docs/contracts/v1/verify_identity.py
 ```
 
 Run the commands from the repository root. The checker itself has no network
@@ -97,17 +102,19 @@ that authentication, permissions, clocks, safe stopping, persistence transaction
 or cross-agent reconciliation are implemented. Those require the later runtime
 and fault/security tests.
 
-Verified on 2026-11-05: 61 schema definitions (47 Q1 plus 14 Q2); 32 valid Q1 records/messages; 39 invalid
+Verified on 2026-11-05: 69 schema definitions (47 Q1, 14 Q2, eight Q3); 32 valid Q1 records/messages; 39 invalid
 records/messages; six invalid JSON/profile inputs; 37 transition rules; 35 guard
 examples. Q2 adds 18 valid and 29 invalid records, five capacity transitions,
-18 transition rules and 21 guard examples. All expected outcomes passed.
+18 transition rules and 21 guard examples. Q3 adds 13 valid and 27 invalid records
+and 11 declared guard examples. All expected outcomes passed. Decoded claim
+fixtures do not verify signatures, MFA flows or real token/proof handling.
 
 ## Completion boundary
 
 Q1's formats, field shapes, state rules, and local ordering model are closed at
-the design level. Q2's execution/recovery design is also complete. Q3–Q7 remain
-open. In particular, identity/token and job-session profiles, physical isolation
-settings, numeric limits, retention periods,
+the design level. Q2 execution/recovery and Q3 identity/membership designs are also
+complete. Q4–Q7 remain open. In particular, concrete provider integration,
+physical isolation settings, numeric limits, retention periods,
 HTTP route layout, packaging, and measured release criteria are not selected by
 these schemas. Schema checks are not a production-capacity or security claim.
 
