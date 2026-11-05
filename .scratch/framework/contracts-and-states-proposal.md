@@ -7,7 +7,7 @@ Updated: 2026-11-05
 This design consolidates Q1 of the [product specification](spec.md). The user
 approved D1–D6, including failure cleanup and suspension withdrawal. Concrete
 [schemas, transition rules, permissions, and examples](../../docs/contracts/v1/README.md)
-formalise that decision. Q2–Q7 remain open.
+formalise that decision. Q2 is now also approved; Q3–Q7 remain open.
 
 ## Review choices
 
@@ -280,7 +280,8 @@ contain the machine-readable schemas, transition/permission matrices, and synthe
 valid/invalid examples. The offline checks cover 47 schema definitions, 77 example
 outcomes, and 35 transition guard examples. These checks do not implement the
 framework or establish runtime security/capacity. Explicit handoffs in the
-transition document retain the mechanisms and parameters belonging to Q2–Q7.
+transition document retain the mechanisms and parameters belonging to other groups.
+Q2's execution/recovery design is now approved; Q3–Q7 remain open.
 
 ## Format references
 

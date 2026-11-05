@@ -1,16 +1,18 @@
-# Q2 proposal: execution and recovery
+# Q2 design: execution and recovery
 
-Review: Awaiting user decision.
+Decision: Approved by the user on 2026-11-05.
+Completion: Q2 design records, transitions and examples verified; runtime implementation remains pending.
 Updated: 2026-11-05
 
-Q1 is approved and [formalised](../../docs/contracts/v1/README.md). This proposal
-covers Q2 of the [product specification](spec.md). Recommendations below are not
-approved requirements. They preserve the agreed policy, budget, deadline, and
-uncertainty rules. Numeric defaults and physical packaging remain Q4/Q6 decisions.
+Q1 is approved and [formalised](../../docs/contracts/v1/README.md). This design
+covers the user's approved E1–E6 choices for Q2 of the
+[product specification](spec.md). The
+[execution records and failure traces](../../docs/contracts/v1/execution-and-recovery.md)
+formalise the decision. Numeric defaults and physical packaging remain Q4/Q6 work.
 
 ## Decision package
 
-| Choice | Recommendation | Cost or consequence |
+| Choice | Agreed design | Cost or consequence |
 | --- | --- | --- |
 | E1: Worker separation | Keep capability execution and developer extensions outside the main agent runtime. For the Linux security profile, use a fresh restricted worker container for each execution attempt. Keep the local Python-process profile for trusted development. | Additional worker-launching infrastructure and startup cost; a plain child process is not presented as a host security boundary. |
 | E2: Access during execution | Give workers only their task inputs and a constrained way to request authorised external actions. Keep agent identity credentials, database credentials, other tasks' data, and container-control access outside workers. | Capability integrations must use the provided action interface for protected operations. |
@@ -100,7 +102,7 @@ new-attempt path rather than an automatic function restart.
 
 ## Shared allowance allocation
 
-The original goal's agent is the authority already agreed in G18. Proposed flow:
+The original goal's agent is the authority already agreed in G18. Agreed flow:
 
 1. Complete local request/policy checks before seeking a unit.
 2. Ask the goal's agent for an allocation using a stable request identity. Bind it
@@ -150,13 +152,20 @@ This prevents silent capacity reuse. It does not promise progress for every
 cyclic delegation chain or overloaded workload. Bound waits through the agreed
 deadlines and allowances, and include saturated/delegated workloads in Q7 tests.
 
-## Before closing Q2
+## Completion evidence
 
-After review, specify worker job/operation receipt and allocation records, durable
-intent/claim/recovery transitions, supervisor stopping evidence, return-capacity
-accounting, and representative failure traces. Map them to the Q1 records and
-product acceptance checks. Do not select token proofs, physical packaging, numeric
-grace periods, or production capacity by implication.
+Q2 is closed at the design level. The [contract bundle](../../docs/contracts/v1/README.md)
+now includes 14 execution/recovery record definitions alongside Q1. Offline checks
+cover 18 valid and 29 invalid Q2 records, five capacity transitions, and 21 guard
+examples across 18 execution transition rules. Q1 contract checks still pass.
+
+The [execution design](../../docs/contracts/v1/execution-and-recovery.md) defines
+record authority, exact intent fingerprinting, allocation/claim recovery, external
+action evidence, cancellation, and capacity accounting. Product checks A52–A57
+describe future implemented verification. None of these design checks launches a
+worker, tests a container boundary, or proves distributed runtime behaviour.
+Token/session proofs, physical packaging, numeric grace periods, retention, and
+measured release criteria remain explicit Q3–Q7 work.
 
 ## Primary guidance checked
 

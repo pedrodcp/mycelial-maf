@@ -18,12 +18,16 @@ The supplied paper and dissertation are conceptual starting points. Statements i
 | Part | Responsibility |
 | --- | --- |
 | Python SDK | Define capabilities, goal types, planning methods, owner policies, validators, and programmatic management. |
-| Agent runtime | Host one agent; expose its API; coordinate goals, plans, and tasks; enforce policies; persist state and knowledge. |
+| Agent runtime | Host one agent; expose its API; coordinate goals, plans, tasks and isolated workers; enforce policies; persist state and knowledge. |
 | Network service | Maintain approved membership and the capability directory under one network administrator. |
 | Management API and CLI | Provide authenticated, role-scoped control of membership, goals, tasks, approvals, and diagnostics. |
-| Reference deployment | Local Python processes and Linux containers, using PostgreSQL and Keycloak. |
+| Reference deployment | Trusted-development Python processes and restricted Linux containers with task workers, using PostgreSQL and Keycloak. |
 
 Each runtime instance hosts one agent. Locally, each agent runs in its own Python process. In the reference Linux deployment, each agent has its own container. Owners may launch multiple instances and may run all participants themselves or collaborate across separately controlled infrastructure.
+
+Under the approved Q2 design, the Linux security profile adds fresh restricted
+task-worker containers outside the main runtime. The local process profile supports
+trusted development and functional examples; it is not an equivalent host sandbox.
 
 PostgreSQL is the initial persistence backend in both profiles. Storage implementations remain replaceable. Each owner controls their runtime's storage; the network service maintains its membership and directory records. This does not require every owner's private state to live in one shared database.
 
@@ -112,6 +116,15 @@ The timestamp does not establish availability, compatibility, truthful implement
 - **T17:** Include a structured reason code with a work-request decline, such as busy, contract unavailable, or policy denied. A busy recipient may provide optional retry guidance. The requester first seeks another eligible participant as required by T1; any later retry still obeys its own policy, current permissions, deadlines, and remaining allowance. Retry guidance is advisory and cannot grant authority or extend limits. Explain refusal without exposing private policy details.
 
 Retry-safety classifications describe declared operation behaviour: repeat-safe work, conditionally repeat-safe work such as supported deduplication using an operation identifier, or no automatic repetition. These declarations are not proof that a remote participant behaves honestly.
+
+### Execution and recovery
+
+- **X1:** Execute capabilities and developer extensions outside the main agent runtime. The Linux security profile uses fresh restricted workers, owner-approved handlers/profiles, bounded resources, and only job-scoped input/output. Workers receive no arbitrary host mounts, agent/database credentials, other tasks' data, or container-control access. The owner-controlled launcher is outside the agent's privilege boundary; the local Python-process profile remains for trusted development.
+- **X2:** Route protected worker actions through the runtime-controlled interface. Recheck job/generation, applicable membership, policy, approvals, destinations, deadlines and limits. Decision-only extensions cannot request work actions. Persist exact action intent before external dispatch and record response/effect evidence separately. A lost or failed response does not establish absence of an external effect.
+- **X3:** On cancellation, expiry or security withdrawal, block fresh affected work actions/delegation, request cooperative stopping, and use supervisor termination after a bounded grace period where required. Establish local stopping through trusted supervisor evidence. Keep delegated/external stopping uncertainty separate and perform no automatic rollback.
+- **X4:** Reconcile interrupted jobs and external actions before continuation. Resume only from a validated compatible checkpoint with confirmed old-worker stopping/yielding and current authority. Repeated execution uses a new request/unit without extending the original deadline. A supported safe-repeat decision may permit another attempt under policy, while unsafe unresolved effects remain blocked. Another provider does not inherit a global exactly-once guarantee.
+- **X5:** The original goal agent durably allocates a request unit against an exact binding before dispatch; issued units stay charged even after decline or failed/uncertain delivery. Repeated lookup of the same identity/content returns the same allocation. The addressed provider verifies/claims it online before acceptance; claiming and acceptance are separate outcomes. Scope valid accepted-task continuation narrowly after goal achievement/suspension, while failure, cancellation, expiry and security withdrawal block affected continuation.
+- **X6:** Reserve pending return capacity before starting a task. Admission counts pending work plus return reservations; release local running capacity only after supervisor-confirmed stopping or safe yielding. Lost contact does not free capacity. Keep unknown remote execution in its shared outstanding-task reservation until reconciled. Preserve deadlines and cumulative allowances through every pause/recovery.
 
 ### Goals and planning
 
@@ -260,10 +273,16 @@ These are reviewable acceptance checks derived from agreed requirements, not rep
 | A49 | Work-request declines expose structured reason codes distinguishing busy, unavailable contract, and policy refusal without disclosing private policy details. A busy recipient can suggest when to retry; the requester still tries another eligible participant first and cannot use the suggestion to bypass its policy, permissions, deadline, or shared allowance. |
 | A50 | A definitively failed goal stops new plan dispatch, withdraws unanswered requests, and requests cancellation of unfinished tasks. Completed effects and uncertain child stopping remain visible rather than being erased by the failed lifecycle. |
 | A51 | Goal suspension withdraws unanswered requests without automatically cancelling accepted tasks. A goal cancellation ends pursuit while task cancellation remains pending until stopping is confirmed; neither a goal status nor a delayed reply fabricates task cessation. |
+| A52 | Linux workers execute only owner-approved bounded jobs, cannot access unrelated task data or agent/database/container-control credentials, and cannot choose arbitrary launch profiles. Local-process functional tests do not claim the same host isolation. |
+| A53 | The protected action interface rejects stale jobs, invalid authority/approvals, prohibited destinations and expired work; decision-only extensions cannot issue work actions. Action intent is durable before dispatch, and failed/lost responses preserve uncertain effects. |
+| A54 | Cancellation/expiry blocks new affected operations and invokes bounded stopping. Supervisor-confirmed local stopping can release local capacity, while unreachable delegated work and external effects remain separately uncertain. |
+| A55 | A restart reconciles the original job/action identity rather than blindly launching or replaying. Checkpoint continuation requires validated state and confirmed local stopping/yielding; another execution attempt needs a new request/unit, current safety/authority checks and the original deadline. |
+| A56 | Concurrent/repeated allocation and claim requests cannot overspend or repurpose a unit. Lost replies return the same charged record; a claim does not fabricate acceptance. Failed/uncertain delivery does not refund usage. Only valid accepted-task continuation may receive new units after goal achievement/suspension. |
+| A57 | A running task can safely return to its reserved pending place without overflowing the queue. Starting/lost work retains its running reservation until local supervisor evidence permits release; timed-out unknown remote work retains its shared reservation until reconciled. |
 
 Security verification must also cover malformed/oversized content, forbidden outbound destinations, attempts to gain authority through peer text or custom checks, and bounded resource consumption. The concrete threat-test profile remains to be reviewed alongside the engineering controls.
 
-There is no existing application or test suite. Targeted lower-level tests may supplement end-to-end checks where they verify meaningful policy, planning, concurrency, or persistence behaviour. Use formatting, linting, and static type checks as required by the implementation rules.
+There is no application runtime or runtime test suite yet. Offline contract-document checks exist under `docs/contracts/v1/`. Targeted lower-level tests may supplement future end-to-end checks where they verify meaningful policy, planning, concurrency, or persistence behaviour. Use formatting, linting, and static type checks as required by the implementation rules.
 
 ## Outside the initial scope
 
@@ -280,7 +299,7 @@ Blockchain has not been selected or made a requirement. Python, PostgreSQL, and 
 
 These items require concrete design and review. They must not be silently filled in while implementing an uncertain requirement.
 
-There are six remaining design-review groups, Q2–Q7. Each contains several
+There are five remaining design-review groups, Q3–Q7. Each contains several
 related choices; this is a group count, not a count of individual questions.
 Close each group through a coherent design proposal covering the unresolved
 items below, while preserving the behaviour already agreed in the requirements.
@@ -291,13 +310,19 @@ Q1 is approved and closed at the design level. Its
 field structures, state transitions, and permission boundaries. This is design
 verification, not an implemented or production-ready framework.
 
-Q2 has an [execution-and-recovery proposal](execution-and-recovery-proposal.md)
-awaiting user review. Its worker, allocation, and capacity recommendations are not
-yet approved requirements.
+Q2 is approved and closed at the design level. Its
+[execution-and-recovery design](execution-and-recovery-proposal.md) and
+[checked execution records and failure traces](../../docs/contracts/v1/execution-and-recovery.md)
+define the worker/action boundary, allocation/recovery protocol, cancellation
+evidence, and reservation accounting. Physical isolation, authentication,
+storage and runtime fault tests remain work for the groups below.
+
+Q3 has an [identity-and-membership proposal](identity-and-membership-proposal.md)
+awaiting user review. Its realm separation, request-proof, login and rotation
+choices are not yet approved requirements.
 
 | ID | Decision group | What remains unresolved |
 | --- | --- | --- |
-| Q2 | Execution and recovery | Handler/extension isolation; safe interruption points; accounting and enforcement of inherited deadlines/shared allowances across delegation, including allocation identities, concurrent requests, and lost allocation replies; timing and outcome aggregation for the agreed cancellation cascade; expiry during execution; uncertain-result reconciliation; operation/task/attempt identity and deduplication scope/retention. The original goal's agent is the initial authority for the shared request allowance under G18; the allocation and recovery mechanisms remain open. |
 | Q3 | Identity, membership, and administration | OAuth flows/token profile; user and service identities mapped to owner/agent/network; issuer/audience/scopes; key lifecycle and replay protection; both-counterparty membership verification and race windows; suspension/reinstatement timing; identity-service outage behaviour. |
 | Q4 | Policy, approvals, and planning limits | Configuration format/schema; Python extension limits; policy and method approval/versioning; approval expiry/replay/consumption/revocation; acceptance-window, input-delivery-window, and overall task-deadline defaults; pending/running task-limit defaults; concrete priority levels, waiting-time increase formula and bounds, readiness ordering across recovery; request/revision allowance defaults and the precise schedule/accounting for explicitly configured standing-goal renewal. Decision precedence and the no-implicit-budget-reset rule are agreed; bounded capacity and scheduling are agreed in T15 and T16, and the initial budget counters are agreed in G16. |
 | Q5 | Knowledge, artifacts, and retention | Observation schemas, provenance, freshness and conflicting facts; concrete result-validation evidence/error schemas, validator resource limits and recovery triggers; local performance metrics; input and large-artifact transfer/storage mechanisms; default retention, derived data, active-task expiry, expired-result retrieval, backups and deletion confirmation. Recovery after rejected results and the distinction between rejection and validator errors are agreed in V3 and V4. Metadata-first disclosure and the policy-controlled inline-input exception are agreed in T12. |

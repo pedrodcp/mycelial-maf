@@ -1,0 +1,534 @@
+{
+  "description": "Approved Q2 declarative design rules; guard values are illustrative, not peer claims.",
+  "guards": {
+    "owner_profile_approved": "Handler, immutable image/profile and task inputs are locally owner-approved; the peer selects no launcher settings.",
+    "capacity_reserved": "A running slot and pending return place are durably reserved before launch.",
+    "job_current": "The local job identity and generation match the current supervisor/runtime record.",
+    "authority_current": "Current membership where required, policy, operation-specific approvals and deadlines permit the action.",
+    "role_allows_action": "Only a capability job can request protected work actions; decision-only extensions have no action interface.",
+    "intent_durable": "The exact action/parameters intent is durable before the external request can leave.",
+    "safe_repeat": "The local ledger and owner-approved adapter checks permit repetition under a stable action identity.",
+    "supervisor_confirms_stop": "Trusted local supervisor evidence confirms stopped/yielded/never-started and closes delayed launches.",
+    "checkpoint_valid": "The checkpoint matches this task, handler version and local action ledger, without repeating completed work.",
+    "request_unit_available": "The original goal agent can atomically charge one new unit and reserve outstanding-work capacity.",
+    "binding_authorised": "The authenticated requester is permitted for this exact goal/accepted-parent lineage and immutable request intent.",
+    "same_binding": "Existing allocation/claim identity has identical binding; changed parameters cannot reuse it.",
+    "provider_matches": "The authenticated claiming provider matches the allocation recipient.",
+    "claim_open": "The grant is not closed and its acceptance boundary has not been reached.",
+    "scope_current": "Fresh goal-plan work is permitted only during pursuit; accepted-task continuation remains valid only under its original constraints.",
+    "acceptance_evidence": "The provider supplies an authorised durable acceptance/decline observation; a claim alone is insufficient.",
+    "local_stop_verified": "The local execution slot can be released from trusted supervisor evidence, not elapsed time or lost contact.",
+    "remote_settled": "Evidence confirms the request was never accepted or that this remote execution completed/stopped; deadline alone is insufficient.",
+    "new_attempt_authorised": "The acting requester has current retry authority, a new request/unit, original deadline and safe repetition basis.",
+    "closure_required": "The trusted goal authority is closing unclaimed admission because of expiry, withdrawal or a relevant goal/security stop."
+  },
+  "rules": [
+    {
+      "id": "W01",
+      "entity": "worker",
+      "from": [
+        "prepared"
+      ],
+      "event": "launch",
+      "to": "starting",
+      "guards": [
+        "owner_profile_approved",
+        "capacity_reserved",
+        "authority_current"
+      ],
+      "effects": [
+        "Persist launch intent; use stable job identity at the owner-controlled launcher."
+      ]
+    },
+    {
+      "id": "W02",
+      "entity": "worker",
+      "from": [
+        "starting"
+      ],
+      "event": "supervisor_running",
+      "to": "running",
+      "guards": [
+        "job_current"
+      ],
+      "effects": [
+        "Record actual worker identity without exposing agent credentials."
+      ]
+    },
+    {
+      "id": "W03",
+      "entity": "worker",
+      "from": [
+        "starting",
+        "running"
+      ],
+      "event": "contact_lost",
+      "to": "lost",
+      "guards": [],
+      "effects": [
+        "Retain running/return reservations; reconcile by job identity, never blindly launch another worker."
+      ]
+    },
+    {
+      "id": "W04",
+      "entity": "worker",
+      "from": [
+        "running",
+        "lost",
+        "starting"
+      ],
+      "event": "request_stop",
+      "to": "stop_requested",
+      "guards": [
+        "job_current"
+      ],
+      "effects": [
+        "Block fresh work actions; request cooperative stop and bounded supervisor termination."
+      ]
+    },
+    {
+      "id": "W05",
+      "entity": "worker",
+      "from": [
+        "stop_requested",
+        "lost",
+        "starting",
+        "running"
+      ],
+      "event": "stop_evidence",
+      "to": "stopped",
+      "guards": [
+        "supervisor_confirms_stop"
+      ],
+      "effects": [
+        "Release only local physical capacity; retain external/delegated uncertainty."
+      ]
+    },
+    {
+      "id": "W06",
+      "entity": "worker",
+      "from": [
+        "running"
+      ],
+      "event": "safe_yield",
+      "to": "yielded",
+      "guards": [
+        "supervisor_confirms_stop",
+        "checkpoint_valid"
+      ],
+      "effects": [
+        "Atomically return task to its reserved pending place and release the local running slot."
+      ]
+    },
+    {
+      "id": "A01",
+      "entity": "action",
+      "from": [
+        "recorded"
+      ],
+      "event": "dispatch",
+      "to": "dispatched",
+      "guards": [
+        "job_current",
+        "authority_current",
+        "role_allows_action",
+        "intent_durable"
+      ],
+      "effects": [
+        "Perform only the bound approved action with credentials outside worker context."
+      ]
+    },
+    {
+      "id": "A02",
+      "entity": "action",
+      "from": [
+        "dispatched"
+      ],
+      "event": "reply_lost",
+      "to": "uncertain",
+      "guards": [],
+      "effects": [
+        "Preserve possible external effect and deny unsafe automatic replay."
+      ]
+    },
+    {
+      "id": "A03",
+      "entity": "action",
+      "from": [
+        "uncertain"
+      ],
+      "event": "repeat_same_action",
+      "to": "dispatched",
+      "guards": [
+        "job_current",
+        "authority_current",
+        "safe_repeat"
+      ],
+      "effects": [
+        "Keep action identity/parameter binding; new business work is not a transport retry."
+      ]
+    },
+    {
+      "id": "B01",
+      "entity": "allocation",
+      "from": [
+        "absent"
+      ],
+      "event": "allocate",
+      "to": "issued",
+      "guards": [
+        "request_unit_available",
+        "binding_authorised",
+        "scope_current"
+      ],
+      "effects": [
+        "Charge one unit and reserve shared outstanding-work capacity in one local transaction."
+      ]
+    },
+    {
+      "id": "B02",
+      "entity": "allocation",
+      "from": [
+        "issued",
+        "claimed"
+      ],
+      "event": "repeat_lookup",
+      "to": "unchanged",
+      "guards": [
+        "same_binding"
+      ],
+      "effects": [
+        "Return the same allocation without charging again; current authority is checked separately."
+      ]
+    },
+    {
+      "id": "B03",
+      "entity": "allocation",
+      "from": [
+        "issued"
+      ],
+      "event": "claim",
+      "to": "claimed",
+      "guards": [
+        "same_binding",
+        "provider_matches",
+        "claim_open",
+        "scope_current"
+      ],
+      "effects": [
+        "Persist claim before acknowledgement; this is not provider task acceptance."
+      ]
+    },
+    {
+      "id": "B04",
+      "entity": "allocation",
+      "from": [
+        "claimed"
+      ],
+      "event": "record_acceptance",
+      "to": "claimed",
+      "guards": [
+        "acceptance_evidence"
+      ],
+      "effects": [
+        "Link the accepted provider task independently of the already charged unit."
+      ]
+    },
+    {
+      "id": "B05",
+      "entity": "allocation",
+      "from": [
+        "issued"
+      ],
+      "event": "close_unclaimed",
+      "to": "issued",
+      "guards": [
+        "closure_required"
+      ],
+      "effects": [
+        "Administrative closure serialises with claiming; used unit remains charged."
+      ]
+    },
+    {
+      "id": "C01",
+      "entity": "local_capacity",
+      "from": [
+        "held"
+      ],
+      "event": "release",
+      "to": "released",
+      "guards": [
+        "local_stop_verified"
+      ],
+      "effects": [
+        "Release local running/return reservations together; pending re-entry consumes its reserved place."
+      ]
+    },
+    {
+      "id": "C02",
+      "entity": "remote_concurrency",
+      "from": [
+        "held"
+      ],
+      "event": "release",
+      "to": "released",
+      "guards": [
+        "remote_settled"
+      ],
+      "effects": [
+        "Keep the work-request unit spent; do not infer external rollback."
+      ]
+    },
+    {
+      "id": "X01",
+      "entity": "recovery",
+      "from": [
+        "recovering"
+      ],
+      "event": "continue_checkpoint",
+      "to": "waiting",
+      "guards": [
+        "supervisor_confirms_stop",
+        "checkpoint_valid",
+        "authority_current"
+      ],
+      "effects": [
+        "Continue only non-repeated work under the existing task deadline."
+      ]
+    },
+    {
+      "id": "X02",
+      "entity": "recovery",
+      "from": [
+        "recovering"
+      ],
+      "event": "request_new_attempt",
+      "to": "new_request",
+      "guards": [
+        "new_attempt_authorised"
+      ],
+      "effects": [
+        "Use a new request ID/unit; preserve the operation lineage and original deadline."
+      ]
+    }
+  ],
+  "examples": [
+    {
+      "name": "Launch cannot use peer-supplied image settings",
+      "ruleId": "W01",
+      "from": "prepared",
+      "guardValues": {
+        "owner_profile_approved": false,
+        "capacity_reserved": true,
+        "authority_current": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "No worker launch without return capacity",
+      "ruleId": "W01",
+      "from": "prepared",
+      "guardValues": {
+        "owner_profile_approved": true,
+        "capacity_reserved": false,
+        "authority_current": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Lost worker retains reservations",
+      "ruleId": "W03",
+      "from": "running",
+      "guardValues": {},
+      "permitted": true
+    },
+    {
+      "name": "Lost contact is not stopping evidence",
+      "ruleId": "W05",
+      "from": "lost",
+      "guardValues": {
+        "supervisor_confirms_stop": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Safe yield requires matching checkpoint",
+      "ruleId": "W06",
+      "from": "running",
+      "guardValues": {
+        "supervisor_confirms_stop": true,
+        "checkpoint_valid": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Decision-only policy extension cannot make external work calls",
+      "ruleId": "A01",
+      "from": "recorded",
+      "guardValues": {
+        "job_current": true,
+        "authority_current": true,
+        "role_allows_action": false,
+        "intent_durable": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Old worker generation cannot call action adapter",
+      "ruleId": "A01",
+      "from": "recorded",
+      "guardValues": {
+        "job_current": false,
+        "authority_current": true,
+        "role_allows_action": true,
+        "intent_durable": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "External call cannot precede durable action intent",
+      "ruleId": "A01",
+      "from": "recorded",
+      "guardValues": {
+        "job_current": true,
+        "authority_current": true,
+        "role_allows_action": true,
+        "intent_durable": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Ambiguous effect cannot be blindly repeated",
+      "ruleId": "A03",
+      "from": "uncertain",
+      "guardValues": {
+        "job_current": true,
+        "authority_current": true,
+        "safe_repeat": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Safe idempotent repeat remains subject to current permission",
+      "ruleId": "A03",
+      "from": "uncertain",
+      "guardValues": {
+        "job_current": true,
+        "authority_current": false,
+        "safe_repeat": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Lost allocation reply returns the same charged unit",
+      "ruleId": "B02",
+      "from": "issued",
+      "guardValues": {
+        "same_binding": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Changed intent cannot reuse allocated unit",
+      "ruleId": "B02",
+      "from": "issued",
+      "guardValues": {
+        "same_binding": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Another provider cannot claim allocation",
+      "ruleId": "B03",
+      "from": "issued",
+      "guardValues": {
+        "same_binding": true,
+        "provider_matches": false,
+        "claim_open": true,
+        "scope_current": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Closed or expired grant cannot be claimed",
+      "ruleId": "B03",
+      "from": "issued",
+      "guardValues": {
+        "same_binding": true,
+        "provider_matches": true,
+        "claim_open": false,
+        "scope_current": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "Claim alone cannot assert task acceptance",
+      "ruleId": "B04",
+      "from": "claimed",
+      "guardValues": {
+        "acceptance_evidence": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Completed root goal permits only valid accepted-task continuation",
+      "ruleId": "B01",
+      "from": "absent",
+      "guardValues": {
+        "request_unit_available": true,
+        "binding_authorised": true,
+        "scope_current": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "Fresh root plan branch remains stopped",
+      "ruleId": "B01",
+      "from": "absent",
+      "guardValues": {
+        "request_unit_available": true,
+        "binding_authorised": true,
+        "scope_current": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Deadline alone cannot release remote capacity",
+      "ruleId": "C02",
+      "from": "held",
+      "guardValues": {
+        "remote_settled": false
+      },
+      "permitted": false
+    },
+    {
+      "name": "Confirmed local stop releases only local reservation",
+      "ruleId": "C01",
+      "from": "held",
+      "guardValues": {
+        "local_stop_verified": true
+      },
+      "permitted": true
+    },
+    {
+      "name": "No checkpoint continuation while old worker may run",
+      "ruleId": "X01",
+      "from": "recovering",
+      "guardValues": {
+        "supervisor_confirms_stop": false,
+        "checkpoint_valid": true,
+        "authority_current": true
+      },
+      "permitted": false
+    },
+    {
+      "name": "New attempt needs new unit and original time bound",
+      "ruleId": "X02",
+      "from": "recovering",
+      "guardValues": {
+        "new_attempt_authorised": false
+      },
+      "permitted": false
+    }
+  ]
+}

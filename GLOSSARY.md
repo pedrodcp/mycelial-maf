@@ -81,6 +81,18 @@ An accepted unit of work carried out by a participant under its agreed capabilit
 **Operation**:
 The intended work that can be pursued through more than one work request or task attempt.
 
+**Worker**:
+An execution component given a bounded job and access only to the inputs and operations permitted for that job. It does not independently acquire the agent's authority.
+
+**Checkpoint**:
+Validated saved progress that can support safe continuation of a task without repeating completed work.
+
+**Request-unit allocation**:
+A charged unit of the original goal's work-request allowance, bound to one intended request. Allocation and provider acceptance are separate outcomes.
+
+**Return reservation**:
+A reserved place for a running task to return to pending work if it must safely pause.
+
 **Expired task**:
 A task whose applicable input-delivery or work-completion deadline was reached. Expiry does not by itself establish that execution or external effects stopped.
 
