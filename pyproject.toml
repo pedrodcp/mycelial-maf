@@ -81,4 +81,5 @@ testpaths = ["tests"]
 addopts = ["--strict-config", "--strict-markers", "-ra"]
 markers = [
   "acceptance(*ids): contributing specification acceptance IDs; not whole-gate evidence",
+  "identity_integration: real pinned Keycloak/PostgreSQL compatibility on Linux",
 ]

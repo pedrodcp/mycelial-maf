@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 01
 Milestone: M0
-Execution: Not started.
+Execution: Claimed on `codex/02-service-identity-compatibility`.
 Updated: 2026-11-05
 
 **What to build:** A reproducible real-Keycloak compatibility harness obtains and verifies the selected service-token profile before application services depend on it.
@@ -37,3 +37,4 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+- 2026-11-05: Claimed after PR #2 merged into `develop` at `9ae97c1`. Implement and qualify the service identity compatibility boundary before dependent services. Subsequent PRs remain open for user approval.

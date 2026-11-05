@@ -1,0 +1,381 @@
+"""Exercise the selected service identity protocol through its public boundary."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from dataclasses import dataclass
+from typing import Any
+from urllib.parse import parse_qs
+from uuid import UUID
+
+import httpx2
+import pytest
+from joserfc import jwt
+from joserfc.jwk import ECKey, RSAKey
+from sqlalchemy import create_engine
+
+from mycelial.identity import (
+    IdentityDenied,
+    IssuerProfile,
+    PostgresReplayStore,
+    PrincipalIdentity,
+    ProofUse,
+    ResourceIdentity,
+    ServiceTokenClient,
+    ServiceVerifier,
+    TrustedIssuerKeys,
+    create_client_assertion,
+    create_dpop_proof,
+)
+
+pytestmark = pytest.mark.acceptance("A58", "A59", "A63", "A81")
+
+
+@dataclass
+class ReplayBoundary:
+    used: set[tuple[UUID, str, str]]
+
+    def consume(self, use: ProofUse) -> None:
+        identity = (use.receiver_id, use.thumbprint, use.proof_id)
+        if identity in self.used:
+            raise IdentityDenied("proof_replay")
+        self.used.add(identity)
+
+
+@dataclass
+class IdentityCase:
+    issuer_key: RSAKey
+    proof_key: ECKey
+    profile: IssuerProfile
+    principal: PrincipalIdentity
+    resource: ResourceIdentity
+    keys: TrustedIssuerKeys
+    verifier: ServiceVerifier
+
+    def access(self, **changes: Any) -> str:
+        claims = {
+            "iss": self.profile.issuer,
+            "sub": self.principal.subject,
+            "azp": self.principal.client_id,
+            "aud": self.resource.audience,
+            "iat": 999,
+            "exp": 1299,
+            "jti": "access-1",
+            "scope": "peer:work:request",
+            "mycelial_token_use": "access",
+            "cnf": {"jkt": self.proof_key.thumbprint()},
+            **changes,
+        }
+        return jwt.encode(
+            {"alg": "RS256", "kid": "issuer-1"}, claims, self.issuer_key, algorithms=["RS256"]
+        )
+
+    def proof(self, token: str, **changes: Any) -> str:
+        original = create_dpop_proof(
+            self.proof_key,
+            "POST",
+            self.resource.uri,
+            access_token=token,
+            nonce="resource-only",
+            now=1000,
+        )
+        claims = jwt.decode(original, self.proof_key, algorithms=["ES256"]).claims
+        return jwt.encode(
+            {"alg": "ES256", "typ": "dpop+jwt", "jwk": self.proof_key.as_dict()},
+            {**claims, **changes},
+            self.proof_key,
+            algorithms=["ES256"],
+        )
+
+
+@pytest.fixture
+def identity_case() -> Iterator[IdentityCase]:
+    issuer_key = RSAKey.generate_key(2048, parameters={"kid": "issuer-1"})
+    proof_key = ECKey.generate_key("P-256")
+    profile = IssuerProfile(
+        "https://issuer.test/realm",
+        "https://issuer.test/realm/certs",
+        frozenset({"mycelial:peers:test", "mycelial:network:test"}),
+    )
+    principal = PrincipalIdentity(
+        UUID(int=1),
+        profile.issuer,
+        "service-account-a",
+        "agent-a",
+        "agent",
+        frozenset({"peer:work:request"}),
+    )
+    resource = ResourceIdentity(
+        UUID(int=2),
+        "https://receiver.test/messages",
+        "mycelial:peers:test",
+        "peer:work:request",
+        frozenset({"agent"}),
+    )
+    transport = httpx2.MockTransport(
+        lambda request: httpx2.Response(200, content=json.dumps({"keys": [issuer_key.as_dict()]}))
+    )
+    keys = TrustedIssuerKeys(profile, transport=transport)
+    verifier = ServiceVerifier(profile, keys, ReplayBoundary(set()), clock=lambda: 1000)
+    yield IdentityCase(issuer_key, proof_key, profile, principal, resource, keys, verifier)
+    keys.close()
+
+
+def test_client_assertions_are_short_fresh_and_bound_to_registered_client() -> None:
+    key = RSAKey.generate_key(2048, parameters={"kid": "client-key-1"})
+    first = create_client_assertion("agent-a", "https://issuer.test/token", key, now=1000)
+    second = create_client_assertion("agent-a", "https://issuer.test/token", key, now=1000)
+    decoded = jwt.decode(first, key, algorithms=["RS256"])
+    assert decoded.claims["iss"] == "agent-a"
+    assert decoded.claims["sub"] == "agent-a"
+    assert decoded.claims["aud"] == "https://issuer.test/token"
+    assert decoded.claims["iat"] == 1000
+    assert decoded.claims["exp"] == 1030
+    assert decoded.header["kid"] == "client-key-1"
+    assert decoded.claims["jti"] != jwt.decode(second, key, algorithms=["RS256"]).claims["jti"]
+
+
+def test_proofs_bind_method_uri_token_nonce_and_public_key() -> None:
+    key = ECKey.generate_key("P-256")
+    proof = create_dpop_proof(
+        key,
+        "POST",
+        "https://receiver.test:443/messages?cursor=1",
+        access_token="access-token",  # noqa: S106 - synthetic hash test vector
+        nonce="resource-nonce",
+        now=1000,
+    )
+    decoded = jwt.decode(proof, key, algorithms=["ES256"])
+    assert decoded.header["typ"] == "dpop+jwt"
+    assert "d" not in decoded.header["jwk"]
+    assert decoded.claims["htm"] == "POST"
+    assert decoded.claims["htu"] == "https://receiver.test/messages"
+    assert decoded.claims["nonce"] == "resource-nonce"
+    assert decoded.claims["iat"] == 1000
+    assert decoded.claims["ath"] == "Pxa-1wifRlPl7yG_0oJNfzqq7MelmOfonFgOFgapzFI"
+
+
+def test_service_verification_binds_registered_principal_and_consumes_proof() -> None:
+    issuer_key = RSAKey.generate_key(2048, parameters={"kid": "issuer-1"})
+    proof_key = ECKey.generate_key("P-256")
+    profile = IssuerProfile(
+        issuer="https://issuer.test/realm",
+        jwks_uri="https://issuer.test/realm/certs",
+        audiences=frozenset({"mycelial:peers:test"}),
+    )
+    principal = PrincipalIdentity(
+        principal_id=UUID(int=1),
+        issuer=profile.issuer,
+        subject="service-account-a",
+        client_id="agent-a",
+        kind="agent",
+        allowed_scopes=frozenset({"peer:work:request"}),
+    )
+    resource = ResourceIdentity(
+        receiver_id=UUID(int=2),
+        uri="https://receiver.test/messages",
+        audience="mycelial:peers:test",
+        required_scope="peer:work:request",
+        allowed_kinds=frozenset({"agent"}),
+    )
+    transport = httpx2.MockTransport(
+        lambda request: httpx2.Response(200, content=json.dumps({"keys": [issuer_key.as_dict()]}))
+    )
+    keys = TrustedIssuerKeys(profile, transport=transport)
+    verifier = ServiceVerifier(profile, keys, ReplayBoundary(set()), clock=lambda: 1000)
+    token = jwt.encode(
+        {"alg": "RS256", "kid": "issuer-1"},
+        {
+            "iss": profile.issuer,
+            "sub": principal.subject,
+            "azp": principal.client_id,
+            "aud": resource.audience,
+            "iat": 999,
+            "exp": 1299,
+            "jti": "access-1",
+            "scope": "peer:work:request",
+            "mycelial_token_use": "access",
+            "cnf": {"jkt": proof_key.thumbprint()},
+        },
+        issuer_key,
+        algorithms=["RS256"],
+    )
+    proof = create_dpop_proof(
+        proof_key, "POST", resource.uri, access_token=token, nonce="resource-only", now=1000
+    )
+    verified = verifier.verify(
+        f"DPoP {token}", proof, "POST", resource, principal, nonce="resource-only"
+    )
+    assert verified.principal_id == UUID(int=1)
+    assert verified.receiver_id == UUID(int=2)
+    with pytest.raises(IdentityDenied, match="proof_replay"):
+        verifier.verify(f"DPoP {token}", proof, "POST", resource, principal, nonce="resource-only")
+    keys.close()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"iss": "https://wrong-issuer.test/realm"},
+        {"sub": "other-account"},
+        {"azp": "other-client"},
+        {"aud": "mycelial:network:test"},
+        {"aud": ["mycelial:peers:test", "unregistered-api"]},
+        {"mycelial_token_use": "id"},
+        {"mycelial_token_use": None},
+        {"cnf": {"jkt": "A" * 43}},
+        {"iat": True},
+        {"iat": 1006},
+        {"iat": 1000, "exp": 1301},
+        {"iat": 900, "exp": 995},
+        {"nbf": 1006},
+        {"jti": ""},
+        {"scope": "owner:policy:manage"},
+    ],
+)
+def test_signed_tokens_with_invalid_profile_claims_are_denied(
+    identity_case: IdentityCase,
+    changes: dict[str, Any],
+) -> None:
+    token = identity_case.access(**changes)
+    proof = identity_case.proof(token)
+    with pytest.raises(IdentityDenied):
+        identity_case.verifier.verify(
+            f"DPoP {token}",
+            proof,
+            "POST",
+            identity_case.resource,
+            identity_case.principal,
+            nonce="resource-only",
+        )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"htm": "GET"},
+        {"htu": "https://receiver.test/other-agent/messages"},
+        {"htu": "https://receiver.test/messages?query=1"},
+        {"ath": "wrong-hash"},
+        {"nonce": "authorization-server-nonce"},
+        {"iat": 934},
+        {"iat": 1006},
+        {"iat": True},
+        {"jti": ""},
+    ],
+)
+def test_invalid_proof_bindings_are_denied(
+    identity_case: IdentityCase,
+    changes: dict[str, Any],
+) -> None:
+    token = identity_case.access()
+    proof = identity_case.proof(token, **changes)
+    with pytest.raises(IdentityDenied):
+        identity_case.verifier.verify(
+            f"DPoP {token}",
+            proof,
+            "POST",
+            identity_case.resource,
+            identity_case.principal,
+            nonce="resource-only",
+        )
+
+
+def test_token_role_claim_cannot_promote_an_agent(identity_case: IdentityCase) -> None:
+    token = identity_case.access(role="owner_human", owner="forged-owner")
+    owner_resource = ResourceIdentity(
+        UUID(int=3),
+        "https://receiver.test/messages",
+        "mycelial:peers:test",
+        "peer:work:request",
+        frozenset({"owner_human"}),
+    )
+    with pytest.raises(IdentityDenied, match="principal_not_authorised"):
+        identity_case.verifier.verify(
+            f"DPoP {token}",
+            identity_case.proof(token),
+            "POST",
+            owner_resource,
+            identity_case.principal,
+            nonce="resource-only",
+        )
+
+
+@pytest.mark.parametrize("authorization", ["Bearer token", "DPoP", "Basic token"])
+def test_missing_proofs_and_scheme_downgrades_are_denied(
+    identity_case: IdentityCase,
+    authorization: str,
+) -> None:
+    with pytest.raises(IdentityDenied):
+        identity_case.verifier.verify(
+            authorization,
+            "",
+            "POST",
+            identity_case.resource,
+            identity_case.principal,
+            nonce="resource-only",
+        )
+
+
+def test_failed_proof_does_not_consume_valid_retry(identity_case: IdentityCase) -> None:
+    token = identity_case.access()
+    with pytest.raises(IdentityDenied):
+        identity_case.verifier.verify(
+            f"DPoP {token}",
+            identity_case.proof(token, jti="attempt-1", nonce="wrong"),
+            "POST",
+            identity_case.resource,
+            identity_case.principal,
+            nonce="resource-only",
+        )
+    verified = identity_case.verifier.verify(
+        f"DPoP {token}",
+        identity_case.proof(token, jti="attempt-1"),
+        "POST",
+        identity_case.resource,
+        identity_case.principal,
+        nonce="resource-only",
+    )
+    assert verified.proof_id == "attempt-1"
+
+
+def test_token_nonce_retry_uses_fresh_assertions_and_proofs() -> None:
+    assertion_key = RSAKey.generate_key(2048, parameters={"kid": "registered-client-key"})
+    proof_key = ECKey.generate_key("P-256")
+    attempts: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    def issuer(request: httpx2.Request) -> httpx2.Response:
+        body = parse_qs(request.content.decode())
+        assertion = jwt.decode(body["client_assertion"][0], assertion_key, algorithms=["RS256"])
+        proof = jwt.decode(request.headers["DPoP"], proof_key, algorithms=["ES256"])
+        attempts.append((assertion.claims, proof.claims))
+        if len(attempts) == 1:
+            return httpx2.Response(
+                400, json={"error": "use_dpop_nonce"}, headers={"DPoP-Nonce": "as-nonce"}
+            )
+        return httpx2.Response(
+            200, json={"access_token": "access-token", "token_type": "DPoP", "expires_in": 300}
+        )
+
+    client = ServiceTokenClient(
+        "agent-a",
+        "https://issuer.test/token",
+        assertion_key,
+        proof_key,
+        transport=httpx2.MockTransport(issuer),
+    )
+    token = client.fetch_token("peer:work:request")
+    assert token.value == "access-token"
+    assert attempts[0][0]["jti"] != attempts[1][0]["jti"]
+    assert attempts[0][1]["jti"] != attempts[1][1]["jti"]
+    assert attempts[1][1]["nonce"] == "as-nonce"
+    assert "ath" not in attempts[1][1]
+    client.close()
+
+
+def test_required_replay_storage_has_no_in_memory_or_sqlite_fallback() -> None:
+    engine = create_engine("sqlite://")
+    with pytest.raises(ValueError, match="postgresql_replay_storage_required"):
+        PostgresReplayStore(engine)
+    engine.dispose()
