@@ -12,7 +12,7 @@ import time
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx2
 
@@ -36,11 +36,16 @@ class IdentityHttp:
         transport: httpx2.AsyncBaseTransport | None = None,
         *,
         response_limit: int = 65536,
+        request_deadline: Literal[5, 10] = 5,
     ) -> None:
         """Bound synchronous callers while async cancellation covers headers and body."""
         if response_limit not in {65536, 1048576}:
             raise ValueError("invalid_transport_response_limit")
+        if type(request_deadline) is not int or request_deadline not in {5, 10}:
+            raise ValueError("invalid_transport_deadline")
         self._response_limit = response_limit
+        self._request_deadline = request_deadline
+        self._io_timeout = 10 if request_deadline == 10 else 2
         self._tls = tls or ssl.create_default_context()
         self._transport = transport
         self._workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="identity-http")
@@ -66,7 +71,7 @@ class IdentityHttp:
         """Apply admission and total time limits without abandoning blocked network threads."""
         if content is not None and (len(content) > 1048576 or data is not None):
             raise ValueError("invalid_transport_request_body")
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + self._request_deadline
         if not self._slots.acquire(timeout=1):
             raise IdentityUnavailable("identity_connection_capacity")
         try:
@@ -120,7 +125,9 @@ class IdentityHttp:
                     transport=self._transport,
                     trust_env=False,
                     follow_redirects=False,
-                    timeout=httpx2.Timeout(2, pool=1),
+                    timeout=httpx2.Timeout(
+                        2, pool=1, read=self._io_timeout, write=self._io_timeout
+                    ),
                     limits=httpx2.Limits(max_connections=1, max_keepalive_connections=0),
                 ) as client:
                     for address in addresses:

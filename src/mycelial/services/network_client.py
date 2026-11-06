@@ -104,7 +104,9 @@ class NetworkClient:
             raise ValueError("canonical_network_control_origin_required")
         self.origin, self.network_id, self.session = origin, network_id, session
         self.control_origin = control_origin or origin
-        self._http = IdentityHttp(tls, transport, response_limit=1048576)
+        # Network schema publication can consume its five-second validation
+        # budget before DB work; retain the ingress's bounded ten-second deadline.
+        self._http = IdentityHttp(tls, transport, response_limit=1048576, request_deadline=10)
 
     def _request(
         self,
