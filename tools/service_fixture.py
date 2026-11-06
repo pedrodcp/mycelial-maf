@@ -6,6 +6,8 @@ import json
 import secrets
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
@@ -325,7 +327,7 @@ class ServiceFixture(HumanIdentityFixture):
                     if self._disk_paused.is_set():
                         continue
                     try:
-                        self._sample_disks()
+                        self._sample_disks(background=True)
                     except Exception:
                         # No fabricated evidence: stale telemetry closes new admission.
                         self._disk_monitor_failed = True
@@ -333,20 +335,34 @@ class ServiceFixture(HumanIdentityFixture):
             self._disk_thread = threading.Thread(target=monitor, daemon=True)
             self._disk_thread.start()
 
-    def _sample_disks(self) -> None:
+    @contextmanager
+    def disk_faults(self) -> Iterator[None]:
+        """Pause actual sampling while a test explicitly injects disk-pressure evidence."""
+        self._disk_paused.set()
+        with self._disk_lock:
+            # Wait for any in-flight sample to finish before injecting evidence.
+            pass
+        try:
+            yield
+        finally:
+            self._disk_paused.clear()
+            self._sample_disks()
+
+    def _sample_disks(self, *, background: bool = False) -> None:
         from mycelial.services.operator import report_disk_usage
 
-        output = self.docker("exec", self.containers[0], "df", "-P", "/var/lib/postgresql/data")
-        used = int(output.splitlines()[-1].split()[4].rstrip("%"))
-        self._disk_percent = used
         with self._disk_lock:
-            databases = tuple(self._disk_databases)
-        for database in databases:
-            engine = create_pool(database, 1, control=False)
-            try:
-                report_disk_usage(engine, used)
-            finally:
-                engine.dispose()
+            if background and self._disk_paused.is_set():
+                return
+            output = self.docker("exec", self.containers[0], "df", "-P", "/var/lib/postgresql/data")
+            used = int(output.splitlines()[-1].split()[4].rstrip("%"))
+            self._disk_percent = used
+            for database in self._disk_databases:
+                engine = create_pool(database, 1, control=False)
+                try:
+                    report_disk_usage(engine, used)
+                finally:
+                    engine.dispose()
 
     def close(self) -> None:
         """Stop trusted disk sampling before destroying fixture databases/containers."""

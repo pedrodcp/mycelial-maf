@@ -241,7 +241,8 @@ class DeliveryCoordinator:
                 row = (
                     connection.execute(
                         text(
-                            "SELECT o.*,p.body FROM control.outbox o JOIN payload.deliveries p "
+                            "SELECT o.intent_id,o.body_sha256,o.attempt_generation,p.body "
+                            "FROM control.outbox o JOIN payload.deliveries p "
                             "ON p.id=o.intent_id "
                             "WHERE o.state<>'recorded' AND o.due_at<=clock_timestamp() "
                             "AND (o.claim_generation<>:generation OR "

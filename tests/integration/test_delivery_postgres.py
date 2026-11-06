@@ -238,15 +238,16 @@ def test_quota_race_disk_thresholds_and_reserved_control(delivery_fixture: Servi
                 .mappings()
                 .one()
             )
-        for percent in (80, 90, 100):
-            report_disk_usage(operator, percent)
-            with pytest.raises(ServiceFault, match="storage_pressure"):
-                store.receive_event(identity, event(str(percent)))
-            assert store.receive_event(identity, event()) == receipt
-            # Control diagnostics/authorization continue without new work admission.
-            store.store.authorize_read(
-                identity.principal_id, "owner:records:read", identity.receiver_id
-            )
+        with delivery_fixture.disk_faults():
+            for percent in (80, 90, 100):
+                report_disk_usage(operator, percent)
+                with pytest.raises(ServiceFault, match="storage_pressure"):
+                    store.receive_event(identity, event(str(percent)))
+                assert store.receive_event(identity, event()) == receipt
+                # Control diagnostics/authorization continue without new work admission.
+                store.store.authorize_read(
+                    identity.principal_id, "owner:records:read", identity.receiver_id
+                )
         report_disk_usage(operator, 10)
         for count in (10000, 1):
             with operator.begin() as connection:
@@ -429,35 +430,6 @@ def test_simultaneous_receipt_and_last_publisher_slot_are_atomic(
     finally:
         queue.close()
         queue.join_thread()
-        pools.close()
-        operator.dispose()
-
-
-def test_storage_loss_never_acknowledges_a_new_event(delivery_fixture: ServiceFixture) -> None:
-    import time
-
-    store, identity, pools, operator = prepare(delivery_fixture, "delivery_outage")
-    try:
-        receipt = store.receive_event(identity, event())
-        database = delivery_fixture.containers[0]
-        delivery_fixture.docker("stop", "--time", "1", database)
-        try:
-            with pytest.raises(ServiceFault, match="storage_unavailable"):
-                store.receive_event(identity, event("not-recorded"))
-        finally:
-            delivery_fixture.docker("start", database)
-        deadline = time.monotonic() + 30
-        while True:
-            try:
-                delivery_fixture._sample_disks()
-                assert store.receive_event(identity, event()) == receipt
-                break
-            except ServiceFault:
-                if time.monotonic() >= deadline:
-                    pytest.fail("delivery_database_recovery_timeout")
-                time.sleep(0.2)
-        assert store.receive_event(identity, event("not-recorded"))["receiptSequence"] == 2
-    finally:
         pools.close()
         operator.dispose()
 
@@ -664,8 +636,7 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
             # is degraded. Pause the real sampler for these explicit fault fixtures.
             from mycelial.services.operator import report_disk_usage
 
-            delivery_fixture._disk_paused.set()
-            try:
+            with delivery_fixture.disk_faults():
                 for pressure in ("high", "stale", "missing"):
                     report_disk_usage(operator, 90 if pressure == "high" else 10)
                     with operator.begin() as connection:
@@ -708,9 +679,6 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
                     with pytest.raises(ServiceFault, match="temporarily_unavailable"):
                         client.publish_event(event("new-" + pressure))
                     assert client.publish_event(event()) == receipt
-            finally:
-                delivery_fixture._disk_paused.clear()
-                delivery_fixture._sample_disks()
             assert login.logout() == "revoked"
         finally:
             login.close()
@@ -840,12 +808,18 @@ def test_monitor_and_inbox_processing_share_admission_lock_order(
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 future = executor.submit(coordinator.process_one, process)
                 deadline = time.monotonic() + 0.8
-                while not connection.execute(
-                    text(
-                        "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename=current_user "
-                        "AND pid<>pg_backend_pid() AND wait_event_type='Lock')"
-                    )
-                ).scalar_one():
+                while True:
+                    # Statistics snapshots otherwise stay cached for this transaction.
+                    connection.execute(text("SELECT pg_stat_clear_snapshot()"))
+                    waiting = connection.execute(
+                        text(
+                            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity "
+                            "WHERE usename=current_user "
+                            "AND pid<>pg_backend_pid() AND wait_event_type='Lock')"
+                        )
+                    ).scalar_one()
+                    if waiting:
+                        break
                     if time.monotonic() >= deadline:
                         pytest.fail("processing_did_not_reach_usage_lock")
                     time.sleep(0.01)
@@ -854,6 +828,35 @@ def test_monitor_and_inbox_processing_share_admission_lock_order(
                 report_disk_usage(operator, 10)
                 check_disk(connection)
             assert future.result(timeout=5) is True
+    finally:
+        pools.close()
+        operator.dispose()
+
+
+def test_storage_loss_never_acknowledges_a_new_event(delivery_fixture: ServiceFixture) -> None:
+    import time
+
+    store, identity, pools, operator = prepare(delivery_fixture, "delivery_outage")
+    try:
+        receipt = store.receive_event(identity, event())
+        database = delivery_fixture.containers[0]
+        delivery_fixture.docker("stop", "--time", "1", database)
+        try:
+            with pytest.raises(ServiceFault, match="storage_unavailable"):
+                store.receive_event(identity, event("not-recorded"))
+        finally:
+            delivery_fixture.docker("start", database)
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                delivery_fixture._sample_disks()
+                assert store.receive_event(identity, event()) == receipt
+                break
+            except ServiceFault:
+                if time.monotonic() >= deadline:
+                    pytest.fail("delivery_database_recovery_timeout")
+                time.sleep(0.2)
+        assert store.receive_event(identity, event("not-recorded"))["receiptSequence"] == 2
     finally:
         pools.close()
         operator.dispose()
