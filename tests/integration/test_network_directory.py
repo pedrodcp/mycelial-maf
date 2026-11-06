@@ -683,7 +683,7 @@ def test_publication_quota_is_per_authenticated_publisher(
     for field in ("inputSchema", "outputSchema", "decisionMetadataSchema", "supportedConstraints"):
         body[field] = {"type": "object", "description": "x" * (240 * 1024)}
     try:
-        # Seventeen ~960-KiB bodies fit the specified16-MiB payload allowance;
+        # Seventeen ~960-KiB bodies fit the specified 16-MiB payload allowance;
         # the eighteenth cannot. Exercise real serialized sizes, not DB counters.
         first = None
         for version in range(1, 18):
@@ -705,7 +705,7 @@ def test_publication_quota_is_per_authenticated_publisher(
         with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as client:
             assert (
                 fixture.agent_request(
-                    client, settings, "POST", "capabilities", other, second=True
+                    client, settings, "POST", "capabilities", dict[str, Any](other), second=True
                 ).status_code
                 == 200
             )
