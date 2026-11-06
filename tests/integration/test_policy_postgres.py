@@ -483,9 +483,35 @@ def test_token_role_cannot_promote_peer_or_administrator_to_owner(
 ) -> None:
     e = environment
     with e.operator.begin() as connection:
+        original = (
+            connection.execute(
+                text(
+                    "SELECT kind,scopes,owner_id,agent_id,network_id FROM control.principals "
+                    "WHERE principal_id=:id"
+                ),
+                {"id": UUID(AUTOMATION_SUBJECT)},
+            )
+            .mappings()
+            .one()
+        )
+        # Establish a valid registration for each distinct role. In particular,
+        # an administrator has network authority, without an owner's bindings or
+        # management scope. The DB invariant must continue rejecting mixed roles.
         connection.execute(
-            text("UPDATE control.principals SET kind=:kind WHERE principal_id=:id"),
-            {"kind": kind, "id": UUID(AUTOMATION_SUBJECT)},
+            text(
+                "UPDATE control.principals SET kind=:kind,scopes=:scopes,owner_id=:owner,"
+                "agent_id=:agent,network_id=:network WHERE principal_id=:id"
+            ),
+            {
+                "kind": kind,
+                "scopes": ["network:membership:admin"]
+                if kind == "network_admin"
+                else ["network:directory:read"],
+                "owner": None if kind == "network_admin" else UUID(e.settings.owner_id or ""),
+                "agent": None if kind == "network_admin" else UUID(e.settings.instance_id),
+                "network": UUID(e.settings.network_id),
+                "id": UUID(AUTOMATION_SUBJECT),
+            },
         )
     try:
         with pytest.raises(ServiceFault) as denied:
@@ -494,8 +520,18 @@ def test_token_role_cannot_promote_peer_or_administrator_to_owner(
     finally:
         with e.operator.begin() as connection:
             connection.execute(
-                text("UPDATE control.principals SET kind='owner_service' WHERE principal_id=:id"),
-                {"id": UUID(AUTOMATION_SUBJECT)},
+                text(
+                    "UPDATE control.principals SET kind=:kind,scopes=:scopes,owner_id=:owner,"
+                    "agent_id=:agent,network_id=:network WHERE principal_id=:id"
+                ),
+                {
+                    "kind": original["kind"],
+                    "scopes": original["scopes"],
+                    "owner": original["owner_id"],
+                    "agent": original["agent_id"],
+                    "network": original["network_id"],
+                    "id": UUID(AUTOMATION_SUBJECT),
+                },
             )
 
 

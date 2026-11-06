@@ -128,3 +128,20 @@ body for an activated deny body. Actual execution remains pending. Final full
 local requalification/build of this correction and both independent delta reviews
 are pending at commit handoff; prior whole-suite counts above describe the
 initial source candidate rather than this corrected head.
+
+
+### First real supported Linux policy run
+
+The supported local Ubuntu 24.04/Docker run reached **11 passed, 3 failed** in
+58.76s. No hosted Actions were used. One role-denial fixture attempted an invalid
+network-administrator registration by retaining owner bindings; the database
+correctly rejected it. The fixture now installs a valid role-specific scope and
+exclusive bindings atomically and restores the exact original registration.
+The production database constraint and owner-authentication expectations are
+unchanged. The other failures require separate diagnosis: a storage test's initial
+authorised activation received 401, and the runner reused a native credential
+store with a different random keyring password. Parent is correcting the latter
+runner setup and rerunning the real boundary; 401 is not retried or weakened.
+Local fixture-edit checks: Ruff, strict mypy (88 files), and 7 policy tests pass;
+14 actual cases remain explicitly skipped on macOS. This is red/green progress,
+not passing whole-suite or release evidence.
