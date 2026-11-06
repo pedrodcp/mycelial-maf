@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import ssl
 from pathlib import Path
 from typing import Any, Literal
@@ -19,6 +20,7 @@ from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.transport import issued_token_trust
+from mycelial.services.wire import decode_body
 
 
 class PublisherProfile(BaseModel):
@@ -58,9 +60,8 @@ class PublisherProfile(BaseModel):
 def load_publisher_profile(path: Path) -> PublisherProfile:
     """Load only an operator-owned bounded JSON file; never executable configuration."""
     try:
-        return PublisherProfile.model_validate_json(
-            _read_file(path, 16384, private=False, integrity=True)
-        )
+        content = _read_file(path, 16384, private=False, integrity=True)
+        return PublisherProfile.model_validate_json(rfc8785.dumps(decode_body(content)))
     except ValueError, ValidationError:
         raise ServiceFault("invalid_publisher_configuration") from None
 
@@ -82,17 +83,21 @@ def record_membership_change(
         "payload": record,
     }
     encoded = rfc8785.dumps(body)
-    charge(connection, len(encoded) + 2048, 0, safety=safety)
+    charge(connection, 2048, len(encoded), safety=safety)
+    connection.execute(
+        text("INSERT INTO payload.membership_change_events VALUES (:id,CAST(:body AS jsonb))"),
+        {"id": event_id, "body": encoded.decode()},
+    )
     connection.execute(
         text(
-            "INSERT INTO control.membership_change_events(event_id,agent_id,revision,body) "
-            "VALUES (:id,:agent,:revision,CAST(:body AS jsonb))"
+            "INSERT INTO control.membership_change_events(event_id,agent_id,revision,body_sha256) "
+            "VALUES (:id,:agent,:revision,:digest)"
         ),
         {
             "id": event_id,
             "agent": UUID(record["agentId"]),
             "revision": record["revision"],
-            "body": encoded.decode(),
+            "digest": hashlib.sha256(encoded).hexdigest(),
         },
     )
 
@@ -131,10 +136,12 @@ class MembershipPublisher:
                 row = (
                     connection.execute(
                         text(
-                            "SELECT e.event_id,e.agent_id,e.body,r.control_origin FROM "
+                            "SELECT e.event_id,e.agent_id,p.body,e.body_sha256,"
+                            "r.control_origin FROM "
                             "control.membership_change_events e JOIN "
                             "control.membership_receivers r "
-                            "USING(agent_id) WHERE e.state<>'recorded' AND "
+                            "USING(agent_id) JOIN payload.membership_change_events p "
+                            "ON p.event_id=e.event_id WHERE e.state<>'recorded' AND "
                             "e.due_at<=clock_timestamp() "
                             "AND e.claim_until<=clock_timestamp() ORDER BY "
                             "e.due_at,e.event_id LIMIT 1"
@@ -145,6 +152,8 @@ class MembershipPublisher:
                 )
             if row is None:
                 return False
+            if hashlib.sha256(rfc8785.dumps(row["body"])).hexdigest() != row["body_sha256"]:
+                raise ServiceFault("stored_membership_event_invalid")
 
             def before_send(token: str) -> None:
                 trust = issued_token_trust(

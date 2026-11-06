@@ -145,7 +145,7 @@ class ServiceRuntime:
     def authenticate_membership_event(
         self, authorization: str, proof: str, path: str
     ) -> AuthenticatedIdentity:
-        """Authenticate only the network-service role on the ordinary peer event ingress."""
+        """Authenticate only the network-service role on the reserved event ingress."""
         if self.settings.kind != "agent":
             raise ServiceFault("not_found", 404)
         return self._authenticate(

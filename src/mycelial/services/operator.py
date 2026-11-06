@@ -253,7 +253,7 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT ON control.identity_revocations,control.membership_publishers TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.membership_observations TO {role}",
         "GRANT SELECT,INSERT ON control.membership_events,"
-        f"control.safety_command_results TO {role}",
+        f"payload.safety_command_results TO {role}",
         "GRANT SELECT,INSERT,UPDATE ON control.inbox,control.outbox,"
         f"control.delivery_publishers TO {role}",
         f"GRANT SELECT,UPDATE ON control.delivery_usage,control.coordinator TO {role}",
@@ -265,6 +265,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         statements += (
             f"GRANT SELECT ON control.membership_receivers TO {role}",
             f"GRANT SELECT,INSERT,UPDATE ON control.membership_change_events TO {role}",
+            "GRANT SELECT,INSERT ON payload.membership_change_events,"
+            f"payload.membership_reasons TO {role}",
             "GRANT SELECT,INSERT,UPDATE ON control.memberships,control.directory_entries,"
             f"control.publication_usage TO {role}",
             f"GRANT SELECT,INSERT ON control.capabilities,payload.capability_bodies TO {role}",
@@ -439,7 +441,7 @@ def register_membership_receiver(engine: Engine, agent: UUID, origin: str) -> No
     from mycelial.identity._wire import canonical_uri
 
     try:
-        if canonical_uri(origin) != origin or urlsplit(origin).path != "/":
+        if agent.version != 4 or canonical_uri(origin) != origin or urlsplit(origin).path != "/":
             raise ValueError
         with engine.begin() as connection:
             if (

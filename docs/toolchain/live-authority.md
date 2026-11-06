@@ -50,9 +50,10 @@ read-only private service mount.
 
 Administrator SDK/CLI operations `approve`, `suspend` and `remove` retain command
 identity, expected revision and exact reason binding. Removed registrations cannot
-reopen. Suspension/removal updates and bounded safety command results use reserved control
-storage, preserving management even when ordinary payload/control storage or disk
-admission is full. Ordinary application results still use the payload budget.
+reopen. Suspension/removal metadata uses the 4 MiB control reserve. Bounded private
+administrative event/result content stays in the payload schema and uses its own
+4 MiB reserve within the unchanged 256 MiB total (ordinary 252 MiB). Exhausting
+either total denies the update without acknowledgement. Ordinary application results still use the payload budget.
 
 Events retain the highest observed revision and can only hold authority. A fresh
 online status response must bind the random query, network, exact agent IDs,
@@ -146,3 +147,22 @@ state for idempotent retry. Issuer signing kid and client-assertion thumbprint a
 distinct denial scopes. The actual compatibility test runs this configured
 publisher against real issuer tokens, private database roles and the receiving
 TLS control route using the event produced by the administrator transaction.
+
+
+Migration `0004_authority` also moves legacy arbitrary administrator reason text
+from membership control JSON into `payload.membership_reasons` in batches of 100.
+Authorized typed membership responses rejoin the exact retained reason; minimal
+status responses disclose no reason or owner/principal data. New control event rows
+retain only references, digests and delivery lifecycle; raw event/result bodies
+remain in payload tables. Control-only backups must exclude the entire payload
+schema, including these administrative bodies.
+
+The upgrade recalculates canonical control and reason payload bytes in the same
+operator transaction. Existing data must fit the unchanged 256 MiB payload total.
+Insufficient payload headroom or invalid legacy shape aborts and rolls back the
+whole upgrade, including copied records and the schema version. Operators must
+restore payload headroom through the approved retention/repair procedure before
+retrying; migration never deletes live content, borrows control accounting for
+raw data, or expands the quota. Existing ordinary payload beyond the new 252 MiB
+admission ceiling remains retained; only new ordinary payload growth is blocked.
+Non-growing bookkeeping/cleanup remains valid within the overall dimension caps.

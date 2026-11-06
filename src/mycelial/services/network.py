@@ -67,6 +67,8 @@ class NetworkStore:
     ) -> PrincipalRegistration:
         if identity.receiver_id != self.network:
             raise ServiceFault("not_found", 404)
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        self.store.assert_identity_current(connection, identity)
         return self.store.authorize(connection, identity.principal_id, scope, self.network)
 
     def enroll(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
@@ -129,11 +131,23 @@ class NetworkStore:
                 "receivedAt": observed,
                 "revision": 0,
             }
-            record_bytes, entry_bytes = rfc8785.dumps(record), rfc8785.dumps(entry)
+            safe_record = {key: value for key, value in record.items() if key != "reasonCode"}
+            record_bytes, entry_bytes = rfc8785.dumps(safe_record), rfc8785.dumps(entry)
+            reason_bytes = rfc8785.dumps({"reasonCode": record["reasonCode"]})
             charge_publisher(
-                connection, identity.principal_id, len(record_bytes) + len(entry_bytes), 0
+                connection,
+                identity.principal_id,
+                len(record_bytes) + len(entry_bytes),
+                len(reason_bytes),
             )
-            charge(connection, len(record_bytes) + len(entry_bytes), 0)
+            charge(connection, len(record_bytes) + len(entry_bytes), len(reason_bytes))
+            connection.execute(
+                text(
+                    "INSERT INTO payload.membership_reasons VALUES "
+                    "(:agent,1,CAST(:reason AS jsonb),:size)"
+                ),
+                {"agent": agent, "reason": reason_bytes.decode(), "size": len(reason_bytes)},
+            )
             connection.execute(
                 text(
                     "INSERT INTO control.memberships VALUES "
@@ -210,12 +224,26 @@ class NetworkStore:
                 changedByPrincipalId=str(identity.principal_id),
                 reasonCode=body["reasonCode"],
             )
-            encoded = rfc8785.dumps(record)
+            safe_record = {key: value for key, value in record.items() if key != "reasonCode"}
+            encoded = rfc8785.dumps(safe_record)
+            reason_bytes = rfc8785.dumps({"reasonCode": body["reasonCode"]})
             charge(
                 connection,
                 len(encoded) - row["logical_bytes"],
-                0,
+                len(reason_bytes),
                 safety=body["state"] in {"suspended", "removed"},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO payload.membership_reasons VALUES "
+                    "(:agent,:revision,CAST(:reason AS jsonb),:size)"
+                ),
+                {
+                    "agent": agent,
+                    "revision": record["revision"],
+                    "reason": reason_bytes.decode(),
+                    "size": len(reason_bytes),
+                },
             )
             connection.execute(
                 text(
@@ -248,8 +276,11 @@ class NetworkStore:
                 rows = (
                     connection.execute(
                         text(
-                            "SELECT agent_id,record FROM control.memberships WHERE agent_id>:after "
-                            "ORDER BY agent_id LIMIT :limit"
+                            "SELECT m.agent_id,CASE WHEN r.reason IS NULL THEN NULL "
+                            "ELSE m.record || r.reason END AS record FROM control.memberships m "
+                            "LEFT JOIN payload.membership_reasons r ON r.agent_id=m.agent_id "
+                            "AND r.revision=m.revision WHERE m.agent_id>:after "
+                            "ORDER BY m.agent_id LIMIT :limit"
                         ),
                         {
                             "after": query.after(identity.principal_id, self.network, "membership"),
@@ -345,6 +376,8 @@ class NetworkStore:
         entries: list[dict[str, Any]] = []
         size = 1024  # Retain space for envelope and a bounded continuation token.
         for row in rows[: query.page.limit]:
+            if row["record"] is None:
+                raise ServiceFault("stored_payload_unavailable")
             record = dict(row["record"])
             record_bytes = len(rfc8785.dumps(record))
             if record_bytes > 65536:

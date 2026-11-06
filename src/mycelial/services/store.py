@@ -19,6 +19,7 @@ from mycelial.services.settings import ServiceFault, ServiceSettings
 
 CONTROL_LIMIT = 124 * 1048576
 PAYLOAD_LIMIT = 256 * 1048576
+ORDINARY_PAYLOAD_LIMIT = 252 * 1048576
 
 
 def check_disk(connection: Connection, *, dispatch: bool = False) -> None:
@@ -61,8 +62,10 @@ def charge(
         {
             "control": control,
             "payload": payload,
-            "control_limit": 128 * 1048576 if safety else CONTROL_LIMIT,
-            "payload_limit": PAYLOAD_LIMIT,
+            "control_limit": 128 * 1048576 if safety or control <= 0 else CONTROL_LIMIT,
+            # Non-growing bookkeeping may run while a safety reserve is in use;
+            # new ordinary payload may never consume that reserved headroom.
+            "payload_limit": PAYLOAD_LIMIT if safety or payload <= 0 else ORDINARY_PAYLOAD_LIMIT,
         },
     ).scalar_one_or_none()
     if accepted is None:
@@ -195,7 +198,7 @@ class ControlStore:
                         ('control.membership_publishers',ARRAY['SELECT']),
                         ('control.membership_observations',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.membership_events',ARRAY['SELECT','INSERT']),
-                        ('control.safety_command_results',ARRAY['SELECT','INSERT']),
+                        ('payload.safety_command_results',ARRAY['SELECT','INSERT']),
                         ('control.inbox',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.outbox',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.delivery_publishers',ARRAY['SELECT','INSERT','UPDATE']),
@@ -234,6 +237,8 @@ class ControlStore:
                             ('control.memberships',ARRAY['SELECT','INSERT','UPDATE']),
                             ('control.membership_receivers',ARRAY['SELECT']),
                             ('control.membership_change_events',ARRAY['SELECT','INSERT','UPDATE']),
+                            ('payload.membership_change_events',ARRAY['SELECT','INSERT']),
+                            ('payload.membership_reasons',ARRAY['SELECT','INSERT']),
                             ('control.directory_entries',ARRAY['SELECT','INSERT','UPDATE']),
                             ('control.capabilities',ARRAY['SELECT','INSERT']),
                             ('control.publication_usage',ARRAY['SELECT','INSERT','UPDATE']),

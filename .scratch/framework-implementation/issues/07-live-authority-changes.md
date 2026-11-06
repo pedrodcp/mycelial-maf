@@ -39,3 +39,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
 
 - 2026-11-06: Claimed on `codex/07-live-authority-changes` from merged ticket 06 (`252dc3e`). Authorized TDD seams: public HTTP/SDK/CLI and explicit PostgreSQL/Keycloak compatibility harness. Later peer business and worker gates stay closed.
+
+- 2026-11-06: User explicitly approved a 4 MiB administrative safety payload reserve
+  within the existing 256 MiB total, reducing ordinary payload admission to 252 MiB.
+  Raw event/result content remains in payload storage and accounting. The existing
+  independent control reserve and all overall ceilings remain unchanged.

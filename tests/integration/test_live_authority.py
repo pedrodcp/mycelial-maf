@@ -164,7 +164,7 @@ def environment() -> Iterator[Environment]:
         )
         sessions.append(publisher_session)
         publisher = DeliveryClient(
-            settings.public_origin, UUID(settings.instance_id), publisher_session, tls=fixture.tls
+            settings.control_origin, UUID(settings.instance_id), publisher_session, tls=fixture.tls
         )
         clients.append(publisher)
         service = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
@@ -383,17 +383,28 @@ def test_one_stale_counterparty_does_not_erase_a_learned_suspension(
         e.authority, network, issuer=e.fixture.issuer, principal=UUID(e.fixture.agent_principal_id)
     )
     try:
+        original = gate.verify(sender, recipient)
+        states[:] = [("suspended", 1), ("approved", 1)]
+        with pytest.raises(ServiceFault, match="membership_revision_conflict"):
+            gate.verify(sender, recipient)
+        with e.pools.control.begin() as connection:
+            with pytest.raises(ServiceFault, match="membership_not_approved"):
+                gate.assert_current(connection, original)
+        states[:] = [("approved", 1), ("approved", 1)]
+        with pytest.raises(ServiceFault, match="membership_not_approved"):
+            gate.verify(sender, recipient)
+        states[:] = [("approved", 2), ("approved", 2)]
         gate.verify(sender, recipient)
-        states[:] = [("suspended", 2), ("unknown", 0)]
+        states[:] = [("suspended", 3), ("unknown", 0)]
         with pytest.raises(ServiceFault, match="stale_membership_authority"):
             gate.verify(sender, recipient)
         fact = next(row for row in e.authority.facts() if row["agent_id"] == sender)
-        assert fact["revision"] == 2 and fact["state"] == "suspended" and fact["blocked"]
+        assert fact["revision"] == 3 and fact["state"] == "suspended" and fact["blocked"]
         states[:] = [("approved", 1), ("approved", 1)]
         with pytest.raises(ServiceFault, match="stale_membership_authority"):
             gate.verify(sender, recipient)
         fact = next(row for row in e.authority.facts() if row["agent_id"] == sender)
-        assert fact["revision"] == 2 and fact["blocked"]
+        assert fact["revision"] == 3 and fact["blocked"]
     finally:
         gate.deactivate(sender)
         gate.deactivate(recipient)
@@ -714,8 +725,10 @@ def test_real_publisher_delivers_the_administrator_committed_change_intent(
                     intent = (
                         connection.execute(
                             text(
-                                "SELECT event_id,body,state FROM control.membership_change_events "
-                                "WHERE agent_id=:agent AND revision=10"
+                                "SELECT e.event_id,p.body,e.state FROM "
+                                "control.membership_change_events e "
+                                "JOIN payload.membership_change_events p USING(event_id) "
+                                "WHERE e.agent_id=:agent AND e.revision=10"
                             ),
                             {"agent": UUID(e.fixture.agent_id)},
                         )
@@ -788,7 +801,7 @@ def test_administrator_suspension_and_removal_survive_ordinary_storage_pressure(
                     connection.execute(
                         text(
                             "UPDATE control.storage_usage SET "
-                            "control_bytes=130023424,payload_bytes=268435456"
+                            "control_bytes=130023424,payload_bytes=264241152"
                         )
                     )
                 with e.fixture.disk_faults():
@@ -798,6 +811,65 @@ def test_administrator_suspension_and_removal_survive_ordinary_storage_pressure(
                         UUID(e.fixture.second_agent_id), 2, "safety", command_id=command
                     )
                     assert result["state"] == "suspended" and result["revision"] == 3
+                    # The administrative result/event use the reserved payload
+                    # dimension, never a raw copy in control accounting/backups.
+                    with operator.begin() as connection:
+                        usage = (
+                            connection.execute(
+                                text(
+                                    "SELECT control_bytes,payload_bytes FROM control.storage_usage"
+                                )
+                            )
+                            .mappings()
+                            .one()
+                        )
+                        assert 264241152 < usage["payload_bytes"] < 268435456
+                        assert 130023424 < usage["control_bytes"] < 134217728
+                        connection.execute(
+                            text("UPDATE control.storage_usage SET control_bytes=1000000")
+                        )
+                    # Growing only proof/control metadata must still work while
+                    # legitimate safety payload occupies the reserved dimension.
+                    facts = e.agent.status(
+                        [UUID(e.fixture.agent_id), UUID(e.fixture.second_agent_id)]
+                    )
+                    assert facts["members"][1]["state"] == "suspended"
+                    report_disk_usage(operator, 10)
+                    with pytest.raises(ServiceFault, match="rate_limited"):
+                        e.agent.publish_endpoint(
+                            UUID(e.fixture.agent_id),
+                            "https://first.example.test/",
+                            [],
+                            0,
+                            reported_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                            command_id=uuid4(),
+                        )
+                    report_disk_usage(operator, 90)
+                    with operator.begin() as connection:
+                        connection.execute(
+                            text(
+                                "UPDATE control.storage_usage SET payload_bytes=268435456,"
+                                "control_bytes=:bytes"
+                            ),
+                            {"bytes": usage["control_bytes"]},
+                        )
+                    with pytest.raises(ServiceFault, match="rate_limited"):
+                        admin.remove(
+                            UUID(e.fixture.second_agent_id), 3, "no_space", command_id=uuid4()
+                        )
+                    assert (
+                        next(
+                            row
+                            for row in admin.members()["items"]
+                            if row["agentId"] == e.fixture.second_agent_id
+                        )["revision"]
+                        == 3
+                    )
+                    with operator.begin() as connection:
+                        connection.execute(
+                            text("UPDATE control.storage_usage SET payload_bytes=:bytes"),
+                            {"bytes": usage["payload_bytes"]},
+                        )
                     assert (
                         admin.suspend(
                             UUID(e.fixture.second_agent_id), 2, "safety", command_id=command
@@ -820,3 +892,124 @@ def test_administrator_suspension_and_removal_survive_ordinary_storage_pressure(
                 text("UPDATE control.storage_usage SET control_bytes=1000000,payload_bytes=1000000")
             )
         operator.dispose()
+
+
+def test_nonempty_legacy_upgrade_preserves_reason_and_rolls_back_without_payload_headroom(
+    environment: Environment,
+) -> None:
+    import secrets
+    from pathlib import Path
+
+    from alembic import command
+    from alembic.config import Config
+
+    from mycelial.services import database
+    from mycelial.services.database import migrate
+    from mycelial.services.operator import provision_database
+    from tools.identity_fixture import write_private
+
+    e = environment
+    suffix = uuid4().hex[:12]
+    runtime_password = e.fixture.directory / f"legacy-{suffix}.runtime.password"
+    migrator_password = e.fixture.directory / f"legacy-{suffix}.migrator.password"
+    write_private(runtime_password, secrets.token_urlsafe(32))
+    write_private(migrator_password, secrets.token_urlsafe(32))
+    runtime = e.fixture.operator_settings().model_copy(
+        update={
+            "name": f"legacy_{suffix}",
+            "role": f"runtime_{suffix}",
+            "password_file": str(runtime_password),
+        }
+    )
+    migrator = runtime.model_copy(
+        update={"role": f"migrator_{suffix}", "password_file": str(migrator_password)}
+    )
+    provision_database(e.fixture.operator_settings(), runtime, migrator)
+    engine = create_pool(migrator, 1, control=False)
+    record = json.loads(membership_event(e, "approved", 2))["payload"]
+    record["reasonCode"] = "secret-legacy"
+    original = rfc8785.dumps(record)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("CREATE SCHEMA control"))
+            connection.execute(text("REVOKE ALL ON SCHEMA control FROM PUBLIC"))
+            config = Config()
+            config.set_main_option(
+                "script_location", str(Path(database.__file__).with_name("migrations"))
+            )
+            config.attributes["connection"] = connection
+            command.upgrade(config, "0003_delivery")
+            connection.execute(
+                text(
+                    "INSERT INTO control.principals(principal_id,issuer,subject,client_id,kind,"
+                    "scopes,enabled,owner_id,agent_id,network_id) VALUES (:id,:issuer,'legacy',"
+                    "'legacy','agent',ARRAY[]::text[],true,:owner,:agent,:network)"
+                ),
+                {
+                    "id": UUID(e.fixture.agent_principal_id),
+                    "issuer": e.fixture.issuer,
+                    "owner": UUID(e.fixture.owner_id),
+                    "agent": UUID(e.fixture.agent_id),
+                    "network": UUID(NETWORK_ID),
+                },
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO control.memberships VALUES (:agent,:principal,:owner,:network,"
+                    "'approved',2,CAST(:record AS jsonb),:size)"
+                ),
+                {
+                    "agent": UUID(e.fixture.agent_id),
+                    "principal": UUID(e.fixture.agent_principal_id),
+                    "owner": UUID(e.fixture.owner_id),
+                    "network": UUID(NETWORK_ID),
+                    "record": original.decode(),
+                    "size": len(original),
+                },
+            )
+            connection.execute(
+                text("UPDATE control.storage_usage SET control_bytes=10000,payload_bytes=268435456")
+            )
+        with pytest.raises(ServiceFault, match="operator_migration_failed"):
+            migrate(migrator)
+        with engine.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT version_num FROM control.alembic_version")
+                ).scalar_one()
+                == "0003_delivery"
+            )
+            assert (
+                connection.execute(text("SELECT record FROM control.memberships")).scalar_one()
+                == record
+            )
+            assert (
+                connection.execute(
+                    text("SELECT to_regclass('payload.membership_reasons')")
+                ).scalar_one()
+                is None
+            )
+            connection.execute(text("UPDATE control.storage_usage SET payload_bytes=1000"))
+        migrate(migrator)
+        with engine.begin() as connection:
+            sanitized = connection.execute(
+                text("SELECT record FROM control.memberships")
+            ).scalar_one()
+            assert "reasonCode" not in sanitized
+            assert {**sanitized, "reasonCode": "secret-legacy"} == record
+            assert connection.execute(
+                text("SELECT reason FROM payload.membership_reasons")
+            ).scalar_one() == {"reasonCode": "secret-legacy"}
+            usage = (
+                connection.execute(
+                    text("SELECT control_bytes,payload_bytes FROM control.storage_usage")
+                )
+                .mappings()
+                .one()
+            )
+            # The known canonical field occupies 29 bytes inside the record;
+            # its separate canonical JSON object occupies 30 payload bytes.
+            assert usage["control_bytes"] == 9971
+            assert usage["payload_bytes"] == 1030
+    finally:
+        engine.dispose()

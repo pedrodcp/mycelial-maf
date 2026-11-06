@@ -272,3 +272,8 @@ using separate branches/worktrees for independent tickets, and squash merging ea
 feature PR only after required checks and independent reviews. There is no
 reference workload hardware available: tickets 38 and 39 remain pending, and
 40 remains blocked by them. No paid infrastructure is authorized.
+
+- Owner-approved 2026-11-06 ticket 07 correction: reserve 4 MiB for bounded
+  administrative safety event/result content inside the existing 256 MiB payload
+  total; ordinary payload admission is 252 MiB. Raw content remains in payload
+  storage/accounting; control metadata retains its independent 124/128 MiB limits.

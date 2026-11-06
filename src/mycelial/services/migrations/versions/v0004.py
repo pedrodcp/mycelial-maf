@@ -1,6 +1,8 @@
 """Retain monotonic membership observations and operator-owned compromise denials."""
 
+import rfc8785
 from alembic import op
+from sqlalchemy import text
 
 revision = "0004_authority"
 down_revision = "0003_delivery"
@@ -35,11 +37,22 @@ def upgrade() -> None:
         agent_id uuid PRIMARY KEY,
         control_origin varchar(2048) NOT NULL
     );
+    CREATE TABLE payload.membership_reasons (
+        agent_id uuid NOT NULL,
+        revision bigint NOT NULL,
+        reason jsonb NOT NULL,
+        logical_bytes integer NOT NULL CHECK(logical_bytes>0),
+        PRIMARY KEY(agent_id,revision)
+    );
+    CREATE TABLE payload.membership_change_events (
+        event_id uuid PRIMARY KEY,
+        body jsonb NOT NULL
+    );
     CREATE TABLE control.membership_change_events (
         event_id uuid PRIMARY KEY,
         agent_id uuid NOT NULL,
         revision bigint NOT NULL,
-        body jsonb NOT NULL,
+        body_sha256 varchar(64) NOT NULL,
         state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','uncertain','recorded')),
         claim uuid,
         claim_until timestamptz NOT NULL DEFAULT '-infinity',
@@ -48,7 +61,7 @@ def upgrade() -> None:
         receipt jsonb,
         UNIQUE(agent_id,revision)
     );
-    CREATE TABLE control.safety_command_results (
+    CREATE TABLE payload.safety_command_results (
         result_id uuid PRIMARY KEY,
         body jsonb NOT NULL
     );
@@ -65,6 +78,63 @@ def upgrade() -> None:
         agent_principal_id uuid NOT NULL
     );
     """)
+
+    # Alembic supplies one operator transaction, so a headroom/shape failure
+    # rolls back schema, copied content, accounting and version together.
+    connection = op.get_bind()
+    connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+    after = "00000000-0000-0000-0000-000000000000"
+    while True:
+        rows = list(
+            connection.execute(
+                text(
+                    "SELECT agent_id,revision,record,logical_bytes FROM control.memberships "
+                    "WHERE agent_id>CAST(:after AS uuid) ORDER BY agent_id LIMIT 100"
+                ),
+                {"after": after},
+            ).mappings()
+        )
+        if not rows:
+            break
+        for row in rows:
+            record = dict(row["record"])
+            reason = record.pop("reasonCode", None)
+            if not isinstance(reason, str):
+                raise RuntimeError("membership_reason_migration_invalid")
+            encoded = rfc8785.dumps(record)
+            reason_bytes = rfc8785.dumps({"reasonCode": reason})
+            accepted = connection.execute(
+                text(
+                    "UPDATE control.storage_usage SET "
+                    "control_bytes=control_bytes+:control,payload_bytes=payload_bytes+:payload "
+                    "WHERE singleton AND control_bytes+:control BETWEEN 0 AND 134217728 "
+                    "AND payload_bytes+:payload BETWEEN 0 AND 268435456 RETURNING singleton"
+                ),
+                {"control": len(encoded) - row["logical_bytes"], "payload": len(reason_bytes)},
+            ).scalar_one_or_none()
+            if accepted is None:
+                raise RuntimeError("membership_reason_migration_headroom_required")
+            connection.execute(
+                text(
+                    "INSERT INTO payload.membership_reasons VALUES "
+                    "(:agent,:revision,CAST(:reason AS jsonb),:size)"
+                ),
+                {
+                    "agent": row["agent_id"],
+                    "revision": row["revision"],
+                    "reason": reason_bytes.decode(),
+                    "size": len(reason_bytes),
+                },
+            )
+            connection.execute(
+                text(
+                    "UPDATE control.memberships SET record=CAST(:record AS jsonb),"
+                    "logical_bytes=:size "
+                    "WHERE agent_id=:agent"
+                ),
+                {"agent": row["agent_id"], "record": encoded.decode(), "size": len(encoded)},
+            )
+        after = str(rows[-1]["agent_id"])
 
 
 def downgrade() -> None:

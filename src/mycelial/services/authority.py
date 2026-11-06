@@ -100,6 +100,17 @@ class AuthorityStore:
             },
         )
 
+    @staticmethod
+    def record_conflict(connection: Connection, agent: UUID) -> None:
+        """Withdraw all equal-revision permits on any authenticated contradiction."""
+        connection.execute(
+            text(
+                "UPDATE control.membership_observations SET blocked=true,"
+                "reason_code='membership_conflict',conflict_revision=revision WHERE agent_id=:id"
+            ),
+            {"id": agent},
+        )
+
     def receive_event(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Atomically record an exact network-service event and its denial hint.
 
@@ -174,14 +185,7 @@ class AuthorityStore:
                         raise
                     # A trusted contradiction withdraws existing permission even
                     # though the conflicting event itself receives no receipt.
-                    connection.execute(
-                        text(
-                            "UPDATE control.membership_observations SET blocked=true,"
-                            "reason_code='membership_conflict',conflict_revision=revision "
-                            "WHERE agent_id=:id"
-                        ),
-                        {"id": UUID(payload["agentId"])},
-                    )
+                    self.record_conflict(connection, UUID(payload["agentId"]))
                     connection.commit()
                     raise
                 sequence = connection.execute(
@@ -277,18 +281,7 @@ class LiveAuthority:
         checked: list[VerifiedTrust] = []
 
         def inspect_token(token: str) -> None:
-            trust = self._credential_trust(token)
-            with self.state.store.pools.control.begin() as connection:
-                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
-                self.state.store.assert_trust(
-                    connection,
-                    trust.issuer,
-                    trust.issuer_kid,
-                    trust.client_id,
-                    trust.proof_thumbprint,
-                    assertion=self.session.assertion_key.thumbprint(),
-                )
-            checked.append(trust)
+            checked.append(self._checked_trust(token))
 
         try:
             result = self.network.status(agents, on_token=inspect_token)
@@ -312,13 +305,10 @@ class LiveAuthority:
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
-    def _credential_trust(self, token: str) -> VerifiedTrust:
-        return issued_token_trust(
+    def _checked_trust(self, token: str) -> VerifiedTrust:
+        trust = issued_token_trust(
             token, self.issuer, self.session.client_id, self.session.proof_key.thumbprint()
         )
-
-    def _check_token(self, token: str) -> None:
-        trust = self._credential_trust(token)
         with self.state.store.pools.control.begin() as connection:
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             self.state.store.assert_trust(
@@ -329,6 +319,10 @@ class LiveAuthority:
                 trust.proof_thumbprint,
                 assertion=self.session.assertion_key.thumbprint(),
             )
+        return trust
+
+    def _check_token(self, token: str) -> None:
+        self._checked_trust(token)
 
     def _observe_live(self, members: list[Any], *, active: bool) -> ServiceFault | None:
         # One malformed/stale peer must not roll back a learned valid suspension
@@ -342,9 +336,19 @@ class LiveAuthority:
                     connection.execute(
                         text("SELECT singleton FROM control.storage_usage FOR UPDATE")
                     )
-                    self.state.observe(
-                        connection, UUID(row["agentId"]), row["revision"], row["state"], live=True
-                    )
+                    try:
+                        self.state.observe(
+                            connection,
+                            UUID(row["agentId"]),
+                            row["revision"],
+                            row["state"],
+                            live=True,
+                        )
+                    except ServiceFault as error:
+                        if error.code == "membership_revision_conflict":
+                            self.state.record_conflict(connection, UUID(row["agentId"]))
+                            connection.commit()
+                        raise
                     if active:
                         connection.execute(
                             text(

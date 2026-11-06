@@ -276,7 +276,7 @@ def test_quota_race_disk_thresholds_and_reserved_control(delivery_fixture: Servi
             connection.execute(
                 text(
                     "UPDATE control.storage_usage SET "
-                    "control_bytes=:control,payload_bytes=268435456"
+                    "control_bytes=:control,payload_bytes=264241152"
                 ),
                 {"control": retained["control_bytes"]},
             )

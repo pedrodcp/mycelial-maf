@@ -112,7 +112,7 @@ class CommandLedger:
                             "SELECT c.body_sha256,coalesce(r.body,s.body) AS body "
                             "FROM control.commands c "
                             "LEFT JOIN payload.command_results r USING(result_id) "
-                            "LEFT JOIN control.safety_command_results s USING(result_id) WHERE "
+                            "LEFT JOIN payload.safety_command_results s USING(result_id) WHERE "
                             "c.principal_id=:principal AND c.command_id=:command"
                         ),
                         {"principal": identity.principal_id, "command": command_id},
@@ -144,19 +144,11 @@ class CommandLedger:
                 control_bytes = len(rfc8785.dumps(metadata))
                 if self.store.settings.kind == "network" and registered.identity.kind == "agent":
                     charge_publisher(connection, identity.principal_id, control_bytes, len(encoded))
-                # A safety lifecycle update must still record its idempotent result
-                # when ordinary payload space is full. Its bounded result consumes
-                # reserved control bytes instead of the payload allowance.
-                if self._safety:
-                    control_bytes += len(encoded)
-                charge(
-                    connection,
-                    control_bytes,
-                    0 if self._safety else len(encoded),
-                    safety=self._safety,
-                )
+                # Safety content remains in payload storage and uses only the
+                # owner-approved four-MiB reserve within the same total ceiling.
+                charge(connection, control_bytes, len(encoded), safety=self._safety)
                 statement = (
-                    "INSERT INTO control.safety_command_results VALUES (:id,CAST(:body AS jsonb))"
+                    "INSERT INTO payload.safety_command_results VALUES (:id,CAST(:body AS jsonb))"
                     if self._safety
                     else "INSERT INTO payload.command_results VALUES (:id,CAST(:body AS jsonb))"
                 )
