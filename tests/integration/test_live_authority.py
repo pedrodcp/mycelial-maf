@@ -862,12 +862,43 @@ def test_persisted_client_compromise_denies_unexpired_tokens_after_restart(
     revoke_identity(e.operator, e.fixture.issuer, "client", PUBLISHER_CLIENT, "compromised")
     with pytest.raises(ServiceFault, match="unauthenticated"):
         e.publisher.publish_membership_event(membership_event(e, "approved", 4))
-    e.fixture.docker("restart", e.service_container)
-    import time
+    from mycelial.identity._http import IdentityHttp
+    from mycelial.services.transport import authenticated_request
+    from tools.service_fixture import wait_for_service_ready
 
-    time.sleep(2)
-    with pytest.raises(ServiceFault, match="unauthenticated"):
-        e.publisher.publish_membership_event(membership_event(e, "approved", 4))
+    owner = ServiceTokenClient(
+        "owner-automation",
+        f"{e.fixture.issuer}/protocol/openid-connect/token",
+        e.fixture.service_key,
+        ECKey.generate_key("P-256"),
+        tls=e.fixture.tls,
+    )
+    http = IdentityHttp(e.fixture.tls, request_deadline=5)
+    uri = f"{e.agent_settings.control_origin}v1/owner/agents/{e.fixture.agent_id}/diagnostics"
+
+    def authenticated_control_ready() -> None:
+        record = authenticated_request(
+            http, owner, "GET", uri, "owner:records:read", "DiagnosticsRecord", 200, None
+        )
+        assert record["agentId"] == e.fixture.agent_id
+        assert "identity_revoked" in record["faultCodes"]
+
+    try:
+        for _ in range(3):
+            e.fixture.docker("restart", e.service_container)
+            # Cold issuer caches, DB startup probes and listener binding happen
+            # before a restarted process can prove this persisted denial.
+            wait_for_service_ready(
+                e.fixture,
+                e.agent_settings,
+                e.service_container,
+                authenticated_probe=authenticated_control_ready,
+            )
+            with pytest.raises(ServiceFault, match="unauthenticated"):
+                e.publisher.publish_membership_event(membership_event(e, "approved", 4))
+    finally:
+        http.close()
+        owner.close()
     # Runtime DML cannot erase operator compromise evidence.
     from sqlalchemy.exc import SQLAlchemyError
 

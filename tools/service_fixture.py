@@ -6,7 +6,7 @@ import json
 import secrets
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +18,7 @@ from mycelial.identity import PrincipalIdentity
 from mycelial.services.database import create_pool, migrate
 from mycelial.services.operator import bootstrap, provision_database
 from mycelial.services.records import PrincipalRegistration
-from mycelial.services.settings import DatabaseSettings, ServiceSettings
+from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
 from tools.human_fixture import HUMAN_AUDIENCE, HUMAN_CLIENT, HUMAN_SUBJECT, HumanIdentityFixture
 from tools.identity_fixture import available_port, pinned_image, write_private
 
@@ -479,21 +479,44 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
         "--config",
         "/service/service.toml",
     )
+    wait_for_service_ready(fixture, settings, name)
+    return name
+
+
+def wait_for_service_ready(
+    fixture: ServiceFixture,
+    settings: ServiceSettings,
+    name: str,
+    *,
+    authenticated_probe: Callable[[], None] | None = None,
+) -> None:
+    """Bound startup/restart by observed readiness rather than an elapsed sleep.
+
+    Revocation tests supply an unrevoked caller's authenticated probe. A 503 is
+    transient only while waiting for that positive control operation; a 401,
+    malformed response or missing durable security fact fails immediately. The
+    revoked caller's separate denial assertion is never retried or weakened.
+    """
     deadline = time.monotonic() + 60
     import httpx2
 
     with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=2) as client:
         while True:
             try:
+                if authenticated_probe is not None:
+                    authenticated_probe()
+                    return
                 response = client.get(f"{settings.control_origin}health/ready")
                 if response.status_code == 200:
-                    break
+                    return
             except httpx2.HTTPError:
                 pass
+            except ServiceFault as error:
+                if error.code != "temporarily_unavailable":
+                    raise
             running = json.loads(
                 fixture.docker("inspect", "--format", "{{json .State.Running}}", name)
             )
             if not running or time.monotonic() >= deadline:
                 raise RuntimeError("fixture_service_start_failed")
             time.sleep(0.2)
-    return name
