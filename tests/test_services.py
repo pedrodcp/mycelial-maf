@@ -357,3 +357,14 @@ def test_cancelled_http_requests_cannot_queue_unbounded_thread_work(
     finally:
         released.set()
         application.close()
+
+
+def test_service_rejects_unusable_audience_configuration(service_settings: ServiceSettings) -> None:
+    from pydantic import ValidationError
+
+    from mycelial.services.settings import ServiceSettings
+
+    data = service_settings.model_dump()
+    data["trusts"][0]["audiences"] = ["owner-api", "another-api"]
+    with pytest.raises(ValidationError):
+        ServiceSettings.model_validate(data)

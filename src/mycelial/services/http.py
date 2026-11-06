@@ -312,6 +312,6 @@ def create_app(
 
     @app.exception_handler(ServiceFault)
     async def denied(request: Request, error: ServiceFault) -> JSONResponse:
-        return JSONResponse(error_body(error.code), status_code=error.status)
+        return JSONResponse(shared.fault(error.code, error.status), status_code=error.status)
 
     return BoundedIngress(app, runtime, shared, listener)

@@ -398,30 +398,38 @@ print(json.dumps({
             }
             profile_path = tmp_path / "owner-profile.json"
             profile_path.write_text(json.dumps(public_profile))
+            cli_command = [
+                sys.executable,
+                "-m",
+                "mycelial",
+                "diagnostics",
+                "--profile",
+                str(profile_path),
+                "--url",
+                settings.control_origin,
+                "--agent-id",
+                settings.instance_id,
+                "--ca-file",
+                str(service_fixture.directory / "tls.crt"),
+                "--json",
+            ]
             cli = subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "mycelial",
-                    "diagnostics",
-                    "--profile",
-                    str(profile_path),
-                    "--url",
-                    settings.control_origin,
-                    "--agent-id",
-                    settings.instance_id,
-                    "--ca-file",
-                    str(service_fixture.directory / "tls.crt"),
-                    "--json",
-                ],
-                capture_output=True,
-                text=True,
-                timeout=30,
-                check=False,
+                cli_command, capture_output=True, text=True, timeout=30, check=False
             )
             assert cli.returncode == 0
             assert json.loads(cli.stdout)["agentId"] == settings.instance_id
             assert cli.stderr == ""
+            service_fixture.docker("stop", "--time", "10", container)
+            try:
+                with pytest.raises(ServiceFault, match="temporarily_unavailable"):
+                    sdk.read()
+                unavailable = subprocess.run(
+                    cli_command, capture_output=True, text=True, timeout=30, check=False
+                )
+                assert unavailable.returncode == 7
+                assert "Traceback" not in unavailable.stderr
+            finally:
+                service_fixture.docker("start", container)
             assert login.logout() == "revoked"
         finally:
             sdk.close()
