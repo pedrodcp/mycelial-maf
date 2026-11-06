@@ -203,6 +203,7 @@ class NetworkFixture(ServiceFixture):
             )
         finally:
             engine.dispose()
+        self._start_disk_monitor(migrator)
         return settings
 
     def run_network(self, settings: ServiceSettings, image: str) -> str:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,9 +39,17 @@ class ServiceFixture(HumanIdentityFixture):
                 "attributes": {"include.in.token.scope": "true"},
             }
         )
+        config["clientScopes"].append(
+            {
+                "name": "owner:event:publish",
+                "protocol": "openid-connect",
+                "attributes": {"include.in.token.scope": "true"},
+            }
+        )
         for client in config["clients"]:
             if client["clientId"] in {HUMAN_CLIENT, "owner-automation"}:
                 client["defaultClientScopes"] = ["owner:records:read"]
+                client.setdefault("optionalClientScopes", []).append("owner:event:publish")
 
     def start_issuer(self) -> None:
         """Run operator schema/import bootstrap, then replace it with a DML-only issuer."""
@@ -172,7 +181,13 @@ class ServiceFixture(HumanIdentityFixture):
         )
 
     def provision(
-        self, suffix: str, *, kind: str = "agent", owner: int = 401, agent: int = 402
+        self,
+        suffix: str,
+        *,
+        kind: str = "agent",
+        owner: int = 401,
+        agent: int = 402,
+        network: int = 400,
     ) -> tuple[ServiceSettings, DatabaseSettings]:
         """Explicitly provision, migrate and bootstrap a fresh agent/network database."""
         runtime_password = self.directory / f"{suffix}.runtime.password"
@@ -191,7 +206,7 @@ class ServiceFixture(HumanIdentityFixture):
         )
         provision_database(self.operator_settings(), runtime, migrator)
         migrate(migrator)
-        identity = UUID(int=agent) if kind == "agent" else UUID(int=400)
+        identity = UUID(int=agent) if kind == "agent" else UUID(int=network)
         private_key = self.directory / f"{suffix}.tls.key"
         write_private(private_key, (self.directory / "tls.key").read_bytes())
         port = available_port()
@@ -204,7 +219,7 @@ class ServiceFixture(HumanIdentityFixture):
                 "kind": kind,
                 "instance_id": str(identity),
                 "owner_id": str(UUID(int=owner)) if kind == "agent" else None,
-                "network_id": str(UUID(int=400)),
+                "network_id": str(UUID(int=network)),
                 "public_origin": f"https://localhost:{port}/",
                 "control_origin": f"https://localhost:{control_port}/",
                 "control_port": control_port,
@@ -230,7 +245,7 @@ class ServiceFixture(HumanIdentityFixture):
                 ),
                 UUID(int=owner),
                 identity,
-                UUID(int=400),
+                UUID(int=network),
             )
         ]
         from tools.human_fixture import AUTOMATION_SUBJECT
@@ -248,7 +263,7 @@ class ServiceFixture(HumanIdentityFixture):
                     ),
                     UUID(int=owner),
                     identity,
-                    UUID(int=400),
+                    UUID(int=network),
                 )
             )
         if kind == "network":
@@ -262,7 +277,7 @@ class ServiceFixture(HumanIdentityFixture):
                         "network_admin",
                         frozenset({"network:membership:admin"}),
                     ),
-                    network_id=UUID(int=400),
+                    network_id=UUID(int=network),
                 ),
                 PrincipalRegistration(
                     PrincipalIdentity(
@@ -273,7 +288,7 @@ class ServiceFixture(HumanIdentityFixture):
                         "network_service",
                         frozenset({"network:membership:publish"}),
                     ),
-                    network_id=UUID(int=400),
+                    network_id=UUID(int=network),
                 ),
             ]
         engine = create_pool(migrator, 1, control=False)
@@ -288,7 +303,52 @@ class ServiceFixture(HumanIdentityFixture):
             )
         finally:
             engine.dispose()
+        self._start_disk_monitor(migrator)
         return settings, migrator
+
+    def _start_disk_monitor(self, migrator: DatabaseSettings) -> None:
+        """Sample the real PostgreSQL container filesystem, not the client host disk."""
+        if not hasattr(self, "_disk_databases"):
+            self._disk_databases: list[DatabaseSettings] = []
+            self._disk_lock = threading.Lock()
+            self._disk_stop = threading.Event()
+        with self._disk_lock:
+            self._disk_databases.append(migrator)
+        self._sample_disks()
+        if not hasattr(self, "_disk_thread"):
+
+            def monitor() -> None:
+                while not self._disk_stop.wait(10):
+                    try:
+                        self._sample_disks()
+                    except Exception:
+                        # No fabricated evidence: stale telemetry closes new admission.
+                        self._disk_monitor_failed = True
+
+            self._disk_thread = threading.Thread(target=monitor, daemon=True)
+            self._disk_thread.start()
+
+    def _sample_disks(self) -> None:
+        from mycelial.services.operator import report_disk_usage
+
+        output = self.docker("exec", self.containers[0], "df", "-P", "/var/lib/postgresql/data")
+        used = int(output.splitlines()[-1].split()[4].rstrip("%"))
+        with self._disk_lock:
+            databases = tuple(self._disk_databases)
+        for database in databases:
+            engine = create_pool(database, 1, control=False)
+            try:
+                report_disk_usage(engine, used)
+            finally:
+                engine.dispose()
+
+    def close(self) -> None:
+        """Stop trusted disk sampling before destroying fixture databases/containers."""
+        if hasattr(self, "_disk_stop"):
+            self._disk_stop.set()
+            if hasattr(self, "_disk_thread"):
+                self._disk_thread.join(timeout=10)
+        super().close()
 
 
 def write_config(path: Path, settings: ServiceSettings) -> None:

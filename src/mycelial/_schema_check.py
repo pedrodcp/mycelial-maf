@@ -13,7 +13,7 @@ import resource
 import sys
 from typing import Any
 
-from jsonschema import Draft202012Validator
+from jsonschema import Draft202012Validator, FormatChecker
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
@@ -82,6 +82,13 @@ def main() -> int:
         if len(value) > 1048576:
             return 1
         schemas = json.loads(value)
+        if isinstance(schemas, dict) and set(schemas) == {"schema", "instance"}:
+            schema = schemas["schema"]
+            _check(schema)
+            Draft202012Validator(
+                schema, registry=Registry(), format_checker=FormatChecker()
+            ).validate(schemas["instance"])
+            return 0
         if not isinstance(schemas, list) or len(schemas) != 4:
             return 1
         for schema in schemas:

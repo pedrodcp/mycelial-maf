@@ -111,6 +111,23 @@ class ServiceRuntime:
         self.state.authorize_read(identity.principal_id, scope, UUID(self.settings.instance_id))
         return identity
 
+    def authenticate_event(
+        self, authorization: str, proof: str, path: str
+    ) -> AuthenticatedIdentity:
+        """Verify separately scoped owner publishers using the ordinary identity pool."""
+        if self.settings.kind != "agent":
+            raise ServiceFault("not_found", 404)
+        return self._authenticate(
+            authorization,
+            proof,
+            "POST",
+            path,
+            "owner:event:publish",
+            self.settings.control_origin,
+            frozenset({"owner_human", "owner_service"}),
+            ordinary=True,
+        )
+
     def authenticate_network(
         self, authorization: str, proof: str, method: str, path: str, scope: str
     ) -> AuthenticatedIdentity:

@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 05
 Milestone: M1
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementation in progress.
+Updated: 2026-11-06
 
 **What to build:** Authenticated messages receive durable receipts and survive duplicate delivery, notification loss and coordinator restart within explicit storage and processing limits.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-06: Claimed from merged ticket 05 on `codex/06-durable-bounded-delivery`, fixed review base `b6ec0330c0c90509eb5be5893f3ac16b94fd9d68`. User authorised defaults. TDD seams: authenticated HTTP/SDK/CLI for owner events and receipts; explicit PostgreSQL delivery/coordinator compatibility harness for peer envelopes, atomic inbox/outbox, fencing, overload and restart. Peer relationship/live-authority gates remain fail-closed until their owning tickets.

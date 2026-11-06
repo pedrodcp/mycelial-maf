@@ -19,8 +19,14 @@ from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
 from mycelial.services import network_cli
 from mycelial.services.client import DiagnosticsClient
 from mycelial.services.database import migrate
+from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.server import serve
-from mycelial.services.settings import ServiceFault, load_database_settings, load_settings
+from mycelial.services.settings import (
+    ServiceFault,
+    _read_file,
+    load_database_settings,
+    load_settings,
+)
 
 
 def main() -> int:
@@ -66,6 +72,21 @@ def main() -> int:
     diagnostics.add_argument("--ca-file", type=Path)
     diagnostics.add_argument("--json", action="store_true")
     diagnostics.add_argument("--ephemeral", action="store_true")
+    for name in ("event", "receipt"):
+        delivery = commands.add_parser(
+            name,
+            help="Publish an owner event" if name == "event" else "Read a durable peer receipt",
+        )
+        delivery.add_argument("--profile", type=Path, required=True)
+        delivery.add_argument("--url", required=True)
+        delivery.add_argument("--agent-id", type=UUID, required=True)
+        delivery.add_argument("--ca-file", type=Path)
+        delivery.add_argument("--json", action="store_true")
+        delivery.add_argument("--ephemeral", action="store_true")
+        if name == "event":
+            delivery.add_argument("--submission", type=Path, required=True)
+        else:
+            delivery.add_argument("--command-id", type=UUID, required=True)
     network_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
@@ -99,7 +120,25 @@ def main() -> int:
         )
         keys = TrustedIssuerKeys(profile.issuer, tls=tls)
         login = HumanLogin(profile, keys, credentials, tls=tls)
-        if args.command == "diagnostics":
+        if args.command in {"event", "receipt"}:
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            delivery_client = DeliveryClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                delivery_record = (
+                    delivery_client.publish_event(
+                        _read_file(args.submission, 1048576, private=False)
+                    )
+                    if args.command == "event"
+                    else delivery_client.read_receipt(args.command_id)
+                )
+                if args.json:
+                    print(json.dumps(delivery_record, sort_keys=True))
+                else:
+                    print(f"Durable receipt: {delivery_record['receiptId']}.")
+            finally:
+                delivery_client.close()
+        elif args.command == "diagnostics":
             if isinstance(credentials, EphemeralCredentials):
                 browser_login(login)
             client = DiagnosticsClient(args.url, args.agent_id, login, tls=tls)

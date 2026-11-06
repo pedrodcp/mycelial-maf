@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mycelial.services.delivery import DeliveryStore
 from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.runtime import ServiceRuntime
@@ -305,6 +306,7 @@ def create_app(
     listener: Literal["public", "control"] = "control",
     capacity: IngressCapacity | None = None,
     network: NetworkStore | None = None,
+    delivery: DeliveryStore | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -355,6 +357,57 @@ def create_app(
         if not shared.principal.allow(str(identity.principal_id)):
             raise ServiceFault("rate_limited", 429)
         return JSONResponse(await shared.run(runtime.diagnostics))
+
+    if runtime.settings.kind == "agent":
+
+        @app.post("/v1/owner/agents/{agent_id}/events")
+        async def owner_event(request: Request, agent_id: str) -> JSONResponse:
+            if agent_id != runtime.settings.instance_id:
+                raise ServiceFault("not_found", 404)
+            identity = await shared.run(
+                runtime.authenticate_event,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                request.url.path,
+                control=False,
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            if delivery is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    delivery.receive_event,
+                    identity,
+                    await request.body(),
+                    control=False,
+                ),
+                status_code=202,
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/receipts/{command_id}")
+        async def owner_receipt(request: Request, agent_id: str, command_id: str) -> JSONResponse:
+            if agent_id != runtime.settings.instance_id:
+                raise ServiceFault("not_found", 404)
+            try:
+                command = UUID(command_id)
+            except ValueError:
+                raise ServiceFault("not_found", 404) from None
+            identity = await shared.run(
+                runtime.authenticate,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                "GET",
+                request.url.path,
+                "owner:records:read",
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            if delivery is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(await shared.run(delivery.read_owner_receipt, identity, command))
 
     if runtime.settings.kind == "network":
 
