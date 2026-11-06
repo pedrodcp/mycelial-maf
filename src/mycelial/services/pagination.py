@@ -34,7 +34,7 @@ class DirectoryFilters:
             raise ServiceFault("invalid_request", 400)
         for value in (self.name, self.version):
             if value is not None and (
-                not isinstance(value, str) or not 1 <= len(value) <= 512 or "\x00" in value
+                not isinstance(value, str) or not 1 <= len(value) <= 2048 or "\x00" in value
             ):
                 raise ServiceFault("invalid_request", 400)
         if self.sha256 is not None and (
@@ -95,7 +95,7 @@ class PageQuery:
     @classmethod
     def parse(cls, content: bytes, *, directory: bool) -> PageQuery:
         """Reject duplicate, unknown, non-UTF8, oversized or unbounded query fields."""
-        if len(content) > 2048:
+        if len(content) > 4096:
             raise ServiceFault("invalid_request", 400)
         try:
             text = content.decode("ascii")

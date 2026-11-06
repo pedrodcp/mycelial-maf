@@ -94,7 +94,7 @@ record relationships, policy, applicable membership and deadlines.
 
 | Caller | Permitted scope families | Additional restriction |
 | --- | --- | --- |
-| Registered agent | `network:directory:read`, `network:membership:verify`, `peer:work:request`, `peer:task:read`, `peer:task:input`, `peer:task:cancel`, `peer:task:report`, `peer:budget:allocate`, `peer:budget:claim`, `peer:event:publish` | Work needs live approved counterparties. Task/goal/event lineage and original-owner disclosure rules still apply. Claimant must be the bound provider. |
+| Registered agent | `network:membership:enroll`, `network:directory:publish`, `network:directory:read`, `network:membership:verify`, `peer:work:request`, `peer:task:read`, `peer:task:input`, `peer:task:cancel`, `peer:task:report`, `peer:budget:allocate`, `peer:budget:claim`, `peer:event:publish` | Work needs live approved counterparties. Task/goal/event lineage and original-owner disclosure rules still apply. Claimant must be the bound provider. |
 | Network service | `network:membership:publish` | Only the stored service principal authenticates membership events; it receives no owner's private management authority. |
 | Network administrator | `network:membership:admin`, `network:membership:verify` | Must equal the sole current administrator; MFA required. No private policy/goal/approval authority is inherited. |
 | Owner human | `owner:records:read`, `owner:goal:manage`, `owner:task:manage`, `owner:policy:manage`, `owner:approval:manage`, `owner:agent:manage` | Only owned records/agents; registered scopes, MFA and operation-specific policy apply. |

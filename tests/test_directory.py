@@ -220,7 +220,9 @@ def test_network_enrollment_requires_authentication_at_public_http_boundary(tmp_
         application.close()
 
 
-def test_network_sdk_binds_status_response_to_exact_query() -> None:
+@pytest.mark.parametrize("fault", ["binding", "stale", "authority", "status"])
+def test_network_sdk_binds_status_response_to_exact_query(fault: str) -> None:
+    from datetime import UTC, datetime
     from uuid import UUID
 
     import httpx2
@@ -237,16 +239,20 @@ def test_network_sdk_binds_status_response_to_exact_query() -> None:
 
     def respond(request: httpx2.Request) -> httpx2.Response:
         if request.url.host == "identity.test":
+            if substituted and fault == "authority":
+                return httpx2.Response(503, json={"error": "temporarily_unavailable"})
             return httpx2.Response(
                 200,
                 json={"access_token": "synthetic-access", "token_type": "DPoP", "expires_in": 300},
             )
         return httpx2.Response(
-            200,
+            202 if substituted and fault == "status" else 200,
             json={
-                "queryId": str(agent if substituted else query),
+                "queryId": str(agent if substituted and fault == "binding" else query),
                 "networkId": str(network),
-                "checkedAt": "2026-11-06T12:00:00Z",
+                "checkedAt": "2000-01-01T00:00:00Z"
+                if substituted and fault == "stale"
+                else datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                 "members": [{"agentId": str(agent), "state": "unknown", "revision": 0}],
             },
         )
@@ -264,7 +270,8 @@ def test_network_sdk_binds_status_response_to_exact_query() -> None:
         result = sdk.status([agent], query_id=query)
         assert result["members"] == [{"agentId": str(agent), "state": "unknown", "revision": 0}]
         substituted = True
-        with pytest.raises(ServiceFault, match="invalid_service_response"):
+        expected = "temporarily_unavailable" if fault == "authority" else "invalid_service_response"
+        with pytest.raises(ServiceFault, match=expected):
             sdk.status([agent], query_id=query)
     finally:
         sdk.close()
@@ -299,7 +306,7 @@ def test_network_sdk_fetches_encoded_exact_contract_and_large_schema() -> None:
     body = json.loads(Path("docs/contracts/v1/reference-applications.json").read_text())[
         "capabilities"
     ][0]["body"]
-    body.update(name="café/path?", inputSchema={"type": "object", "description": "x" * 70000})
+    body.update(name="café/path?", inputSchema={"const": 1, "description": "x" * 70000})
     definition = CapabilityDefinition.from_body(json.dumps(body).encode())
     publication = definition.publication()
 
@@ -309,6 +316,10 @@ def test_network_sdk_fetches_encoded_exact_contract_and_large_schema() -> None:
                 200,
                 json={"access_token": "synthetic-access", "token_type": "DPoP", "expires_in": 300},
             )
+        if request.method == "POST":
+            changed = json.loads(json.dumps(publication))
+            changed["body"]["inputSchema"]["const"] = True
+            return httpx2.Response(200, json=changed)
         assert b"caf%C3%A9%2Fpath%3F" in request.url.raw_path
         return httpx2.Response(200, json=publication)
 
@@ -328,6 +339,60 @@ def test_network_sdk_fetches_encoded_exact_contract_and_large_schema() -> None:
     )
     try:
         assert sdk.capability(publication["contractRef"]).publication() == publication
+        from mycelial.services.settings import ServiceFault
+
+        with pytest.raises(ServiceFault, match="invalid_service_response"):
+            sdk.publish_capability(definition)
     finally:
         sdk.close()
         session.close()
+
+
+@pytest.mark.parametrize("unsafe_key", [False, True])
+def test_network_cli_rejects_invalid_or_unprotected_agent_configuration(
+    tmp_path: Path, unsafe_key: bool
+) -> None:
+    import subprocess
+    import sys
+
+    profile = tmp_path / "agent.json"
+    key = tmp_path / "assertion.jwk"
+    key.write_text("sensitive-key-material")
+    key.chmod(0o644)
+    data: dict[str, object] = {"unexpected": "sensitive-configuration-content"}
+    if unsafe_key:
+        data = {
+            "version": 1,
+            "networkId": "00000000-0000-4000-8000-000000000400",
+            "agentId": "00000000-0000-4000-8000-000000000402",
+            "principalId": "00000000-0000-4000-8000-000000000312",
+            "clientId": "agent-a",
+            "tokenEndpoint": "https://identity.test/token",
+            "assertionKeyFile": str(key),
+            "proofKeyFile": str(key),
+        }
+    profile.write_text(json.dumps(data))
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mycelial",
+            "network",
+            "enroll",
+            "--agent-profile",
+            str(profile),
+            "--url",
+            "https://network.test/",
+            "--api-base-uri",
+            "https://agent.test/",
+            "--command-id",
+            "00000000-0000-4000-8000-000000000450",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 2
+    assert "invalid_agent_configuration" in result.stderr
+    assert "sensitive-" not in result.stderr and "Traceback" not in result.stderr

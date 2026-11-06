@@ -76,6 +76,20 @@ class ControlStore:
                 if not count:
                     raise ServiceFault("identity_registry_empty")
                 if self.settings.kind == "network":
+                    grants = connection.execute(
+                        text("""
+                        SELECT bool_and(has_table_privilege(current_user,p.table_name,u.operation))
+                        FROM (VALUES
+                            ('control.memberships',ARRAY['SELECT','INSERT','UPDATE']),
+                            ('control.directory_entries',ARRAY['SELECT','INSERT','UPDATE']),
+                            ('control.capabilities',ARRAY['SELECT','INSERT']),
+                            ('payload.capability_bodies',ARRAY['SELECT','INSERT'])
+                        ) AS p(table_name,operations)
+                        CROSS JOIN LATERAL unnest(p.operations) AS u(operation)
+                    """)
+                    ).scalar_one()
+                    if grants is not True:
+                        raise ServiceFault("runtime_database_grants_missing")
                     valid = connection.execute(
                         text("""
                         SELECT count(*) FROM control.network_authority a

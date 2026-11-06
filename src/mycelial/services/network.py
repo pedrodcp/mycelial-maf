@@ -30,6 +30,8 @@ def _now() -> str:
 
 
 def _body(content: bytes, schema: str) -> dict[str, Any]:
+    if len(content) > 65536:
+        raise ServiceFault("payload_too_large", 413)
     value = decode_body(content)
     validate_record(schema, value)
     if len(rfc8785.dumps(value)) > 65536:

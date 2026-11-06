@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ssl
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any, Literal, NotRequired, TypedDict, cast
 from uuid import UUID, uuid4
 
@@ -113,6 +114,7 @@ class NetworkClient:
         response_schema: str,
         *,
         body: Mapping[str, Any] | None = None,
+        expected_status: int = 200,
     ) -> dict[str, Any]:
         origin = self.control_origin if scope == "network:membership:admin" else self.origin
         uri = f"{origin}v1/networks/{self.network_id}/{suffix}"
@@ -142,7 +144,9 @@ class NetworkClient:
             )
         except IdentityUnavailable:
             raise ServiceFault("temporarily_unavailable") from None
-        if response.status not in {200, 202}:
+        if response.status != expected_status:
+            if 200 <= response.status < 300:
+                raise ServiceFault("invalid_service_response")
             codes = {
                 400: "invalid_request",
                 401: "unauthenticated",
@@ -177,7 +181,12 @@ class NetworkClient:
         }
         validate_record("EnrollmentRequest", body)
         result = self._request(
-            "POST", "enrollment", "network:membership:enroll", "MembershipRecord", body=body
+            "POST",
+            "enrollment",
+            "network:membership:enroll",
+            "MembershipRecord",
+            body=body,
+            expected_status=202,
         )
         if (
             result["networkId"] != str(self.network_id)
@@ -284,7 +293,7 @@ class NetworkClient:
             "CapabilityPublication",
             body=requested,
         )
-        if result != requested:
+        if rfc8785.dumps(result) != rfc8785.dumps(dict[str, Any](requested)):
             raise ServiceFault("invalid_service_response")
         return definition
 
@@ -358,6 +367,11 @@ class NetworkClient:
             result["queryId"] != body["queryId"]
             or result["networkId"] != str(self.network_id)
             or [row["agentId"] for row in result["members"]] != body["agentIds"]
+        ):
+            raise ServiceFault("invalid_service_response")
+        observed = datetime.fromisoformat(result["checkedAt"].replace("Z", "+00:00"))
+        if abs((datetime.now(UTC) - observed).total_seconds()) > 5 or any(
+            (row["state"] == "unknown") != (row["revision"] == 0) for row in result["members"]
         ):
             raise ServiceFault("invalid_service_response")
         return cast(MembershipStatus, result)

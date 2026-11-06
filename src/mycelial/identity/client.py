@@ -21,7 +21,7 @@ from joserfc.jwk import ECKey, RSAKey
 
 from mycelial.identity._http import IdentityHttp
 from mycelial.identity._wire import canonical_uri, token_hash
-from mycelial.identity.models import IdentityDenied
+from mycelial.identity.models import IdentityDenied, IdentityUnavailable
 
 
 class _AssertionSigner(Protocol):
@@ -174,6 +174,8 @@ class ServiceTokenClient:
             expires = response.data.get("expires_in")
             token_type = response.data.get("token_type")
             if response.status != 200:
+                if response.status == 429 or response.status >= 500:
+                    raise IdentityUnavailable("service_token_endpoint_unavailable")
                 error = response.data.get("error")
                 known_errors = {
                     "invalid_client",

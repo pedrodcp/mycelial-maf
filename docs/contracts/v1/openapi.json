@@ -230,7 +230,9 @@
               "maxLength": 512
             }
           }
-        ]
+        ],
+        "x-mycelial-query-bytes": 4096,
+        "x-mycelial-reject-unknown-query": true
       }
     },
     "/v1/networks/{networkId}/directory": {
@@ -292,8 +294,61 @@
               "type": "string",
               "maxLength": 512
             }
+          },
+          {
+            "name": "agentId",
+            "in": "query",
+            "description": "Exact registered provider agent.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Exact case-sensitive capability name.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Exact case-sensitive contract version.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2048
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "query",
+            "description": "Exact canonical semantic-body digest.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          },
+          {
+            "name": "availability",
+            "in": "query",
+            "description": "Exact advertised availability.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "available",
+                "draining",
+                "unavailable"
+              ]
+            }
           }
-        ]
+        ],
+        "x-mycelial-query-bytes": 4096,
+        "x-mycelial-reject-unknown-query": true
       }
     },
     "/v1/networks/{networkId}/directory/{agentId}": {
