@@ -252,7 +252,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT ON control.storage_pressure,control.event_sources TO {role}",
         f"GRANT SELECT ON control.identity_revocations,control.membership_publishers TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.membership_observations TO {role}",
-        f"GRANT SELECT,INSERT ON control.membership_events TO {role}",
+        "GRANT SELECT,INSERT ON control.membership_events,"
+        f"control.safety_command_results TO {role}",
         "GRANT SELECT,INSERT,UPDATE ON control.inbox,control.outbox,"
         f"control.delivery_publishers TO {role}",
         f"GRANT SELECT,UPDATE ON control.delivery_usage,control.coordinator TO {role}",
@@ -262,6 +263,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
     )
     if connection.execute(text("SELECT kind FROM control.instance")).scalar_one() == "network":
         statements += (
+            f"GRANT SELECT ON control.membership_receivers TO {role}",
+            f"GRANT SELECT,INSERT,UPDATE ON control.membership_change_events TO {role}",
             "GRANT SELECT,INSERT,UPDATE ON control.memberships,control.directory_entries,"
             f"control.publication_usage TO {role}",
             f"GRANT SELECT,INSERT ON control.capabilities,payload.capability_bodies TO {role}",
@@ -363,7 +366,9 @@ def register_event_source(
         raise ServiceFault("operator_event_source_failed") from None
 
 
-def register_membership_publisher(engine: Engine, network: UUID, principal: UUID) -> None:
+def register_membership_publisher(
+    engine: Engine, network: UUID, principal: UUID, agent_principal: UUID
+) -> None:
     """Pin the network's service identity using operator credentials, never event input."""
     try:
         with engine.begin() as connection:
@@ -379,8 +384,11 @@ def register_membership_publisher(engine: Engine, network: UUID, principal: UUID
             if accepted is None:
                 raise ServiceFault("invalid_membership_publisher")
             connection.execute(
-                text("INSERT INTO control.membership_publishers VALUES (:network,:principal)"),
-                {"network": network, "principal": principal},
+                text(
+                    "INSERT INTO control.membership_publishers "
+                    "VALUES (:network,:principal,:agent_principal)"
+                ),
+                {"network": network, "principal": principal, "agent_principal": agent_principal},
             )
     except SQLAlchemyError:
         raise ServiceFault("operator_publisher_registration_failed") from None
@@ -394,7 +402,7 @@ def revoke_identity(engine: Engine, issuer: str, kind: str, reference: str, reas
     the separately registered principal; a directory write cannot alter these rows.
     """
     if (
-        kind not in {"issuer", "client", "proof"}
+        kind not in {"issuer", "client", "proof", "client_key"}
         or not 1 <= len(issuer) <= 2048
         or not 1 <= len(reference) <= 256
         or not 1 <= len(reason) <= 64
@@ -404,6 +412,7 @@ def revoke_identity(engine: Engine, issuer: str, kind: str, reference: str, reas
         raise ServiceFault("invalid_identity_revocation")
     try:
         with engine.begin() as connection:
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             if (
                 connection.execute(
                     text("SELECT EXISTS(SELECT 1 FROM control.principals WHERE issuer=:issuer)"),
@@ -421,3 +430,28 @@ def revoke_identity(engine: Engine, issuer: str, kind: str, reference: str, reas
             )
     except SQLAlchemyError:
         raise ServiceFault("operator_revocation_failed") from None
+
+
+def register_membership_receiver(engine: Engine, agent: UUID, origin: str) -> None:
+    """Pin an affected agent's explicit control origin; never derive it from its public port."""
+    from urllib.parse import urlsplit
+
+    from mycelial.identity._wire import canonical_uri
+
+    try:
+        if canonical_uri(origin) != origin or urlsplit(origin).path != "/":
+            raise ValueError
+        with engine.begin() as connection:
+            if (
+                connection.execute(text("SELECT kind FROM control.instance")).scalar_one()
+                != "network"
+            ):
+                raise ServiceFault("network_operator_required")
+            connection.execute(
+                text("INSERT INTO control.membership_receivers VALUES (:agent,:origin)"),
+                {"agent": agent, "origin": origin},
+            )
+    except ValueError:
+        raise ServiceFault("invalid_membership_receiver") from None
+    except SQLAlchemyError:
+        raise ServiceFault("operator_receiver_registration_failed") from None

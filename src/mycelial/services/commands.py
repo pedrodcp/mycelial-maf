@@ -105,11 +105,14 @@ class CommandLedger:
                 # Serialize quota and duplicate-ID decisions across processes. Later
                 # feature rows are additionally locked by their supplied record loader.
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                self.store.assert_identity_current(connection, identity)
                 existing = (
                     connection.execute(
                         text(
-                            "SELECT c.body_sha256,r.body FROM control.commands c JOIN "
-                            "payload.command_results r USING(result_id) WHERE "
+                            "SELECT c.body_sha256,coalesce(r.body,s.body) AS body "
+                            "FROM control.commands c "
+                            "LEFT JOIN payload.command_results r USING(result_id) "
+                            "LEFT JOIN control.safety_command_results s USING(result_id) WHERE "
                             "c.principal_id=:principal AND c.command_id=:command"
                         ),
                         {"principal": identity.principal_id, "command": command_id},
@@ -120,6 +123,8 @@ class CommandLedger:
                 if existing is not None:
                     if existing["body_sha256"] != digest:
                         raise ServiceFault("conflict", 409)
+                    if existing["body"] is None:
+                        raise ServiceFault("storage_unavailable")
                     return dict(existing["body"])
                 if lock_revision(connection) != expected:
                     raise ServiceFault("conflict", 409)
@@ -139,9 +144,24 @@ class CommandLedger:
                 control_bytes = len(rfc8785.dumps(metadata))
                 if self.store.settings.kind == "network" and registered.identity.kind == "agent":
                     charge_publisher(connection, identity.principal_id, control_bytes, len(encoded))
-                charge(connection, control_bytes, len(encoded), safety=self._safety)
+                # A safety lifecycle update must still record its idempotent result
+                # when ordinary payload space is full. Its bounded result consumes
+                # reserved control bytes instead of the payload allowance.
+                if self._safety:
+                    control_bytes += len(encoded)
+                charge(
+                    connection,
+                    control_bytes,
+                    0 if self._safety else len(encoded),
+                    safety=self._safety,
+                )
+                statement = (
+                    "INSERT INTO control.safety_command_results VALUES (:id,CAST(:body AS jsonb))"
+                    if self._safety
+                    else "INSERT INTO payload.command_results VALUES (:id,CAST(:body AS jsonb))"
+                )
                 connection.execute(
-                    text("INSERT INTO payload.command_results VALUES (:id,CAST(:body AS jsonb))"),
+                    text(statement),
                     {"id": result_id, "body": encoded.decode()},
                 )
                 connection.execute(

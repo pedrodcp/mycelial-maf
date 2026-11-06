@@ -1,0 +1,229 @@
+"""Deliver durable membership-change intents only to the affected agent's pinned control origin."""
+
+from __future__ import annotations
+
+import ssl
+from pathlib import Path
+from typing import Any, Literal
+from uuid import UUID, uuid4
+
+import rfc8785
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.identity._wire import canonical_uri
+from mycelial.services.agent_configuration import load_token_client
+from mycelial.services.database import require_schema
+from mycelial.services.delivery_client import DeliveryClient
+from mycelial.services.settings import ServiceFault, _read_file
+from mycelial.services.store import ControlStore, charge
+from mycelial.services.transport import issued_token_trust
+
+
+class PublisherProfile(BaseModel):
+    """Require separately scoped network-service credentials and an exact trusted issuer."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    version: Literal[1]
+    network_id: UUID = Field(alias="networkId")
+    principal_id: UUID = Field(alias="principalId")
+    issuer: str = Field(min_length=1, max_length=2048)
+    client_id: str = Field(alias="clientId", min_length=1, max_length=256)
+    token_endpoint: str = Field(alias="tokenEndpoint", min_length=1, max_length=2048)
+    assertion_key_file: str = Field(alias="assertionKeyFile", min_length=1, max_length=4096)
+    proof_key_file: str = Field(alias="proofKeyFile", min_length=1, max_length=4096)
+    ca_file: str | None = Field(default=None, alias="caFile", max_length=4096)
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def version_integer(cls, value: Any) -> Any:
+        """Reject bool and coerced version values."""
+        if type(value) is not int:
+            raise ValueError("invalid_profile_version")
+        return value
+
+    @model_validator(mode="after")
+    def bindings(self) -> PublisherProfile:
+        """Keep issuer selection explicit and identities UUIDv4-bound."""
+        if self.network_id.version != 4 or self.principal_id.version != 4:
+            raise ValueError("invalid_publisher_identity")
+        if canonical_uri(self.token_endpoint) != self.token_endpoint:
+            raise ValueError("canonical_token_endpoint_required")
+        if canonical_uri(self.issuer) != self.issuer:
+            raise ValueError("canonical_issuer_required")
+        return self
+
+
+def load_publisher_profile(path: Path) -> PublisherProfile:
+    """Load only an operator-owned bounded JSON file; never executable configuration."""
+    try:
+        return PublisherProfile.model_validate_json(
+            _read_file(path, 16384, private=False, integrity=True)
+        )
+    except ValueError, ValidationError:
+        raise ServiceFault("invalid_publisher_configuration") from None
+
+
+def record_membership_change(
+    connection: Connection, record: dict[str, Any], *, safety: bool
+) -> None:
+    """Commit the immutable event with the administrator's exact membership revision.
+
+    Missing publisher credentials or receiver configuration never loses the event
+    or prevents this state change; delivery waits for explicit operator provisioning.
+    """
+    event_id = uuid4()
+    body = {
+        "sourceId": record["networkId"],
+        "eventId": str(event_id),
+        "typeRef": {"name": "membership.changed", "version": "1"},
+        "occurredAt": record["changedAt"],
+        "payload": record,
+    }
+    encoded = rfc8785.dumps(body)
+    charge(connection, len(encoded) + 2048, 0, safety=safety)
+    connection.execute(
+        text(
+            "INSERT INTO control.membership_change_events(event_id,agent_id,revision,body) "
+            "VALUES (:id,:agent,:revision,CAST(:body AS jsonb))"
+        ),
+        {
+            "id": event_id,
+            "agent": UUID(record["agentId"]),
+            "revision": record["revision"],
+            "body": encoded.decode(),
+        },
+    )
+
+
+class MembershipPublisher:
+    """Claim one event with a finite lease and fence stale completion after replacement."""
+
+    def __init__(self, store: ControlStore, profile: PublisherProfile) -> None:
+        """Use only explicit service identity and operator-provisioned receiver origins."""
+        if (
+            store.settings.kind != "network"
+            or str(profile.network_id) != store.settings.network_id
+            or profile.issuer not in {trust.issuer for trust in store.settings.trusts}
+        ):
+            raise ServiceFault("publisher_binding_mismatch")
+        self.store, self.profile = store, profile
+        self.tls = ssl.create_default_context(cafile=profile.ca_file)
+        self.session = load_token_client(
+            profile.client_id,
+            profile.token_endpoint,
+            profile.assertion_key_file,
+            profile.proof_key_file,
+            self.tls,
+        )
+
+    def close(self) -> None:
+        """Close transport credentials without logging or persisting token material."""
+        self.session.close()
+
+    def poll(self) -> bool:
+        """Publish at most one due event; unknown sends retain the same identity for retry."""
+        claim = uuid4()
+        try:
+            with self.store.pools.control.begin() as connection:
+                require_schema(connection, runtime=True)
+                row = (
+                    connection.execute(
+                        text(
+                            "SELECT e.event_id,e.agent_id,e.body,r.control_origin FROM "
+                            "control.membership_change_events e JOIN "
+                            "control.membership_receivers r "
+                            "USING(agent_id) WHERE e.state<>'recorded' AND "
+                            "e.due_at<=clock_timestamp() "
+                            "AND e.claim_until<=clock_timestamp() ORDER BY "
+                            "e.due_at,e.event_id LIMIT 1"
+                        )
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+            if row is None:
+                return False
+
+            def before_send(token: str) -> None:
+                trust = issued_token_trust(
+                    token,
+                    self.profile.issuer,
+                    self.profile.client_id,
+                    self.session.proof_key.thumbprint(),
+                )
+                with self.store.pools.control.begin() as connection:
+                    require_schema(connection, runtime=True)
+                    connection.execute(
+                        text("SELECT singleton FROM control.storage_usage FOR UPDATE")
+                    )
+                    valid = connection.execute(
+                        text(
+                            "SELECT p.principal_id FROM control.network_authority a JOIN "
+                            "control.principals p ON p.principal_id=a.service_id "
+                            "WHERE p.principal_id=:id "
+                            "AND p.enabled AND p.kind='network_service' AND p.issuer=:issuer "
+                            "AND p.client_id=:client AND p.network_id=:network "
+                            "AND 'network:membership:publish'=ANY(p.scopes)"
+                        ),
+                        {
+                            "id": self.profile.principal_id,
+                            "issuer": self.profile.issuer,
+                            "client": self.profile.client_id,
+                            "network": self.profile.network_id,
+                        },
+                    ).scalar_one_or_none()
+                    if valid is None:
+                        raise ServiceFault("publisher_binding_mismatch")
+                    self.store.assert_trust(
+                        connection,
+                        trust.issuer,
+                        trust.issuer_kid,
+                        trust.client_id,
+                        trust.proof_thumbprint,
+                        assertion=self.session.assertion_key.thumbprint(),
+                    )
+                    accepted = connection.execute(
+                        text(
+                            "UPDATE control.membership_change_events SET "
+                            "state='uncertain',claim=:claim,"
+                            "claim_until=clock_timestamp()+interval '10 seconds',attempt=attempt+1,"
+                            "due_at=clock_timestamp()+interval '1 second' WHERE event_id=:id "
+                            "AND state<>'recorded' AND "
+                            "claim_until<=clock_timestamp() RETURNING event_id"
+                        ),
+                        {"id": row["event_id"], "claim": claim},
+                    ).scalar_one_or_none()
+                    if accepted is None:
+                        raise ServiceFault("publisher_fenced")
+
+            client = DeliveryClient(
+                row["control_origin"], row["agent_id"], self.session, tls=self.tls
+            )
+            try:
+                receipt = client.publish_membership_event(
+                    rfc8785.dumps(row["body"]), on_token=before_send
+                )
+            finally:
+                client.close()
+            with self.store.pools.control.begin() as connection:
+                updated = connection.execute(
+                    text(
+                        "UPDATE control.membership_change_events SET "
+                        "state='recorded',receipt=CAST(:receipt "
+                        "AS jsonb) WHERE event_id=:id AND claim=:claim AND state='uncertain' "
+                        "AND claim_until>clock_timestamp() "
+                        "RETURNING event_id"
+                    ),
+                    {
+                        "id": row["event_id"],
+                        "claim": claim,
+                        "receipt": rfc8785.dumps(dict[str, Any](receipt)).decode(),
+                    },
+                ).scalar_one_or_none()
+                if updated is None:
+                    raise ServiceFault("publisher_fenced")
+            return True
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None

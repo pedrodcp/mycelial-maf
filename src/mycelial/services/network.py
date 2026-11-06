@@ -18,6 +18,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.membership_publisher import record_membership_change
 from mycelial.services.pagination import PageQuery
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault
@@ -210,7 +211,12 @@ class NetworkStore:
                 reasonCode=body["reasonCode"],
             )
             encoded = rfc8785.dumps(record)
-            charge(connection, len(encoded) - row["logical_bytes"], 0)
+            charge(
+                connection,
+                len(encoded) - row["logical_bytes"],
+                0,
+                safety=body["state"] in {"suspended", "removed"},
+            )
             connection.execute(
                 text(
                     "UPDATE control.memberships SET state=:state,revision=:revision,"
@@ -223,6 +229,9 @@ class NetworkStore:
                     "size": len(encoded),
                     "agent": agent,
                 },
+            )
+            record_membership_change(
+                connection, record, safety=body["state"] in {"suspended", "removed"}
             )
             return record
 

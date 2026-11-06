@@ -251,9 +251,15 @@ class BoundedIngress:
                 path == f"/v1/owner/agents/{self.runtime.settings.instance_id}/events"
                 and scope.get("method") == "POST"
             )
+            membership_event = (
+                path == f"/v1/agents/{self.runtime.settings.instance_id}/events"
+                and scope.get("method") == "POST"
+            )
             management = (
-                path.startswith(("/v1/owner/", "/health/")) and not owner_event
-            ) or network_management
+                membership_event
+                or (path.startswith(("/v1/owner/", "/health/")) and not owner_event)
+                or network_management
+            )
             if management != (self.listener == "control"):
                 raise ServiceFault("not_found", 404)
             if self.active >= self.limit:
@@ -383,7 +389,7 @@ def create_app(
                 request.headers.get("authorization", ""),
                 request.headers.get("dpop", ""),
                 request.url.path,
-                control=False,
+                control=True,
             )
             request.scope["state"]["authenticated"] = True
             if not shared.principal.allow(str(identity.principal_id)):

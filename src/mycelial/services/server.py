@@ -26,6 +26,7 @@ from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
+from mycelial.services.membership_publisher import MembershipPublisher, load_publisher_profile
 from mycelial.services.network import NetworkStore
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.runtime import ServiceRuntime
@@ -162,6 +163,7 @@ async def _serve(
     context: ssl.SSLContext,
     coordinator: DeliveryCoordinator | None = None,
     authority: LiveAuthority | None = None,
+    publisher: MembershipPublisher | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -203,7 +205,7 @@ async def _serve(
                 while not stopped.is_set():
                     started = loop.time()
                     try:
-                        await applications[0].capacity.run(authority.reconcile, control=False)
+                        await applications[0].capacity.run(authority.reconcile, control=True)
                     except ServiceFault:
                         pass
                     try:
@@ -214,6 +216,20 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(reconcile()))
+        if publisher is not None:
+
+            async def publish_changes() -> None:
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(publisher.poll, control=True)
+                    except ServiceFault:
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(publish_changes()))
         stopping = asyncio.create_task(stopped.wait())
         await asyncio.wait([*accepting, stopping], return_when=asyncio.FIRST_COMPLETED)
         for task in accepting:
@@ -243,6 +259,7 @@ def serve(settings: ServiceSettings) -> None:
     runtime: ServiceRuntime | None = None
     network_client: NetworkClient | None = None
     network_session = None
+    publisher = None
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
     try:
         store = ControlStore(pools, settings)
@@ -254,6 +271,10 @@ def serve(settings: ServiceSettings) -> None:
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
             logging.getLogger(name).disabled = True
         network = NetworkStore(store) if settings.kind == "network" else None
+        if settings.membership_publisher_profile is not None:
+            publisher = MembershipPublisher(
+                store, load_publisher_profile(Path(settings.membership_publisher_profile))
+            )
         delivery = DeliveryStore(store) if settings.kind == "agent" else None
         authority_store = AuthorityStore(store) if settings.kind == "agent" else None
         authority = None
@@ -270,7 +291,14 @@ def serve(settings: ServiceSettings) -> None:
                 settings.network_origin, UUID(settings.network_id), network_session, tls=tls
             )
             if authority_store is not None:
-                authority = LiveAuthority(authority_store, network_client)
+                if settings.network_issuer is None:
+                    raise ServiceFault("configured_network_issuer_required")
+                authority = LiveAuthority(
+                    authority_store,
+                    network_client,
+                    issuer=settings.network_issuer,
+                    principal=profile.principal_id,
+                )
         coordinator = (
             DeliveryCoordinator(delivery, authority=authority) if delivery is not None else None
         )
@@ -293,12 +321,18 @@ def serve(settings: ServiceSettings) -> None:
                 authority=authority_store,
             ),
         )
-        asyncio.run(_serve(settings, applications, settings.tls_context(), coordinator, authority))
+        asyncio.run(
+            _serve(
+                settings, applications, settings.tls_context(), coordinator, authority, publisher
+            )
+        )
     finally:
         if applications is not None:
             applications[0].close()
         elif runtime is not None:
             runtime.close()
+        if publisher is not None:
+            publisher.close()
         if network_client is not None:
             network_client.close()
         if network_session is not None:

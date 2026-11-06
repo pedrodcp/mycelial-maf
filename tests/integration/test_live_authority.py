@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import httpx2
 import pytest
 import rfc8785
+from joserfc import jwt
 from joserfc.jwk import ECKey
 from sqlalchemy import Engine, text
 
@@ -102,7 +103,9 @@ def environment() -> Iterator[Environment]:
                     "network": UUID(NETWORK_ID),
                 },
             )
-        register_membership_publisher(operator, UUID(NETWORK_ID), UUID(NETWORK_SERVICE_ID))
+        register_membership_publisher(
+            operator, UUID(NETWORK_ID), UUID(NETWORK_SERVICE_ID), UUID(fixture.agent_principal_id)
+        )
         pools = DatabasePools(settings.database, "agent")
         authority = AuthorityStore(ControlStore(pools, settings))
         agent_session = ServiceTokenClient(
@@ -172,7 +175,9 @@ def environment() -> Iterator[Environment]:
             operator,
             pools,
             authority,
-            LiveAuthority(authority, agent),
+            LiveAuthority(
+                authority, agent, issuer=fixture.issuer, principal=UUID(fixture.agent_principal_id)
+            ),
             agent,
             publisher,
             publisher_session,
@@ -202,9 +207,9 @@ def membership_event(
             "typeRef": {"name": "membership.changed", "version": "1"},
             "payload": {
                 "networkId": NETWORK_ID,
-                "agentId": fixture.second_agent_id,
-                "ownerId": fixture.second_owner_id,
-                "principalId": fixture.second_principal_id,
+                "agentId": fixture.agent_id,
+                "ownerId": fixture.owner_id,
+                "principalId": fixture.agent_principal_id,
                 "state": state,
                 "revision": revision,
                 "changedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
@@ -225,14 +230,14 @@ def test_events_are_authenticated_durable_and_never_reinstate(environment: Envir
     assert e.publisher.publish_membership_event(content) == receipt
     with pytest.raises(ServiceFault, match="stale_membership_authority"):
         e.gate.verify(sender, recipient)
-    assert next(row for row in e.authority.facts() if row["agent_id"] == recipient)["blocked"]
+    assert next(row for row in e.authority.facts() if row["agent_id"] == sender)["blocked"]
     e.publisher.publish_membership_event(membership_event(e, "approved", 2))
-    assert next(row for row in e.authority.facts() if row["agent_id"] == recipient)["revision"] == 3
+    assert next(row for row in e.authority.facts() if row["agent_id"] == sender)["revision"] == 3
     # Explicit remote fault: contradictory same-revision status must never clear the hold.
     with e.operator.begin() as connection:
         connection.execute(
             text("UPDATE control.membership_observations SET revision=2 WHERE agent_id=:id"),
-            {"id": recipient},
+            {"id": sender},
         )
     with pytest.raises(ServiceFault, match="membership_revision_conflict"):
         e.gate.verify(sender, recipient)
@@ -242,17 +247,16 @@ def test_events_are_authenticated_durable_and_never_reinstate(environment: Envir
             e.network_settings.control_origin, UUID(NETWORK_ID), login, tls=e.fixture.tls
         )
         try:
-            record = admin.suspend(recipient, 2, "security", command_id=uuid4())
+            record = admin.suspend(sender, 2, "security", command_id=uuid4())
             assert record["revision"] == 3
-            with pytest.raises(ServiceFault, match="membership_not_approved"):
+            with pytest.raises(ServiceFault) as denied:
                 e.gate.verify(sender, recipient)
-            approved = admin.approve(recipient, 3, "reviewed", command_id=uuid4())
+            assert denied.value.status == 403
+            approved = admin.approve(sender, 3, "reviewed", command_id=uuid4())
             assert approved["revision"] == 4
             e.publisher.publish_membership_event(membership_event(e, "approved", 4))
-            assert next(row for row in e.authority.facts() if row["agent_id"] == recipient)[
-                "blocked"
-            ]
-            assert e.gate.verify(sender, recipient).members == ((sender, 2), (recipient, 4))
+            assert next(row for row in e.authority.facts() if row["agent_id"] == sender)["blocked"]
+            assert e.gate.verify(sender, recipient).members == ((sender, 4), (recipient, 2))
         finally:
             admin.close()
 
@@ -262,7 +266,7 @@ def test_peer_event_scope_proof_source_and_audience_cannot_be_substituted(
 ) -> None:
     e = environment
     content = membership_event(e, "approved", 4)
-    uri = f"{e.agent_settings.public_origin}v1/agents/{e.fixture.agent_id}/events"
+    uri = f"{e.agent_settings.control_origin}v1/agents/{e.fixture.agent_id}/events"
     token = e.publisher_session.fetch_token("network:membership:publish")
     proof = create_dpop_proof(e.publisher_session.proof_key, "POST", uri, access_token=token.value)
     with httpx2.Client(verify=e.fixture.tls, trust_env=False, timeout=10) as client:
@@ -278,6 +282,11 @@ def test_peer_event_scope_proof_source_and_audience_cannot_be_substituted(
         wrong["sourceId"] = str(uuid4())
         with pytest.raises(ServiceFault, match="forbidden"):
             e.publisher.publish_membership_event(rfc8785.dumps(wrong))
+        for field in ("agentId", "ownerId", "principalId"):
+            substituted = json.loads(content)
+            substituted["payload"][field] = str(uuid4())
+            with pytest.raises(ServiceFault, match="forbidden"):
+                e.publisher.publish_membership_event(rfc8785.dumps(substituted))
         owner_uri = (
             f"{e.agent_settings.control_origin}v1/owner/agents/{e.fixture.agent_id}/diagnostics"
         )
@@ -321,6 +330,115 @@ def test_live_authority_is_required_despite_warm_issuer_keys_and_survives_restar
             if time.monotonic() >= deadline:
                 raise
             time.sleep(1)
+
+
+def test_one_stale_counterparty_does_not_erase_a_learned_suspension(
+    environment: Environment,
+) -> None:
+    e = environment
+    sender, recipient = uuid4(), uuid4()
+    states = [("approved", 1), ("approved", 1)]
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "issuer.test":
+            return httpx2.Response(
+                200,
+                json={
+                    "access_token": jwt.encode(
+                        {"alg": "RS256", "kid": "fixture-key"},
+                        {"iss": e.fixture.issuer, "azp": CLIENT_ID},
+                        e.fixture.service_key,
+                        algorithms=["RS256"],
+                    ),
+                    "token_type": "DPoP",
+                    "expires_in": 300,
+                },
+            )
+        body = json.loads(request.content)
+        return httpx2.Response(
+            200,
+            json={
+                "queryId": body["queryId"],
+                "networkId": NETWORK_ID,
+                "checkedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "members": [
+                    {"agentId": identifier, "state": state, "revision": revision}
+                    for identifier, (state, revision) in zip(body["agentIds"], states, strict=True)
+                ],
+            },
+        )
+
+    # Only the external network/issuer response is fault injected. Local durable
+    # state, revision handling, transactions and restart reads use real PostgreSQL.
+    transport = httpx2.MockTransport(reply)
+    session = ServiceTokenClient(
+        CLIENT_ID,
+        "https://issuer.test/token",
+        e.fixture.service_key,
+        ECKey.generate_key("P-256"),
+        transport=transport,
+    )
+    network = NetworkClient("https://network.test/", UUID(NETWORK_ID), session, transport=transport)
+    gate = LiveAuthority(
+        e.authority, network, issuer=e.fixture.issuer, principal=UUID(e.fixture.agent_principal_id)
+    )
+    try:
+        gate.verify(sender, recipient)
+        states[:] = [("suspended", 2), ("unknown", 0)]
+        with pytest.raises(ServiceFault, match="stale_membership_authority"):
+            gate.verify(sender, recipient)
+        fact = next(row for row in e.authority.facts() if row["agent_id"] == sender)
+        assert fact["revision"] == 2 and fact["state"] == "suspended" and fact["blocked"]
+        states[:] = [("approved", 1), ("approved", 1)]
+        with pytest.raises(ServiceFault, match="stale_membership_authority"):
+            gate.verify(sender, recipient)
+        fact = next(row for row in e.authority.facts() if row["agent_id"] == sender)
+        assert fact["revision"] == 2 and fact["blocked"]
+    finally:
+        gate.deactivate(sender)
+        gate.deactivate(recipient)
+        network.close()
+        session.close()
+
+
+def test_verified_identity_is_rechecked_after_a_locally_committed_revocation(
+    environment: Environment,
+) -> None:
+    from mycelial.services.runtime import ServiceRuntime
+
+    e = environment
+    session = ServiceTokenClient(
+        PUBLISHER_CLIENT,
+        f"{e.fixture.issuer}/protocol/openid-connect/token",
+        e.fixture.publisher_key,
+        ECKey.generate_key("P-256"),
+        tls=e.fixture.tls,
+    )
+    runtime = ServiceRuntime(e.agent_settings, e.authority.store)
+    try:
+        token = session.fetch_token("network:membership:publish")
+        path = f"/v1/agents/{e.fixture.agent_id}/events"
+        identity = runtime.authenticate_membership_event(
+            f"DPoP {token.value}",
+            create_dpop_proof(
+                session.proof_key,
+                "POST",
+                e.agent_settings.control_origin.rstrip("/") + path,
+                access_token=token.value,
+            ),
+            path,
+        )
+        assert identity.trust is not None
+        revoke_identity(
+            e.operator, e.fixture.issuer, "proof", session.proof_key.thumbprint(), "compromised"
+        )
+        # This is the authenticated-but-queued compatibility boundary. The public
+        # verifier's original identity cannot authorize a later protected mutation.
+        with pytest.raises(ServiceFault, match="identity_revoked"):
+            e.authority.receive_event(identity, membership_event(e, "approved", 4))
+    finally:
+        runtime.close()
+        session.close()
 
 
 def test_clock_trust_failure_blocks_fresh_identity_authority(
@@ -394,8 +512,8 @@ def test_dispatch_denial_preserves_queue_and_lost_send_remains_uncertain(
                 e.network_settings.control_origin, UUID(NETWORK_ID), login, tls=e.fixture.tls
             )
             try:
-                admin.suspend(UUID(e.fixture.second_agent_id), 4, "suspended", command_id=uuid4())
-                admin.approve(UUID(e.fixture.second_agent_id), 5, "reviewed", command_id=uuid4())
+                admin.suspend(UUID(e.fixture.agent_id), 4, "suspended", command_id=uuid4())
+                admin.approve(UUID(e.fixture.agent_id), 5, "reviewed", command_id=uuid4())
             finally:
                 admin.close()
         assert coordinator.acquire()
@@ -446,8 +564,8 @@ def test_periodic_active_reconciliation_observes_revision_within_ten_seconds(
             e.network_settings.control_origin, UUID(NETWORK_ID), login, tls=e.fixture.tls
         )
         try:
-            admin.suspend(UUID(e.fixture.second_agent_id), 6, "security", command_id=uuid4())
-            admin.approve(UUID(e.fixture.second_agent_id), 7, "reviewed", command_id=uuid4())
+            admin.suspend(UUID(e.fixture.agent_id), 6, "security", command_id=uuid4())
+            admin.approve(UUID(e.fixture.agent_id), 7, "reviewed", command_id=uuid4())
         finally:
             admin.close()
     e.gate.verify(UUID(e.fixture.agent_id), UUID(e.fixture.second_agent_id))
@@ -475,6 +593,7 @@ def test_periodic_active_reconciliation_observes_revision_within_ten_seconds(
     configured = e.agent_settings.model_copy(
         update={
             "network_origin": e.network_settings.public_origin,
+            "network_issuer": e.fixture.issuer,
             "network_agent_profile": str(profile_path),
             "network_ca_file": str(e.fixture.directory / "tls.crt"),
         }
@@ -486,13 +605,11 @@ def test_periodic_active_reconciliation_observes_revision_within_ten_seconds(
         )
         try:
             started = time.monotonic()
-            admin.suspend(UUID(e.fixture.second_agent_id), 8, "poll_detected", command_id=uuid4())
+            admin.suspend(UUID(e.fixture.agent_id), 8, "poll_detected", command_id=uuid4())
             deadline = started + 10
             while True:
                 fact = next(
-                    row
-                    for row in e.authority.facts()
-                    if str(row["agent_id"]) == e.fixture.second_agent_id
+                    row for row in e.authority.facts() if str(row["agent_id"]) == e.fixture.agent_id
                 )
                 if fact["revision"] == 9 and fact["blocked"]:
                     break
@@ -530,6 +647,107 @@ def test_periodic_active_reconciliation_observes_revision_within_ten_seconds(
             admin.close()
 
 
+def test_real_publisher_delivers_the_administrator_committed_change_intent(
+    environment: Environment,
+) -> None:
+    import time
+
+    from mycelial.services.membership_publisher import MembershipPublisher, PublisherProfile
+    from mycelial.services.operator import register_membership_receiver
+    from tools.identity_fixture import write_private
+
+    e = environment
+    privileged = e.fixture.operator_settings().model_copy(
+        update={"name": e.network_settings.database.name}
+    )
+    operator = create_pool(privileged, 1, control=False)
+    pools = DatabasePools(e.network_settings.database, "network")
+    assertion = e.fixture.directory / "publisher-assertion.json"
+    proof = e.fixture.directory / "publisher-proof.json"
+    write_private(assertion, json.dumps(e.fixture.publisher_key.as_dict(private=True)))
+    write_private(proof, json.dumps(ECKey.generate_key("P-256").as_dict(private=True)))
+    profile = PublisherProfile.model_validate_json(
+        json.dumps(
+            {
+                "version": 1,
+                "networkId": NETWORK_ID,
+                "principalId": NETWORK_SERVICE_ID,
+                "issuer": e.fixture.issuer,
+                "clientId": PUBLISHER_CLIENT,
+                "tokenEndpoint": f"{e.fixture.issuer}/protocol/openid-connect/token",
+                "assertionKeyFile": str(assertion),
+                "proofKeyFile": str(proof),
+                "caFile": str(e.fixture.directory / "tls.crt"),
+            }
+        )
+    )
+    publisher = MembershipPublisher(ControlStore(pools, e.network_settings), profile)
+    try:
+        with operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.principals SET subject=:subject,client_id=:client "
+                    "WHERE principal_id=:id"
+                ),
+                {
+                    "subject": PUBLISHER_SUBJECT,
+                    "client": PUBLISHER_CLIENT,
+                    "id": UUID(NETWORK_SERVICE_ID),
+                },
+            )
+        register_membership_receiver(
+            operator, UUID(e.fixture.agent_id), e.agent_settings.control_origin
+        )
+        # No receiver exists for the foreign agent. Its private membership record
+        # stays on the network and can never be broadcast to this receiver.
+        with e.fixture.admin_login() as login:
+            admin = NetworkClient(
+                e.network_settings.control_origin, UUID(NETWORK_ID), login, tls=e.fixture.tls
+            )
+            try:
+                record = admin.approve(UUID(e.fixture.agent_id), 9, "reviewed", command_id=uuid4())
+                assert record["revision"] == 10
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline and publisher.poll():
+                    pass
+                with operator.begin() as connection:
+                    intent = (
+                        connection.execute(
+                            text(
+                                "SELECT event_id,body,state FROM control.membership_change_events "
+                                "WHERE agent_id=:agent AND revision=10"
+                            ),
+                            {"agent": UUID(e.fixture.agent_id)},
+                        )
+                        .mappings()
+                        .one()
+                    )
+                assert intent["body"]["payload"] == record
+                assert intent["state"] == "recorded"
+                with e.pools.control.begin() as connection:
+                    assert (
+                        connection.execute(
+                            text(
+                                "SELECT receipt FROM control.membership_events WHERE event_id=:id"
+                            ),
+                            {"id": str(intent["event_id"])},
+                        ).scalar_one()["processingState"]
+                        == "processed"
+                    )
+                # The actual approved event remains only a hint until a fresh check.
+                fact = next(
+                    row for row in e.authority.facts() if str(row["agent_id"]) == e.fixture.agent_id
+                )
+                assert fact["revision"] == 10
+                e.gate.verify(UUID(e.fixture.agent_id), UUID(e.fixture.second_agent_id))
+            finally:
+                admin.close()
+    finally:
+        publisher.close()
+        pools.close()
+        operator.dispose()
+
+
 def test_persisted_client_compromise_denies_unexpired_tokens_after_restart(
     environment: Environment,
 ) -> None:
@@ -548,3 +766,57 @@ def test_persisted_client_compromise_denies_unexpired_tokens_after_restart(
 
     with pytest.raises(SQLAlchemyError), e.pools.control.begin() as connection:
         connection.execute(text("DELETE FROM control.identity_revocations"))
+
+
+def test_administrator_suspension_and_removal_survive_ordinary_storage_pressure(
+    environment: Environment,
+) -> None:
+    from mycelial.services.operator import report_disk_usage
+
+    e = environment
+    privileged = e.fixture.operator_settings().model_copy(
+        update={"name": e.network_settings.database.name}
+    )
+    operator = create_pool(privileged, 1, control=False)
+    try:
+        with e.fixture.admin_login() as login:
+            admin = NetworkClient(
+                e.network_settings.control_origin, UUID(NETWORK_ID), login, tls=e.fixture.tls
+            )
+            try:
+                with e.fixture.disk_faults(), operator.begin() as connection:
+                    connection.execute(
+                        text(
+                            "UPDATE control.storage_usage SET "
+                            "control_bytes=130023424,payload_bytes=268435456"
+                        )
+                    )
+                with e.fixture.disk_faults():
+                    report_disk_usage(operator, 90)
+                    command = uuid4()
+                    result = admin.suspend(
+                        UUID(e.fixture.second_agent_id), 2, "safety", command_id=command
+                    )
+                    assert result["state"] == "suspended" and result["revision"] == 3
+                    assert (
+                        admin.suspend(
+                            UUID(e.fixture.second_agent_id), 2, "safety", command_id=command
+                        )
+                        == result
+                    )
+                    removed = admin.remove(
+                        UUID(e.fixture.second_agent_id), 3, "retired", command_id=uuid4()
+                    )
+                    assert removed["state"] == "removed" and removed["revision"] == 4
+                    with pytest.raises(ServiceFault, match="conflict"):
+                        admin.approve(
+                            UUID(e.fixture.second_agent_id), 4, "reopen", command_id=uuid4()
+                        )
+            finally:
+                admin.close()
+    finally:
+        with operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.storage_usage SET control_bytes=1000000,payload_bytes=1000000")
+            )
+        operator.dispose()

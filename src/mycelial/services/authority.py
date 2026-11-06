@@ -17,13 +17,15 @@ import rfc8785
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.identity import ServiceTokenClient
+from mycelial.identity.models import AuthenticatedIdentity, VerifiedTrust
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.delivery import event_submission
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
+from mycelial.services.transport import issued_token_trust
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,9 @@ class MembershipPermit:
 
     members: tuple[tuple[UUID, int], ...]
     started: float
+    trust: VerifiedTrust
+    principal: UUID
+    assertion_thumbprint: str
 
 
 class AuthorityStore:
@@ -48,7 +53,8 @@ class AuthorityStore:
         row = (
             connection.execute(
                 text(
-                    "SELECT revision,state FROM control.membership_observations WHERE agent_id=:id"
+                    "SELECT revision,state,conflict_revision FROM control.membership_observations "
+                    "WHERE agent_id=:id"
                 ),
                 {"id": agent},
             )
@@ -66,8 +72,15 @@ class AuthorityStore:
                 raise ServiceFault("membership_removed", 403)
         else:
             charge(connection, 512, 0, safety=state != "approved", admission=False)
-        blocked = not live or state != "approved"
-        reason = "membership_current" if not blocked else f"membership_{state}"
+        conflict = row is not None and revision <= row["conflict_revision"]
+        blocked = not live or state != "approved" or conflict
+        reason = (
+            "membership_conflict"
+            if conflict
+            else "membership_current"
+            if not blocked
+            else f"membership_{state}"
+        )
         connection.execute(
             text(
                 "INSERT INTO control.membership_observations "
@@ -103,7 +116,11 @@ class AuthorityStore:
         if not isinstance(payload, dict):
             raise ServiceFault("invalid_request", 400)
         validate_record("MembershipRecord", payload)
-        if payload["networkId"] != self.store.settings.network_id:
+        if (
+            payload["networkId"] != self.store.settings.network_id
+            or payload["agentId"] != self.store.settings.instance_id
+            or payload["ownerId"] != self.store.settings.owner_id
+        ):
             raise ServiceFault("forbidden", 403)
         try:
             with self.store.pools.control.begin() as connection:
@@ -111,7 +128,7 @@ class AuthorityStore:
                 self.store.check_clock(connection)
                 registered = connection.execute(
                     text(
-                        "SELECT p.principal_id FROM control.membership_publishers m JOIN "
+                        "SELECT m.agent_principal_id FROM control.membership_publishers m JOIN "
                         "control.principals p USING(principal_id) WHERE m.network_id=:network "
                         "AND p.principal_id=:principal AND p.enabled AND p.kind='network_service' "
                         "AND p.network_id=:network AND 'network:membership:publish'=ANY(p.scopes)"
@@ -123,10 +140,12 @@ class AuthorityStore:
                 ).scalar_one_or_none()
                 if (
                     registered is None
+                    or payload["principalId"] != str(registered)
                     or str(identity.receiver_id) != self.store.settings.instance_id
                 ):
                     raise ServiceFault("forbidden", 403)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                self.store.assert_identity_current(connection, identity)
                 existing = (
                     connection.execute(
                         text(
@@ -142,13 +161,29 @@ class AuthorityStore:
                     if existing["body_sha256"] != event.sha256:
                         raise ServiceFault("conflict", 409)
                     return dict(existing["receipt"])
-                self.observe(
-                    connection,
-                    UUID(payload["agentId"]),
-                    payload["revision"],
-                    payload["state"],
-                    live=False,
-                )
+                try:
+                    self.observe(
+                        connection,
+                        UUID(payload["agentId"]),
+                        payload["revision"],
+                        payload["state"],
+                        live=False,
+                    )
+                except ServiceFault as error:
+                    if error.code != "membership_revision_conflict":
+                        raise
+                    # A trusted contradiction withdraws existing permission even
+                    # though the conflicting event itself receives no receipt.
+                    connection.execute(
+                        text(
+                            "UPDATE control.membership_observations SET blocked=true,"
+                            "reason_code='membership_conflict',conflict_revision=revision "
+                            "WHERE agent_id=:id"
+                        ),
+                        {"id": UUID(payload["agentId"])},
+                    )
+                    connection.commit()
+                    raise
                 sequence = connection.execute(
                     text(
                         "UPDATE control.delivery_usage SET receipt_sequence=receipt_sequence+1 "
@@ -220,24 +255,52 @@ class AuthorityStore:
 class LiveAuthority:
     """Require online status for each exchange and reconcile every five seconds."""
 
-    def __init__(self, state: AuthorityStore, network: NetworkClient) -> None:
+    def __init__(
+        self, state: AuthorityStore, network: NetworkClient, *, issuer: str, principal: UUID
+    ) -> None:
         """Bind an operator-configured SDK; directory endpoints never select trust."""
         if str(network.network_id) != state.store.settings.network_id:
             raise ValueError("network_binding_mismatch")
+        if not isinstance(network.session, ServiceTokenClient):
+            raise ValueError("service_network_identity_required")
+        if issuer not in {trust.issuer for trust in state.store.settings.trusts}:
+            raise ValueError("configured_network_issuer_required")
         self.state, self.network = state, network
+        self.session = network.session
+        self.issuer, self.principal = issuer, principal
         self._after = UUID(int=0)
 
     def verify(self, sender: UUID, recipient: UUID) -> MembershipPermit:
         """Query both memberships afresh, persist high-water revisions, then deny nonapproval."""
         started = time.monotonic()
         agents = list(dict.fromkeys((sender, recipient)))
+        checked: list[VerifiedTrust] = []
+
+        def inspect_token(token: str) -> None:
+            trust = self._credential_trust(token)
+            with self.state.store.pools.control.begin() as connection:
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                self.state.store.assert_trust(
+                    connection,
+                    trust.issuer,
+                    trust.issuer_kid,
+                    trust.client_id,
+                    trust.proof_thumbprint,
+                    assertion=self.session.assertion_key.thumbprint(),
+                )
+            checked.append(trust)
+
         try:
-            result = self.network.status(agents)
+            result = self.network.status(agents, on_token=inspect_token)
         except ServiceFault:
             self.unavailable(agents)
             raise
         permit = MembershipPermit(
-            tuple((UUID(row["agentId"]), row["revision"]) for row in result["members"]), started
+            tuple((UUID(row["agentId"]), row["revision"]) for row in result["members"]),
+            started,
+            checked[0],
+            self.principal,
+            self.session.assertion_key.thumbprint(),
         )
         try:
             error = self._observe_live(result["members"], active=True)
@@ -249,13 +312,31 @@ class LiveAuthority:
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
+    def _credential_trust(self, token: str) -> VerifiedTrust:
+        return issued_token_trust(
+            token, self.issuer, self.session.client_id, self.session.proof_key.thumbprint()
+        )
+
+    def _check_token(self, token: str) -> None:
+        trust = self._credential_trust(token)
+        with self.state.store.pools.control.begin() as connection:
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            self.state.store.assert_trust(
+                connection,
+                trust.issuer,
+                trust.issuer_kid,
+                trust.client_id,
+                trust.proof_thumbprint,
+                assertion=self.session.assertion_key.thumbprint(),
+            )
+
     def _observe_live(self, members: list[Any], *, active: bool) -> ServiceFault | None:
         # One malformed/stale peer must not roll back a learned valid suspension
         # of another. Each independently authenticated fact commits separately.
         first_error = None
         for row in members:
             try:
-                with self.state.store.pools.ordinary.begin() as connection:
+                with self.state.store.pools.control.begin() as connection:
                     require_schema(connection, runtime=True)
                     self.state.store.check_clock(connection)
                     connection.execute(
@@ -279,7 +360,7 @@ class LiveAuthority:
     def deactivate(self, agent: UUID) -> None:
         """Stop polling a peer after its last owning collaboration closes; retain history."""
         try:
-            with self.state.store.pools.ordinary.begin() as connection:
+            with self.state.store.pools.control.begin() as connection:
                 connection.execute(
                     text(
                         "UPDATE control.membership_observations SET active=false WHERE agent_id=:id"
@@ -297,8 +378,23 @@ class LiveAuthority:
         """
         if time.monotonic() - permit.started >= 5:
             raise ServiceFault("stale_membership_authority")
-        self.state.store.check_clock(connection)
         connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        if (
+            permit.principal != self.principal
+            or permit.trust.issuer != self.issuer
+            or permit.trust.client_id != self.session.client_id
+            or permit.trust.proof_thumbprint != self.session.proof_key.thumbprint()
+            or permit.assertion_thumbprint != self.session.assertion_key.thumbprint()
+        ):
+            raise ServiceFault("network_identity_binding_mismatch")
+        self.state.store.assert_trust(
+            connection,
+            permit.trust.issuer,
+            permit.trust.issuer_kid,
+            permit.trust.client_id,
+            permit.trust.proof_thumbprint,
+            assertion=permit.assertion_thumbprint,
+        )
         for agent, revision in permit.members:
             approved = connection.execute(
                 text(
@@ -336,7 +432,7 @@ class LiveAuthority:
         owning tickets. Polling grants no reusable exchange permit.
         """
         try:
-            with self.state.store.pools.ordinary.begin() as connection:
+            with self.state.store.pools.control.begin() as connection:
                 require_schema(connection, runtime=True)
                 rows = list(
                     connection.execute(
@@ -351,7 +447,17 @@ class LiveAuthority:
                 self._after = UUID(int=0)
                 return
             try:
-                result = self.network.status(rows)
+                own = UUID(self.state.store.settings.instance_id)
+                own_status = self.network.status([own], on_token=self._check_token)
+                error = self._observe_live(own_status["members"], active=False)
+                if error is not None:
+                    raise error
+                if own_status["members"][0]["state"] != "approved":
+                    return
+                others = [agent for agent in rows if agent != own]
+                if not others:
+                    return
+                result = self.network.status(others, on_token=self._check_token)
             except ServiceFault:
                 self.unavailable(rows)
                 raise

@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import base64
+from collections.abc import Callable
 from typing import Any
 
 from mycelial.identity import ServiceTokenClient, create_dpop_proof
 from mycelial.identity._http import IdentityHttp
-from mycelial.identity._wire import canonical_uri
+from mycelial.identity._wire import canonical_uri, inspect_compact, load_object
 from mycelial.identity.human import HumanLogin
-from mycelial.identity.models import IdentityUnavailable
+from mycelial.identity.models import IdentityUnavailable, VerifiedTrust
 from mycelial.services.contracts import validate_record
 from mycelial.services.settings import ServiceFault
 
@@ -22,6 +24,8 @@ def authenticated_request(
     response_schema: str,
     expected_status: int,
     content: bytes | None,
+    *,
+    on_token: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Sign each invocation afresh without changing its retained business identity."""
     try:
@@ -37,6 +41,8 @@ def authenticated_request(
             proof = create_dpop_proof(
                 session.proof_key, method, proof_uri, access_token=token.value
             )
+        if on_token is not None:
+            on_token(token.value)
         response = http.request(
             method,
             uri,
@@ -70,3 +76,28 @@ def authenticated_request(
     except ServiceFault:
         raise ServiceFault("invalid_service_response") from None
     return response.data
+
+
+def issued_token_trust(token: str, issuer: str, client: str, proof: str) -> VerifiedTrust:
+    """Project denial metadata from a token received at the configured TLS issuer.
+
+    This is not token authentication and grants no permission. The addressed API
+    verifies signatures. The configured issuer, never the token, selects trust.
+    """
+    try:
+        header = inspect_compact(token)
+        payload = token.split(".")[1]
+        claims = load_object(
+            base64.b64decode(payload + "=" * (-len(payload) % 4), altchars=b"-_", validate=True)
+        )
+        kid = header.get("kid")
+        if (
+            claims.get("iss") != issuer
+            or claims.get("azp") != client
+            or not isinstance(kid, str)
+            or not 1 <= len(kid) <= 256
+        ):
+            raise ServiceFault("network_identity_binding_mismatch")
+        return VerifiedTrust(issuer, kid, client, proof)
+    except ValueError, TypeError, UnicodeError:
+        raise ServiceFault("network_identity_binding_mismatch") from None

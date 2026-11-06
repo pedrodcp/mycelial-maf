@@ -23,6 +23,7 @@ from mycelial.identity.models import (
     ProofUse,
     ReplayConsumer,
     ResourceIdentity,
+    VerifiedTrust,
 )
 
 
@@ -146,7 +147,11 @@ class ServiceVerifier:
                 ProofUse(resource.receiver_id, thumbprint, proof_id, now, issued + 65, now + 120)
             )
             return AuthenticatedIdentity(
-                principal.principal_id, resource.receiver_id, _text(claims, "jti"), proof_id
+                principal.principal_id,
+                resource.receiver_id,
+                _text(claims, "jti"),
+                proof_id,
+                VerifiedTrust(self.profile.issuer, kid, principal.client_id, thumbprint),
             )
         except JoseError, ValueError, TypeError, UnicodeError, RecursionError:
             raise IdentityDenied("invalid_identity_material") from None

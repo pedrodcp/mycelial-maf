@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +28,16 @@ class AuthorityFixture(NetworkFixture):
     def configure_realm(self, realm: dict[str, Any]) -> None:
         """Mint only peer-audience membership events for the registered network service."""
         super().configure_realm(realm)
+        from tools.human_fixture import HUMAN_AUDIENCE
+
+        # The base fixture shares mapper objects while constructing the realm.
+        # Detach automation before restoring its distinct private owner audience.
+        for client in realm["clients"]:
+            if client["clientId"] == "owner-automation":
+                client["protocolMappers"] = copy.deepcopy(client["protocolMappers"])
+                for mapper in client["protocolMappers"]:
+                    if mapper["protocolMapper"] == "oidc-audience-mapper":
+                        mapper["config"]["included.custom.audience"] = HUMAN_AUDIENCE
         realm["clientScopes"].append(
             {
                 "name": "network:membership:publish",

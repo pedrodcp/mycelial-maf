@@ -12,7 +12,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied, PrincipalIdentity, ProofUse
-from mycelial.identity.models import IdentityUnavailable, PrincipalKind
+from mycelial.identity.models import AuthenticatedIdentity, IdentityUnavailable, PrincipalKind
 from mycelial.services.database import DatabasePools, require_schema
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -118,23 +118,56 @@ class ControlStore:
         if abs(float(observed) - time.time()) > 5:
             raise ServiceFault("untrustworthy_clock")
 
+    @staticmethod
+    def assert_trust(
+        connection: Connection,
+        issuer: str,
+        kid: str,
+        client: str,
+        proof: str,
+        *,
+        assertion: str | None = None,
+    ) -> None:
+        """Check public bindings while the caller holds its mutation storage lock."""
+        ControlStore.check_clock(connection)
+        revoked = connection.execute(
+            text(
+                "SELECT 1 FROM control.identity_revocations WHERE issuer=:issuer AND "
+                "((kind='issuer' AND reference=:kid) OR (kind='client' AND reference=:client) "
+                "OR (kind='proof' AND reference=:proof) OR "
+                "(kind='client_key' AND reference=:assertion)) LIMIT 1"
+            ),
+            {
+                "issuer": issuer,
+                "kid": kid,
+                "client": client,
+                "proof": proof,
+                "assertion": assertion,
+            },
+        ).scalar_one_or_none()
+        if revoked is not None:
+            raise ServiceFault("identity_revoked", 401)
+
+    def assert_identity_current(
+        self, connection: Connection, identity: AuthenticatedIdentity
+    ) -> None:
+        """Fence verified identity against revocation before a protected mutation.
+
+        Explicit compatibility callers supply already authenticated identities;
+        production verification always retains its verified public trust tuple.
+        """
+        if identity.trust is not None:
+            trust = identity.trust
+            self.assert_trust(
+                connection, trust.issuer, trust.issuer_kid, trust.client_id, trust.proof_thumbprint
+            )
+
     def check_identity_trust(self, issuer: str, kid: str, client: str, proof: str) -> None:
         """Recheck persisted operator revocations for every call, even with warm keys."""
         try:
             with self._identity_pool.begin() as connection:
                 require_schema(connection, runtime=True)
-                self.check_clock(connection)
-                revoked = connection.execute(
-                    text(
-                        "SELECT 1 FROM control.identity_revocations WHERE issuer=:issuer AND "
-                        "((kind='issuer' AND reference=:kid) OR (kind='client' AND "
-                        "reference=:client) "
-                        "OR (kind='proof' AND reference=:proof)) LIMIT 1"
-                    ),
-                    {"issuer": issuer, "kid": kid, "client": client, "proof": proof},
-                ).scalar_one_or_none()
-                if revoked is not None:
-                    raise ServiceFault("identity_revoked", 401)
+                self.assert_trust(connection, issuer, kid, client, proof)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -162,6 +195,7 @@ class ControlStore:
                         ('control.membership_publishers',ARRAY['SELECT']),
                         ('control.membership_observations',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.membership_events',ARRAY['SELECT','INSERT']),
+                        ('control.safety_command_results',ARRAY['SELECT','INSERT']),
                         ('control.inbox',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.outbox',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.delivery_publishers',ARRAY['SELECT','INSERT','UPDATE']),
@@ -198,6 +232,8 @@ class ControlStore:
                         SELECT bool_and(has_table_privilege(current_user,p.table_name,u.operation))
                         FROM (VALUES
                             ('control.memberships',ARRAY['SELECT','INSERT','UPDATE']),
+                            ('control.membership_receivers',ARRAY['SELECT']),
+                            ('control.membership_change_events',ARRAY['SELECT','INSERT','UPDATE']),
                             ('control.directory_entries',ARRAY['SELECT','INSERT','UPDATE']),
                             ('control.capabilities',ARRAY['SELECT','INSERT']),
                             ('control.publication_usage',ARRAY['SELECT','INSERT','UPDATE']),

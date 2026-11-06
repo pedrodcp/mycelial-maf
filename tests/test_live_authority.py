@@ -134,8 +134,8 @@ def test_event_http_requires_explicit_peer_audience(audience: str | list[str]) -
         lambda request: httpx2.Response(200, json={"keys": [signer.as_dict()]})
     )
     runtime = ServiceRuntime(settings, DatabaseBoundary(), transport=transport)
-    app = create_app(runtime, listener="public")
-    uri = f"https://agent.test/v1/agents/{agent}/events"
+    app = create_app(runtime, listener="control")
+    uri = f"https://control.test/v1/agents/{agent}/events"
     now = int(time.time())
     token = jwt.encode(
         {"alg": "RS256", "kid": "issuer-1"},

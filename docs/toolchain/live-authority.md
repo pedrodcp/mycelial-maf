@@ -23,8 +23,10 @@ are denied. Network API profiles continue to select their single network audienc
 
 Register the exact network-service principal in the agent's operator-controlled
 registry, with its network binding and `network:membership:publish` scope. Call
-`register_membership_publisher(engine, network_id, principal_id)` once. It cannot
-be substituted with an administrator, owner or admitted agent. The public route
+`register_membership_publisher(engine, network_id, principal_id, agent_principal_id)` once.
+The receiving full record must match the runtime's own agent/owner and this exact
+operator-bound agent principal. It cannot disclose another member's private record. It cannot
+be substituted with an administrator, owner or admitted agent. The reserved control-origin route
 `POST /v1/agents/{agentId}/events` currently accepts only this membership publisher;
 other peer event types remain unavailable.
 
@@ -37,7 +39,7 @@ receipt reports durable processing of the hint, never business acceptance or
 confirmed remote stopping. Records consume bounded control storage and bypass
 ordinary inbox/payload queues using the existing safety reserve.
 
-To enable the periodic network check, configure `network_origin`,
+To enable the periodic network check, configure `network_origin`, exact trusted `network_issuer`,
 `network_agent_profile` (the existing strict agent-profile JSON with private key
 file references), and optionally `network_ca_file`. Profile agent/network IDs must
 match the runtime. Directory advertisements never select this trust. The supplied
@@ -48,15 +50,18 @@ read-only private service mount.
 
 Administrator SDK/CLI operations `approve`, `suspend` and `remove` retain command
 identity, expected revision and exact reason binding. Removed registrations cannot
-reopen. Suspension/removal updates use reserved control storage, preserving
-management under ordinary queue/disk pressure.
+reopen. Suspension/removal updates and bounded safety command results use reserved control
+storage, preserving management even when ordinary payload/control storage or disk
+admission is full. Ordinary application results still use the payload budget.
 
 Events retain the highest observed revision and can only hold authority. A fresh
 online status response must bind the random query, network, exact agent IDs,
 observation time, revision and state. Same-revision contradictory state fails
 closed; older events cannot overwrite current facts. Only a consistent equal or
 newer live response can clear a hint. Learned suspension facts commit even if
-another member in the same batch is stale or conflicting. No response or event
+another member in the same batch is stale or conflicting. A contradictory same-revision authenticated event commits a persistent conflict
+hold before returning 409; equal-revision approval cannot clear it. A strictly newer
+coherent live revision is required. No response or event
 changes a task, goal, grant or deadline; reinstatement cannot revive them.
 
 `LiveAuthority.verify(sender, recipient)` performs a new online exchange every
@@ -69,7 +74,8 @@ delivery harness. Production installs no peer business transport in this ticket.
 
 Active compatibility subjects persist separately from historical event subjects.
 Verification activates its pair; the trusted owner of a closed collaboration calls
-`deactivate`. Polling runs every five seconds on ordinary workers/pools, one active
+`deactivate`. Polling runs every five seconds with reserved control workers/database capacity,
+including a separate own-status query that still works while suspended, then one active
 batch of at most 50 per pass with a fair cursor. The component test qualifies the
 10-second revision-observation bound for its active pair. Later task ownership
 and load qualification must prove the bound for all supported active concurrency;
@@ -78,7 +84,11 @@ subjects do not starve active polling or consume an unbounded scan.
 
 Use `revoke_identity` with operator credentials to append an irreversible issuer
 kid, registered client ID or proof thumbprint denial. Every authenticated call
-checks this durable table even with a fresh cached issuer key and unexpired token.
+checks this durable table, retains only its verified public trust tuple, and rechecks
+it under the same storage lock used by operator revocation before a protected mutation.
+Outbound permits bind the explicitly configured issuer/principal/client, actual
+access-token signing kid, proof thumbprint and assertion-key thumbprint; the claim
+rechecks each scoped denial without deriving trust from a token URL. The table is checked even with a fresh cached issuer key and unexpired token.
 Restart does not erase denials. Rotate to new keys explicitly under the owning
 issuer/client operator authority; existing identity compatibility tests exercise
 real issuer overlap, client/proof rotation and bounded unknown-key refresh.
@@ -108,3 +118,31 @@ workflow separately runs real issuer/client/proof rotation. Only safe JUnit and
 public build manifests are retained; fixture keys, tokens, passwords and profiles
 are excluded. Individual acceptance slices are A12/A13/A61/A63; whole integrated
 acceptance and workload/release qualification remain pending.
+
+
+## Durable network event production
+
+Every administrator lifecycle change atomically records an immutable
+`membership_change_events` intent with its exact revision, even without publisher
+credentials or a configured receiver. The only recipient is the affected agent;
+full private membership records are never broadcast to other members. Other
+participants use the minimal status API for their active checks.
+
+Operators explicitly call `register_membership_receiver(engine, agent_id,
+control_origin)` in the network database. The origin is a reviewed canonical HTTPS
+control endpoint; no public-port arithmetic or caller-provided routing is used.
+Set the network service's `membership_publisher_profile` to a protected JSON file
+containing version 1, networkId, principalId, issuer, clientId, tokenEndpoint,
+assertionKeyFile, proofKeyFile and optional caFile. This identity must equal the
+stored network-service principal and have only its registered publisher scopes.
+Keys use the existing private regular-file checks. Omit the profile to retain
+pending events until explicit provisioning.
+
+The publisher drains one due event per bounded poll, claims a ten-second lease,
+marks the send uncertain before remote I/O, and settles only its exact live claim
+and validated original receipt. Missing endpoints remain pending; unavailable
+receivers, lost replies, compromise or issuer outages preserve pending/uncertain
+state for idempotent retry. Issuer signing kid and client-assertion thumbprint are
+distinct denial scopes. The actual compatibility test runs this configured
+publisher against real issuer tokens, private database roles and the receiving
+TLS control route using the event produced by the administrator transaction.

@@ -139,8 +139,10 @@ class ServiceSettings(BaseModel):
     database: DatabaseSettings
     trusts: list[TrustSettings]
     network_origin: str | None = None
+    network_issuer: str | None = None
     network_agent_profile: str | None = None
     network_ca_file: str | None = None
+    membership_publisher_profile: str | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -153,6 +155,12 @@ class ServiceSettings(BaseModel):
             or urlsplit(self.network_origin).path != "/"
         ):
             raise ValueError("canonical_network_origin_required")
+        if self.network_origin is not None and self.network_issuer not in {
+            t.issuer for t in self.trusts
+        }:
+            raise ValueError("configured_network_issuer_required")
+        if self.membership_publisher_profile is not None and self.kind != "network":
+            raise ValueError("network_publisher_required")
         UUID(self.instance_id)
         UUID(self.network_id)
         if self.owner_id is not None:

@@ -154,9 +154,9 @@ class ServiceRuntime:
             "POST",
             path,
             "network:membership:publish",
-            self.settings.public_origin,
+            self.settings.control_origin,
             frozenset({"network_service"}),
-            ordinary=True,
+            ordinary=False,
         )
 
     def authenticate_network(
