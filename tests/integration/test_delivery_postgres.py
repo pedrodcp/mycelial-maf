@@ -746,3 +746,47 @@ def test_existing_control_mutation_survives_ordinary_exhaustion(
     finally:
         pools.close()
         operator.dispose()
+
+
+def test_monitor_and_inbox_processing_share_admission_lock_order(
+    delivery_fixture: ServiceFixture,
+) -> None:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from mycelial.services.coordinator import DeliveryCoordinator, OutgoingDelivery
+    from mycelial.services.operator import report_disk_usage
+    from mycelial.services.store import check_disk
+
+    store, identity, pools, operator = prepare(delivery_fixture, "delivery_lock_order")
+    coordinator = DeliveryCoordinator(store)
+    try:
+        store.receive_event(identity, event())
+        assert coordinator.acquire()
+
+        def process(body: dict[str, Any], connection: Connection) -> list[OutgoingDelivery]:
+            return []
+
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            with pools.ordinary.begin() as connection:
+                # Model another admission transaction holding the global usage row.
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                future = executor.submit(coordinator.process_one, process)
+                deadline = time.monotonic() + 0.8
+                while not connection.execute(
+                    text(
+                        "SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE usename=current_user "
+                        "AND pid<>pg_backend_pid() AND wait_event_type='Lock')"
+                    )
+                ).scalar_one():
+                    if time.monotonic() >= deadline:
+                        pytest.fail("processing_did_not_reach_usage_lock")
+                    time.sleep(0.01)
+                # The waiting processor must not already own a shared disk lock.
+                # Otherwise this exclusive monitor update times out/deadlocks.
+                report_disk_usage(operator, 10)
+                check_disk(connection)
+            assert future.result(timeout=5) is True
+    finally:
+        pools.close()
+        operator.dispose()

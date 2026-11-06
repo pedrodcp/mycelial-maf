@@ -112,8 +112,11 @@ class DeliveryCoordinator:
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
                 self._fence(connection)
-                check_disk(connection, dispatch=True)
+                # Every admission/processing path locks usage before disk evidence.
+                # Reversing these allows a queued exclusive monitor lock to form
+                # a cycle between otherwise compatible shared disk readers.
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                check_disk(connection, dispatch=True)
                 row = (
                     connection.execute(
                         text(
