@@ -175,6 +175,7 @@ class DeliveryStore:
         digest: str,
     ) -> dict[str, Any]:
         connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        self.store.assert_identity_current(connection, identity)
         key = {
             "principal": identity.principal_id,
             "channel": channel,

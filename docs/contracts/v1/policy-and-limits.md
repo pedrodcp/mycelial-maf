@@ -170,3 +170,13 @@ approval timing/bindings, priority and renewal arithmetic. Declared dispatch
 guards are illustrative booleans. Real activation permissions, isolation,
 concurrent double consumption, revocation/dispatch races, rate limits, crash
 recovery and resource bounds require Q6/Q7 implementation and release tests.
+
+
+Ticket 07 storage correction, owner-approved 2026-11-06: the existing 256 MiB
+logical payload ceiling includes a 4 MiB reserve for bounded administrative
+safety event/result content; ordinary payload admission stops at 252 MiB
+(264241152 bytes), and safety admission at 256 MiB (268435456 bytes). Control
+metadata retains independent ordinary/total limits of 124/128 MiB. Payload
+content remains in the payload schema and is charged to payload usage, including
+private administrator reason text. This changes neither overall total nor
+application authority. An exhausted safety reserve fails closed without receipt.

@@ -90,6 +90,9 @@ def test_public_ingress_denies_untrusted_headers_before_authentication(
         def check_ready(self) -> None:
             raise ServiceFault("storage_unavailable")
 
+        def check_identity_trust(self, *args: str) -> None:
+            pass
+
         def lookup(self, *args: Any) -> Any:
             raise ServiceFault("storage_unavailable")
 
@@ -200,6 +203,9 @@ def test_authenticated_burst_and_replay_use_verified_principal(
         def check_ready(self) -> None:
             pass
 
+        def check_identity_trust(self, *args: str) -> None:
+            pass
+
         def lookup(self, *args: Any) -> PrincipalRegistration:
             return PrincipalRegistration(principal)
 
@@ -302,6 +308,9 @@ def test_cancelled_http_requests_cannot_queue_unbounded_thread_work(
 
     class SlowDatabase:
         def check_ready(self) -> None:
+            pass
+
+        def check_identity_trust(self, *args: str) -> None:
             pass
 
         def lookup(self, *args: Any) -> Any:

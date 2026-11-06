@@ -18,6 +18,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.membership_publisher import record_membership_change
 from mycelial.services.pagination import PageQuery
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault
@@ -58,6 +59,7 @@ class NetworkStore:
         self.store = store
         self.network = UUID(store.settings.network_id)
         self.ledger = CommandLedger(store)
+        self.safety_ledger = CommandLedger(store, safety=True)
         self.ordinary_ledger = CommandLedger(store, control=False)
 
     def _authorize(
@@ -65,6 +67,8 @@ class NetworkStore:
     ) -> PrincipalRegistration:
         if identity.receiver_id != self.network:
             raise ServiceFault("not_found", 404)
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        self.store.assert_identity_current(connection, identity)
         return self.store.authorize(connection, identity.principal_id, scope, self.network)
 
     def enroll(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
@@ -127,11 +131,23 @@ class NetworkStore:
                 "receivedAt": observed,
                 "revision": 0,
             }
-            record_bytes, entry_bytes = rfc8785.dumps(record), rfc8785.dumps(entry)
+            safe_record = {key: value for key, value in record.items() if key != "reasonCode"}
+            record_bytes, entry_bytes = rfc8785.dumps(safe_record), rfc8785.dumps(entry)
+            reason_bytes = rfc8785.dumps({"reasonCode": record["reasonCode"]})
             charge_publisher(
-                connection, identity.principal_id, len(record_bytes) + len(entry_bytes), 0
+                connection,
+                identity.principal_id,
+                len(record_bytes) + len(entry_bytes),
+                len(reason_bytes),
             )
-            charge(connection, len(record_bytes) + len(entry_bytes), 0)
+            charge(connection, len(record_bytes) + len(entry_bytes), len(reason_bytes))
+            connection.execute(
+                text(
+                    "INSERT INTO payload.membership_reasons VALUES "
+                    "(:agent,1,CAST(:reason AS jsonb),:size)"
+                ),
+                {"agent": agent, "reason": reason_bytes.decode(), "size": len(reason_bytes)},
+            )
             connection.execute(
                 text(
                     "INSERT INTO control.memberships VALUES "
@@ -160,14 +176,8 @@ class NetworkStore:
         )
 
     def manage(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
-        """Let only the sole administrator approve or reject a requested admission.
-
-        Suspension/removal of admitted members and live revocation are ticket 07;
-        those transitions remain unavailable rather than implying stopping effects.
-        """
+        """Apply revision-checked lifecycle changes without claiming remote stopping."""
         body = _body(content, "MembershipCommand")
-        if body["state"] == "suspended":
-            raise ServiceFault("temporarily_unavailable")
         agent = UUID(body["agentId"])
         target = CommandTarget(
             "POST",
@@ -198,7 +208,13 @@ class NetworkStore:
 
         def mutate(connection: Connection) -> dict[str, Any]:
             row = current(connection)
-            if row["state"] != "requested":
+            transitions = {
+                "requested": {"approved", "removed"},
+                "approved": {"suspended", "removed"},
+                "suspended": {"approved", "removed"},
+                "removed": set(),
+            }
+            if body["state"] not in transitions[row["state"]]:
                 raise ServiceFault("conflict", 409)
             record = dict(row["record"])
             record.update(
@@ -208,8 +224,27 @@ class NetworkStore:
                 changedByPrincipalId=str(identity.principal_id),
                 reasonCode=body["reasonCode"],
             )
-            encoded = rfc8785.dumps(record)
-            charge(connection, len(encoded) - row["logical_bytes"], 0)
+            safe_record = {key: value for key, value in record.items() if key != "reasonCode"}
+            encoded = rfc8785.dumps(safe_record)
+            reason_bytes = rfc8785.dumps({"reasonCode": body["reasonCode"]})
+            charge(
+                connection,
+                len(encoded) - row["logical_bytes"],
+                len(reason_bytes),
+                safety=body["state"] in {"suspended", "removed"},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO payload.membership_reasons VALUES "
+                    "(:agent,:revision,CAST(:reason AS jsonb),:size)"
+                ),
+                {
+                    "agent": agent,
+                    "revision": record["revision"],
+                    "reason": reason_bytes.decode(),
+                    "size": len(reason_bytes),
+                },
+            )
             connection.execute(
                 text(
                     "UPDATE control.memberships SET state=:state,revision=:revision,"
@@ -223,9 +258,14 @@ class NetworkStore:
                     "agent": agent,
                 },
             )
+            record_membership_change(
+                connection, record, safety=body["state"] in {"suspended", "removed"}
+            )
             return record
 
-        return self.ledger.execute(identity, target, content, lock_revision=revision, mutate=mutate)
+        # Existing suspension/removal must retain access to the safety reserve.
+        ledger = self.safety_ledger if body["state"] in {"suspended", "removed"} else self.ledger
+        return ledger.execute(identity, target, content, lock_revision=revision, mutate=mutate)
 
     def members(self, identity: AuthenticatedIdentity, query: PageQuery) -> dict[str, Any]:
         """Restrict the admission queue and owner bindings to the current administrator."""
@@ -236,8 +276,11 @@ class NetworkStore:
                 rows = (
                     connection.execute(
                         text(
-                            "SELECT agent_id,record FROM control.memberships WHERE agent_id>:after "
-                            "ORDER BY agent_id LIMIT :limit"
+                            "SELECT m.agent_id,CASE WHEN r.reason IS NULL THEN NULL "
+                            "ELSE m.record || r.reason END AS record FROM control.memberships m "
+                            "LEFT JOIN payload.membership_reasons r ON r.agent_id=m.agent_id "
+                            "AND r.revision=m.revision WHERE m.agent_id>:after "
+                            "ORDER BY m.agent_id LIMIT :limit"
                         ),
                         {
                             "after": query.after(identity.principal_id, self.network, "membership"),
@@ -333,6 +376,8 @@ class NetworkStore:
         entries: list[dict[str, Any]] = []
         size = 1024  # Retain space for envelope and a bounded continuation token.
         for row in rows[: query.page.limit]:
+            if row["record"] is None:
+                raise ServiceFault("stored_payload_unavailable")
             record = dict(row["record"])
             record_bytes = len(rfc8785.dumps(record))
             if record_bytes > 65536:

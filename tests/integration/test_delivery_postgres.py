@@ -97,8 +97,8 @@ def test_fenced_processing_commits_inbox_and_outbox_once(delivery_fixture: Servi
     from mycelial.services.coordinator import DeliveryCoordinator, OutgoingDelivery
 
     store, identity, pools, operator = prepare(delivery_fixture, "delivery_fence")
-    first = DeliveryCoordinator(store)
-    second = DeliveryCoordinator(store)
+    first = DeliveryCoordinator(store, compatibility_only=True)
+    second = DeliveryCoordinator(store, compatibility_only=True)
     intent = uuid4()
     try:
         receipt = store.receive_event(identity, event())
@@ -183,7 +183,7 @@ def test_processing_rollback_and_notification_free_recovery(
     from mycelial.services.coordinator import DeliveryCoordinator, OutgoingDelivery
 
     store, identity, pools, operator = prepare(delivery_fixture, "delivery_atomic")
-    coordinator = DeliveryCoordinator(store)
+    coordinator = DeliveryCoordinator(store, compatibility_only=True)
     intent = OutgoingDelivery(
         uuid4(),
         identity.principal_id,
@@ -214,7 +214,7 @@ def test_processing_rollback_and_notification_free_recovery(
         # discovers the original pending item from the durable one-second poll.
         with operator.begin() as connection:
             connection.execute(text("UPDATE control.coordinator SET expires_at='-infinity'"))
-        restarted = DeliveryCoordinator(store)
+        restarted = DeliveryCoordinator(store, compatibility_only=True)
         restarted.poll(process, send)
         assert len(sent) == 1
         restarted.poll(process, send)
@@ -276,7 +276,7 @@ def test_quota_race_disk_thresholds_and_reserved_control(delivery_fixture: Servi
             connection.execute(
                 text(
                     "UPDATE control.storage_usage SET "
-                    "control_bytes=:control,payload_bytes=268435456"
+                    "control_bytes=:control,payload_bytes=264241152"
                 ),
                 {"control": retained["control_bytes"]},
             )
@@ -290,7 +290,7 @@ def test_quota_race_disk_thresholds_and_reserved_control(delivery_fixture: Servi
             )
         from mycelial.services.coordinator import DeliveryCoordinator, OutgoingDelivery
 
-        coordinator = DeliveryCoordinator(store)
+        coordinator = DeliveryCoordinator(store, compatibility_only=True)
         assert coordinator.acquire()
         intent = OutgoingDelivery(
             uuid4(),
@@ -330,7 +330,7 @@ def test_unknown_send_response_stays_uncertain_across_restart(
     from mycelial.services.coordinator import DeliveryCoordinator, OutgoingDelivery
 
     store, identity, pools, operator = prepare(delivery_fixture, "delivery_unknown")
-    coordinator = DeliveryCoordinator(store)
+    coordinator = DeliveryCoordinator(store, compatibility_only=True)
     intent = OutgoingDelivery(
         uuid4(),
         identity.principal_id,
@@ -357,7 +357,7 @@ def test_unknown_send_response_stays_uncertain_across_restart(
         with operator.begin() as connection:
             connection.execute(text("UPDATE control.coordinator SET expires_at='-infinity'"))
             connection.execute(text("UPDATE control.outbox SET due_at='-infinity'"))
-        restarted = DeliveryCoordinator(store)
+        restarted = DeliveryCoordinator(store, compatibility_only=True)
         assert restarted.acquire()
 
         def retry(body: dict[str, Any]) -> dict[str, Any]:
@@ -803,7 +803,7 @@ def test_monitor_and_inbox_processing_share_admission_lock_order(
     from mycelial.services.store import check_disk
 
     store, identity, pools, operator = prepare(delivery_fixture, "delivery_lock_order")
-    coordinator = DeliveryCoordinator(store)
+    coordinator = DeliveryCoordinator(store, compatibility_only=True)
     try:
         store.receive_event(identity, event())
         assert coordinator.acquire()

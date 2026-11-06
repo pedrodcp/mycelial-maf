@@ -172,7 +172,8 @@ commands use this foundation; the operator harness additionally exercises generi
 mutation rollback and revision races. Owner-domain mutations remain in later tickets.
 
 Ordinary control accounting is capped at 124 MiB, preserving the approved 4 MiB
-safety reserve; payload is capped at 256 MiB. Bootstrap metadata, replay proofs
+safety reserve; ordinary payload is capped at 252 MiB, with a separate 4 MiB
+administrative safety reserve within the unchanged 256 MiB payload total. Bootstrap metadata, replay proofs
 and command receipts/results charge canonical logical bytes. This is the initial
 storage foundation; the [durable delivery guide](delivery.md) describes inbox/outbox, physical disk
 admission, coordinator fencing and reserved existing-control writes. JSON rejects duplicate keys, nonfinite numbers and invalid canonical values.

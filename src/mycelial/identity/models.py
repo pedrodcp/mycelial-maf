@@ -100,6 +100,16 @@ class ReplayConsumer(Protocol):
 
 
 @dataclass(frozen=True)
+class VerifiedTrust:
+    """Retain only verified public identity bindings for a later local mutation check."""
+
+    issuer: str
+    issuer_kid: str
+    client_id: str
+    proof_thumbprint: str
+
+
+@dataclass(frozen=True)
 class AuthenticatedIdentity:
     """Return stable authenticated IDs only; policy and membership still apply."""
 
@@ -107,3 +117,4 @@ class AuthenticatedIdentity:
     receiver_id: UUID
     token_id: str
     proof_id: str
+    trust: VerifiedTrust | None = None

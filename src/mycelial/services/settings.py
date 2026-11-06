@@ -112,6 +112,7 @@ class TrustSettings(BaseModel):
     jwks_uri: str
     audiences: list[str]
     ca_file: str | None = None
+    peer_audience: str | None = None
 
     def profile(self) -> IssuerProfile:
         """Build the existing exact identity trust profile."""
@@ -137,10 +138,29 @@ class ServiceSettings(BaseModel):
     profile: Literal["trusted_process", "restricted_linux"] = "trusted_process"
     database: DatabaseSettings
     trusts: list[TrustSettings]
+    network_origin: str | None = None
+    network_issuer: str | None = None
+    network_agent_profile: str | None = None
+    network_ca_file: str | None = None
+    membership_publisher_profile: str | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject inconsistent identity, endpoint and ownership configuration."""
+        if (self.network_origin is None) != (self.network_agent_profile is None):
+            raise ValueError("complete_network_authority_configuration_required")
+        if self.network_origin is not None and (
+            self.kind != "agent"
+            or canonical_uri(self.network_origin) != self.network_origin
+            or urlsplit(self.network_origin).path != "/"
+        ):
+            raise ValueError("canonical_network_origin_required")
+        if self.network_origin is not None and self.network_issuer not in {
+            t.issuer for t in self.trusts
+        }:
+            raise ValueError("configured_network_issuer_required")
+        if self.membership_publisher_profile is not None and self.kind != "network":
+            raise ValueError("network_publisher_required")
         UUID(self.instance_id)
         UUID(self.network_id)
         if self.owner_id is not None:
@@ -169,8 +189,13 @@ class ServiceSettings(BaseModel):
         ):
             raise ValueError("separate_control_listener_required")
         for trust in self.trusts:
-            if len(trust.audiences) != 1:
-                raise ValueError("one_service_audience_per_issuer_required")
+            main = set(trust.audiences) - {trust.peer_audience}
+            if (
+                len(main) not in {0, 1}
+                or len(trust.audiences) != len(set(trust.audiences))
+                or (trust.peer_audience is not None and trust.peer_audience not in trust.audiences)
+            ):
+                raise ValueError("explicit_service_audiences_required")
             trust.profile()
         return self
 

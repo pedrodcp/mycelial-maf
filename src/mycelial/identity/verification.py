@@ -23,6 +23,7 @@ from mycelial.identity.models import (
     ProofUse,
     ReplayConsumer,
     ResourceIdentity,
+    VerifiedTrust,
 )
 
 
@@ -50,12 +51,14 @@ class ServiceVerifier:
         replay: ReplayConsumer,
         *,
         clock: Callable[[], float] = time.time,
+        trust_check: Callable[[str, str, str, str], None] | None = None,
     ) -> None:
         """Use trusted profile/key configuration and an atomic replay-consumption boundary."""
         self.profile = profile
         self.keys = keys
         self.replay = replay
         self.clock = clock
+        self.trust_check = trust_check
         self._revocation_lock = threading.Lock()
         self._revoked_proofs: set[str] = set()
 
@@ -138,11 +141,17 @@ class ServiceVerifier:
                 raise IdentityDenied("proof_token_hash_mismatch")
             if nonce is not None and not hmac.compare_digest(_text(proof_claims, "nonce"), nonce):
                 raise IdentityDenied("proof_nonce_mismatch")
+            if self.trust_check is not None:
+                self.trust_check(self.profile.issuer, kid, principal.client_id, thumbprint)
             self.replay.consume(
                 ProofUse(resource.receiver_id, thumbprint, proof_id, now, issued + 65, now + 120)
             )
             return AuthenticatedIdentity(
-                principal.principal_id, resource.receiver_id, _text(claims, "jti"), proof_id
+                principal.principal_id,
+                resource.receiver_id,
+                _text(claims, "jti"),
+                proof_id,
+                VerifiedTrust(self.profile.issuer, kid, principal.client_id, thumbprint),
             )
         except JoseError, ValueError, TypeError, UnicodeError, RecursionError:
             raise IdentityDenied("invalid_identity_material") from None
@@ -169,7 +178,7 @@ class ServiceVerifier:
             or any(not isinstance(item, str) for item in audiences)
             or len(audiences) != len(set(audiences))
             or resource.audience not in audiences
-            or not set(audiences) <= self.profile.audiences
+            or set(audiences) != {resource.audience}
         ):
             raise IdentityDenied("access_token_audience_mismatch")
         issued, expires = _integer(claims, "iat"), _integer(claims, "exp")

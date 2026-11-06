@@ -50,27 +50,36 @@ class AgentProfile(BaseModel):
 
     def token_client(self, tls: ssl.SSLContext) -> ServiceTokenClient:
         """Read owner-private regular key files and return an ephemeral token client."""
-        try:
-            assertion = RSAKey.import_key(
-                decode_body(_read_file(Path(self.assertion_key_file), 16384, private=True))
-            )
-            proof = ECKey.import_key(
-                decode_body(_read_file(Path(self.proof_key_file), 16384, private=True))
-            )
-            if (
-                not assertion.is_private
-                or not 2048 <= assertion.public_key.key_size <= 4096
-                or not isinstance(assertion.get("kid"), str)
-                or not assertion.get("kid")
-                or not proof.is_private
-                or proof.as_dict().get("crv") != "P-256"
-            ):
-                raise ValueError
-            return ServiceTokenClient(
-                self.client_id, self.token_endpoint, assertion, proof, tls=tls
-            )
-        except OSError, ValueError, TypeError, KeyError, JoseError, ServiceFault:
-            raise ServiceFault("invalid_agent_configuration", 400) from None
+        return load_token_client(
+            self.client_id, self.token_endpoint, self.assertion_key_file, self.proof_key_file, tls
+        )
+
+
+def load_token_client(
+    client_id: str,
+    token_endpoint: str,
+    assertion_key_file: str,
+    proof_key_file: str,
+    tls: ssl.SSLContext,
+) -> ServiceTokenClient:
+    """Load bounded private RSA/DPoP key files for an explicitly provisioned service."""
+    try:
+        assertion = RSAKey.import_key(
+            decode_body(_read_file(Path(assertion_key_file), 16384, private=True))
+        )
+        proof = ECKey.import_key(decode_body(_read_file(Path(proof_key_file), 16384, private=True)))
+        if (
+            not assertion.is_private
+            or not 2048 <= assertion.public_key.key_size <= 4096
+            or not isinstance(assertion.get("kid"), str)
+            or not assertion.get("kid")
+            or not proof.is_private
+            or proof.as_dict().get("crv") != "P-256"
+        ):
+            raise ValueError
+        return ServiceTokenClient(client_id, token_endpoint, assertion, proof, tls=tls)
+    except OSError, ValueError, TypeError, KeyError, JoseError, ServiceFault:
+        raise ServiceFault("invalid_agent_configuration", 400) from None
 
 
 def load_agent_profile(path: Path) -> AgentProfile:

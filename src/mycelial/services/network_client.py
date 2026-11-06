@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import ssl
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal, NotRequired, TypedDict, cast
 from uuid import UUID, uuid4
@@ -117,12 +117,21 @@ class NetworkClient:
         *,
         body: Mapping[str, Any] | None = None,
         expected_status: int = 200,
+        on_token: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
         origin = self.control_origin if scope == "network:membership:admin" else self.origin
         uri = f"{origin}v1/networks/{self.network_id}/{suffix}"
         content = rfc8785.dumps(body) if body is not None else None
         return authenticated_request(
-            self._http, self.session, method, uri, scope, response_schema, expected_status, content
+            self._http,
+            self.session,
+            method,
+            uri,
+            scope,
+            response_schema,
+            expected_status,
+            content,
+            on_token=on_token,
         )
 
     def enroll(
@@ -164,11 +173,33 @@ class NetworkClient:
         command_id: UUID,
     ) -> MembershipRecord:
         """Submit one revision-checked administrator admission decision."""
+        return self._manage(agent, expected_revision, reason_code, "approved", command_id)
+
+    def suspend(
+        self, agent: UUID, expected_revision: int, reason_code: str, *, command_id: UUID
+    ) -> MembershipRecord:
+        """Withdraw membership without claiming that in-flight remote work stopped."""
+        return self._manage(agent, expected_revision, reason_code, "suspended", command_id)
+
+    def remove(
+        self, agent: UUID, expected_revision: int, reason_code: str, *, command_id: UUID
+    ) -> MembershipRecord:
+        """Permanently close this registration; removal never reassigns its identity."""
+        return self._manage(agent, expected_revision, reason_code, "removed", command_id)
+
+    def _manage(
+        self,
+        agent: UUID,
+        expected_revision: int,
+        reason_code: str,
+        state: Literal["approved", "suspended", "removed"],
+        command_id: UUID,
+    ) -> MembershipRecord:
         body = {
             "commandId": str(command_id),
             "agentId": str(agent),
             "expectedRevision": expected_revision,
-            "state": "approved",
+            "state": state,
             "reasonCode": reason_code,
         }
         validate_record("MembershipCommand", body)
@@ -178,7 +209,7 @@ class NetworkClient:
         if (
             result["networkId"] != str(self.network_id)
             or result["agentId"] != str(agent)
-            or result["state"] != "approved"
+            or result["state"] != state
             or result["revision"] != expected_revision + 1
         ):
             raise ServiceFault("invalid_service_response")
@@ -309,7 +340,13 @@ class NetworkClient:
             raise ServiceFault("invalid_service_response")
         return cast(DirectoryEntry, result)
 
-    def status(self, agents: list[UUID], *, query_id: UUID | None = None) -> MembershipStatus:
+    def status(
+        self,
+        agents: list[UUID],
+        *,
+        query_id: UUID | None = None,
+        on_token: Callable[[str], None] | None = None,
+    ) -> MembershipStatus:
         """Reject substituted query/network/agent bindings before returning status facts."""
         body = {"queryId": str(query_id or uuid4()), "agentIds": [str(agent) for agent in agents]}
         validate_record("MembershipQuery", body)
@@ -319,6 +356,7 @@ class NetworkClient:
             "network:membership:verify",
             "MembershipStatusResponse",
             body=body,
+            on_token=on_token,
         )
         if (
             result["queryId"] != body["queryId"]

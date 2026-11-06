@@ -250,6 +250,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         ),
         f"GRANT SELECT,UPDATE ON control.storage_usage TO {role}",
         f"GRANT SELECT ON control.storage_pressure,control.event_sources TO {role}",
+        f"GRANT SELECT ON control.identity_revocations,control.membership_publishers TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.membership_observations TO {role}",
+        "GRANT SELECT,INSERT ON control.membership_events,"
+        f"payload.safety_command_results TO {role}",
         "GRANT SELECT,INSERT,UPDATE ON control.inbox,control.outbox,"
         f"control.delivery_publishers TO {role}",
         f"GRANT SELECT,UPDATE ON control.delivery_usage,control.coordinator TO {role}",
@@ -259,6 +263,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
     )
     if connection.execute(text("SELECT kind FROM control.instance")).scalar_one() == "network":
         statements += (
+            f"GRANT SELECT ON control.membership_receivers TO {role}",
+            f"GRANT SELECT,INSERT,UPDATE ON control.membership_change_events TO {role}",
+            "GRANT SELECT,INSERT ON payload.membership_change_events,"
+            f"payload.membership_reasons TO {role}",
             "GRANT SELECT,INSERT,UPDATE ON control.memberships,control.directory_entries,"
             f"control.publication_usage TO {role}",
             f"GRANT SELECT,INSERT ON control.capabilities,payload.capability_bodies TO {role}",
@@ -358,3 +366,94 @@ def register_event_source(
             )
     except SQLAlchemyError:
         raise ServiceFault("operator_event_source_failed") from None
+
+
+def register_membership_publisher(
+    engine: Engine, network: UUID, principal: UUID, agent_principal: UUID
+) -> None:
+    """Pin the network's service identity using operator credentials, never event input."""
+    try:
+        with engine.begin() as connection:
+            accepted = connection.execute(
+                text(
+                    "SELECT p.principal_id FROM control.principals p JOIN control.instance i "
+                    "ON i.network_id=p.network_id WHERE i.kind='agent' AND i.network_id=:network "
+                    "AND p.principal_id=:principal AND p.enabled AND p.kind='network_service' "
+                    "AND 'network:membership:publish'=ANY(p.scopes)"
+                ),
+                {"network": network, "principal": principal},
+            ).scalar_one_or_none()
+            if accepted is None:
+                raise ServiceFault("invalid_membership_publisher")
+            connection.execute(
+                text(
+                    "INSERT INTO control.membership_publishers "
+                    "VALUES (:network,:principal,:agent_principal)"
+                ),
+                {"network": network, "principal": principal, "agent_principal": agent_principal},
+            )
+    except SQLAlchemyError:
+        raise ServiceFault("operator_publisher_registration_failed") from None
+
+
+def revoke_identity(engine: Engine, issuer: str, kind: str, reference: str, reason: str) -> None:
+    """Append an irreversible scoped denial; runtime roles cannot revoke or un-revoke trust.
+
+    Issuer signing keys use kid, clients use registered client_id, and DPoP keys
+    use the public JWK thumbprint. Rotation uses a new reference and preserves
+    the separately registered principal; a directory write cannot alter these rows.
+    """
+    if (
+        kind not in {"issuer", "client", "proof", "client_key"}
+        or not 1 <= len(issuer) <= 2048
+        or not 1 <= len(reference) <= 256
+        or not 1 <= len(reason) <= 64
+        or not reason.isascii()
+        or not all(c.isalnum() or c == "_" for c in reason)
+    ):
+        raise ServiceFault("invalid_identity_revocation")
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            if (
+                connection.execute(
+                    text("SELECT EXISTS(SELECT 1 FROM control.principals WHERE issuer=:issuer)"),
+                    {"issuer": issuer},
+                ).scalar_one()
+                is not True
+            ):
+                raise ServiceFault("unregistered_revocation_issuer")
+            connection.execute(
+                text(
+                    "INSERT INTO control.identity_revocations(issuer,kind,reference,reason_code) "
+                    "VALUES (:issuer,:kind,:reference,:reason) ON CONFLICT DO NOTHING"
+                ),
+                {"issuer": issuer, "kind": kind, "reference": reference, "reason": reason},
+            )
+    except SQLAlchemyError:
+        raise ServiceFault("operator_revocation_failed") from None
+
+
+def register_membership_receiver(engine: Engine, agent: UUID, origin: str) -> None:
+    """Pin an affected agent's explicit control origin; never derive it from its public port."""
+    from urllib.parse import urlsplit
+
+    from mycelial.identity._wire import canonical_uri
+
+    try:
+        if agent.version != 4 or canonical_uri(origin) != origin or urlsplit(origin).path != "/":
+            raise ValueError
+        with engine.begin() as connection:
+            if (
+                connection.execute(text("SELECT kind FROM control.instance")).scalar_one()
+                != "network"
+            ):
+                raise ServiceFault("network_operator_required")
+            connection.execute(
+                text("INSERT INTO control.membership_receivers VALUES (:agent,:origin)"),
+                {"agent": agent, "origin": origin},
+            )
+    except ValueError:
+        raise ServiceFault("invalid_membership_receiver") from None
+    except SQLAlchemyError:
+        raise ServiceFault("operator_receiver_registration_failed") from None

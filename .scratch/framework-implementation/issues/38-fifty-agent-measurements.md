@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 35, 36, 37
 Milestone: M6
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Pending reference hardware; user confirmed unavailable 2026-11-06.
+Updated: 2026-11-06
 
 **What to build:** An operator can reproduce three measured 50-agent runs and assess every Q7 nominal-load, burst, latency, resource and backlog gate from complete raw evidence.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-06: Pending reference hardware; user confirmed unavailable 2026-11-06. This records scope only; approved blocking edges and acceptance gates remain unchanged.

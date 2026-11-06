@@ -12,13 +12,14 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied, PrincipalIdentity, ProofUse
-from mycelial.identity.models import IdentityUnavailable, PrincipalKind
+from mycelial.identity.models import AuthenticatedIdentity, IdentityUnavailable, PrincipalKind
 from mycelial.services.database import DatabasePools, require_schema
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault, ServiceSettings
 
 CONTROL_LIMIT = 124 * 1048576
 PAYLOAD_LIMIT = 256 * 1048576
+ORDINARY_PAYLOAD_LIMIT = 252 * 1048576
 
 
 def check_disk(connection: Connection, *, dispatch: bool = False) -> None:
@@ -61,8 +62,10 @@ def charge(
         {
             "control": control,
             "payload": payload,
-            "control_limit": 128 * 1048576 if safety else CONTROL_LIMIT,
-            "payload_limit": PAYLOAD_LIMIT,
+            "control_limit": 128 * 1048576 if safety or control <= 0 else CONTROL_LIMIT,
+            # Non-growing bookkeeping may run while a safety reserve is in use;
+            # new ordinary payload may never consume that reserved headroom.
+            "payload_limit": PAYLOAD_LIMIT if safety or payload <= 0 else ORDINARY_PAYLOAD_LIMIT,
         },
     ).scalar_one_or_none()
     if accepted is None:
@@ -109,6 +112,68 @@ class ControlStore:
         self._identity_pool = pools.control if control else pools.ordinary
         self._control = control
 
+    @staticmethod
+    def check_clock(connection: Connection) -> None:
+        """Deny fresh authority when the application and authoritative database diverge."""
+        observed = connection.execute(
+            text("SELECT extract(epoch FROM clock_timestamp())")
+        ).scalar_one()
+        if abs(float(observed) - time.time()) > 5:
+            raise ServiceFault("untrustworthy_clock")
+
+    @staticmethod
+    def assert_trust(
+        connection: Connection,
+        issuer: str,
+        kid: str,
+        client: str,
+        proof: str,
+        *,
+        assertion: str | None = None,
+    ) -> None:
+        """Check public bindings while the caller holds its mutation storage lock."""
+        ControlStore.check_clock(connection)
+        revoked = connection.execute(
+            text(
+                "SELECT 1 FROM control.identity_revocations WHERE issuer=:issuer AND "
+                "((kind='issuer' AND reference=:kid) OR (kind='client' AND reference=:client) "
+                "OR (kind='proof' AND reference=:proof) OR "
+                "(kind='client_key' AND reference=:assertion)) LIMIT 1"
+            ),
+            {
+                "issuer": issuer,
+                "kid": kid,
+                "client": client,
+                "proof": proof,
+                "assertion": assertion,
+            },
+        ).scalar_one_or_none()
+        if revoked is not None:
+            raise ServiceFault("identity_revoked", 401)
+
+    def assert_identity_current(
+        self, connection: Connection, identity: AuthenticatedIdentity
+    ) -> None:
+        """Fence verified identity against revocation before a protected mutation.
+
+        Explicit compatibility callers supply already authenticated identities;
+        production verification always retains its verified public trust tuple.
+        """
+        if identity.trust is not None:
+            trust = identity.trust
+            self.assert_trust(
+                connection, trust.issuer, trust.issuer_kid, trust.client_id, trust.proof_thumbprint
+            )
+
+    def check_identity_trust(self, issuer: str, kid: str, client: str, proof: str) -> None:
+        """Recheck persisted operator revocations for every call, even with warm keys."""
+        try:
+            with self._identity_pool.begin() as connection:
+                require_schema(connection, runtime=True)
+                self.assert_trust(connection, issuer, kid, client, proof)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
     def check_ready(self) -> None:
         """Probe compatibility, role privilege, clock and immutable service bindings."""
         try:
@@ -122,17 +187,18 @@ class ControlStore:
                     or str(row["network_id"]) != self.settings.network_id
                 ):
                     raise ServiceFault("service_database_binding_mismatch")
-                clock = connection.execute(
-                    text("SELECT extract(epoch FROM clock_timestamp())")
-                ).scalar_one()
-                if abs(float(clock) - time.time()) > 5:
-                    raise ServiceFault("untrustworthy_clock")
+                self.check_clock(connection)
                 grants = connection.execute(
                     text("""
                     SELECT bool_and(has_table_privilege(current_user,p.table_name,u.operation))
                     FROM (VALUES
                         ('control.storage_pressure',ARRAY['SELECT']),
                         ('control.event_sources',ARRAY['SELECT']),
+                        ('control.identity_revocations',ARRAY['SELECT']),
+                        ('control.membership_publishers',ARRAY['SELECT']),
+                        ('control.membership_observations',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.membership_events',ARRAY['SELECT','INSERT']),
+                        ('payload.safety_command_results',ARRAY['SELECT','INSERT']),
                         ('control.inbox',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.outbox',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.delivery_publishers',ARRAY['SELECT','INSERT','UPDATE']),
@@ -148,7 +214,8 @@ class ControlStore:
                     or connection.execute(
                         text("""
                             SELECT bool_or(has_table_privilege(current_user,t.name,o.operation))
-                            FROM (VALUES ('control.storage_pressure'),('control.event_sources'))
+                            FROM (VALUES ('control.storage_pressure'),('control.event_sources'),
+                                ('control.identity_revocations'),('control.membership_publishers'))
                                 AS t(name)
                             CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))
                                 AS o(operation)
@@ -168,6 +235,10 @@ class ControlStore:
                         SELECT bool_and(has_table_privilege(current_user,p.table_name,u.operation))
                         FROM (VALUES
                             ('control.memberships',ARRAY['SELECT','INSERT','UPDATE']),
+                            ('control.membership_receivers',ARRAY['SELECT']),
+                            ('control.membership_change_events',ARRAY['SELECT','INSERT','UPDATE']),
+                            ('payload.membership_change_events',ARRAY['SELECT','INSERT']),
+                            ('payload.membership_reasons',ARRAY['SELECT','INSERT']),
                             ('control.directory_entries',ARRAY['SELECT','INSERT','UPDATE']),
                             ('control.capabilities',ARRAY['SELECT','INSERT']),
                             ('control.publication_usage',ARRAY['SELECT','INSERT','UPDATE']),

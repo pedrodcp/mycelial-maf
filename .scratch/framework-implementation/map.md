@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–05 landed in `develop`; ticket 06 is implemented, independently reviewed and qualified, awaiting PR review/integration. Tickets 07–40 remain unstarted.
+Status: tickets 01–06 landed in `develop`; ticket 07 is implemented; PR #8 restart-fixture correction and exact-head requalification are in progress. Tickets 08–40 remain unstarted.
 
 ## Source and working rules
 
@@ -264,3 +264,36 @@ the full specification requirements even where several tickets share an ID.
 - Ticket 07 awaits review/integration of 06. Live peer authority, business
   acceptance/execution, event planning, cancellation, retention and integrated
   deployment/release gates remain in their owning tickets; M1 is not complete.
+
+## Current execution authorization (2026-11-06)
+
+The user authorized progressing all remaining tickets at their dependency frontier,
+using separate branches/worktrees for independent tickets, and squash merging each
+feature PR only after required checks and independent reviews. There is no
+reference workload hardware available: tickets 38 and 39 remain pending, and
+40 remains blocked by them. No paid infrastructure is authorized.
+
+- Owner-approved 2026-11-06 ticket 07 correction: reserve 4 MiB for bounded
+  administrative safety event/result content inside the existing 256 MiB payload
+  total; ordinary payload admission is 252 MiB. Raw content remains in payload
+  storage/accounting; control metadata retains its independent 124/128 MiB limits.
+
+
+## Ticket 07 implementation finding
+
+[Live authority changes](issues/07-live-authority-changes.md) implement fresh
+online pair checks, durable conflict/compromise holds, reserved reconciliation,
+private membership-change delivery, restart-safe denial and uncertainty, and
+forward migration of private administrator reasons into payload storage.
+Qualified source `f2a60e7` has zero actionable findings on both independent review
+axes; frozen local checks pass 127 tests, and real Linux qualification passes 37
+service plus 31 identity cases. The owner-approved payload reserve correction
+preserves the 256 MiB total and separates raw safety content from control data.
+See the [review](reviews/07-code-review.md) and
+[operations guide](../../docs/toolchain/live-authority.md). This does not mark whole
+acceptance/workload/release gates passed; 38/39 remain pending reference hardware.
+
+- PR #8's repeated service run exposed the fixed-delay restart fixture race.
+  Qualification for the authenticated-readiness correction and complete per-suite
+  CI matrix is tracked by [PR #8 checks](https://github.com/pedrodcp/mycelial-maf/pull/8/checks).
+  Initial `f2a60e7` pass counts remain historical until the corrected head passes.

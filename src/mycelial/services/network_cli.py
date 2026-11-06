@@ -54,7 +54,7 @@ def _connection(
 
 
 def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register only implemented operations; live suspension/removal remain unavailable."""
+    """Register revision-bound membership lifecycle and exact discovery operations."""
     network = commands.add_parser("network", help="Enrollment, member status and exact discovery")
     operations = network.add_subparsers(dest="operation", required=True)
     enroll = operations.add_parser("enroll")
@@ -85,12 +85,13 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     publish.add_argument("--publication", type=Path, required=True)
     membership = commands.add_parser("membership", help="Administrator admission commands")
     membership_ops = membership.add_subparsers(dest="operation", required=True)
-    approve = membership_ops.add_parser("approve")
-    _connection(approve, actor="admin")
-    approve.add_argument("--agent-id", type=UUID, required=True)
-    approve.add_argument("--expected-revision", type=int, required=True)
-    approve.add_argument("--reason-code", required=True)
-    approve.add_argument("--command-id", type=UUID, required=True)
+    for operation in ("approve", "suspend", "remove"):
+        change = membership_ops.add_parser(operation)
+        _connection(change, actor="admin")
+        change.add_argument("--agent-id", type=UUID, required=True)
+        change.add_argument("--expected-revision", type=int, required=True)
+        change.add_argument("--reason-code", required=True)
+        change.add_argument("--command-id", type=UUID, required=True)
     capability = commands.add_parser(
         "capability", help="Publish or fetch exact declarative contracts"
     )
@@ -116,7 +117,10 @@ def _operation(
     args: argparse.Namespace, client: NetworkClient, profile: AgentProfile | None
 ) -> Any:
     if args.command == "membership":
-        return client.approve(
+        operation = {"approve": client.approve, "suspend": client.suspend, "remove": client.remove}[
+            args.operation
+        ]
+        return operation(
             args.agent_id, args.expected_revision, args.reason_code, command_id=args.command_id
         )
     if args.command == "capability":

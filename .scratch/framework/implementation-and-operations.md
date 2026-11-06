@@ -95,14 +95,20 @@ up only within their permitted lifetime. Never export a convenient joined view
 as a control-only backup. SQL is parameterised; sort/filter paths are allowlisted.
 
 Bound retained database growth as well as artifacts: per agent, 256 MiB of logical
-payload bytes and 128 MiB of logical control bytes, reserving 4 MiB of that control
-budget for stop/revocation/accounting records. Unprocessed inbox and outstanding
+payload bytes and 128 MiB of logical control bytes. Owner-approved ticket 07
+correction (2026-11-06): reserve 4 MiB within the existing payload allowance for
+bounded administrative safety event/result bodies, leaving 252 MiB for ordinary
+payload admission; total payload remains 256 MiB. Independently reserve 4 MiB of
+the control budget for stop/revocation/accounting metadata (ordinary 124 MiB,
+total 128 MiB). Raw safety bodies stay in the payload schema and are charged to
+payload usage; metadata stays in control usage. Exhausting either total fails
+closed without acknowledgement. Unprocessed inbox and outstanding
 outbox rows each have a 10,000-record admission limit. New regular records reserve
 quota atomically before receipt/acceptance; quota exhaustion returns bounded 429/503
 without acknowledgement or eviction of live safety records. The network service
 uses the same 256/128 MiB initial logical budgets with per-principal admission
 accounting so one client cannot monopolise the whole queue. Existing update/stop
-transactions use the control reserve. Quota changes require owner/operator policy.
+transactions may use the appropriate control and administrative payload reserves. Quota changes require owner/operator policy.
 Per authenticated publisher, admit at most 1,000 unprocessed inbox rows; network
 publication payload/control budgets per agent start at 16/4 MiB within the global
 network budgets. No client can obtain another principal's quota by changing body IDs.
