@@ -316,6 +316,8 @@ class ServiceFixture(HumanIdentityFixture):
         with self._disk_lock:
             self._disk_databases.append(migrator)
         self._sample_disks()
+        if self._disk_percent >= 80:
+            raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
         if not hasattr(self, "_disk_thread"):
 
             def monitor() -> None:
@@ -336,6 +338,7 @@ class ServiceFixture(HumanIdentityFixture):
 
         output = self.docker("exec", self.containers[0], "df", "-P", "/var/lib/postgresql/data")
         used = int(output.splitlines()[-1].split()[4].rstrip("%"))
+        self._disk_percent = used
         with self._disk_lock:
             databases = tuple(self._disk_databases)
         for database in databases:

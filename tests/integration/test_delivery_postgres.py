@@ -102,8 +102,20 @@ def test_fenced_processing_commits_inbox_and_outbox_once(delivery_fixture: Servi
     intent = uuid4()
     try:
         receipt = store.receive_event(identity, event())
-        assert first.acquire() is True
-        assert second.acquire() is False
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        starting = Barrier(2)
+
+        def start(coordinator: DeliveryCoordinator) -> bool:
+            starting.wait(timeout=5)
+            return coordinator.acquire()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            starts = list(executor.map(start, (first, second)))
+        assert sorted(starts) == [False, True]
+        if not starts[0]:
+            first, second = second, first
 
         def process(body: dict[str, Any], connection: Connection) -> list[OutgoingDelivery]:
             assert body["payload"] == 1
@@ -218,6 +230,14 @@ def test_quota_race_disk_thresholds_and_reserved_control(delivery_fixture: Servi
     store, identity, pools, operator = prepare(delivery_fixture, "delivery_capacity")
     try:
         receipt = store.receive_event(identity, event())
+        with operator.connect() as connection:
+            retained = (
+                connection.execute(
+                    text("SELECT control_bytes,payload_bytes FROM control.storage_usage")
+                )
+                .mappings()
+                .one()
+            )
         for percent in (80, 90, 100):
             report_disk_usage(operator, percent)
             with pytest.raises(ServiceFault, match="storage_pressure"):
@@ -251,6 +271,53 @@ def test_quota_race_disk_thresholds_and_reserved_control(delivery_fixture: Servi
         store.store.authorize_read(
             identity.principal_id, "owner:records:read", identity.receiver_id
         )
+        with operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.storage_usage SET "
+                    "control_bytes=:control,payload_bytes=268435456"
+                ),
+                {"control": retained["control_bytes"]},
+            )
+        with pytest.raises(ServiceFault, match="rate_limited"):
+            store.receive_event(identity, event("payload-full"))
+        assert store.receive_event(identity, event()) == receipt
+        with operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.storage_usage SET payload_bytes=:payload"),
+                {"payload": retained["payload_bytes"]},
+            )
+        from mycelial.services.coordinator import DeliveryCoordinator, OutgoingDelivery
+
+        coordinator = DeliveryCoordinator(store)
+        assert coordinator.acquire()
+        intent = OutgoingDelivery(
+            uuid4(),
+            identity.principal_id,
+            message(store.store.settings.instance_id, store.store.settings.network_id),
+        )
+
+        def process(body: dict[str, Any], connection: Connection) -> list[OutgoingDelivery]:
+            return [intent]
+
+        for global_count, publisher_count in ((10000, 0), (0, 1000)):
+            with operator.begin() as connection:
+                connection.execute(
+                    text("UPDATE control.delivery_usage SET outbox=:count"), {"count": global_count}
+                )
+                connection.execute(
+                    text("UPDATE control.delivery_publishers SET outbox=:count"),
+                    {"count": publisher_count},
+                )
+            with pytest.raises(ServiceFault, match="rate_limited"):
+                coordinator.process_one(process)
+            assert coordinator.dispatch_one(api_receipt) is False
+        with operator.begin() as connection:
+            connection.execute(text("UPDATE control.delivery_usage SET outbox=0"))
+            connection.execute(text("UPDATE control.delivery_publishers SET outbox=0"))
+        assert coordinator.process_one(process)
+        assert coordinator.dispatch_one(api_receipt)
+        assert coordinator.dispatch_one(api_receipt) is False
     finally:
         pools.close()
         operator.dispose()

@@ -176,7 +176,9 @@ uses real verified-TLS PostgreSQL, private roles, the pinned issuer and service
 container for duplicate/conflicting/source denials, process races, rollback,
 fenced leadership, notification-free recovery, uncertain sends, queue/logical/disk
 exhaustion, reserved control writes, outages/restart and HTTP/SDK/native CLI.
-The harness samples the actual PostgreSQL container filesystem. Capacity counter
+The harness samples the actual PostgreSQL container filesystem; the disposable
+CI runner removes unrelated preinstalled Android/.NET/Haskell SDKs to establish
+real disk headroom without weakening admission thresholds. Capacity counter
 injection places transactions at the exhaustion boundary without thousands of
 schema-helper launches; admission/race/rollback remain real runtime transactions.
 
