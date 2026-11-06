@@ -154,7 +154,7 @@ class HumanIdentityFixture(IdentityFixture):
             "directAccessGrantsEnabled": False,
             "serviceAccountsEnabled": False,
             "fullScopeAllowed": False,
-            "redirectUris": ["http://127.0.0.1:*/callback"],
+            "redirectUris": ["http://127.0.0.1/callback"],
             "webOrigins": [],
             "defaultClientScopes": [HUMAN_SCOPE],
             "optionalClientScopes": [],

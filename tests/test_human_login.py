@@ -402,3 +402,39 @@ def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed() -> Non
     finally:
         login.close()
         keys.close()
+
+
+def test_cli_auth_help_and_invalid_configuration_do_not_print_input(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    help_result = subprocess.run(
+        [sys.executable, "-m", "mycelial", "auth", "login", "--help"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert help_result.returncode == 0
+    assert "--ephemeral" in help_result.stdout
+    profile = tmp_path / "profile.json"
+    profile.write_text('{"untrusted":"never-print-this-content"}')
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mycelial",
+            "auth",
+            "login",
+            "--profile",
+            str(profile),
+            "--ephemeral",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "never-print-this-content" not in result.stderr
+    assert "Traceback" not in result.stderr

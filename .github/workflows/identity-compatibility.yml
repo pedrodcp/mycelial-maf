@@ -33,12 +33,23 @@ jobs:
           python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
           uv sync --frozen --all-groups --no-install-project --no-build
           uv sync --frozen --all-groups --no-editable --no-build-isolation
+      - name: Install native credential qualification tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
       - name: Qualify real issuer and replay persistence
         env:
           MYCELIAL_IDENTITY_INTEGRATION: '1'
+          MYCELIAL_NATIVE_CREDENTIALS_INTEGRATION: '1'
+          XDG_DATA_HOME: ${{ runner.temp }}/mycelial-native-credentials
         run: |
           mkdir -p build
-          uv run --frozen --no-sync python -m pytest tests/integration --tb=line --no-showlocals --junitxml=build/identity-results.xml
+          dpkg-query -W gnome-keyring dbus-x11 > build/native-credential-packages.txt
+          dbus-run-session -- bash -e -c '
+            python -c "import secrets; print(secrets.token_urlsafe(32))" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            uv run --frozen --no-sync python -m pytest tests/integration --tb=line --no-showlocals --junitxml=build/identity-results.xml
+          '
+
       - name: Preserve safe qualification evidence
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -47,5 +58,6 @@ jobs:
           path: |
             build/identity-results.xml
             build/identity-provider-manifest.json
+            build/native-credential-packages.txt
           if-no-files-found: ignore
           retention-days: 7
