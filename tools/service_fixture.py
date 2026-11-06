@@ -312,6 +312,7 @@ class ServiceFixture(HumanIdentityFixture):
             self._disk_databases: list[DatabaseSettings] = []
             self._disk_lock = threading.Lock()
             self._disk_stop = threading.Event()
+            self._disk_paused = threading.Event()
         with self._disk_lock:
             self._disk_databases.append(migrator)
         self._sample_disks()
@@ -319,6 +320,8 @@ class ServiceFixture(HumanIdentityFixture):
 
             def monitor() -> None:
                 while not self._disk_stop.wait(10):
+                    if self._disk_paused.is_set():
+                        continue
                     try:
                         self._sample_disks()
                     except Exception:

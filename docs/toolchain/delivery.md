@@ -10,6 +10,8 @@ and the [v1 OpenAPI/contracts](../contracts/v1/README.md).
 with the owner audience, fresh DPoP, `owner:event:publish`, a registered owner
 human/service and an immutable operator-installed source/type binding. Its owner
 path does not put publishers on management sockets, executor slots or DB pools.
+Within the unchanged shared attempt/rate limits, ordinary traffic cannot consume
+the final two per-source burst permits or final forty aggregate burst permits.
 It returns `202 EventReceipt` only after the event, inbox row, receipt, source
 identity and quota charges commit. This grants no goal-management permission.
 
@@ -74,7 +76,9 @@ Do not run this on a remote SDK host or fabricate low disk values. A missing,
 future-dated or more-than-30-second-old sample closes ordinary admission. At
 80% use, new ordinary writes are refused; at 90%, new processing/dispatch stops
 and owner diagnostics become `degraded` with `storage_pressure`, while the control
-listener and durable existing-control writes remain available. Failed writes
+listener and durable existing-control writes remain available, including after
+restart with stale/missing/high-pressure telemetry. Hard schema/identity/durability
+startup checks remain mandatory; work readiness is separately degraded. Failed writes
 always fail closed, including within the reserve. Configure owner monitoring of
 that diagnostic fault; this ticket does not add an email/notification service.
 

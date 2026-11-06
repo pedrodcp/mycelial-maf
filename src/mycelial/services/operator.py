@@ -277,6 +277,8 @@ def report_disk_usage(engine: Engine, used_percent: int) -> None:
         raise ServiceFault("invalid_disk_telemetry")
     try:
         with engine.begin() as connection:
+            # Serialize the sampled high-water change with ordinary admission.
+            connection.execute(text("SELECT pg_advisory_xact_lock(73194506)"))
             connection.execute(
                 text(
                     "INSERT INTO control.storage_pressure VALUES(true,:used,clock_timestamp()) "

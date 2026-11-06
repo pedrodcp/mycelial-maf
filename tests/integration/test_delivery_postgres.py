@@ -593,6 +593,57 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
             )
             assert second.returncode == 0 and json.loads(first.stdout) == json.loads(second.stdout)
             assert json.loads(first.stdout)["receiptId"] != receipt["receiptId"]
+            # Restart must retain owner diagnostics when only ordinary admission
+            # is degraded. Pause the real sampler for these explicit fault fixtures.
+            from mycelial.services.operator import report_disk_usage
+
+            delivery_fixture._disk_paused.set()
+            try:
+                for pressure in ("high", "stale", "missing"):
+                    report_disk_usage(operator, 90 if pressure == "high" else 10)
+                    with operator.begin() as connection:
+                        if pressure == "stale":
+                            connection.execute(
+                                text(
+                                    "UPDATE control.storage_pressure SET observed_at="
+                                    "clock_timestamp()-interval '31 seconds'"
+                                )
+                            )
+                        elif pressure == "missing":
+                            connection.execute(text("DELETE FROM control.storage_pressure"))
+                    delivery_fixture.docker("restart", container)
+                    deadline = time.monotonic() + 20
+                    while True:
+                        token = tokens.fetch_token("owner:records:read")
+                        proof = create_dpop_proof(
+                            proof_key, "GET", diagnostics, access_token=token.value
+                        )
+                        try:
+                            with httpx2.Client(
+                                verify=delivery_fixture.tls, trust_env=False, timeout=5
+                            ) as http:
+                                response = http.get(
+                                    diagnostics,
+                                    headers={
+                                        "Authorization": f"DPoP {token.value}",
+                                        "DPoP": proof,
+                                    },
+                                )
+                            if response.status_code == 200:
+                                assert response.json()["state"] == "degraded"
+                                assert "storage_pressure" in response.json()["faultCodes"]
+                                break
+                        except httpx2.TransportError:
+                            pass
+                        if time.monotonic() >= deadline:
+                            pytest.fail("degraded_control_restart_timeout")
+                        time.sleep(0.2)
+                    with pytest.raises(ServiceFault, match="temporarily_unavailable"):
+                        client.publish_event(event("new-" + pressure))
+                    assert client.publish_event(event()) == receipt
+            finally:
+                delivery_fixture._disk_paused.clear()
+                delivery_fixture._sample_disks()
             assert login.logout() == "revoked"
         finally:
             login.close()
@@ -691,7 +742,7 @@ def test_existing_control_mutation_survives_ordinary_exhaustion(
             identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
         ) == {"revision": 1, "value": 1}
         with pytest.raises(ServiceFault, match="storage_pressure"):
-            store.store.check_ready()
+            store.store.check_work_ready()
     finally:
         pools.close()
         operator.dispose()

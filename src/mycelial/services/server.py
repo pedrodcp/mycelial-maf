@@ -222,7 +222,9 @@ def serve(settings: ServiceSettings) -> None:
     try:
         store = ControlStore(pools, settings)
         ordinary_state = ControlStore(pools, settings, control=False)
-        runtime = ServiceRuntime(settings, store, ordinary_state=ordinary_state)
+        runtime = ServiceRuntime(
+            settings, store, ordinary_state=ordinary_state, admission_check=store.check_work_ready
+        )
         runtime.startup()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
             logging.getLogger(name).disabled = True

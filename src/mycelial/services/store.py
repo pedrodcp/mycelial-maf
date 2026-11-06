@@ -27,6 +27,7 @@ def check_disk(connection: Connection, *, dispatch: bool = False) -> None:
     A separately privileged node monitor updates this row at least every ten seconds.
     Runtime roles cannot forge disk evidence. Do not probe a remote DB using local disk.
     """
+    connection.execute(text("SELECT pg_advisory_xact_lock_shared(73194506)"))
     accepted = connection.execute(
         text(
             "SELECT 1 FROM control.storage_pressure WHERE singleton "
@@ -156,7 +157,6 @@ class ControlStore:
                     is not False
                 ):
                     raise ServiceFault("runtime_database_grants_missing")
-                check_disk(connection, dispatch=True)
                 count = connection.execute(
                     text("SELECT count(*) FROM control.principals WHERE enabled")
                 ).scalar_one()
@@ -191,6 +191,14 @@ class ControlStore:
                     ).scalar_one()
                     if valid != 1:
                         raise ServiceFault("network_authority_invalid")
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def check_work_ready(self) -> None:
+        """Check dynamic disk admission without disabling startup of the control plane."""
+        try:
+            with self.pools.control.begin() as connection:
+                check_disk(connection, dispatch=True)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 

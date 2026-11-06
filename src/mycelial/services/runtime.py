@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import ssl
+from collections.abc import Callable
 from datetime import UTC, datetime
 from importlib.metadata import version
 from typing import Protocol
@@ -56,11 +57,13 @@ class ServiceRuntime:
         *,
         transport: httpx2.AsyncBaseTransport | None = None,
         ordinary_state: ServiceState | None = None,
+        admission_check: Callable[[], None] | None = None,
     ) -> None:
         """Create bounded identity transports from fixed operator trust configuration."""
         self.settings = settings
         self.state = state
         self.ordinary_state = ordinary_state or state
+        self._admission_check = admission_check
         self.keys: dict[str, TrustedIssuerKeys] = {}
         self.verifiers: dict[str, ServiceVerifier] = {}
         self.ordinary_verifiers: dict[str, ServiceVerifier] = {}
@@ -78,9 +81,11 @@ class ServiceRuntime:
             self.close()
             raise ServiceFault("identity_configuration_invalid") from None
 
-    def check_ready(self) -> None:
-        """Deny readiness for unsafe schemas, untrusted keys and unavailable confinement."""
+    def check_ready(self, *, admission: bool = True) -> None:
+        """Deny work readiness while preserving degraded control startup under disk pressure."""
         self.state.check_ready()
+        if admission and self._admission_check is not None:
+            self._admission_check()
         # Job confinement is deliberately unavailable until its owning worker ticket.
         if self.settings.profile == "restricted_linux":
             raise ServiceFault("restricted_profile_unavailable")
@@ -93,7 +98,7 @@ class ServiceRuntime:
     def startup(self) -> None:
         """Check secrets/TLS and required authority before opening the service listener."""
         self.settings.tls_context()
-        self.check_ready()
+        self.check_ready(admission=False)
 
     def authenticate(
         self, authorization: str, proof: str, method: str, path: str, scope: str
