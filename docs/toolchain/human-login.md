@@ -57,7 +57,11 @@ It adds these settings to the locked service fixture:
   300 seconds in this fixture. The `oidc-acr-mapper` projects achieved assurance
   into both ID and access tokens; never replace it with a hardcoded MFA claim.
 - Use an access-only `mycelial_token_use=access` mapper and the exact API audience.
-  Remove default role/audience scopes. Access and ID tokens last at most 300s.
+  Remove default role/audience scopes, but explicitly add the maintained
+  `oidc-sub-mapper` to access tokens: removing the default `basic` scope also
+  removes its subject mapper for persistent browser sessions. Transient service
+  sessions get a subject directly from TokenManager. Access and ID tokens last
+  at most 300s.
 - Enable refresh rotation with `revokeRefreshToken=true` and
   `refreshTokenMaxReuse=0`. No offline scope. Fixture SSO idle/max are 600/1800s.
 - Register automation separately with private-key client authentication, its own
@@ -72,6 +76,7 @@ cookies, MFA and token endpoints; it does not render HTML or run browser JavaScr
 Upstream source anchors for this configuration are
 [Keycloak's LoA flow test](https://github.com/keycloak/keycloak/blob/26.8.1/testsuite/integration-arquillian/tests/base/src/test/java/org/keycloak/testsuite/forms/LevelOfAssuranceFlowTest.java),
 [achieved-ACR mapper](https://github.com/keycloak/keycloak/blob/26.8.1/services/src/main/java/org/keycloak/protocol/oidc/mappers/AcrProtocolMapper.java),
+[subject mapper](https://github.com/keycloak/keycloak/blob/26.8.1/services/src/main/java/org/keycloak/protocol/oidc/mappers/SubMapper.java),
 and [native redirect matching](https://github.com/keycloak/keycloak/blob/26.8.1/services/src/main/java/org/keycloak/protocol/oidc/utils/RedirectUtils.java).
 The maintained [Keycloak DPoP guide](https://www.keycloak.org/securing-apps/dpop)
 explains public-client refresh-token binding; the pinned compatibility tests,

@@ -145,6 +145,17 @@ class HumanIdentityFixture(IdentityFixture):
         template = client_config("unused", self.service_key, framework=True)
         mappers = template["protocolMappers"]
         mappers[1]["config"]["included.custom.audience"] = HUMAN_AUDIENCE
+        # Removing the default basic scope also removes its maintained subject
+        # mapper. Persistent browser sessions need this explicit access claim;
+        # transient service sessions receive sub from TokenManager directly.
+        mappers.append(
+            {
+                "name": "registered-subject",
+                "protocol": "openid-connect",
+                "protocolMapper": "oidc-sub-mapper",
+                "config": {"access.token.claim": "true"},
+            }
+        )
         native = {
             "id": HUMAN_CLIENT_UUID,
             "clientId": HUMAN_CLIENT,
