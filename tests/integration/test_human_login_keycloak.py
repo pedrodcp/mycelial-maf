@@ -81,15 +81,26 @@ def test_real_pkce_mfa_sso_refresh_and_logout(human_issuer: HumanIdentityFixture
         assert browser.steps == ["password", "otp"]
         refreshed = login.refresh()
         assert refreshed.thumbprint == token.thumbprint
-        assert login.logout() == "revoked"
-        browser.steps.clear()
-        second = login.begin("http://127.0.0.1:42817/callback")
-        callback = browser.authorize(second.authorization_url)
-        if callback is None:
-            pytest.fail("fixture_missing_sso_callback")
-        login.complete(second, callback)
-        assert browser.steps == []
-        assert login.logout() == "revoked"
+        # Prove SSO while the original browser/client session is still active.
+        # Keycloak's refresh revocation can remove the sole client/user session;
+        # it must not be used before a test that expects its SSO cookie to work.
+        sso_login = HumanLogin(profile, keys, EphemeralCredentials(), tls=human_issuer.tls)
+        try:
+            browser.steps.clear()
+            second = sso_login.begin("http://127.0.0.1:42817/callback")
+            callback = browser.authorize(second.authorization_url)
+            if callback is None:
+                pytest.fail("fixture_missing_sso_callback")
+            sso_login.complete(second, callback)
+            assert browser.steps == []
+            assert sso_login.logout() == "revoked"
+            login.logout()
+            browser.steps.clear()
+            after_logout = login.begin("http://127.0.0.1:42817/callback")
+            assert browser.authorize(after_logout.authorization_url, password_only=True) is None
+            assert browser.steps == ["password", "otp"]
+        finally:
+            sso_login.close()
     finally:
         login.close()
         keys.close()

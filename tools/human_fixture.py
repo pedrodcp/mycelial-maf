@@ -182,6 +182,18 @@ class HumanIdentityFixture(IdentityFixture):
             "protocolMappers": [
                 *mappers,
                 {
+                    "name": "actual-authentication-time",
+                    "protocol": "openid-connect",
+                    "protocolMapper": "oidc-usersessionmodel-note-mapper",
+                    "config": {
+                        "user.session.note": "AUTH_TIME",
+                        "claim.name": "auth_time",
+                        "jsonType.label": "long",
+                        "access.token.claim": "true",
+                        "id.token.claim": "true",
+                    },
+                },
+                {
                     "name": "achieved-assurance",
                     "protocol": "openid-connect",
                     "protocolMapper": "oidc-acr-mapper",

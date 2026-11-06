@@ -59,9 +59,12 @@ It adds these settings to the locked service fixture:
 - Use an access-only `mycelial_token_use=access` mapper and the exact API audience.
   Remove default role/audience scopes, but explicitly add the maintained
   `oidc-sub-mapper` to access tokens: removing the default `basic` scope also
-  removes its subject mapper for persistent browser sessions. Transient service
-  sessions get a subject directly from TokenManager. Access and ID tokens last
-  at most 300s.
+  removes its subject mapper for persistent browser sessions. Also retain the
+  standard authentication-time mapper (`oidc-usersessionmodel-note-mapper`,
+  `user.session.note=AUTH_TIME`, `claim.name=auth_time`, `jsonType.label=long`)
+  in ID/access tokens. These are the two maintained `basic` scope claims; no
+  assurance or identity value is hardcoded. Transient service sessions get a subject
+  directly from TokenManager. Access and ID tokens last at most 300s.
 - Enable refresh rotation with `revokeRefreshToken=true` and
   `refreshTokenMaxReuse=0`. No offline scope. Fixture SSO idle/max are 600/1800s.
 - Register automation separately with private-key client authentication, its own
@@ -134,8 +137,11 @@ it cannot restore a locally logged-out session.
 Logout removes local refresh/key material before asking the fixed revocation
 endpoint to revoke the refresh token. A remote failure reports
 `remote_revocation_uncertain` and exits nonzero; local deletion failure is also
-an error. This ends the CLI session, while browser SSO and already issued access
-tokens retain their separate issuer/API lifetimes. Live revocation/role registry
+an error. This ends the CLI session. Pinned Keycloak refresh revocation detaches
+that client session and removes the user session if it has no other clients;
+SSO can therefore require fresh MFA after logout. The harness verifies SSO before
+revocation and fresh authentication afterward. Already issued access tokens retain
+their separate API verification/revocation lifetime. Live revocation/role registry
 integration belongs to later tickets.
 
 ## Verification and scope
