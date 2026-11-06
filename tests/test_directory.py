@@ -147,11 +147,20 @@ def test_network_enrollment_requires_authentication_at_public_http_boundary(tmp_
             assert set(response.json()) == {"requestId", "code", "message"}
             publication = await client.post(f"/v1/networks/{network}/capabilities", json={})
             assert publication.status_code == 401
+            endpoint = await client.put(
+                f"/v1/networks/{network}/directory/00000000-0000-4000-8000-000000000402", json={}
+            )
+            assert endpoint.status_code == 401
             fetched = await client.get(
                 f"/v1/networks/{network}/capabilities/00000000-0000-4000-8000-000000000402/profile.csv/1/"
                 + "0" * 64
             )
             assert fetched.status_code == 401
+            encoded = await client.get(
+                f"/v1/networks/{network}/capabilities/00000000-0000-4000-8000-000000000402/caf%C3%A9%2Fpath%3F/1/"
+                + "0" * 64
+            )
+            assert encoded.status_code == 401
             valid_page = await client.get(f"/v1/networks/{network}/directory?limit=1")
             assert valid_page.status_code == 401
             bad_page = await client.get(f"/v1/networks/{network}/directory?limit=101")
@@ -257,6 +266,68 @@ def test_network_sdk_binds_status_response_to_exact_query() -> None:
         substituted = True
         with pytest.raises(ServiceFault, match="invalid_service_response"):
             sdk.status([agent], query_id=query)
+    finally:
+        sdk.close()
+        session.close()
+
+
+def test_capability_sdk_bounds_metadata_and_rejects_database_invalid_strings() -> None:
+    from mycelial.capabilities import CapabilityDefinition
+    from mycelial.services.settings import ServiceFault
+
+    body = json.loads(Path("docs/contracts/v1/reference-applications.json").read_text())[
+        "capabilities"
+    ][0]["body"]
+    with pytest.raises(ServiceFault, match="payload_too_large"):
+        CapabilityDefinition.from_body(json.dumps({**body, "description": "x" * 65537}).encode())
+    with pytest.raises(ServiceFault, match="invalid_request"):
+        CapabilityDefinition.from_body(
+            json.dumps({**body, "description": "bad\u0000value"}).encode()
+        )
+
+
+def test_network_sdk_fetches_encoded_exact_contract_and_large_schema() -> None:
+    from uuid import UUID
+
+    import httpx2
+    from joserfc.jwk import ECKey, RSAKey
+
+    from mycelial.capabilities import CapabilityDefinition
+    from mycelial.identity import ServiceTokenClient
+    from mycelial.services.network_client import NetworkClient
+
+    body = json.loads(Path("docs/contracts/v1/reference-applications.json").read_text())[
+        "capabilities"
+    ][0]["body"]
+    body.update(name="café/path?", inputSchema={"type": "object", "description": "x" * 70000})
+    definition = CapabilityDefinition.from_body(json.dumps(body).encode())
+    publication = definition.publication()
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "identity.test":
+            return httpx2.Response(
+                200,
+                json={"access_token": "synthetic-access", "token_type": "DPoP", "expires_in": 300},
+            )
+        assert b"caf%C3%A9%2Fpath%3F" in request.url.raw_path
+        return httpx2.Response(200, json=publication)
+
+    transport = httpx2.MockTransport(respond)
+    session = ServiceTokenClient(
+        "agent-a",
+        "https://identity.test/token",
+        RSAKey.generate_key(2048, parameters={"kid": "agent-1"}),
+        ECKey.generate_key("P-256"),
+        transport=transport,
+    )
+    sdk = NetworkClient(
+        "https://network.test/",
+        UUID("00000000-0000-4000-8000-000000000400"),
+        session,
+        transport=transport,
+    )
+    try:
+        assert sdk.capability(publication["contractRef"]).publication() == publication
     finally:
         sdk.close()
         session.close()

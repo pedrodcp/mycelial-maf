@@ -12,7 +12,7 @@ import rfc8785
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.capabilities import CapabilityDefinition
+from mycelial.capabilities import CapabilityDefinition, CapabilityPublication
 from mycelial.identity._wire import canonical_uri
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget
@@ -22,7 +22,7 @@ from mycelial.services.pagination import PageQuery
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
-from mycelial.services.wire import decode_body
+from mycelial.services.wire import decode_body, encode_component
 
 
 def _now() -> str:
@@ -343,7 +343,100 @@ class NetworkStore:
             )
         return result
 
-    def publish_capability(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
+    def publish_endpoint(
+        self, identity: AuthenticatedIdentity, agent: UUID, content: bytes
+    ) -> dict[str, Any]:
+        """Update contact/availability only, preserving stable registered agent identity."""
+        body = _body(content, "DirectoryPublication")
+        endpoint = _endpoint(body["apiBaseUri"])
+        target = CommandTarget(
+            "PUT",
+            f"/v1/networks/{self.network}/directory/{agent}",
+            "network:directory:publish",
+            self.network,
+            {"agentId": agent},
+        )
+
+        def registered(connection: Connection) -> PrincipalRegistration:
+            registration = self._authorize(connection, identity, target.scope)
+            if registration.agent_id != agent:
+                raise ServiceFault("not_found", 404)
+            return registration
+
+        def current(connection: Connection) -> Any:
+            registered(connection)
+            row = (
+                connection.execute(
+                    text(
+                        "SELECT revision,logical_bytes FROM control.directory_entries "
+                        "WHERE agent_id=:agent FOR UPDATE"
+                    ),
+                    {"agent": agent},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                raise ServiceFault("not_found", 404)
+            return row
+
+        def revision(connection: Connection) -> int:
+            return int(current(connection)["revision"])
+
+        def mutate(connection: Connection) -> dict[str, Any]:
+            registration = registered(connection)
+            if any(
+                reference["providerAgentId"] != str(agent) for reference in body["capabilityRefs"]
+            ):
+                raise ServiceFault("invalid_request", 400)
+            known = connection.execute(
+                text(
+                    "SELECT count(*) FROM jsonb_to_recordset(CAST(:refs AS jsonb)) "
+                    'AS r("providerAgentId" uuid,name text,version text,sha256 text) '
+                    'JOIN control.capabilities c ON c.agent_id=r."providerAgentId" '
+                    "AND c.name=r.name AND c.version=r.version AND c.sha256=r.sha256"
+                ),
+                {"refs": rfc8785.dumps(body["capabilityRefs"]).decode()},
+            ).scalar_one()
+            if known != len(body["capabilityRefs"]):
+                raise ServiceFault("not_found", 404)
+            old = current(connection)
+            record: dict[str, Any] = {
+                "networkId": str(self.network),
+                "agentId": str(agent),
+                "ownerId": str(registration.owner_id),
+                "apiBaseUri": endpoint,
+                "capabilityRefs": body["capabilityRefs"],
+                "availability": body["availability"],
+                "reportedAt": body["reportedAt"],
+                "receivedAt": _now(),
+                "revision": old["revision"] + 1,
+            }
+            encoded = rfc8785.dumps(record)
+            if len(encoded) > 65536:
+                raise ServiceFault("payload_too_large", 413)
+            charge(connection, len(encoded) - old["logical_bytes"], 0)
+            connection.execute(
+                text(
+                    "UPDATE control.directory_entries SET revision=:revision,"
+                    "record=CAST(:record AS jsonb),logical_bytes=:size WHERE agent_id=:agent"
+                ),
+                {
+                    "agent": agent,
+                    "revision": record["revision"],
+                    "record": encoded.decode(),
+                    "size": len(encoded),
+                },
+            )
+            return record
+
+        return self.ordinary_ledger.execute(
+            identity, target, content, lock_revision=revision, mutate=mutate
+        )
+
+    def publish_capability(
+        self, identity: AuthenticatedIdentity, content: bytes
+    ) -> CapabilityPublication:
         """Retain an immutable exact contract; publication never installs its code."""
         value = decode_body(content)
         validate_record("CapabilityPublication", value)
@@ -357,8 +450,17 @@ class NetworkStore:
             definition = CapabilityDefinition.from_publication(content)
             publication = definition.publication()
             reference = publication["contractRef"]
-            body = rfc8785.dumps(publication["body"])
-            metadata = rfc8785.dumps(reference)
+            selectors = (
+                reference[field] for field in ("providerAgentId", "name", "version", "sha256")
+            )
+            fetch_uri = (
+                self.store.settings.public_origin
+                + f"v1/networks/{self.network}/capabilities/"
+                + "/".join(encode_component(value) for value in selectors)
+            )
+            _endpoint(fetch_uri)
+            body = rfc8785.dumps(dict[str, Any](publication["body"]))
+            metadata = rfc8785.dumps(dict[str, Any](reference))
             if len(metadata) > 65536:
                 raise ServiceFault("payload_too_large", 413)
             parameters = {

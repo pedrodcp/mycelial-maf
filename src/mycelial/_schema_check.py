@@ -8,6 +8,7 @@ not a sandbox for arbitrary code or a capability execution worker.
 from __future__ import annotations
 
 import json
+import math
 import resource
 import sys
 from typing import Any
@@ -67,8 +68,14 @@ def _check(schema: Any) -> None:
 
 def main() -> int:
     """Emit only a fixed result; parsing/regex/metadata failures never print peer data."""
-    resource.setrlimit(resource.RLIMIT_CPU, (1, 1))
+    # RLIMIT_CPU counts interpreter/import startup too. Allow one further CPU
+    # second, rounded up to the kernel's integral-second granularity.
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    cpu_limit = math.ceil(usage.ru_utime + usage.ru_stime + 1)
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
     if sys.platform.startswith("linux"):
+        # The parent selects libc malloc before startup so allocator reservations
+        # cannot evade or exhaust this fixed address-space budget before parsing.
         resource.setrlimit(resource.RLIMIT_AS, (256 * 1048576, 256 * 1048576))
     try:
         value = sys.stdin.buffer.read(1048577)
@@ -80,6 +87,8 @@ def main() -> int:
         for schema in schemas:
             _check(schema)
         return 0
+    except MemoryError:
+        return 2
     except Exception:
         return 1
 

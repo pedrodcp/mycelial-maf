@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from functools import lru_cache
 from importlib.resources import files
 from typing import Any, cast
@@ -20,7 +21,7 @@ def _bundle() -> dict[str, Any]:
     )
 
 
-def validate_record(name: str, value: dict[str, Any]) -> None:
+def validate_record(name: str, value: Mapping[str, Any]) -> None:
     """Validate a server-selected record type; received content never selects a schema."""
     bundle = _bundle()
     schema = {"$schema": bundle["$schema"], "$defs": bundle["$defs"], "$ref": f"#/$defs/{name}"}

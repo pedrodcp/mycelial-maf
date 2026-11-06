@@ -25,7 +25,7 @@ from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
-from mycelial.services.wire import error_body
+from mycelial.services.wire import capability_path_parts, error_body
 
 
 class RateGate:
@@ -203,7 +203,18 @@ class BoundedIngress:
             if length > 1048576:
                 raise ServiceFault("payload_too_large", 413)
             path = scope.get("path", "")
-            if not path.isascii() or scope.get("raw_path", path.encode()) != path.encode():
+            raw_path = scope.get("raw_path", path.encode())
+            if len(raw_path) > 2048:
+                raise ServiceFault("invalid_request", 400)
+            contract_path = (
+                self.runtime.settings.kind == "network"
+                and scope.get("method") == "GET"
+                and b"/capabilities/" in raw_path
+            )
+            if contract_path:
+                capability_path_parts(raw_path)
+                state["external_path"] = raw_path.decode("ascii")
+            elif not path.isascii() or raw_path != path.encode():
                 raise ServiceFault("invalid_request", 400)
             query = scope.get("query_string", b"")
             directory_page = (
@@ -360,7 +371,7 @@ def create_app(
                 request.headers.get("authorization", ""),
                 request.headers.get("dpop", ""),
                 request.method,
-                request.url.path,
+                request.scope["state"].get("external_path", request.url.path),
                 scope,
                 control=scope == "network:membership:admin",
             )
@@ -405,11 +416,29 @@ def create_app(
                 )
             )
 
-        @app.get("/v1/networks/{network_id}/capabilities/{agent_id}/{name}/{version}/{sha256}")
+        @app.get("/v1/networks/{network_id}/capabilities/{reference_path:path}")
         async def capability(
-            request: Request, network_id: str, agent_id: str, name: str, version: str, sha256: str
+            request: Request, network_id: str, reference_path: str
         ) -> JSONResponse:
             identity = await network_identity(request, network_id, "network:directory:read")
+            if network is None:
+                raise ServiceFault("storage_unavailable")
+            agent_id, name, version, sha256 = capability_path_parts(request.scope["raw_path"])
+            try:
+                agent = UUID(agent_id)
+            except ValueError:
+                raise ServiceFault("not_found", 404) from None
+            return JSONResponse(
+                await shared.run(
+                    network.capability, identity, agent, name, version, sha256, control=False
+                )
+            )
+
+        @app.put("/v1/networks/{network_id}/directory/{agent_id}")
+        async def publish_endpoint(
+            request: Request, network_id: str, agent_id: str
+        ) -> JSONResponse:
+            identity = await network_identity(request, network_id, "network:directory:publish")
             if network is None:
                 raise ServiceFault("storage_unavailable")
             try:
@@ -418,7 +447,7 @@ def create_app(
                 raise ServiceFault("not_found", 404) from None
             return JSONResponse(
                 await shared.run(
-                    network.capability, identity, agent, name, version, sha256, control=False
+                    network.publish_endpoint, identity, agent, await request.body(), control=False
                 )
             )
 
