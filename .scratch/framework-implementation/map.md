@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-05. User-approved breakdown: 40 implementation tickets.
-Status: ticket 01 landed in `develop`; ticket 02 is claimed; tickets 03–40 remain unstarted.
+Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
+Status: ticket 01 landed in `develop`; ticket 02 is implemented/reviewed/qualified with PR #3 awaiting user approval and integration; tickets 03–40 remain unstarted.
 
 ## Source and working rules
 
@@ -91,6 +91,8 @@ changing the approved scope or silently weakening security.
 | M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
 
 ## Execution progress
+
+- 2026-11-06 — [02: Prove service identity compatibility](issues/02-service-identity-compatibility.md): implemented and independently reviewed through `9d95c24`, with zero remaining Standards/Spec findings. [Real Linux Keycloak/PostgreSQL qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42185935245) passes all 23 integration tests; local full verification passes 66 tests with 23 Linux-only cases skipped. The [configuration/evidence guide](../../docs/toolchain/service-identity.md) records the user-approved strict assertion provider, exact versions/locks, test mapping and deferred boundaries. [PR #3](https://github.com/pedrodcp/mycelial-maf/pull/3) targets `develop` and remains open for user approval. Ticket 04 remains blocked until both 02 and 03 land; M0 and integrated acceptance/release gates remain pending.
 
 - 2026-11-05 — PR #2 merged at `9ae97c1`, completing ticket 01's integration dependency. Claimed [02: Prove service identity compatibility](issues/02-service-identity-compatibility.md) on `codex/02-service-identity-compatibility`. The user approved the service-verifier/replay and browser-session test boundaries, and requires every subsequent PR to remain open for their approval. Ticket 03 is independently unblocked; ticket 04 waits for 02 and 03 to land.
 

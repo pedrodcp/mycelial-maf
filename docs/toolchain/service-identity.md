@@ -139,6 +139,9 @@ Cleanup automation belongs to ticket 29; the compatibility store does not delete
 rows automatically. The shared database fault runs last because it also closes
 Keycloak's own pool connections; it qualifies replay recovery, not IdP recovery.
 
-Qualification results are recorded under the ticket's Answer once the final
-Linux run and independent review pass. This contributes the listed acceptance
-slices without declaring M0, the complete acceptance IDs or release gates passed.
+Qualification at `9d95c24`: [real Linux integration](https://github.com/pedrodcp/mycelial-maf/actions/runs/42185935245)
+passes all 23 tests; local full verification passes 66 tests with those 23 Linux
+cases explicitly skipped. Both independent review axes have zero remaining
+findings. The [ticket's Answer](../../.scratch/framework-implementation/issues/02-service-identity-compatibility.md)
+records commands, provider digest, CI evidence and limits. This contributes the
+listed slices without declaring M0, complete acceptance IDs or release gates passed.
