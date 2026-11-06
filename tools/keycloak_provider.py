@@ -84,7 +84,7 @@ def build_provider(
     evidence.mkdir(exist_ok=True)
     manifest = {
         "javaCompiler": version,
-        "javaDistribution": "Temurin 21.0.13+9",
+        "configuredJavaDistribution": "Temurin 21.0.13+9",
         "keycloakImage": image,
         "providerSha256": hashlib.sha256(output.read_bytes()).hexdigest(),
         "classpath": [

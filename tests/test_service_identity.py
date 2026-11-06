@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import json
+import ssl
+import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs
 from uuid import UUID
@@ -28,8 +33,61 @@ from mycelial.identity import (
     create_client_assertion,
     create_dpop_proof,
 )
+from tools.identity_fixture import create_tls_files
 
 pytestmark = pytest.mark.acceptance("A58", "A59", "A63", "A81")
+
+
+def test_token_exchange_cancels_slow_headers_within_total_deadline(tmp_path: Path) -> None:
+    tls = create_tls_files(tmp_path)
+    stopped = threading.Event()
+
+    class SlowHeaders(BaseHTTPRequestHandler):
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            self.close_connection = True
+            self.rfile.read(int(self.headers["Content-Length"]))
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                self.wfile.flush()
+                for _ in range(17):
+                    if stopped.wait(0.4):
+                        return
+                    self.wfile.write(b"a")
+                    self.wfile.flush()
+                body = b'{"token_type":"DPoP","expires_in":300,"access_token":"synthetic-token"}'
+                self.wfile.write(f"\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+                self.wfile.flush()
+            except BrokenPipeError, ConnectionResetError, ssl.SSLError:
+                pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), SlowHeaders)
+    server.daemon_threads = True
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(tmp_path / "tls.crt", tmp_path / "tls.key")
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    client = ServiceTokenClient(
+        "agent-a",
+        f"https://localhost:{server.server_port}/token",
+        RSAKey.generate_key(2048, parameters={"kid": "client-a-1"}),
+        ECKey.generate_key("P-256"),
+        tls=tls,
+    )
+    try:
+        started = time.monotonic()
+        with pytest.raises(IdentityDenied):
+            client.fetch_token("peer:work:request")
+        assert time.monotonic() - started < 5.8
+    finally:
+        stopped.set()
+        client.close()
+        server.shutdown()
+        server.server_close()
+        thread.join(2)
 
 
 @dataclass

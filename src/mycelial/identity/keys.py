@@ -23,7 +23,7 @@ class TrustedIssuerKeys:
         profile: IssuerProfile,
         *,
         tls: ssl.SSLContext | None = None,
-        transport: httpx2.BaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Use only the registered JWKS endpoint with monotonic freshness accounting."""

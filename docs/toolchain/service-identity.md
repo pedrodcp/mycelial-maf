@@ -29,8 +29,9 @@ MYCELIAL_IDENTITY_INTEGRATION=1 .venv/bin/pytest tests/integration/test_service_
 
 The [identity workflow](../../.github/workflows/identity-compatibility.yml) runs the
 real test command and uploads the result XML and public provider build manifest.
-Short tracebacks and disabled locals prevent credential arguments from appearing
-in failure diagnostics. Do not enable local-variable dumps, HTTP wire debugging,
+Short tracebacks, disabled locals and assertions on previously assigned safe
+results keep credential arguments out of failure diagnostics. Do not enable
+local-variable dumps, HTTP wire debugging,
 or container-log uploads. The fixture uses generated disposable keys/passwords,
 private temporary files, a one-day explicitly trusted localhost CA, loopback
 listeners, bounded container resources, and removes its own containers/files.
@@ -109,6 +110,14 @@ rotation are still verified. Offline JWKS transports model stale keys/outages.
 Known public keys can verify until their 300-second freshness bound; explicit
 compromise denies immediately within this process. Trusted registries must persist
 and reapply revocations before later application services accept requests.
+
+Identity HTTP uses a cancellable five-second request deadline covering connection,
+headers and body, plus the existing phase/byte/header bounds. Synchronous public
+callers enter a four-slot worker bridge with at most one second admission wait;
+each request owns and closes an async client, rather than sharing connections
+across event loops. No more than four network requests run per adapter. The real
+localhost TLS regression continuously trickles headers and must deny before its
+test tolerance of 5.8 seconds; inactivity timeouts alone failed this regression.
 
 Replay verifiers use a distinct SELECT/INSERT-only role, one-slot pools and short
 connection/statement/lock timeouts. Operator-only schema setup is in

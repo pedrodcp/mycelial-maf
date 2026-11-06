@@ -126,7 +126,7 @@ class ServiceTokenClient:
         proof_key: ECKey,
         *,
         tls: ssl.SSLContext | None = None,
-        transport: httpx2.BaseTransport | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
     ) -> None:
         """Bind exact registered credentials and a separately owned DPoP key."""
         if canonical_uri(token_endpoint) != token_endpoint:

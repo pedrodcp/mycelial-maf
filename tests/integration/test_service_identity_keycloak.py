@@ -445,7 +445,8 @@ def test_real_issuer_rotation_keeps_overlap_and_honours_compromise(
                 f"DPoP {token}", proof, "POST", resource, principal, nonce="resource-nonce"
             ).principal_id
 
-        assert verify(old_token.value) == principal.principal_id
+        verified_principal = verify(old_token.value)
+        assert verified_principal == principal.principal_id
         realm = issuer_fixture.operator_request("GET", "")
         component_name = f"rotation-{uuid4().hex}"
         issuer_fixture.operator_request(
@@ -472,12 +473,15 @@ def test_real_issuer_rotation_keeps_overlap_and_honours_compromise(
         new_token = client.fetch_token(SCOPE)
         # The real issuer rotates; a controllable monotonic cache clock avoids a 60s sleep.
         clock[0] = 60
-        assert verify(new_token.value) == principal.principal_id
-        assert verify(old_token.value) == principal.principal_id
+        verified_principal = verify(new_token.value)
+        assert verified_principal == principal.principal_id
+        overlap_principal = verify(old_token.value)
+        assert overlap_principal == principal.principal_id
         keys.revoke(before)
         with pytest.raises(IdentityDenied, match="issuer_key_revoked"):
             verify(old_token.value)
-        assert verify(new_token.value) == principal.principal_id
+        uncompromised_principal = verify(new_token.value)
+        assert uncompromised_principal == principal.principal_id
     finally:
         if component_id is not None:
             issuer_fixture.operator_request("DELETE", f"/components/{component_id}")
