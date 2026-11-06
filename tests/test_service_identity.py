@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import ssl
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -11,6 +14,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 from urllib.parse import parse_qs
 from uuid import UUID
 
@@ -38,9 +42,47 @@ from tools.identity_fixture import create_tls_files
 pytestmark = pytest.mark.acceptance("A58", "A59", "A63", "A81")
 
 
+def test_token_exchange_kills_stalled_resolver_within_total_deadline() -> None:
+    children: list[asyncio.subprocess.Process] = []
+    spawn = asyncio.create_subprocess_exec
+
+    async def stalled_resolver(*args: Any, **kwargs: Any) -> asyncio.subprocess.Process:
+        # Model a libc resolver that never returns at the subprocess system boundary.
+        process = await spawn(
+            sys.executable,
+            "-I",
+            "-c",
+            "import time; time.sleep(60)",
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env={},
+        )
+        children.append(process)
+        return process
+
+    client = ServiceTokenClient(
+        "agent-a",
+        "https://issuer.test/token",
+        RSAKey.generate_key(2048, parameters={"kid": "client-a-1"}),
+        ECKey.generate_key("P-256"),
+    )
+    try:
+        with patch("asyncio.create_subprocess_exec", stalled_resolver):
+            started = time.monotonic()
+            with pytest.raises(IdentityDenied):
+                client.fetch_token("peer:work:request")
+            assert time.monotonic() - started < 5.8
+        assert len(children) == 1
+        assert children[0].returncode is not None
+    finally:
+        client.close()
+
+
 def test_token_exchange_cancels_slow_headers_within_total_deadline(tmp_path: Path) -> None:
     tls = create_tls_files(tmp_path)
     stopped = threading.Event()
+    received = threading.Event()
 
     class SlowHeaders(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:
@@ -49,6 +91,7 @@ def test_token_exchange_cancels_slow_headers_within_total_deadline(tmp_path: Pat
         def do_POST(self) -> None:
             self.close_connection = True
             self.rfile.read(int(self.headers["Content-Length"]))
+            received.set()
             try:
                 self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Slow: ")
                 self.wfile.flush()
@@ -82,6 +125,7 @@ def test_token_exchange_cancels_slow_headers_within_total_deadline(tmp_path: Pat
         with pytest.raises(IdentityDenied):
             client.fetch_token("peer:work:request")
         assert time.monotonic() - started < 5.8
+        assert received.is_set()
     finally:
         stopped.set()
         client.close()

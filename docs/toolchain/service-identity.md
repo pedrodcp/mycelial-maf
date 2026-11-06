@@ -115,9 +115,19 @@ Identity HTTP uses a cancellable five-second request deadline covering connectio
 headers and body, plus the existing phase/byte/header bounds. Synchronous public
 callers enter a four-slot worker bridge with at most one second admission wait;
 each request owns and closes an async client, rather than sharing connections
-across event loops. No more than four network requests run per adapter. The real
+across event loops. DNS lookup alone runs in a killable isolated Python process
+with an empty environment, hostname/port arguments, and at most sixteen public
+numeric addresses/4 KiB output. It receives no credentials or TLS context. Timeout
+terminates and reaps that helper, avoiding Python's blocking resolver-executor
+shutdown. Connections use those numeric addresses while preserving the original
+HTTP Host, TLS SNI and certificate hostname through the locked transport's
+`sni_hostname` extension. Only pre-dispatch connection failures may try another
+address; a failed/uncertain HTTP exchange is never retried by this adapter.
+No more than four network requests/resolver helpers run per adapter. The real
 localhost TLS regression continuously trickles headers and must deny before its
-test tolerance of 5.8 seconds; inactivity timeouts alone failed this regression.
+test tolerance of 5.8 seconds; a stalled-resolver system-boundary regression also
+requires helper termination before returning. Inactivity timeouts and per-request
+`asyncio.run` with blocking DNS both failed deadline qualification before the fix.
 
 Replay verifiers use a distinct SELECT/INSERT-only role, one-slot pools and short
 connection/statement/lock timeouts. Operator-only schema setup is in

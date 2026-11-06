@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import ssl
+import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -91,6 +95,14 @@ class IdentityHttp:
         try:
             # Unlike inactivity timeouts, this cancels a continuously trickling peer.
             async with asyncio.timeout(max(0, deadline - time.monotonic())):
+                original = httpx2.URL(uri)
+                # Injected transports do not open sockets. Real connections use numeric
+                # addresses, so HTTPX cannot start an uncancellable resolver thread.
+                addresses = (
+                    [original.host]
+                    if self._transport is not None
+                    else await _resolve_addresses(original.host, original.port or 443)
+                )
                 async with httpx2.AsyncClient(
                     verify=self._tls,
                     transport=self._transport,
@@ -99,26 +111,86 @@ class IdentityHttp:
                     timeout=httpx2.Timeout(2, pool=1),
                     limits=httpx2.Limits(max_connections=1, max_keepalive_connections=0),
                 ) as client:
-                    async with client.stream(
-                        method,
-                        uri,
-                        data=data,
-                        headers={"Accept-Encoding": "identity", **(headers or {})},
-                    ) as response:
-                        if (
-                            len(response.headers.raw) > 100
-                            or sum(len(k) + len(v) for k, v in response.headers.raw) > 16384
-                            or response.headers.get("content-encoding", "identity") != "identity"
-                            or len(response.headers.get_list("dpop-nonce")) > 1
-                        ):
-                            raise IdentityDenied("identity_response_invalid")
-                        body = bytearray()
-                        async for chunk in response.aiter_bytes():
-                            body.extend(chunk)
-                            if len(body) > 65536:
-                                raise IdentityDenied("identity_response_limit")
-                        return IdentityResponse(
-                            response.status_code, response.headers, load_object(bytes(body))
-                        )
-        except TimeoutError, httpx2.HTTPError, ValueError, UnicodeError, RecursionError:
+                    for address in addresses:
+                        try:
+                            async with client.stream(
+                                method,
+                                original.copy_with(host=address),
+                                data=data,
+                                headers={
+                                    "Accept-Encoding": "identity",
+                                    **(headers or {}),
+                                    "Host": original.netloc.decode("ascii"),
+                                },
+                                extensions={"sni_hostname": original.host},
+                            ) as response:
+                                return await _read_response(response)
+                        except httpx2.ConnectError, httpx2.ConnectTimeout:
+                            # Only failures before HTTP dispatch may try another
+                            # address. Never retry uncertain POST delivery here.
+                            continue
+                    raise IdentityDenied("identity_endpoint_unavailable")
+        except TimeoutError, OSError, httpx2.HTTPError, ValueError, UnicodeError, RecursionError:
             raise IdentityDenied("identity_endpoint_unavailable") from None
+
+
+async def _read_response(response: httpx2.Response) -> IdentityResponse:
+    if (
+        len(response.headers.raw) > 100
+        or sum(len(k) + len(v) for k, v in response.headers.raw) > 16384
+        or response.headers.get("content-encoding", "identity") != "identity"
+        or len(response.headers.get_list("dpop-nonce")) > 1
+    ):
+        raise IdentityDenied("identity_response_invalid")
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body.extend(chunk)
+        if len(body) > 65536:
+            raise IdentityDenied("identity_response_limit")
+    return IdentityResponse(response.status_code, response.headers, load_object(bytes(body)))
+
+
+async def _resolve_addresses(hostname: str, port: int) -> list[str]:
+    # A resolver can block inside libc even after coroutine cancellation. Isolate
+    # that operation only; this helper gets no TLS context, token or environment.
+    helper = Path(__file__).with_name("_resolve.py")
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-I",
+        str(helper),
+        hostname,
+        str(port),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        env={},
+    )
+    try:
+        if process.stdout is None:
+            raise IdentityDenied("identity_resolution_failed")
+        output = bytearray()
+        while True:
+            chunk = await process.stdout.read(4097 - len(output))
+            output.extend(chunk)
+            if len(output) > 4096:
+                raise IdentityDenied("identity_resolution_failed")
+            if not chunk:
+                break
+        if await process.wait() != 0:
+            raise IdentityDenied("identity_resolution_failed")
+        values = load_object(bytes(output)).get("addresses")
+        if not isinstance(values, list) or not 1 <= len(values) <= 16:
+            raise IdentityDenied("identity_resolution_failed")
+        addresses = []
+        for value in values:
+            if not isinstance(value, str) or "%" in value:
+                raise IdentityDenied("identity_resolution_failed")
+            addresses.append(str(ipaddress.ip_address(value)))
+        return addresses
+    finally:
+        if process.returncode is None:
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            await process.wait()
