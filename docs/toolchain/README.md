@@ -22,8 +22,8 @@ python3.14 -m venv .runtime/bootstrap
 The project uses the single `mycelial-maf` distribution and `mycelial` package/CLI.
 Build information and the [human authentication commands](human-login.md) are enabled.
 The [private service foundation](services.md) enables service startup, explicit
-operator migrations and authenticated owner diagnostics. Other application
-commands remain unavailable until their owning tickets land. Nothing is published
+operator migrations and authenticated owner diagnostics. The [network enrollment and directory guide](directory.md) documents the next
+role-scoped SDK/CLI surface. Other application commands remain unavailable until their owning tickets land. Nothing is published
 by these commands. Both a source archive and a wheel are built locally.
 
 `uv.lock` records the exact runtime, optional C driver, build and development

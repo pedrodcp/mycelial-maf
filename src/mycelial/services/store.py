@@ -41,13 +41,44 @@ def charge(connection: Connection, control: int, payload: int) -> None:
         raise ServiceFault("rate_limited", 429)
 
 
+def charge_publisher(
+    connection: Connection, principal_id: UUID, control: int, payload: int
+) -> None:
+    """Charge the authenticated publisher's retained records, never a body-selected identity.
+
+    Call within the same transaction and global admission lock as publication/result
+    writes. Quota counters are bounded bookkeeping, not another publication payload.
+    """
+    connection.execute(
+        text(
+            "INSERT INTO control.publication_usage(principal_id) VALUES (:principal) "
+            "ON CONFLICT DO NOTHING"
+        ),
+        {"principal": principal_id},
+    )
+    accepted = connection.execute(
+        text(
+            "UPDATE control.publication_usage SET control_bytes=control_bytes+:control,"
+            "payload_bytes=payload_bytes+:payload WHERE principal_id=:principal "
+            "AND control_bytes+:control BETWEEN 0 AND 4194304 "
+            "AND payload_bytes+:payload BETWEEN 0 AND 16777216 RETURNING principal_id"
+        ),
+        {"principal": principal_id, "control": control, "payload": payload},
+    ).scalar_one_or_none()
+    if accepted is None:
+        raise ServiceFault("rate_limited", 429)
+
+
 class ControlStore:
     """Read only operator-provisioned identity; no body claim can create a principal."""
 
-    def __init__(self, pools: DatabasePools, settings: ServiceSettings) -> None:
+    def __init__(
+        self, pools: DatabasePools, settings: ServiceSettings, *, control: bool = True
+    ) -> None:
         """Bind the caller's bounded pools to exactly one configured service."""
         self.pools = pools
         self.settings = settings
+        self._identity_pool = pools.control if control else pools.ordinary
 
     def check_ready(self) -> None:
         """Probe compatibility, role privilege, clock and immutable service bindings."""
@@ -73,6 +104,21 @@ class ControlStore:
                 if not count:
                     raise ServiceFault("identity_registry_empty")
                 if self.settings.kind == "network":
+                    grants = connection.execute(
+                        text("""
+                        SELECT bool_and(has_table_privilege(current_user,p.table_name,u.operation))
+                        FROM (VALUES
+                            ('control.memberships',ARRAY['SELECT','INSERT','UPDATE']),
+                            ('control.directory_entries',ARRAY['SELECT','INSERT','UPDATE']),
+                            ('control.capabilities',ARRAY['SELECT','INSERT']),
+                            ('control.publication_usage',ARRAY['SELECT','INSERT','UPDATE']),
+                            ('payload.capability_bodies',ARRAY['SELECT','INSERT'])
+                        ) AS p(table_name,operations)
+                        CROSS JOIN LATERAL unnest(p.operations) AS u(operation)
+                    """)
+                    ).scalar_one()
+                    if grants is not True:
+                        raise ServiceFault("runtime_database_grants_missing")
                     valid = connection.execute(
                         text("""
                         SELECT count(*) FROM control.network_authority a
@@ -105,7 +151,7 @@ class ControlStore:
     def lookup(self, issuer: str, subject: str, client_id: str) -> PrincipalRegistration:
         """Select a registered identity using untrusted hints; this is not authentication."""
         try:
-            with self.pools.control.connect() as connection:
+            with self._identity_pool.connect() as connection:
                 row = (
                     connection.execute(
                         text(
@@ -150,6 +196,35 @@ class ControlStore:
             ):
                 raise ServiceFault("not_found", 404)
         else:
+            if principal.identity.kind == "agent":
+                if (
+                    str(principal.network_id) != self.settings.network_id
+                    or principal.agent_id is None
+                    or principal.owner_id is None
+                    or scope
+                    not in {
+                        "network:membership:enroll",
+                        "network:membership:verify",
+                        "network:directory:read",
+                        "network:directory:publish",
+                    }
+                ):
+                    raise ServiceFault("forbidden", 403)
+                if scope in {"network:directory:read", "network:directory:publish"}:
+                    state = connection.execute(
+                        text(
+                            "SELECT state FROM control.memberships WHERE agent_id=:agent "
+                            "AND principal_id=:principal AND network_id=:network"
+                        ),
+                        {
+                            "agent": principal.agent_id,
+                            "principal": principal_id,
+                            "network": UUID(self.settings.network_id),
+                        },
+                    ).scalar_one_or_none()
+                    if state != "approved":
+                        raise ServiceFault("forbidden", 403)
+                return principal
             administrator = connection.execute(
                 text("SELECT administrator_id FROM control.network_authority")
             ).scalar_one()
@@ -176,7 +251,7 @@ class ControlStore:
         ):
             raise IdentityDenied("invalid_proof_retention")
         try:
-            with self.pools.control.begin() as connection:
+            with self._identity_pool.begin() as connection:
                 require_schema(connection, runtime=True)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 freed = connection.execute(

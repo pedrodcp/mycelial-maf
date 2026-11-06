@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 02, 03
 Milestone: M1
-Execution: Implemented and slice-qualified; PR #5 awaits user review and merge.
+Execution: Complete; PR #5 merged into develop.
 Updated: 2026-11-06
 
 **What to build:** An operator can start one-agent runtime instances and a separate network service, inspect safe diagnostics, and manage each service only through its authorised identity boundary.
@@ -105,3 +105,5 @@ remains in 07, delivery/coordinator quota integration in 06. No deployment or PR
 merge has been performed.
 
 [PR #5](https://github.com/pedrodcp/mycelial-maf/pull/5) targets `develop` and awaits user review. Ticket 05 starts after review and integration.
+
+- 2026-11-06: User reported the merge; GitHub confirms PR #5 merged at `5ead0107e8a6845bd90f049b7573474fe3aaf711` (10:57:57 UTC). Ticket 04 is integrated and ticket 05 is unblocked.

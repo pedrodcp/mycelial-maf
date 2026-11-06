@@ -145,7 +145,9 @@ principal and canonical content. Same ID/content returns the same record, change
 content returns 409. Server-owned principal/owner/receipt/revision fields are
 derived or checked against trusted records, never assigned authority from a body.
 Path/body agent, network, task and request IDs must agree. Update commands use
-expectedRevision. An initial creation has revision zero; stale updates fail 409.
+expectedRevision. An initial creation has revision zero unless its record schema explicitly starts
+at one (`MembershipRecord`); creation still compares against absent revision zero.
+Stale updates fail 409.
 
 Peer message delivery additionally checks kind-specific scopes (`peer:work:request`,
 `peer:task:input`, `peer:task:cancel`, `peer:task:report`, and request relationships).
@@ -163,7 +165,11 @@ Membership verification binds queryId/network/exact requested IDs to an
 authenticated fresh response. Batch maximum 50 is a query-size limit, not network
 capacity. Enrollment/status exceptions reveal only permitted facts. Directory
 pages default to 25 entries, maximum 100, with opaque cursors and bounded filters;
-capability bodies are fetched separately by immutable identity. Owner record lists
+capability bodies are fetched separately by immutable identity. Directory selectors
+are exact `agentId`, `name`, `version`, `sha256` and `availability`; name/version
+selectors are bounded to 2048 characters and the whole query to 4096 bytes.
+Unknown/duplicate fields are rejected. Cursors bind caller/network/resource/filters
+and grant no authority; every page rechecks current stored authorization. Owner record lists
 use the same pagination convention. No unbounded query/export endpoint.
 
 Use HTTP 400 invalid request/version, 401 invalid credentials/proof, 403 denied

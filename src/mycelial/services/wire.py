@@ -40,9 +40,13 @@ def decode_body(value: bytes) -> dict[str, Any]:
             if depth > 32:
                 raise ValueError
             if isinstance(item, dict):
+                if any("\x00" in key for key in item):
+                    raise ValueError
                 pending.extend((child, depth + 1) for child in item.values())
             elif isinstance(item, list):
                 pending.extend((child, depth + 1) for child in item)
+            elif isinstance(item, str) and "\x00" in item:
+                raise ValueError
         # Match the canonical command representation's supported number/string domain.
         rfc8785.dumps(result)
         return result
@@ -91,3 +95,33 @@ def error_body(code: str) -> dict[str, str]:
         "code": safe,
         "message": safe.replace("_", " ").capitalize() + ".",
     }
+
+
+def encode_component(value: str) -> str:
+    """Encode one exact contract selector, including URL dot-segment edge cases."""
+    from urllib.parse import quote
+
+    if value in {".", ".."}:
+        return "%2E" * len(value)
+    return quote(value, safe="")
+
+
+def capability_path_parts(raw_path: bytes) -> tuple[str, str, str, str]:
+    """Decode selectors once while retaining a canonical raw path for DPoP binding."""
+    from urllib.parse import unquote_to_bytes
+
+    try:
+        if len(raw_path) > 2048:
+            raise ValueError
+        parts = raw_path.decode("ascii").split("/")
+        if len(parts) != 9 or parts[:3] != ["", "v1", "networks"] or parts[4] != "capabilities":
+            raise ValueError
+        decoded = [unquote_to_bytes(part).decode("utf-8") for part in parts]
+        if any(
+            encode_component(value) != encoded
+            for value, encoded in zip(decoded, parts, strict=True)
+        ):
+            raise ValueError
+        return decoded[5], decoded[6], decoded[7], decoded[8]
+    except ValueError, UnicodeError:
+        raise ServiceFault("invalid_request", 400) from None

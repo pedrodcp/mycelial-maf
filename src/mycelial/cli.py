@@ -16,6 +16,7 @@ from mycelial.identity.configuration import load_management_profile
 from mycelial.identity.human import HumanLogin
 from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
+from mycelial.services import network_cli
 from mycelial.services.client import DiagnosticsClient
 from mycelial.services.database import migrate
 from mycelial.services.server import serve
@@ -65,10 +66,13 @@ def main() -> int:
     diagnostics.add_argument("--ca-file", type=Path)
     diagnostics.add_argument("--json", action="store_true")
     diagnostics.add_argument("--ephemeral", action="store_true")
+    network_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
         return 0
+    if args.command in {"network", "membership", "capability"}:
+        return network_cli.execute(args)
     if args.command in {"serve", "database"}:
         try:
             if args.command == "serve":

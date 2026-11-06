@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–03 landed in `develop`; ticket 04 is implemented and slice-qualified in PR #5, awaiting user review and merge. Tickets 05–40 remain unstarted.
+Status: tickets 01–04 landed in `develop`; ticket 05 is implemented and qualified, awaiting PR #6 review/integration. Tickets 06–40 remain unstarted.
 
 ## Source and working rules
 
@@ -91,6 +91,8 @@ changing the approved scope or silently weakening security.
 | M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
 
 ## Execution progress
+
+- 2026-11-06 — [05 — Enroll agents and discover exact capabilities](issues/05-membership-and-directory.md): implemented and independently reviewed at `c217544`, with zero remaining Standards/Spec findings. [Full real Linux service qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294582) passes 13/13; [real identity qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294585) passes 31 tests; [Linux/macOS quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294584) passes. Local frozen checks pass 116 tests with 44 explicit Linux-only opt-in skips. [PR #6](https://github.com/pedrodcp/mycelial-maf/pull/6) targets `develop` and awaits user review/integration; 06 remains blocked until it lands. Acceptance mapping, exact configuration, evidence and remaining boundaries are in the ticket Answer and [directory guide](../../docs/toolchain/directory.md). M1 and integrated release gates remain pending.
 
 - 2026-11-06 — [PR #4](https://github.com/pedrodcp/mycelial-maf/pull/4) merged at `9a2a061627a7729ffd15fd9625ed0a56754a0463`. Ticket 03 is integrated. Claimed [04 — Start isolated, authenticated services](issues/04-isolated-authenticated-services.md); its three public/compatibility test boundaries and review base are user-approved.
 

@@ -20,6 +20,7 @@ from uvicorn.server import ServerState
 
 from mycelial.services.database import DatabasePools
 from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
+from mycelial.services.network import NetworkStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
@@ -200,14 +201,19 @@ def serve(settings: ServiceSettings) -> None:
     runtime: ServiceRuntime | None = None
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
     try:
-        runtime = ServiceRuntime(settings, ControlStore(pools, settings))
+        store = ControlStore(pools, settings)
+        ordinary_state = (
+            ControlStore(pools, settings, control=False) if settings.kind == "network" else None
+        )
+        runtime = ServiceRuntime(settings, store, ordinary_state=ordinary_state)
         runtime.startup()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
             logging.getLogger(name).disabled = True
+        network = NetworkStore(store) if settings.kind == "network" else None
         capacity = IngressCapacity(log_descriptor=1)
         applications = (
-            create_app(runtime, listener="public", capacity=capacity),
-            create_app(runtime, listener="control", capacity=capacity),
+            create_app(runtime, listener="public", capacity=capacity, network=network),
+            create_app(runtime, listener="control", capacity=capacity, network=network),
         )
         asyncio.run(_serve(settings, applications, settings.tls_context()))
     finally:

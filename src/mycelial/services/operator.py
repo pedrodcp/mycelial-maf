@@ -13,7 +13,7 @@ from uuid import UUID
 import psycopg
 import rfc8785
 from psycopg import sql
-from sqlalchemy import Engine, text
+from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.database import require_schema
@@ -124,6 +124,8 @@ def bootstrap(
     for row in principals:
         if row.identity.issuer not in {trust.issuer for trust in settings.trusts}:
             raise ServiceFault("unregistered_bootstrap_issuer")
+        if row.identity.kind == "agent" and (row.agent_id is None or row.owner_id is None):
+            raise ServiceFault("invalid_bootstrap_agent")
         if row.identity.kind in {"owner_human", "owner_service"} and (
             settings.kind != "agent"
             or str(row.owner_id) != settings.owner_id
@@ -224,18 +226,37 @@ def bootstrap(
                     ),
                     {"admin": administrator_id, "service": network_service_id},
                 )
-            # Identifiers originate in validated operator configuration, never an API body.
-            role = connection.dialect.identifier_preparer.quote(runtime_role)
-            for statement in (
-                f"GRANT USAGE ON SCHEMA control,payload TO {role}",
-                (
-                    "GRANT SELECT ON control.alembic_version,control.instance,"
-                    f"control.principals,control.network_authority TO {role}"
-                ),
-                f"GRANT SELECT,UPDATE ON control.storage_usage TO {role}",
-                f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
-                f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",
-            ):
-                connection.exec_driver_sql(statement)
+            grant_runtime(connection, runtime_role)
     except SQLAlchemyError:
         raise ServiceFault("operator_bootstrap_failed") from None
+
+
+def grant_runtime(connection: Connection, runtime_role: str) -> None:
+    """Grant the reviewed DML set explicitly after migration, without changing authority.
+
+    Use an operator/migrator transaction. Existing installations call this after
+    migration; startup never expands its own privileges or adopts another role.
+    """
+    import re
+
+    if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", runtime_role):
+        raise ServiceFault("invalid_runtime_role")
+    role = connection.dialect.identifier_preparer.quote(runtime_role)
+    statements: tuple[str, ...] = (
+        f"GRANT USAGE ON SCHEMA control,payload TO {role}",
+        (
+            "GRANT SELECT ON control.alembic_version,control.instance,"
+            f"control.principals,control.network_authority TO {role}"
+        ),
+        f"GRANT SELECT,UPDATE ON control.storage_usage TO {role}",
+        f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
+        f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",
+    )
+    if connection.execute(text("SELECT kind FROM control.instance")).scalar_one() == "network":
+        statements += (
+            "GRANT SELECT,INSERT,UPDATE ON control.memberships,control.directory_entries,"
+            f"control.publication_usage TO {role}",
+            f"GRANT SELECT,INSERT ON control.capabilities,payload.capability_bodies TO {role}",
+        )
+    for statement in statements:
+        connection.exec_driver_sql(statement)

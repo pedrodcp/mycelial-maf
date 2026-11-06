@@ -54,9 +54,11 @@ def _reject_constant(value: str) -> None:
     raise ValueError("nonfinite_json_number")
 
 
-def load_object(value: bytes) -> dict[str, Any]:
+def load_object(value: bytes, *, max_bytes: int = 65536) -> dict[str, Any]:
     """Reject duplicate/nonfinite/deep JSON and non-object roots before using data."""
-    if len(value) > 65536:
+    if type(max_bytes) is not int or not 1 <= max_bytes <= 1048576:
+        raise ValueError("invalid_json_byte_limit")
+    if len(value) > max_bytes:
         raise ValueError("identity_json_too_large")
     data = json.loads(value, object_pairs_hook=_unique_pairs, parse_constant=_reject_constant)
     if not isinstance(data, dict):

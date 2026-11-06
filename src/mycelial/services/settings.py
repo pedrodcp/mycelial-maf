@@ -30,12 +30,16 @@ class ServiceFault(Exception):
         self.status = status
 
 
-def _read_file(path: Path, limit: int, *, private: bool) -> bytes:
+def _read_file(path: Path, limit: int, *, private: bool, integrity: bool = False) -> bytes:
     descriptor = -1
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError
+        if integrity and (
+            info.st_uid not in {0, os.getuid()} or stat.S_IMODE(info.st_mode) & 0o022
+        ):
             raise ValueError
         if private and (
             info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) not in {0o400, 0o600}

@@ -20,7 +20,7 @@ from mycelial.identity import (
     TrustedIssuerKeys,
 )
 from mycelial.identity._wire import inspect_compact, load_object
-from mycelial.identity.models import AuthenticatedIdentity, IdentityUnavailable
+from mycelial.identity.models import AuthenticatedIdentity, IdentityUnavailable, PrincipalKind
 from mycelial.services.database import SCHEMA_REVISION
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -55,12 +55,15 @@ class ServiceRuntime:
         state: ServiceState,
         *,
         transport: httpx2.AsyncBaseTransport | None = None,
+        ordinary_state: ServiceState | None = None,
     ) -> None:
         """Create bounded identity transports from fixed operator trust configuration."""
         self.settings = settings
         self.state = state
+        self.ordinary_state = ordinary_state or state
         self.keys: dict[str, TrustedIssuerKeys] = {}
         self.verifiers: dict[str, ServiceVerifier] = {}
+        self.ordinary_verifiers: dict[str, ServiceVerifier] = {}
         try:
             for trust in settings.trusts:
                 profile = trust.profile()
@@ -68,6 +71,9 @@ class ServiceRuntime:
                 keys = TrustedIssuerKeys(profile, tls=tls, transport=transport)
                 self.keys[profile.issuer] = keys
                 self.verifiers[profile.issuer] = ServiceVerifier(profile, keys, state)
+                self.ordinary_verifiers[profile.issuer] = ServiceVerifier(
+                    profile, keys, self.ordinary_state
+                )
         except OSError, ValueError, ssl.SSLError:
             self.close()
             raise ServiceFault("identity_configuration_invalid") from None
@@ -93,6 +99,64 @@ class ServiceRuntime:
         self, authorization: str, proof: str, method: str, path: str, scope: str
     ) -> AuthenticatedIdentity:
         """Use token hints only to select trusted records, then verify every binding."""
+        identity = self._authenticate(
+            authorization,
+            proof,
+            method,
+            path,
+            scope,
+            self.settings.control_origin,
+            frozenset({"owner_human", "owner_service"}),
+        )
+        self.state.authorize_read(identity.principal_id, scope, UUID(self.settings.instance_id))
+        return identity
+
+    def authenticate_network(
+        self, authorization: str, proof: str, method: str, path: str, scope: str
+    ) -> AuthenticatedIdentity:
+        """Verify network credentials; operation transactions recheck stored relationships."""
+        if self.settings.kind != "network":
+            raise ServiceFault("not_found", 404)
+        scopes: dict[str, frozenset[PrincipalKind]] = {
+            "network:membership:enroll": frozenset({"agent"}),
+            "network:membership:verify": frozenset({"agent", "network_admin"}),
+            "network:membership:admin": frozenset({"network_admin"}),
+            "network:directory:read": frozenset({"agent"}),
+            "network:directory:publish": frozenset({"agent"}),
+        }
+        kinds = scopes.get(scope)
+        if kinds is None:
+            raise ServiceFault("forbidden", 403)
+        origin = (
+            self.settings.control_origin
+            if scope == "network:membership:admin"
+            else self.settings.public_origin
+        )
+        return self._authenticate(
+            authorization,
+            proof,
+            method,
+            path,
+            scope,
+            origin,
+            kinds,
+            ordinary=scope != "network:membership:admin",
+        )
+
+    def _authenticate(
+        self,
+        authorization: str,
+        proof: str,
+        method: str,
+        path: str,
+        scope: str,
+        origin: str,
+        kinds: frozenset[PrincipalKind],
+        *,
+        ordinary: bool = False,
+    ) -> AuthenticatedIdentity:
+        state = self.ordinary_state if ordinary else self.state
+        verifiers = self.ordinary_verifiers if ordinary else self.verifiers
         try:
             scheme, _, token = authorization.partition(" ")
             if scheme.lower() != "dpop":
@@ -112,22 +176,21 @@ class ServiceRuntime:
                 or not 1 <= len(client) <= 256
             ):
                 raise ServiceFault("unauthenticated", 401)
-            registration = self.state.lookup(issuer, subject, client)
+            registration = state.lookup(issuer, subject, client)
             principal: PrincipalIdentity = registration.identity
-            audiences = self.verifiers[issuer].profile.audiences
+            audiences = verifiers[issuer].profile.audiences
             if len(audiences) != 1:
                 raise ServiceFault("identity_configuration_invalid")
             resource = ResourceIdentity(
                 UUID(self.settings.instance_id),
-                self.settings.control_origin.rstrip("/") + path,
+                origin.rstrip("/") + path,
                 next(iter(audiences)),
                 scope,
-                frozenset({"owner_human", "owner_service"}),
+                kinds,
             )
-            identity = self.verifiers[issuer].verify(
+            identity = verifiers[issuer].verify(
                 authorization, proof, method, resource, principal, nonce=None
             )
-            self.state.authorize_read(identity.principal_id, scope, UUID(self.settings.instance_id))
             return identity
         except IdentityUnavailable:
             raise ServiceFault("temporarily_unavailable") from None

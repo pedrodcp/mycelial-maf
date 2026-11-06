@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import require_schema
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge
+from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body
 
 
@@ -39,9 +39,10 @@ class CommandTarget:
 class CommandLedger:
     """Deduplicate committed results without repeating mutations or external effects."""
 
-    def __init__(self, store: ControlStore) -> None:
+    def __init__(self, store: ControlStore, *, control: bool = True) -> None:
         """Use the instance's reserved control pool and current relationship registry."""
         self.store = store
+        self._engine = store.pools.control if control else store.pools.ordinary
 
     def execute(
         self,
@@ -51,6 +52,7 @@ class CommandLedger:
         *,
         lock_revision: Callable[[Connection], int],
         mutate: Callable[[Connection], dict[str, Any]],
+        creation: bool = False,
     ) -> dict[str, Any]:
         """Commit one local mutation/result, or roll back stale/conflicting/over-quota work.
 
@@ -63,7 +65,7 @@ class CommandLedger:
             if not isinstance(body["commandId"], str):
                 raise ValueError
             command_id = UUID(body["commandId"])
-            expected = body["expectedRevision"]
+            expected = 0 if creation else body["expectedRevision"]
             if type(expected) is not int or expected < 0:
                 raise ValueError
         except KeyError, TypeError, ValueError:
@@ -85,9 +87,9 @@ class CommandLedger:
         )
         digest = hashlib.sha256(canonical).hexdigest()
         try:
-            with self.store.pools.control.begin() as connection:
+            with self._engine.begin() as connection:
                 require_schema(connection, runtime=True)
-                self.store.authorize(
+                registered = self.store.authorize(
                     connection, identity.principal_id, target.scope, target.instance_id
                 )
                 # Serialize quota and duplicate-ID decisions across processes. Later
@@ -124,7 +126,10 @@ class CommandLedger:
                     "resultId": str(result_id),
                     "recordedAt": recorded_at.isoformat(),
                 }
-                charge(connection, len(rfc8785.dumps(metadata)), len(encoded))
+                control_bytes = len(rfc8785.dumps(metadata))
+                if self.store.settings.kind == "network" and registered.identity.kind == "agent":
+                    charge_publisher(connection, identity.principal_id, control_bytes, len(encoded))
+                charge(connection, control_bytes, len(encoded))
                 connection.execute(
                     text("INSERT INTO payload.command_results VALUES (:id,CAST(:body AS jsonb))"),
                     {"id": result_id, "body": encoded.decode()},
