@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–03 landed in `develop`; ticket 04 is claimed and in progress. Tickets 05–40 remain unstarted.
+Status: tickets 01–03 landed in `develop`; ticket 04 is implemented and slice-qualified in PR #5, awaiting user review and merge. Tickets 05–40 remain unstarted.
 
 ## Source and working rules
 
@@ -227,3 +227,19 @@ the full specification requirements even where several tickets share an ID.
   in the ticket and [review report](reviews/03-code-review.md).
 - Ticket 04 awaits review/integration of 03. This does not complete later
   acceptance slices, application services, live authority or release gates.
+
+
+## Ticket 04 implementation outcome
+
+- 2026-11-06: [04 — Start isolated, authenticated services](issues/04-isolated-authenticated-services.md)
+  implemented on `codex/04-isolated-authenticated-services`; [PR #5](https://github.com/pedrodcp/mycelial-maf/pull/5)
+  targets `develop`. Full local verification: 104 passed, 38 Linux-only skips;
+  frozen builds, Ruff, strict mypy and contract checks pass. At `696a856`,
+  [real Linux service qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42204566615)
+  passes 7/7, [identity qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42204566581)
+  passes 31/31, and [Linux/macOS quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42204566610)
+  passes. Independent Standards and Spec reviews each have zero remaining
+  actionable findings. Exact setup, acceptance slices and deferred worker,
+  live-authority and topology gates are in the [service guide](../../docs/toolchain/services.md)
+  and ticket Answer. Await user review/merge before starting ticket 05; M1 and
+  integrated acceptance/release qualification remain pending.

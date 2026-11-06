@@ -1,0 +1,254 @@
+# Private service foundation
+
+Ticket: [04 — Start isolated, authenticated services](../../.scratch/framework-implementation/issues/04-isolated-authenticated-services.md).
+Authority: [approved implementation/operations profile](../../.scratch/framework/implementation-and-operations.md)
+and [v1 contracts](../contracts/v1/README.md).
+
+## Implemented surfaces
+
+`mycelial serve --config service.toml` runs exactly one agent or network instance
+per process. Public and control HTTPS listeners share bounded ingress accounting
+but reserve separate accepted-socket/TLS capacity before accepting connections.
+For an agent, the split is 28 public plus 4 control connections; for the network,
+120 plus 8. Ordinary traffic cannot take the reserved control sockets.
+
+The control listener implements
+`GET /v1/owner/agents/{agentId}/diagnostics`, requiring a registered owner human
+or owner service, `owner:records:read`, the configured audience, fresh DPoP and
+the stored owner/agent relationship. Token claims cannot register identities or
+select a foreign database. Unknown and foreign agents return the same safe 404.
+The exact `DiagnosticsRecord` contains only agent/build/schema/profile/state,
+fixed fault categories and observation time.
+
+`/health/live` and `/health/ready` are local-only, coarse probes. Forwarded headers
+are not trusted. The network process has health/readiness but no business routes
+yet. Unimplemented routes return 404; the CLI keeps their commands unavailable.
+`restricted_linux` deliberately fails readiness until restricted workers land.
+
+## Operator configuration
+
+Install the frozen package as described in the [toolchain guide](README.md).
+Configuration is strict TOML, version 1, with no inline passwords or executable
+hooks. This synthetic agent example shows every required field:
+
+```toml
+version = 1
+kind = "agent"
+instance_id = "00000000-0000-0000-0000-000000000402"
+owner_id = "00000000-0000-0000-0000-000000000401"
+network_id = "00000000-0000-0000-0000-000000000400"
+public_origin = "https://agent.example.test:8443/"
+control_origin = "https://agent.example.test:8444/"
+listen_host = "127.0.0.1"
+listen_port = 8443
+control_port = 8444
+profile = "trusted_process"
+tls_certificate = "/run/mycelial/service.crt"
+tls_private_key = "/run/mycelial/service.key"
+
+[database]
+host = "db.example.test"
+port = 5432
+name = "agent_example"
+role = "agent_example_runtime"
+password_file = "/run/mycelial/runtime.password"
+ca_file = "/run/mycelial/database-ca.crt"
+
+[[trusts]]
+issuer = "https://identity.example.test/realms/mycelial"
+jwks_uri = "https://identity.example.test/realms/mycelial/protocol/openid-connect/certs"
+audiences = ["owner-api"]
+ca_file = "/run/mycelial/identity-ca.crt"
+```
+
+Use canonical HTTPS origins ending in `/`, distinct listener ports and exactly
+one audience per trusted issuer (one to four distinct issuers). The certificate
+must cover the configured names. The default bind is loopback; explicit
+`0.0.0.0` binding remains TLS-only. For a network configuration, omit `owner_id`,
+set `kind = "network"`, and make `instance_id` equal `network_id`.
+
+Passwords and service private keys must be regular, nonsymlink files owned by
+the service UID, mode 0400 or 0600. Secret reads are bounded to 16 KiB. Mount only
+the instance's runtime password/key and public trust files into its container.
+Keep operator and migrator credentials outside service mounts. Startup checks
+the TLS pair, schema revision, database durability/privileges, exact instance
+binding, stored authority and trusted issuer keys before opening listeners.
+
+## Provision, migrate and bootstrap
+
+Use a dedicated, separately controlled PostgreSQL cluster per owner, with a
+private database and separate runtime/migrator login for every agent. The network
+and IdP have their own database credentials. The operator API
+`mycelial.services.operator.provision_database(operator, runtime, migrator)`
+accepts three validated `DatabaseSettings` objects. **This operation revokes
+PUBLIC CONNECT/TEMP across the dedicated cluster's databases.** It must not run
+on unrelated applications' shared clusters. It creates fresh roles/databases and
+refuses adoption of existing ones; partial failure requires operator forward
+repair, without destructive cleanup.
+
+A database reference file has exactly the six `[database]` example fields above,
+placed at the TOML root. Give the migrator its own role and protected password
+reference, then run explicitly:
+
+```sh
+mycelial database migrate --migrator migrator.toml
+```
+
+Runtime startup never migrates. Alembic revision `0001_services` is packaged with
+the distribution. Migration takes a transaction-scoped per-database advisory lock;
+downgrade is unavailable. Bootstrap uses the migrator engine and reviewed
+principal records through the public operator API:
+
+```python
+from pathlib import Path
+from uuid import UUID
+
+from mycelial.identity import PrincipalIdentity
+from mycelial.services.database import create_pool
+from mycelial.services.operator import bootstrap
+from mycelial.services.records import PrincipalRegistration
+from mycelial.services.settings import load_database_settings, load_settings
+
+settings = load_settings(Path("service.toml"))
+migrator = load_database_settings(Path("migrator.toml"))
+registration = PrincipalRegistration(
+    identity=PrincipalIdentity(
+        principal_id=UUID("00000000-0000-0000-0000-000000000301"),
+        issuer=settings.trusts[0].issuer,
+        subject="operator-reviewed-issuer-subject",
+        client_id="mycelial-native-owner",
+        kind="owner_human",
+        allowed_scopes=frozenset({"owner:records:read"}),
+    ),
+    owner_id=UUID(settings.owner_id),
+    agent_id=UUID(settings.instance_id),
+    network_id=UUID(settings.network_id),
+)
+engine = create_pool(migrator, 1, control=False)
+try:
+    bootstrap(engine, settings, [registration], runtime_role=settings.database.role)
+finally:
+    engine.dispose()
+```
+
+Resolve the actual issuer subject/client from trusted enrollment information;
+never copy caller assertions into this registry. For the network bootstrap,
+provide registered `network_admin` and `network_service` records with exact
+network bindings and pass their distinct IDs as `administrator_id` and
+`network_service_id`. Bootstrap grants the runtime only required DML; principals,
+instance binding and network-authority rows remain runtime read-only. Live
+writable authority and atomic revocation/mutation fencing belong to ticket 07.
+
+## Limits and transaction behavior
+
+All database TCP connections use libpq `verify-full`. Agent ordinary/control
+pools are 2/1; network pools 4/2, overflow zero, checkout timeout 1 s, connect
+2 s, ordinary statement timeout 5 s, control statement/lock timeout 1 s and idle
+transaction timeout 5 s. Readiness requires `fsync`, `full_page_writes` and
+`synchronous_commit` on, a compatible schema, no privileged/inherited runtime
+roles and no runtime database/schema CREATE or TEMP privilege.
+
+Ingress enforces control bodies 1 MiB, headers 16 KiB/100 fields,
+10 s request deadlines, 5 s TLS handshake and 2 s keepalive. The command wire
+decoder enforces JSON depth 32 at the transaction seam; HTTP mutation routes
+remain unavailable. Compression and
+transfer encoding are rejected. Authentication runs in eight bounded executor
+slots; cancellation retains the slot until underlying work actually ends.
+Unauthenticated attempts are limited to 5/s burst 10 per source, authenticated
+calls 20/s burst 40 per principal and aggregate requests 200/s burst 400.
+Admission precedes malformed-header/path rejection; only successfully
+authenticated requests refund the attempt reservation.
+
+The transaction foundation validates body/path/receiver bindings, canonical
+command content and integer expected revisions. A fresh proof must authenticate
+every invocation. Same principal/command ID plus identical content returns the
+committed result; changed content or stale revision returns 409. Trusted handlers
+lock/mutate through the supplied transaction only, without external effects or
+independent commits. Quota accounting, mutation and result commit atomically;
+exceptions roll back all changes. The compatibility harness exercises this
+foundation because domain mutation routes arrive in later tickets.
+
+Ordinary control accounting is capped at 124 MiB, preserving the approved 4 MiB
+safety reserve; payload is capped at 256 MiB. Bootstrap metadata, replay proofs
+and command receipts/results charge canonical logical bytes. This is the initial
+storage foundation; broader inbox/outbox/coordinator quota behavior belongs to
+06. JSON rejects duplicate keys, nonfinite numbers and invalid canonical values.
+The pagination value type bounds pages to 25 by default/100 maximum and cursors
+to 512 URL-safe characters; record-list endpoints arrive in their owning tickets.
+
+Errors expose only `requestId`, an allowlisted category and a generic message.
+Required authority/transport outages return 503 and CLI exit 7. Invalid credentials
+return 401 and CLI exit 3. No exception body, token, DSN or foreign record enters
+the response. Request failure logs contain only request ID/category/status, with
+128 in-memory entries and nonblocking stdout writes limited to 1/s burst 10.
+An unavailable/full collector cannot block ingress. The harness bounds Docker
+logs to three 1 MiB files. No raw access or exception logging is enabled.
+
+## Owner SDK and CLI
+
+Use the [human login profile](human-login.md) and a diagnostics audience/scope
+registered by the operator. `DiagnosticsClient(control_origin, agent_id, login,
+tls=verified_context).read()` uses `HumanLogin` to refresh and sign a fresh proof,
+then strictly validates the returned record. The caller closes the client/login.
+The CLI uses the same boundary:
+
+```sh
+mycelial auth login --profile owner.json
+mycelial diagnostics --profile owner.json --url https://agent.example.test:8444/ --agent-id 00000000-0000-0000-0000-000000000402 --json
+mycelial auth logout --profile owner.json
+```
+
+For private CAs add `--ca-file trust-bundle.crt`; this shared CA bundle must trust
+both the configured issuer and service. `--ephemeral` runs login in the
+same diagnostics process without persisting credentials. The native store and
+refresh/logout concurrency rules remain those of ticket 03.
+
+## Linux qualification and reproduction
+
+The [service foundation workflow](../../.github/workflows/service-foundation.yml)
+uses Ubuntu 24.04, CPython 3.14.7, Temurin 21.0.13+9, and the immutable Python,
+PostgreSQL 17.11 and Keycloak 26.8.1 images in [images.lock.json](images.lock.json).
+It builds the existing strict assertion provider. The IdP schema/import phase
+uses an operator credential; the restarted issuer uses a distinct DML-only role,
+certificate-verified JDBC, migration strategy `validate`, initialization disabled
+and a bounded 1–10 connection pool. Tests deny that role DDL and deny application
+roles access to the IdP database.
+
+On a disposable Linux Docker host, after frozen installation and native
+Secret Service dependencies (`gnome-keyring`, `dbus-x11`), run:
+
+```sh
+.venv/bin/python -m tools.service_image
+mkdir -p build
+MYCELIAL_SERVICE_INTEGRATION=1 MYCELIAL_SERVICE_IMAGE=mycelial-service-compat:local XDG_DATA_HOME="$PWD/.runtime/service-credentials" dbus-run-session -- bash -e -c '
+  .venv/bin/python -c "import secrets; print(secrets.token_urlsafe(32))" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+  .venv/bin/python -m pytest tests/integration/test_services_postgres.py --tb=line --no-showlocals --junitxml=build/service-results.xml
+'
+```
+
+The fixture generates disposable secrets and cleans up its containers. Keep
+`.runtime/` private; upload only the workflow's safe JUnit and public manifests.
+Image preparation exports frozen runtime hashes, downloads official PyPI wheels
+with hash verification, and sends only public artifacts into an isolated context;
+Docker build installs offline with network disabled. It does not send the checkout,
+credentials or runtime directory to the daemon. The manifest records the service
+wheel, requirements, Python image and seccomp hashes. The unmodified Apache-2.0
+[Moby profile](https://github.com/moby/profiles/blob/6fe7deb1b9fb7c0397a4593480d7d22b9ee8caef/seccomp/default.json)
+and its [license](../../deploy/third-party/LICENSE.moby-profiles) are vendored.
+
+The actual service containers run nonroot with a read-only root, all capabilities
+dropped, no-new-privileges, explicit seccomp, bounded CPU/memory/PIDs/tmpfs and
+per-instance read-only mounts without a Docker socket. The harness verifies
+effective cgroups/proc state, separate services, DDL/cross-database denials,
+ordinary-pool/socket saturation with working control access, two-process command
+races/deduplication, rollback, revision/body/principal denials, replay across
+restart, native SDK/CLI success and outage semantics, unsafe schema/durability,
+database outage and recovery, and a separately controlled owner cluster.
+
+This host-networked Linux compatibility harness uses the approved binary libpq
+extra. It establishes service-component behavior, not rootless topology, production
+C-driver/image security, restricted job workers or complete deployment isolation.
+No workers start and no worker credential-delivery path is enabled here. Tickets
+05/06/07 add domain routes, delivery and live authority; 15 adds restricted workers;
+34 and later qualification tickets establish supported deployments and release
+gates. Exact passing runs and acceptance mapping are recorded in the ticket Answer.
