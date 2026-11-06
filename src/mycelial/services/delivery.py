@@ -18,9 +18,9 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
-from mycelial.services.event_validation import validate_event_payload
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
@@ -81,7 +81,7 @@ class DeliveryStore:
                 if grant is None:
                     raise ServiceFault("forbidden", 403)
             # Expensive validation is outside the transaction and bounded separately.
-            validate_event_payload(grant, event.body["payload"])
+            validate_instance(grant, event.body["payload"])
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
                 self.store.authorize(

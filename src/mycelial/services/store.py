@@ -145,15 +145,18 @@ class ControlStore:
                 if (
                     grants is not True
                     or connection.execute(
-                        text(
-                            "SELECT has_table_privilege(current_user,"
-                            "'control.storage_pressure','UPDATE') "
-                            "OR has_table_privilege(current_user,'control.event_sources','UPDATE')"
-                        )
+                        text("""
+                            SELECT bool_or(has_table_privilege(current_user,t.name,o.operation))
+                            FROM (VALUES ('control.storage_pressure'),('control.event_sources'))
+                                AS t(name)
+                            CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))
+                                AS o(operation)
+                        """)
                     ).scalar_one()
                     is not False
                 ):
                     raise ServiceFault("runtime_database_grants_missing")
+                check_disk(connection, dispatch=True)
                 count = connection.execute(
                     text("SELECT count(*) FROM control.principals WHERE enabled")
                 ).scalar_one()

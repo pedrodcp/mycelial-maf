@@ -1,4 +1,4 @@
-"""Run only schema-definition checks in a disposable, resource-bounded subprocess.
+"""Run schema-definition and instance checks in a disposable, resource-bounded subprocess.
 
 Input is public schema data, never a handler/module name or executable expression.
 The parent supplies no credential environment. This is validation resource control,
@@ -89,7 +89,7 @@ def main() -> int:
                 schema, registry=Registry(), format_checker=FormatChecker()
             ).validate(schemas["instance"])
             return 0
-        if not isinstance(schemas, list) or len(schemas) != 4:
+        if not isinstance(schemas, list) or not 1 <= len(schemas) <= 4:
             return 1
         for schema in schemas:
             _check(schema)

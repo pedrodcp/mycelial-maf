@@ -1,4 +1,4 @@
-"""Validate registered event payloads in fixed, credential-free helper processes."""
+"""Run schema checks in one bounded, credential-free validation helper per process."""
 
 from __future__ import annotations
 
@@ -14,24 +14,25 @@ from mycelial.services.settings import ServiceFault
 _SLOT = threading.BoundedSemaphore(1)
 
 
-def validate_event_payload(schema: dict[str, Any] | bool, payload: Any) -> None:
-    """Bound untrusted regex/schema work without remote retrieval or credential inheritance."""
-    encoded_schema = rfc8785.dumps(schema)
-    content = rfc8785.dumps({"schema": schema, "instance": payload})
-    if len(encoded_schema) > 262144 or len(content) > 1048576:
+def validate_schemas(schemas: list[dict[str, Any] | bool]) -> None:
+    """Check one to four bounded local schema documents without retrieving references."""
+    if not 1 <= len(schemas) <= 4:
+        raise ServiceFault("invalid_request", 400)
+    if any(len(rfc8785.dumps(schema)) > 262144 for schema in schemas):
         raise ServiceFault("payload_too_large", 413)
-    _validate(content)
+    _validate(rfc8785.dumps(schemas))
 
 
-def validate_event_schema(schema: dict[str, Any] | bool) -> None:
-    """Check an operator-installed local schema using the existing bounded helper profile."""
-    encoded = rfc8785.dumps(schema)
-    if len(encoded) > 262144:
+def validate_instance(schema: dict[str, Any] | bool, value: Any) -> None:
+    """Bound custom regex/schema work while validating one untrusted value."""
+    if len(rfc8785.dumps(schema)) > 262144:
         raise ServiceFault("payload_too_large", 413)
-    _validate(rfc8785.dumps([schema, True, True, True]))
+    _validate(rfc8785.dumps({"schema": schema, "instance": value}))
 
 
 def _validate(content: bytes) -> None:
+    if len(content) > 1048576:
+        raise ServiceFault("payload_too_large", 413)
     if not _SLOT.acquire(blocking=False):
         raise ServiceFault("rate_limited", 429)
     try:

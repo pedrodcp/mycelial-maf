@@ -123,7 +123,7 @@ class ServiceRuntime:
             "POST",
             path,
             "owner:event:publish",
-            self.settings.control_origin,
+            self.settings.public_origin,
             frozenset({"owner_human", "owner_service"}),
             ordinary=True,
         )

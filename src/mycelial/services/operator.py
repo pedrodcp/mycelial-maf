@@ -302,14 +302,14 @@ def register_event_source(
     This provisioning function does not register a principal or expand its scopes.
     Live authority changes remain a separate boundary in ticket 07.
     """
-    from mycelial.services.event_validation import validate_event_schema
+    from mycelial.schema_validation import validate_schemas
 
     if any(
         not isinstance(value, str) or not 1 <= len(value) <= 256 or "\x00" in value
         for value in (source_id, type_name, type_version)
     ):
         raise ServiceFault("invalid_event_source", 400)
-    validate_event_schema(payload_schema)
+    validate_schemas([payload_schema])
     values: dict[str, Any] = {
         "principal": principal_id,
         "source": source_id,

@@ -9,14 +9,13 @@ from uuid import UUID
 import httpx2
 import rfc8785
 
-from mycelial.identity import ServiceTokenClient, create_dpop_proof
+from mycelial.identity import ServiceTokenClient
 from mycelial.identity._http import IdentityHttp
 from mycelial.identity._wire import canonical_uri
 from mycelial.identity.human import HumanLogin
-from mycelial.identity.models import IdentityUnavailable
-from mycelial.services.contracts import validate_record
 from mycelial.services.delivery import event_submission
 from mycelial.services.settings import ServiceFault
+from mycelial.services.transport import authenticated_request
 
 
 class EventReceipt(TypedDict):
@@ -70,49 +69,9 @@ class DeliveryClient:
         status: int,
         content: bytes | None = None,
     ) -> dict[str, Any]:
-        uri = self.base + suffix
-        try:
-            if isinstance(self.session, HumanLogin):
-                token = self.session.refresh()
-                proof = self.session.proof(token, method, uri)
-            else:
-                token = self.session.fetch_token(scope)
-                proof = create_dpop_proof(
-                    self.session.proof_key, method, uri, access_token=token.value
-                )
-            response = self._http.request(
-                method,
-                uri,
-                content=content,
-                headers={
-                    "Authorization": f"DPoP {token.value}",
-                    "DPoP": proof,
-                    **({"Content-Type": "application/json"} if content is not None else {}),
-                },
-            )
-        except IdentityUnavailable:
-            raise ServiceFault("temporarily_unavailable") from None
-        if response.status != status:
-            codes = {
-                400: "invalid_request",
-                401: "unauthenticated",
-                403: "forbidden",
-                404: "not_found",
-                409: "conflict",
-                410: "content_expired",
-                413: "payload_too_large",
-                429: "rate_limited",
-                503: "temporarily_unavailable",
-            }
-            raise ServiceFault(
-                codes.get(response.status, "invalid_service_response"),
-                response.status if response.status in codes else 503,
-            )
-        try:
-            validate_record(schema, response.data)
-        except ServiceFault:
-            raise ServiceFault("invalid_service_response") from None
-        return response.data
+        return authenticated_request(
+            self._http, self.session, method, self.base + suffix, scope, schema, status, content
+        )
 
     def publish_event(self, content: bytes) -> EventReceipt:
         """Retain the source event ID across retries; each invocation signs a fresh proof."""

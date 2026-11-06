@@ -447,7 +447,7 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
         tls=delivery_fixture.tls,
     )
     client = DeliveryClient(
-        settings.control_origin, UUID(settings.instance_id), tokens, tls=delivery_fixture.tls
+        settings.public_origin, UUID(settings.instance_id), tokens, tls=delivery_fixture.tls
     )
     try:
         receipt = client.publish_event(event())
@@ -455,7 +455,7 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
         assert client.publish_event(event()) == receipt
         with pytest.raises(ServiceFault, match="conflict"):
             client.publish_event(event(payload=2))
-        uri = f"{settings.control_origin}v1/owner/agents/{settings.instance_id}/events"
+        uri = f"{settings.public_origin}v1/owner/agents/{settings.instance_id}/events"
         token = tokens.fetch_token("owner:event:publish")
         proof = create_dpop_proof(proof_key, "POST", uri, access_token=token.value)
         headers = {
@@ -469,6 +469,48 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
             assert http.post(uri, content=event()).status_code == 401
             peer = f"{settings.public_origin}v1/agents/{settings.instance_id}/messages"
             assert http.post(peer, content=event()).status_code == 404
+        # Eight incomplete large ordinary event uploads cannot occupy management
+        # sockets, body reservations, executors, identity pools or DB connections.
+        import socket
+        from urllib.parse import urlsplit
+
+        public = urlsplit(settings.public_origin)
+        sockets = []
+        try:
+            for _ in range(8):
+                upload_socket = delivery_fixture.tls.wrap_socket(
+                    socket.create_connection(("localhost", public.port), timeout=3),
+                    server_hostname="localhost",
+                )
+                sockets.append(upload_socket)
+                upload_socket.sendall(
+                    (
+                        f"POST /v1/owner/agents/{settings.instance_id}/events HTTP/1.1\r\n"
+                        f"Host: {public.netloc}\r\nContent-Length: 1048576\r\n"
+                        "Content-Type: application/json\r\n\r\n{"
+                    ).encode()
+                )
+            diagnostics = (
+                f"{settings.control_origin}v1/owner/agents/{settings.instance_id}/diagnostics"
+            )
+            control_token = tokens.fetch_token("owner:records:read")
+            control_proof = create_dpop_proof(
+                proof_key, "GET", diagnostics, access_token=control_token.value
+            )
+            with httpx2.Client(verify=delivery_fixture.tls, trust_env=False, timeout=5) as http:
+                assert (
+                    http.get(
+                        diagnostics,
+                        headers={
+                            "Authorization": f"DPoP {control_token.value}",
+                            "DPoP": control_proof,
+                        },
+                    ).status_code
+                    == 200
+                )
+        finally:
+            for upload_socket in sockets:
+                upload_socket.close()
         delivery_fixture.docker("restart", container)
         deadline = time.monotonic() + 20
         while True:
@@ -535,7 +577,7 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
                 "--profile",
                 str(profile_path),
                 "--url",
-                settings.control_origin,
+                settings.public_origin,
                 "--agent-id",
                 settings.instance_id,
                 "--ca-file",
@@ -559,5 +601,97 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
     finally:
         client.close()
         tokens.close()
+        pools.close()
+        operator.dispose()
+
+
+def test_peer_envelope_receipt_binding_and_owner_read(delivery_fixture: ServiceFixture) -> None:
+    store, owner, pools, operator = prepare(delivery_fixture, "delivery_peer")
+    principal, sender = uuid4(), uuid4()
+    settings = store.store.settings
+    try:
+        with operator.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO control.principals VALUES "
+                    "(:id,:issuer,'peer-subject','peer-client','agent',"
+                    "ARRAY['peer:message:deliver','peer:work:request'],true,:owner,:agent,:network)"
+                ),
+                {
+                    "id": principal,
+                    "issuer": delivery_fixture.issuer,
+                    "owner": uuid4(),
+                    "agent": sender,
+                    "network": UUID(settings.network_id),
+                },
+            )
+        identity = AuthenticatedIdentity(principal, UUID(settings.instance_id), "harness", "fresh")
+        body = {
+            **message(str(sender), settings.network_id),
+            "recipientAgentId": settings.instance_id,
+        }
+        with pools.ordinary.begin() as connection:
+            receipt = store.receive_message(connection, identity, rfc8785.dumps(body))
+        assert receipt["commandId"] == body["messageId"] and receipt["state"] == "recorded"
+        assert "accepted" not in receipt and "taskId" not in receipt
+        with pools.ordinary.begin() as connection:
+            assert store.receive_message(connection, identity, rfc8785.dumps(body)) == receipt
+        changed = {**body, "payload": {**body["payload"], "reason": "changed"}}
+        with pytest.raises(ServiceFault, match="conflict"):
+            with pools.ordinary.begin() as connection:
+                store.receive_message(connection, identity, rfc8785.dumps(changed))
+        for field in ("senderAgentId", "recipientAgentId", "networkId"):
+            with pytest.raises(ServiceFault, match="forbidden"):
+                with pools.ordinary.begin() as connection:
+                    store.receive_message(
+                        connection, identity, rfc8785.dumps({**body, field: str(uuid4())})
+                    )
+        assert store.read_owner_receipt(owner, UUID(body["messageId"])) == receipt
+        with pytest.raises(ServiceFault, match="not_found"):
+            store.read_owner_receipt(owner, uuid4())
+    finally:
+        pools.close()
+        operator.dispose()
+
+
+def test_existing_control_mutation_survives_ordinary_exhaustion(
+    delivery_fixture: ServiceFixture,
+) -> None:
+    from mycelial.services.commands import CommandLedger, CommandTarget
+    from mycelial.services.operator import report_disk_usage
+    from tests.integration.test_services_postgres import synthetic_mutation, synthetic_revision
+
+    store, identity, pools, operator = prepare(delivery_fixture, "delivery_control")
+    try:
+        with operator.begin() as connection:
+            connection.execute(
+                text("CREATE TABLE payload.synthetic_counter(revision integer,value integer)")
+            )
+            connection.execute(text("INSERT INTO payload.synthetic_counter VALUES(0,0)"))
+            role = connection.dialect.identifier_preparer.quote(store.store.settings.database.role)
+            connection.exec_driver_sql(
+                f"GRANT SELECT,UPDATE ON payload.synthetic_counter TO {role}"
+            )
+            connection.execute(text("UPDATE control.delivery_usage SET inbox=10000,outbox=10000"))
+            connection.execute(text("UPDATE control.storage_usage SET control_bytes=130023424"))
+        report_disk_usage(operator, 90)
+        target = CommandTarget(
+            "POST", "/compatibility-existing-stop", "owner:agent:manage", identity.receiver_id, {}
+        )
+        body = rfc8785.dumps({"commandId": str(uuid4()), "expectedRevision": 0})
+        with pytest.raises(ServiceFault, match="storage_pressure"):
+            CommandLedger(store.store).execute(
+                identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
+            )
+        safety = CommandLedger(store.store, safety=True)
+        assert safety.execute(
+            identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
+        ) == {"revision": 1, "value": 1}
+        assert safety.execute(
+            identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
+        ) == {"revision": 1, "value": 1}
+        with pytest.raises(ServiceFault, match="storage_pressure"):
+            store.store.check_ready()
+    finally:
         pools.close()
         operator.dispose()

@@ -20,6 +20,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.contracts import validate_record
+from mycelial.services.database import require_schema
 from mycelial.services.delivery import DeliveryStore, reserve_queue
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
@@ -50,6 +51,7 @@ class DeliveryCoordinator:
         started = time.monotonic()
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
+                require_schema(connection, runtime=True)
                 row = connection.execute(
                     text(
                         "UPDATE control.coordinator SET holder=:holder,generation=generation+1,"
@@ -89,6 +91,7 @@ class DeliveryCoordinator:
             raise ServiceFault("storage_unavailable") from None
 
     def _fence(self, connection: Connection) -> None:
+        require_schema(connection, runtime=True)
         if time.monotonic() >= self._valid_until:
             raise ServiceFault("coordinator_fenced")
         accepted = connection.execute(
