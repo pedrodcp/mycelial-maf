@@ -289,6 +289,16 @@ class HumanLogin:
             self._save(rotated, key, nonce, authenticated_at)
             return token
 
+    def proof(
+        self, token: BoundAccessToken, method: str, uri: str, *, nonce: str | None = None
+    ) -> str:
+        """Sign a fresh request proof without exposing the retained session private key."""
+        with self.credentials.locked():
+            _, key, _, _ = self._stored()
+            if key.thumbprint() != token.thumbprint:
+                raise IdentityDenied("session_proof_key_changed")
+            return create_dpop_proof(key, method, uri, access_token=token.value, nonce=nonce)
+
     def logout(self) -> Literal["revoked", "remote_revocation_uncertain", "no_session"]:
         """Delete local secrets first and report remote refresh revocation separately.
 

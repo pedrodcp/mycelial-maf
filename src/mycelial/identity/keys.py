@@ -46,6 +46,21 @@ class TrustedIssuerKeys:
             self._revoked.add(kid)
             self._keys.pop(kid, None)
 
+    def warm(self) -> None:
+        """Establish bounded trusted metadata for startup without inventing a key ID."""
+        with self._lock:
+            now = self._clock()
+            if now - self._last_success >= 60 and now - self._last_attempt >= 60:
+                self._last_attempt = now
+                try:
+                    self._refresh()
+                    self._last_success = now
+                except IdentityDenied:
+                    if not self._keys or now - self._last_success >= 300:
+                        raise
+            if not self._keys or now - self._last_success >= 300:
+                raise IdentityDenied("issuer_key_unavailable")
+
     def get(self, kid: str) -> RSAKey:
         """Refresh at most once per 60s and deny keys older than 300s."""
         with self._lock:

@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01 and 02 landed in `develop`; ticket 03 is implemented and qualified in PR #4, awaiting user review/merge. Tickets 04–40 remain unstarted; ticket 04 starts after 03 is reviewed and integrated.
+Status: tickets 01–03 landed in `develop`; ticket 04 is claimed and in progress. Tickets 05–40 remain unstarted.
 
 ## Source and working rules
 
@@ -91,6 +91,8 @@ changing the approved scope or silently weakening security.
 | M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
 
 ## Execution progress
+
+- 2026-11-06 — [PR #4](https://github.com/pedrodcp/mycelial-maf/pull/4) merged at `9a2a061627a7729ffd15fd9625ed0a56754a0463`. Ticket 03 is integrated. Claimed [04 — Start isolated, authenticated services](issues/04-isolated-authenticated-services.md); its three public/compatibility test boundaries and review base are user-approved.
 
 - 2026-11-06 — [PR #3](https://github.com/pedrodcp/mycelial-maf/pull/3) merged into `develop` at `898ad980b1248c5da38b8a9faf9f515495c9a13e`, completing [ticket 02](issues/02-service-identity-compatibility.md)'s integration dependency. The user reported the merge and GitHub confirmed it. Ticket 03 is the next unstarted, unblocked ticket; ticket 04 still awaits 03. This merge does not complete M0 or the integrated release gates.
 

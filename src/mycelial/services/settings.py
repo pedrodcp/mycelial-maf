@@ -1,0 +1,195 @@
+"""Read explicit operator configuration and protected secret files without discovery."""
+
+from __future__ import annotations
+
+import os
+import re
+import ssl
+import stat
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal, Self
+from urllib.parse import urlsplit
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from sqlalchemy import URL
+
+from mycelial.identity import IssuerProfile
+from mycelial.identity._wire import canonical_uri
+
+
+class ServiceFault(Exception):
+    """Expose a fixed safe code/status, never a backend exception or user content."""
+
+    def __init__(self, code: str, status: int = 503) -> None:
+        """Retain only a framework-selected error category."""
+        super().__init__(code)
+        self.code = code
+        self.status = status
+
+
+def _read_file(path: Path, limit: int, *, private: bool) -> bytes:
+    descriptor = -1
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            raise ValueError
+        if private and (
+            info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) not in {0o400, 0o600}
+        ):
+            raise ValueError
+        with os.fdopen(descriptor, "rb") as stream:
+            descriptor = -1
+            value = stream.read(limit + 1)
+        if len(value) > limit:
+            raise ValueError
+        return value
+    except OSError, ValueError:
+        raise ServiceFault("unsafe_configuration_file") from None
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def read_secret(path: Path) -> str:
+    """Read an owner-private regular secret file; reject symlinks and special files."""
+    try:
+        value = _read_file(path, 16384, private=True).decode("utf-8").rstrip("\n")
+        if not value or "\x00" in value or "\n" in value or "\r" in value:
+            raise ValueError
+        return value
+    except ValueError, UnicodeError:
+        raise ServiceFault("invalid_secret_file") from None
+
+
+class DatabaseSettings(BaseModel):
+    """Require verified TLS for TCP PostgreSQL and external password references."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    host: str
+    port: int = 5432
+    name: str
+    role: str
+    password_file: str
+    ca_file: str
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject socket/URL/options injection; production URLs are built structurally."""
+        if not re.fullmatch(r"[A-Za-z0-9.:-]{1,253}", self.host) or not 1 <= self.port <= 65535:
+            raise ValueError("invalid_database_host")
+        if any(
+            not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", value) for value in (self.name, self.role)
+        ):
+            raise ValueError("invalid_database_identifier")
+        return self
+
+    def url(self) -> URL:
+        """Keep passwords in a masking URL object, with libpq hostname verification."""
+        return URL.create(
+            "postgresql+psycopg",
+            username=self.role,
+            password=read_secret(Path(self.password_file)),
+            host=self.host,
+            port=self.port,
+            database=self.name,
+            query={"sslmode": "verify-full", "sslrootcert": self.ca_file},
+        )
+
+
+class TrustSettings(BaseModel):
+    """Select only operator-configured issuer/JWKS/audience information."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    issuer: str
+    jwks_uri: str
+    audiences: list[str]
+    ca_file: str | None = None
+
+    def profile(self) -> IssuerProfile:
+        """Build the existing exact identity trust profile."""
+        return IssuerProfile(self.issuer, self.jwks_uri, frozenset(self.audiences))
+
+
+class ServiceSettings(BaseModel):
+    """Bind one service process to one immutable agent or network instance."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    version: Literal[1]
+    kind: Literal["agent", "network"]
+    instance_id: str
+    owner_id: str | None = None
+    network_id: str
+    public_origin: str
+    listen_host: str = "127.0.0.1"
+    listen_port: int
+    tls_certificate: str
+    tls_private_key: str
+    profile: Literal["trusted_process", "restricted_linux"] = "trusted_process"
+    database: DatabaseSettings
+    trusts: list[TrustSettings]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject inconsistent identity, endpoint and ownership configuration."""
+        UUID(self.instance_id)
+        UUID(self.network_id)
+        if self.owner_id is not None:
+            UUID(self.owner_id)
+        if (self.kind == "agent") != (self.owner_id is not None):
+            raise ValueError("invalid_service_ownership")
+        if self.kind == "network" and self.network_id != self.instance_id:
+            raise ValueError("network_instance_binding_required")
+        if (
+            canonical_uri(self.public_origin) != self.public_origin
+            or urlsplit(self.public_origin).path != "/"
+        ):
+            raise ValueError("canonical_service_origin_required")
+        # Public container ingress is explicitly TLS-only; default remains loopback.
+        if self.listen_host not in {"127.0.0.1", "0.0.0.0"} or not 1 <= self.listen_port <= 65535:  # noqa: S104
+            raise ValueError("invalid_listener")
+        if not 1 <= len(self.trusts) <= 4 or len({trust.issuer for trust in self.trusts}) != len(
+            self.trusts
+        ):
+            raise ValueError("invalid_trust_profiles")
+        for trust in self.trusts:
+            trust.profile()
+        return self
+
+    def tls_context(self) -> ssl.SSLContext:
+        """Check private key permissions and the certificate/key pair before binding."""
+        _read_file(Path(self.tls_private_key), 16384, private=True)
+        _read_file(Path(self.tls_certificate), 65536, private=False)
+        try:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(self.tls_certificate, self.tls_private_key)
+            return context
+        except OSError, ssl.SSLError:
+            raise ServiceFault("invalid_service_tls") from None
+
+
+def load_settings(path: Path) -> ServiceSettings:
+    """Load bounded strict TOML with credential references, never executable configuration."""
+    try:
+        data = tomllib.loads(_read_file(path, 65536, private=False).decode("utf-8"))
+        return ServiceSettings.model_validate(data)
+    except ValueError, UnicodeError, ValidationError:
+        raise ServiceFault("invalid_service_configuration") from None
+
+
+@dataclass(frozen=True)
+class PoolProfile:
+    """Reserve independent database capacity for management and safety operations."""
+
+    ordinary: int
+    control: int
+    overflow: int = field(default=0, init=False)
+
+    @classmethod
+    def for_service(cls, kind: Literal["agent", "network"]) -> PoolProfile:
+        """Return the approved Q6 pool sizes, with no overflow capacity."""
+        return cls(2, 1) if kind == "agent" else cls(4, 2)

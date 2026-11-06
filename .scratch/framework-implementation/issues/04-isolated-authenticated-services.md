@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 02, 03
 Milestone: M1
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementation in progress.
+Updated: 2026-11-06
 
 **What to build:** An operator can start one-agent runtime instances and a separate network service, inspect safe diagnostics, and manage each service only through its authorised identity boundary.
 
@@ -37,3 +37,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-06: Claimed on `codex/04-isolated-authenticated-services` from `develop` at `9a2a061627a7729ffd15fd9625ed0a56754a0463` after both blockers landed. User approved HTTP/SDK/CLI, operator/PostgreSQL and Linux service-container test boundaries and this review base. Business mutations are exercised only by the scoped transaction harness until their owning tickets land; deferred routes remain unavailable.
