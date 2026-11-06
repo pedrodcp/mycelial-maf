@@ -20,7 +20,7 @@ from joserfc.jwk import ECKey
 
 from mycelial.identity._http import IdentityHttp
 from mycelial.identity._human_tokens import validate_tokens
-from mycelial.identity._wire import canonical_uri, load_object
+from mycelial.identity._wire import canonical_uri, load_object, token_hash
 from mycelial.identity.client import BoundAccessToken, create_dpop_proof
 from mycelial.identity.keys import TrustedIssuerKeys
 from mycelial.identity.models import IdentityDenied, IssuerProfile, PrincipalIdentity
@@ -193,6 +193,7 @@ class HumanLogin:
             if (
                 len(pairs) != len(parameters)
                 or set(parameters) - {"code", "state", "iss", "session_state"}
+                or not parameters.get("state", "").isascii()
                 or not hmac.compare_digest(parameters.get("state", ""), attempt.state)
                 or parameters.get("iss") != self.profile.issuer.issuer
                 or not 1 <= len(parameters.get("code", "")) <= 4096
@@ -215,17 +216,20 @@ class HumanLogin:
             token, refresh = validate_tokens(
                 data, self.profile, self.keys, attempt.proof_key, attempt.nonce, initial=True
             )
-            self.credentials.write(
-                json.dumps(
-                    {
-                        "refresh": refresh,
-                        "key": attempt.proof_key.as_dict(private=True),
-                        "nonce": attempt.nonce,
-                        "binding": self.binding,
-                    }
-                )
-            )
+            self._save(refresh, attempt.proof_key, attempt.nonce)
             return token
+
+    def _save(self, refresh: str, key: ECKey, nonce: str) -> None:
+        self.credentials.write(
+            json.dumps(
+                {
+                    "refresh": refresh,
+                    "key": key.as_dict(private=True),
+                    "nonce": nonce,
+                    "binding": self.binding,
+                }
+            )
+        )
 
     def _stored(self) -> tuple[str, ECKey, str]:
         value = self.credentials.read()
@@ -245,8 +249,6 @@ class HumanLogin:
                 or not re.fullmatch(r"[A-Za-z0-9_-]{43}", nonce)
             ):
                 raise ValueError
-            from mycelial.identity._wire import token_hash
-
             token_hash(refresh)
             key = ECKey.import_key(record["key"])
             if not key.is_private or key.as_dict().get("crv") != "P-256":
@@ -271,16 +273,7 @@ class HumanLogin:
             )
             if hmac.compare_digest(rotated, refresh):
                 raise IdentityDenied("refresh_rotation_required")
-            self.credentials.write(
-                json.dumps(
-                    {
-                        "refresh": rotated,
-                        "key": key.as_dict(private=True),
-                        "nonce": nonce,
-                        "binding": self.binding,
-                    }
-                )
-            )
+            self._save(rotated, key, nonce)
             return token
 
     def logout(self) -> Literal["revoked", "remote_revocation_uncertain", "no_session"]:

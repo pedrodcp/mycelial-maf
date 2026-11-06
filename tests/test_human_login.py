@@ -67,6 +67,7 @@ def test_login_requests_pkce_mfa_nonce_and_proof_binding() -> None:
     [
         None,
         "state",
+        "unicode-state",
         "issuer",
         "duplicate",
         "target",
@@ -179,7 +180,11 @@ def test_callback_establishes_only_the_registered_assured_session(fault: str | N
         attempt = login.begin("http://127.0.0.1:42817/callback")
         parameters = {
             "code": "one-use-code",
-            "state": "wrong-state" if fault == "state" else attempt.state,
+            "state": "é"
+            if fault == "unicode-state"
+            else "wrong-state"
+            if fault == "state"
+            else attempt.state,
             "iss": "https://evil.test/realm" if fault == "issuer" else issuer.issuer,
         }
         callback = f"{attempt.redirect_uri}?{urlencode(parameters)}"
@@ -194,7 +199,7 @@ def test_callback_establishes_only_the_registered_assured_session(fault: str | N
                 login.complete(attempt, callback)
             with credentials.locked():
                 assert credentials.read() is None
-            if fault in {"state", "issuer", "duplicate", "target", "fragment"}:
+            if fault in {"state", "unicode-state", "issuer", "duplicate", "target", "fragment"}:
                 assert requests == []
         else:
             token = login.complete(attempt, callback)
@@ -284,7 +289,10 @@ def test_native_storage_rejects_unsafe_lock_directory(tmp_path: Path) -> None:
         NativeCredentials("a" * 64, lock_directory=directory)
 
 
-def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed() -> None:
+@pytest.mark.parametrize("storage_fault", [None, "read", "write", "delete"])
+def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed(
+    storage_fault: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import time
     from concurrent.futures import ThreadPoolExecutor
 
@@ -372,7 +380,34 @@ def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed() -> Non
 
     transport = httpx2.MockTransport(respond)
     keys = TrustedIssuerKeys(issuer, transport=transport)
-    credentials = EphemeralCredentials()
+    from keyring.backends.macOS import Keyring
+
+    from mycelial.identity.storage import NativeCredentials
+
+    stored: list[str | None] = [None]
+    storage_outage = [False]
+
+    def native_read(self: object, service: str, account: str) -> str | None:
+        if storage_outage[0] and storage_fault == "read":
+            raise RuntimeError("sensitive-native-read-error")
+        return stored[0]
+
+    def native_write(self: object, service: str, account: str, value: str) -> None:
+        if storage_outage[0] and storage_fault == "write":
+            raise RuntimeError("sensitive-native-write-error")
+        stored[0] = value
+
+    def native_delete(self: object, service: str, account: str) -> None:
+        if storage_outage[0] and storage_fault == "delete":
+            raise RuntimeError("sensitive-native-delete-error")
+        stored[0] = None
+
+    monkeypatch.setattr("platform.system", lambda: "Darwin")
+    monkeypatch.setattr(Keyring, "priority", 5)
+    monkeypatch.setattr(Keyring, "get_password", native_read)
+    monkeypatch.setattr(Keyring, "set_password", native_write)
+    monkeypatch.setattr(Keyring, "delete_password", native_delete)
+    credentials = NativeCredentials(profile.binding, lock_directory=tmp_path / "locks")
     login = HumanLogin(profile, keys, credentials, transport=transport)
     try:
         attempt = login.begin("http://127.0.0.1:42817/callback")
@@ -393,12 +428,29 @@ def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed() -> Non
         query = urlencode({"code": "code", "state": attempt.state, "iss": issuer.issuer})
         callback = f"{attempt.redirect_uri}?{query}"
         login.complete(attempt, callback)
-        fault[0] = True
-        with pytest.raises(IdentityDenied):
-            login.refresh()
-        with pytest.raises(IdentityDenied, match="login_required"):
-            login.refresh()
-        assert login.logout() == "no_session"
+        if storage_fault:
+            previous_grants = len(grants)
+            storage_outage[0] = True
+            with pytest.raises(IdentityDenied, match=f"credential_storage_{storage_fault}_failed"):
+                login.refresh()
+            storage_outage[0] = False
+            if storage_fault == "write":
+                # The old token was removed before dispatch; a failed native write
+                # cannot resurrect it or leave plaintext material on disk.
+                assert len(grants) == previous_grants + 1
+                with pytest.raises(IdentityDenied, match="login_required"):
+                    login.refresh()
+            else:
+                assert len(grants) == previous_grants
+                login.logout()
+        else:
+            fault[0] = True
+            with pytest.raises(IdentityDenied):
+                login.refresh()
+            with pytest.raises(IdentityDenied, match="login_required"):
+                login.refresh()
+            assert login.logout() == "no_session"
+        assert all(path.read_bytes() == b"" for path in (tmp_path / "locks").iterdir())
     finally:
         login.close()
         keys.close()
@@ -438,3 +490,88 @@ def test_cli_auth_help_and_invalid_configuration_do_not_print_input(tmp_path: Pa
     assert result.returncode == 1
     assert "never-print-this-content" not in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_browser_listener_rejects_wrong_host_and_does_not_echo_callback_secrets() -> None:
+    import socket
+    import threading
+    from urllib.parse import urlencode
+
+    from mycelial.identity import IdentityDenied
+    from mycelial.identity.browser import browser_login
+
+    issuer = IssuerProfile(
+        "https://owner.test/realm", "https://owner.test/certs", frozenset({"owner-api"})
+    )
+    principal = PrincipalIdentity(
+        UUID(int=3),
+        issuer.issuer,
+        "human-1",
+        "native-cli",
+        "owner_human",
+        frozenset({"openid", "goals:read"}),
+    )
+    profile = ManagementProfile(
+        issuer,
+        principal,
+        "https://owner.test/auth",
+        "https://owner.test/token",
+        "https://owner.test/revoke",
+        principal.allowed_scopes,
+    )
+    exchanges: list[str] = []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        exchanges.append(request.method)
+        return httpx2.Response(400, json={"error": "invalid_grant"})
+
+    transport = httpx2.MockTransport(respond)
+    keys = TrustedIssuerKeys(issuer, transport=transport)
+    login = HumanLogin(profile, keys, EphemeralCredentials(), transport=transport)
+    replies: list[bytes] = []
+    threads: list[threading.Thread] = []
+
+    def opener(url: str) -> bool:
+        values = parse_qs(urlsplit(url).query)
+        redirect = urlsplit(values["redirect_uri"][0])
+        query = urlencode(
+            {"code": "secret-browser-code", "state": values["state"][0], "iss": issuer.issuer}
+        )
+
+        def callbacks() -> None:
+            for host, request_query in (
+                ("attacker.test", query),
+                (redirect.netloc, "state=%C3%A9"),
+                (redirect.netloc, query),
+            ):
+                with socket.create_connection(
+                    ("127.0.0.1", redirect.port), timeout=2
+                ) as connection:
+                    request = f"GET /callback?{request_query} HTTP/1.1\r\nHost: {host}\r\n\r\n"
+                    connection.sendall(request.encode())
+                    reply = bytearray()
+                    while chunk := connection.recv(4096):
+                        reply.extend(chunk)
+                    replies.append(bytes(reply))
+
+        thread = threading.Thread(target=callbacks)
+        threads.append(thread)
+        thread.start()
+        return True
+
+    try:
+        with pytest.raises(IdentityDenied, match="human_token_exchange_denied"):
+            browser_login(login, open_browser=opener)
+        for thread in threads:
+            thread.join(5)
+            assert not thread.is_alive()
+        assert exchanges == ["POST"]
+        assert len(replies) == 3
+        assert b"200 OK" not in replies[0]
+        assert b"200 OK" not in replies[1]
+        assert b"200 OK" in replies[2]
+        assert b"secret-browser-code" not in replies[2]
+        assert b"no-store" in replies[2]
+    finally:
+        login.close()
+        keys.close()

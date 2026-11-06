@@ -38,18 +38,19 @@ def _signed(value: Any, keys: TrustedIssuerKeys) -> dict[str, Any]:
 def _common(claims: dict[str, Any], profile: ManagementProfile) -> None:
     now = int(time.time())
     issued, expires = claims.get("iat"), claims.get("exp")
+    if claims.get("iss") != profile.issuer.issuer or claims.get("sub") != profile.principal.subject:
+        raise IdentityDenied("management_identity_rejected")
+    if claims.get("acr") != "mycelial:mfa":
+        raise IdentityDenied("management_assurance_rejected")
     if (
-        claims.get("iss") != profile.issuer.issuer
-        or claims.get("sub") != profile.principal.subject
-        or claims.get("acr") != "mycelial:mfa"
-        or type(issued) is not int
+        type(issued) is not int
         or type(expires) is not int
         or issued < 0
         or issued > now + 5
         or not 0 < expires - issued <= 300
         or now >= expires
     ):
-        raise IdentityDenied("management_identity_or_assurance_rejected")
+        raise IdentityDenied("management_token_not_fresh")
     if "nbf" in claims and (type(claims["nbf"]) is not int or claims["nbf"] > now + 5):
         raise IdentityDenied("management_token_not_yet_valid")
 
@@ -78,7 +79,10 @@ def validate_tokens(
             raise IdentityDenied("management_token_response_rejected")
         token_hash(refresh)
         access = _signed(value, keys)
-        _common(access, profile)
+        try:
+            _common(access, profile)
+        except IdentityDenied as error:
+            raise IdentityDenied(f"access_{error}") from None
         audiences = access.get("aud")
         audiences = [audiences] if isinstance(audiences, str) else audiences
         confirmation = access.get("cnf")
@@ -106,7 +110,10 @@ def validate_tokens(
             raise IdentityDenied("management_access_binding_rejected")
         if initial or "id_token" in data:
             identity = _signed(data.get("id_token"), keys)
-            _common(identity, profile)
+            try:
+                _common(identity, profile)
+            except IdentityDenied as error:
+                raise IdentityDenied(f"id_{error}") from None
             if (
                 identity.get("aud") != profile.principal.client_id
                 or identity.get("azp", profile.principal.client_id) != profile.principal.client_id
@@ -130,5 +137,8 @@ def validate_tokens(
         if lifetime <= 0:
             raise IdentityDenied("management_access_expired")
         return BoundAccessToken(value, lifetime, proof_key.thumbprint()), refresh
+    except IdentityDenied as error:
+        phase = "login" if initial else "refresh"
+        raise IdentityDenied(f"{phase}_{error}") from None
     except JoseError, ValueError, TypeError, UnicodeError, RecursionError:
         raise IdentityDenied("invalid_management_identity_material") from None

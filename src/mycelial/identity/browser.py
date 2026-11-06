@@ -51,6 +51,7 @@ def browser_login(
                     matches = (
                         parsed.path == "/callback"
                         and len(state) == 1
+                        and state[0].isascii()
                         and hmac.compare_digest(state[0], attempt.state)
                     )
                     if not matches:
@@ -59,7 +60,7 @@ def browser_login(
                     # Reply before any token I/O. The generic browser page contains
                     # no secrets, request reflections, scripts or external resources.
                     _reply(connection, "200 OK", b"Login callback received. Return to the CLI.")
-                    return login.complete(attempt, f"{redirect}?{parsed.query}")
+                    return login.complete(attempt, f"http://127.0.0.1:{port}{target}")
                 except OSError, ValueError, UnicodeError:
                     continue
         raise IdentityDenied("browser_login_timeout")

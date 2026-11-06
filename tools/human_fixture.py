@@ -50,6 +50,8 @@ class HumanIdentityFixture(IdentityFixture):
     human_password: str = field(default_factory=lambda: secrets.token_urlsafe(32), repr=False)
     otp_secret: str = field(default_factory=lambda: secrets.token_hex(20), repr=False)
 
+    _last_otp_counter: int = field(default=-1, repr=False)
+
     def configure_realm(self, realm: dict[str, Any]) -> None:
         """Require minimum LoA 2, map achieved assurance, and rotate refresh tokens."""
         realm.update(
@@ -223,8 +225,14 @@ class HumanIdentityFixture(IdentityFixture):
 
     def otp(self) -> str:
         """Generate the fixture user's RFC 6238 code using maintained crypto primitives."""
+        deadline = time.monotonic() + 31
+        while int(time.time()) // 30 == self._last_otp_counter:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("fixture_otp_clock_did_not_advance")
+            time.sleep(0.1)
+        self._last_otp_counter = int(time.time()) // 30
         signer = hmac.HMAC(self.otp_secret.encode(), hashes.SHA256())
-        signer.update(struct.pack(">Q", int(time.time()) // 30))
+        signer.update(struct.pack(">Q", self._last_otp_counter))
         digest = signer.finalize()
         offset = digest[-1] & 15
         value = int.from_bytes(digest[offset : offset + 4]) & 0x7FFFFFFF

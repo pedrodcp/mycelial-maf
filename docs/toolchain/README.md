@@ -20,8 +20,8 @@ python3.14 -m venv .runtime/bootstrap
 ```
 
 The project uses the single `mycelial-maf` distribution and `mycelial` package/CLI.
-Only build information/help is enabled. Service, identity and management commands
-remain unavailable until their owning tickets land. Nothing is published by these
+Build information and the [human authentication commands](human-login.md) are enabled.
+Service and application management commands remain unavailable until their owning tickets land. Nothing is published by these
 commands. Both a source archive and a wheel are built locally.
 
 `uv.lock` records the exact runtime, optional C driver, build and development
