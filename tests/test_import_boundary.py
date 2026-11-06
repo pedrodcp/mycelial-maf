@@ -124,9 +124,9 @@ def test_static_command_fails_closed_for_uninspectable_source(tmp_path: Path, co
 
 
 def test_deferred_service_commands_are_unavailable() -> None:
-    result = run_python("-m", "mycelial", "serve")
+    result = run_python("-m", "mycelial", "goal")
     assert result.returncode == 2
-    assert "serve" in result.stderr
+    assert "goal" in result.stderr
     assert "error:" in result.stderr
 
 

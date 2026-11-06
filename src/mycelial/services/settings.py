@@ -193,3 +193,12 @@ class PoolProfile:
     def for_service(cls, kind: Literal["agent", "network"]) -> PoolProfile:
         """Return the approved Q6 pool sizes, with no overflow capacity."""
         return cls(2, 1) if kind == "agent" else cls(4, 2)
+
+
+def load_database_settings(path: Path) -> DatabaseSettings:
+    """Read an operator/runtime database reference file without embedding credentials."""
+    try:
+        data = tomllib.loads(_read_file(path, 16384, private=False).decode("utf-8"))
+        return DatabaseSettings.model_validate(data)
+    except ValueError, UnicodeError, ValidationError:
+        raise ServiceFault("invalid_database_configuration") from None

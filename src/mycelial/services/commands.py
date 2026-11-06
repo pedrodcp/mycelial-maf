@@ -67,6 +67,7 @@ class CommandLedger:
         if identity.receiver_id != target.instance_id:
             raise ServiceFault("not_found", 404)
         bindings = dict(target.path_bindings)
+        bindings["networkId"] = UUID(self.store.settings.network_id)
         bindings["agentId" if self.store.settings.kind == "agent" else "networkId"] = (
             target.instance_id
         )

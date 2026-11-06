@@ -33,12 +33,24 @@ jobs:
           python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
           uv sync --frozen --all-groups --no-install-project --no-build
           uv sync --frozen --all-groups --no-editable --no-build-isolation
+      - name: Build frozen service compatibility image
+        run: uv run --frozen --no-sync python -m tools.service_image
+      - name: Install native CLI credential tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
       - name: Qualify service PostgreSQL boundary
         env:
           MYCELIAL_SERVICE_INTEGRATION: '1'
+          MYCELIAL_SERVICE_IMAGE: mycelial-service-compat:local
+          XDG_DATA_HOME: ${{ runner.temp }}/mycelial-service-credentials
         run: |
           mkdir -p build
-          uv run --frozen --no-sync python -m pytest tests/integration/test_services_postgres.py --tb=line --no-showlocals --junitxml=build/service-results.xml
+          dbus-run-session -- bash -e -c '
+            python -c "import secrets; print(secrets.token_urlsafe(32))" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            uv run --frozen --no-sync python -m pytest tests/integration/test_services_postgres.py --tb=line --no-showlocals --junitxml=build/service-results.xml
+          '
+
       - name: Preserve safe qualification evidence
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
@@ -46,6 +58,7 @@ jobs:
           name: service-foundation-evidence
           path: |
             build/service-results.xml
+            build/service-image-manifest.json
             build/identity-provider-manifest.json
           if-no-files-found: ignore
           retention-days: 7

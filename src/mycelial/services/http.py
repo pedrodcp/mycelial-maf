@@ -13,6 +13,7 @@ from uuid import UUID
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mycelial.services.runtime import ServiceRuntime
@@ -87,6 +88,8 @@ class BoundedIngress:
                     raise ServiceFault("invalid_request", 400)
                 values[key] = value
             origin = urlsplit(self.runtime.settings.public_origin)
+            if not values.get(b"host", b"").isascii():
+                raise ServiceFault("invalid_request", 400)
             if values.get(b"host", b"").decode("ascii") != origin.netloc:
                 raise ServiceFault("invalid_request", 400)
             if (
@@ -103,6 +106,8 @@ class BoundedIngress:
             if length > 1048576:
                 raise ServiceFault("payload_too_large", 413)
             path = scope.get("path", "")
+            if not path.isascii():
+                raise ServiceFault("invalid_request", 400)
             if scope.get("raw_path", path.encode()) != path.encode("ascii") or scope.get(
                 "query_string"
             ):
@@ -132,6 +137,8 @@ class BoundedIngress:
                         raise ServiceFault("payload_too_large", 413)
                     if not message.get("more_body", False):
                         break
+                if scope.get("method") in {"GET", "HEAD"} and body:
+                    raise ServiceFault("invalid_request", 400)
                 if len(body) != length:
                     raise ServiceFault("invalid_request", 400)
                 scope["state"] = {"ingress": self}
@@ -208,6 +215,13 @@ def create_app(runtime: ServiceRuntime) -> BoundedIngress:
         ):
             raise ServiceFault("rate_limited", 429)
         return JSONResponse(await run(runtime.diagnostics))
+
+    @app.exception_handler(HTTPException)
+    async def invalid_method(request: Request, error: HTTPException) -> JSONResponse:
+        status = 400 if error.status_code == 405 else 404
+        return JSONResponse(
+            error_body("invalid_request" if status == 400 else "not_found"), status_code=status
+        )
 
     @app.exception_handler(404)
     async def missing(request: Request, error: Exception) -> JSONResponse:

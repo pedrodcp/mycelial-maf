@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import os
 import platform
+import time
 from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.database import DatabasePools, create_pool, migrate
-from mycelial.services.settings import ServiceFault
+from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
 from tools.service_fixture import ServiceFixture
 
@@ -43,8 +46,14 @@ def test_private_runtime_pools_cannot_migrate_or_read_foreign_database(
     store = ControlStore(pools, first)
     try:
         store.check_ready()
-        assert pools.ordinary.pool.size() == 2  # type: ignore[attr-defined]
-        assert pools.control.pool.size() == 1  # type: ignore[attr-defined]
+        from sqlalchemy.exc import TimeoutError as PoolTimeout
+
+        with pools.ordinary.connect(), pools.ordinary.connect():
+            with pools.control.connect() as control:
+                assert control.execute(text("SELECT 1")).scalar_one() == 1
+            with pytest.raises(PoolTimeout):
+                with pools.ordinary.connect():
+                    pass
         with pools.control.connect() as connection:
             with pytest.raises(SQLAlchemyError):
                 connection.execute(text("CREATE TABLE control.denied(id integer)"))
@@ -59,4 +68,362 @@ def test_private_runtime_pools_cannot_migrate_or_read_foreign_database(
         finally:
             engine.dispose()
     finally:
+        pools.close()
+
+
+def command_process(settings: ServiceSettings, body: bytes, queue: Any) -> None:
+    from uuid import UUID
+
+    from mycelial.identity.models import AuthenticatedIdentity
+    from mycelial.services.commands import CommandLedger, CommandTarget
+
+    pools = DatabasePools(settings.database, "agent")
+    store = ControlStore(pools, settings)
+    target = CommandTarget(
+        "POST",
+        f"/v1/owner/agents/{settings.instance_id}/synthetic-counter",
+        "owner:agent:manage",
+        UUID(settings.instance_id),
+        {},
+    )
+    identity = AuthenticatedIdentity(
+        UUID(int=301), UUID(settings.instance_id), "synthetic-auth-context", "fresh-harness-proof"
+    )
+    try:
+        result = CommandLedger(store).execute(
+            identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
+        )
+        queue.put(result)
+    except ServiceFault as error:
+        queue.put({"fault": error.code, "status": error.status})
+    finally:
+        pools.close()
+
+
+def synthetic_revision(connection: Connection) -> int:
+    return int(
+        connection.execute(
+            text("SELECT revision FROM payload.synthetic_counter FOR UPDATE")
+        ).scalar_one()
+    )
+
+
+def synthetic_mutation(connection: Connection) -> dict[str, Any]:
+    row = (
+        connection.execute(
+            text(
+                "UPDATE payload.synthetic_counter SET revision=revision+1,value=value+1 "
+                "RETURNING revision,value"
+            )
+        )
+        .mappings()
+        .one()
+    )
+    return dict(row)
+
+
+def test_commands_race_restart_conflicts_and_current_authority(
+    service_fixture: ServiceFixture,
+) -> None:
+    import json
+    import multiprocessing
+    from uuid import UUID, uuid4
+
+    settings, migrator = service_fixture.provision("commands")
+    operator = create_pool(migrator, 1, control=False)
+    try:
+        with operator.begin() as connection:
+            connection.execute(
+                text(
+                    "CREATE TABLE payload.synthetic_counter("
+                    "revision integer NOT NULL,value integer NOT NULL)"
+                )
+            )
+            connection.execute(text("INSERT INTO payload.synthetic_counter VALUES(0,0)"))
+            connection.execute(
+                text("GRANT SELECT,UPDATE ON payload.synthetic_counter TO runtime_commands")
+            )
+        command = {
+            "commandId": str(uuid4()),
+            "agentId": settings.instance_id,
+            "expectedRevision": 0,
+        }
+        context = multiprocessing.get_context("spawn")
+        queue = context.Queue()
+        body = json.dumps(command).encode()
+        processes = [
+            context.Process(target=command_process, args=(settings, body, queue)) for _ in range(2)
+        ]
+        for process in processes:
+            process.start()
+        for process in processes:
+            process.join(20)
+            if process.is_alive():
+                process.kill()
+                process.join(5)
+                pytest.fail("command_process_timeout")
+            assert process.exitcode == 0
+        assert [queue.get(timeout=2), queue.get(timeout=2)] == [{"revision": 1, "value": 1}] * 2
+        command_process(settings, body, queue)
+        assert queue.get(timeout=2) == {"revision": 1, "value": 1}
+        changed = {**command, "extra": "changed-command-content"}
+        command_process(settings, json.dumps(changed).encode(), queue)
+        assert queue.get(timeout=2) == {"fault": "conflict", "status": 409}
+        stale = {**command, "commandId": str(uuid4())}
+        command_process(settings, json.dumps(stale).encode(), queue)
+        assert queue.get(timeout=2) == {"fault": "conflict", "status": 409}
+        forged = {**command, "agentId": str(UUID(int=999))}
+        command_process(settings, json.dumps(forged).encode(), queue)
+        assert queue.get(timeout=2) == {"fault": "invalid_request", "status": 400}
+        with operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.principals SET enabled=false WHERE principal_id=:id"),
+                {"id": UUID(int=301)},
+            )
+        command_process(settings, body, queue)
+        assert queue.get(timeout=2) == {"fault": "forbidden", "status": 403}
+        queue.close()
+        queue.join_thread()
+    finally:
+        operator.dispose()
+
+
+def test_hardened_tls_service_and_diagnostics_sdk_cli(
+    service_fixture: ServiceFixture, tmp_path: Path
+) -> None:
+    import json
+    import subprocess
+    import sys
+    from uuid import UUID
+
+    import httpx2
+    from joserfc.jwk import ECKey
+
+    from mycelial.identity import (
+        PrincipalIdentity,
+        ServiceTokenClient,
+        TrustedIssuerKeys,
+        create_dpop_proof,
+    )
+    from mycelial.identity.human import HumanLogin, ManagementProfile
+    from mycelial.identity.storage import NativeCredentials
+    from mycelial.services.client import DiagnosticsClient
+    from tools.human_fixture import HUMAN_CLIENT, HUMAN_SUBJECT, BrowserFlow
+    from tools.service_fixture import start_service
+
+    image = os.environ.get("MYCELIAL_SERVICE_IMAGE")
+    if not image:
+        pytest.fail("service_image_qualification_required")
+    settings, _ = service_fixture.provision("http")
+    container = start_service(service_fixture, settings, image)
+    host = json.loads(
+        service_fixture.docker("inspect", "--format", "{{json .HostConfig}}", container)
+    )
+    assert host["ReadonlyRootfs"] is True
+    assert host["CapDrop"] == ["ALL"]
+    assert host["Memory"] == 256 * 1048576
+    assert host["NanoCpus"] == 1000000000
+    assert host["PidsLimit"] == 128
+    assert any(option.startswith("no-new-privileges") for option in host["SecurityOpt"])
+    script = """
+import json, os
+from pathlib import Path
+status = dict(line.split(':',1) for line in Path('/proc/self/status').read_text().splitlines())
+root = next(line for line in Path('/proc/mounts').read_text().splitlines() if line.split()[1]=='/')
+print(json.dumps({
+    'uid':os.getuid(), 'cap':status['CapEff'].strip(),
+    'seccomp':status['Seccomp'].strip(), 'nnp':status['NoNewPrivs'].strip(),
+    'memory':Path('/sys/fs/cgroup/memory.max').read_text().strip(),
+    'pids':Path('/sys/fs/cgroup/pids.max').read_text().strip(),
+    'readonly':'ro' in root.split()[3].split(',')
+}))
+"""
+    effective = json.loads(service_fixture.docker("exec", container, "python", "-I", "-c", script))
+    assert effective["uid"] != 0
+    assert int(effective["cap"], 16) == 0
+    assert effective["seccomp"] == "2"
+    assert effective["nnp"] == "1"
+    assert effective["memory"] == str(256 * 1048576)
+    assert effective["pids"] == "128"
+    assert effective["readonly"] is True
+    mounts = json.loads(
+        service_fixture.docker("inspect", "--format", "{{json .Mounts}}", container)
+    )
+    binds = [mount for mount in mounts if mount["Type"] == "bind"]
+    assert len(binds) == 1
+    assert binds[0]["Destination"] == "/service" and binds[0]["RW"] is False
+    proof_key = ECKey.generate_key("P-256")
+    tokens = ServiceTokenClient(
+        "owner-automation",
+        f"{service_fixture.issuer}/protocol/openid-connect/token",
+        service_fixture.service_key,
+        proof_key,
+        tls=service_fixture.tls,
+    )
+    path = f"v1/owner/agents/{settings.instance_id}/diagnostics"
+    uri = settings.public_origin + path
+    try:
+        token = tokens.fetch_token("owner:records:read")
+        proof = create_dpop_proof(proof_key, "GET", uri, access_token=token.value)
+        headers = {"Authorization": f"DPoP {token.value}", "DPoP": proof}
+        with httpx2.Client(verify=service_fixture.tls, trust_env=False, timeout=10) as client:
+            response = client.get(uri, headers=headers)
+            assert response.status_code == 200
+            assert response.json()["agentId"] == settings.instance_id
+            assert set(response.json()) == {
+                "agentId",
+                "buildVersion",
+                "schemaRevision",
+                "profile",
+                "state",
+                "faultCodes",
+                "observedAt",
+            }
+            replay = client.get(uri, headers=headers)
+            assert replay.status_code == 401
+            service_fixture.docker("restart", container)
+            deadline = time.monotonic() + 20
+            while True:
+                try:
+                    replay = client.get(uri, headers=headers)
+                    if replay.status_code == 401:
+                        break
+                except httpx2.HTTPError:
+                    pass
+                if time.monotonic() >= deadline:
+                    pytest.fail("service_restart_failed")
+                time.sleep(0.2)
+            fresh = create_dpop_proof(proof_key, "GET", uri, access_token=token.value)
+            assert (
+                client.get(
+                    uri, headers={"Authorization": f"DPoP {token.value}", "DPoP": fresh}
+                ).status_code
+                == 200
+            )
+            foreign = settings.public_origin + f"v1/owner/agents/{UUID(int=999)}/diagnostics"
+            assert (
+                client.get(
+                    foreign,
+                    headers={
+                        "Authorization": f"DPoP {token.value}",
+                        "DPoP": create_dpop_proof(
+                            proof_key, "GET", foreign, access_token=token.value
+                        ),
+                    },
+                ).status_code
+                == 404
+            )
+        trust = settings.trusts[0].profile()
+        principal = PrincipalIdentity(
+            UUID(int=301),
+            trust.issuer,
+            HUMAN_SUBJECT,
+            HUMAN_CLIENT,
+            "owner_human",
+            frozenset({"openid", "owner:records:read"}),
+        )
+        profile = ManagementProfile(
+            trust,
+            principal,
+            f"{trust.issuer}/protocol/openid-connect/auth",
+            f"{trust.issuer}/protocol/openid-connect/token",
+            f"{trust.issuer}/protocol/openid-connect/revoke",
+            principal.allowed_scopes,
+        )
+        keys = TrustedIssuerKeys(trust, tls=service_fixture.tls)
+        login = HumanLogin(
+            profile, keys, NativeCredentials(profile.binding), tls=service_fixture.tls
+        )
+        browser = BrowserFlow(service_fixture)
+        sdk = DiagnosticsClient(
+            settings.public_origin, UUID(settings.instance_id), login, tls=service_fixture.tls
+        )
+        try:
+            attempt = login.begin("http://127.0.0.1:42817/callback")
+            callback = browser.authorize(attempt.authorization_url)
+            if callback is None:
+                pytest.fail("fixture_missing_login_callback")
+            login.complete(attempt, callback)
+            assert sdk.read().agentId == UUID(settings.instance_id)
+            public_profile = {
+                "issuer": trust.issuer,
+                "jwks_uri": trust.jwks_uri,
+                "audiences": sorted(trust.audiences),
+                "principal_id": str(principal.principal_id),
+                "subject": principal.subject,
+                "client_id": principal.client_id,
+                "kind": principal.kind,
+                "scopes": sorted(profile.scopes),
+                "authorization_endpoint": profile.authorization_endpoint,
+                "token_endpoint": profile.token_endpoint,
+                "revocation_endpoint": profile.revocation_endpoint,
+            }
+            profile_path = tmp_path / "owner-profile.json"
+            profile_path.write_text(json.dumps(public_profile))
+            cli = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "mycelial",
+                    "diagnostics",
+                    "--profile",
+                    str(profile_path),
+                    "--url",
+                    settings.public_origin,
+                    "--agent-id",
+                    settings.instance_id,
+                    "--ca-file",
+                    str(service_fixture.directory / "tls.crt"),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            assert cli.returncode == 0
+            assert json.loads(cli.stdout)["agentId"] == settings.instance_id
+            assert cli.stderr == ""
+            assert login.logout() == "revoked"
+        finally:
+            sdk.close()
+            login.close()
+            browser.close()
+            keys.close()
+    finally:
+        tokens.close()
+
+
+def test_network_process_is_separate_and_restricted_profile_fails_readiness(
+    service_fixture: ServiceFixture,
+) -> None:
+    import httpx2
+
+    from mycelial.services.runtime import ServiceRuntime
+    from tools.service_fixture import start_service
+
+    settings, _ = service_fixture.provision("network", kind="network")
+    image = os.environ.get("MYCELIAL_SERVICE_IMAGE")
+    if not image:
+        pytest.fail("service_image_qualification_required")
+    container = start_service(service_fixture, settings, image)
+    with httpx2.Client(verify=service_fixture.tls, trust_env=False, timeout=5) as client:
+        assert client.get(settings.public_origin + "health/ready").status_code == 200
+        assert (
+            client.get(
+                settings.public_origin
+                + "v1/networks/00000000-0000-4000-8000-000000000400/directory"
+            ).status_code
+            == 404
+        )
+    assert service_fixture.docker("inspect", "--format", "{{.State.Running}}", container) == "true"
+    pools = DatabasePools(settings.database, "network")
+    runtime = ServiceRuntime(
+        settings.model_copy(update={"profile": "restricted_linux"}), ControlStore(pools, settings)
+    )
+    try:
+        with pytest.raises(ServiceFault, match="restricted_profile_unavailable"):
+            runtime.check_ready()
+    finally:
+        runtime.close()
         pools.close()

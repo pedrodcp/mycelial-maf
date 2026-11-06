@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import UUID
 
 import psycopg
@@ -151,7 +152,7 @@ class ServiceFixture(HumanIdentityFixture):
                 ],
             }
         )
-        scopes = frozenset({"openid", "owner:records:read"})
+        scopes = frozenset({"openid", "owner:records:read", "owner:agent:manage"})
         principals = [
             PrincipalRegistration(
                 PrincipalIdentity(
@@ -162,6 +163,24 @@ class ServiceFixture(HumanIdentityFixture):
                 UUID(int=400),
             )
         ]
+        from tools.human_fixture import AUTOMATION_SUBJECT
+
+        if kind == "agent":
+            principals.append(
+                PrincipalRegistration(
+                    PrincipalIdentity(
+                        UUID(int=304),
+                        self.issuer,
+                        AUTOMATION_SUBJECT,
+                        "owner-automation",
+                        "owner_service",
+                        frozenset({"owner:records:read"}),
+                    ),
+                    UUID(int=owner),
+                    identity,
+                    UUID(int=400),
+                )
+            )
         if kind == "network":
             principals = [
                 PrincipalRegistration(
@@ -200,3 +219,111 @@ class ServiceFixture(HumanIdentityFixture):
         finally:
             engine.dispose()
         return settings, migrator
+
+
+def write_config(path: Path, settings: ServiceSettings) -> None:
+    """Write only reviewed configuration references, never credential values."""
+    import json
+
+    data = settings.model_dump()
+    lines = [
+        f"{key} = {json.dumps(value)}"
+        for key, value in data.items()
+        if key not in {"database", "trusts"} and value is not None
+    ]
+    lines += ["", "[database]"]
+    lines += [f"{key} = {json.dumps(value)}" for key, value in data["database"].items()]
+    for trust in data["trusts"]:
+        lines += ["", "[[trusts]]"]
+        lines += [
+            f"{key} = {json.dumps(value)}" for key, value in trust.items() if value is not None
+        ]
+    write_private(path, "\n".join(lines) + "\n")
+
+
+def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str) -> str:
+    """Launch one hardened service with only its own read-only secrets/configuration."""
+    import json
+    import os
+    from uuid import uuid4
+
+    from tools.identity_fixture import ROOT
+
+    directory = fixture.directory / f"service-{settings.database.name}"
+    directory.mkdir(mode=0o700)
+    for source, name in (
+        (settings.database.password_file, "database.password"),
+        (settings.tls_private_key, "tls.key"),
+        (settings.tls_certificate, "tls.crt"),
+        (settings.database.ca_file, "ca.crt"),
+    ):
+        write_private(directory / name, Path(source).read_bytes())
+    data = settings.model_dump()
+    data["tls_private_key"], data["tls_certificate"] = "/service/tls.key", "/service/tls.crt"
+    data["database"]["password_file"], data["database"]["ca_file"] = (
+        "/service/database.password",
+        "/service/ca.crt",
+    )
+    for index, trust in enumerate(settings.trusts):
+        if trust.ca_file:
+            write_private(directory / f"issuer-{index}.crt", Path(trust.ca_file).read_bytes())
+            data["trusts"][index]["ca_file"] = f"/service/issuer-{index}.crt"
+    configuration = ServiceSettings.model_validate(data)
+    write_config(directory / "service.toml", configuration)
+    name = f"mycelial-service-{uuid4().hex}"
+    fixture.containers.append(name)
+    fixture.docker(
+        "run",
+        "--detach",
+        "--name",
+        name,
+        "--network",
+        "host",
+        "--user",
+        f"{os.getuid()}:{os.getgid()}",
+        "--read-only",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--security-opt",
+        f"seccomp={ROOT / 'deploy/seccomp-service.json'}",
+        "--memory",
+        "256m" if settings.kind == "agent" else "512m",
+        "--cpus",
+        "1" if settings.kind == "agent" else "2",
+        "--pids-limit",
+        "128",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,nodev,size=16m",  # noqa: S108 - isolated container tmpfs
+        "--log-driver",
+        "local",
+        "--log-opt",
+        "max-size=1m",
+        "--log-opt",
+        "max-file=3",
+        "--volume",
+        f"{directory}:/service:ro",
+        image,
+        "serve",
+        "--config",
+        "/service/service.toml",
+    )
+    deadline = time.monotonic() + 60
+    import httpx2
+
+    with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=2) as client:
+        while True:
+            try:
+                response = client.get(f"{settings.public_origin}health/ready")
+                if response.status_code == 200:
+                    break
+            except httpx2.HTTPError:
+                pass
+            running = json.loads(
+                fixture.docker("inspect", "--format", "{{json .State.Running}}", name)
+            )
+            if not running or time.monotonic() >= deadline:
+                raise RuntimeError("fixture_service_start_failed")
+            time.sleep(0.2)
+    return name

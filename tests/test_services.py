@@ -117,3 +117,34 @@ def test_public_ingress_denies_untrusted_headers_before_authentication(tmp_path:
         asyncio.run(exercise())
     finally:
         application.close()
+
+
+def test_service_cli_requires_explicit_configuration_and_operator_migration(tmp_path: Path) -> None:
+    import subprocess
+    import sys
+
+    for command in (
+        ("serve", "--help"),
+        ("database", "migrate", "--help"),
+        ("diagnostics", "--help"),
+    ):
+        result = subprocess.run(
+            [sys.executable, "-m", "mycelial", *command],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        assert result.returncode == 0
+    config = tmp_path / "invalid.toml"
+    config.write_text('password="do-not-echo-configuration"')
+    result = subprocess.run(
+        [sys.executable, "-m", "mycelial", "serve", "--config", str(config)],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == 7
+    assert "do-not-echo-configuration" not in result.stderr
+    assert "Traceback" not in result.stderr
