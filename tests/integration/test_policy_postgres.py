@@ -496,7 +496,10 @@ def test_token_role_cannot_promote_peer_or_administrator_to_owner(
         )
         # Establish a valid registration for each distinct role. In particular,
         # an administrator has network authority, without an owner's bindings or
-        # management scope. The DB invariant must continue rejecting mixed roles.
+        # management scope. The agent deliberately retains owner-management scopes
+        # as an adversarial misconfiguration: its token and stored scopes suffice,
+        # so only authoritative role isolation can deny owner management. The DB
+        # invariant must continue rejecting mixed ownership bindings.
         connection.execute(
             text(
                 "UPDATE control.principals SET kind=:kind,scopes=:scopes,owner_id=:owner,"
@@ -506,7 +509,7 @@ def test_token_role_cannot_promote_peer_or_administrator_to_owner(
                 "kind": kind,
                 "scopes": ["network:membership:admin"]
                 if kind == "network_admin"
-                else ["network:directory:read"],
+                else [*original["scopes"], "network:directory:read"],
                 "owner": None if kind == "network_admin" else UUID(e.settings.owner_id or ""),
                 "agent": None if kind == "network_admin" else UUID(e.settings.instance_id),
                 "network": UUID(e.settings.network_id),

@@ -145,3 +145,11 @@ runner setup and rerunning the real boundary; 401 is not retried or weakened.
 Local fixture-edit checks: Ruff, strict mypy (88 files), and 7 policy tests pass;
 14 actual cases remain explicitly skipped on macOS. This is red/green progress,
 not passing whole-suite or release evidence.
+
+
+- Follow-up Standards review strengthened the agent denial fixture: its stored
+  scopes deliberately retain `owner:policy:manage` and `owner:records:read` alongside
+  the agent's network scope, while its token already has the owner-management
+  scope. This adversarial misconfiguration must still fail authoritative role
+  isolation; a missing scope alone cannot satisfy the case. Administrator bindings
+  remain valid, and all original registration fields are restored exactly.
