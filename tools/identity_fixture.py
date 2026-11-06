@@ -34,6 +34,7 @@ from psycopg import sql
 from sqlalchemy import URL, Engine, create_engine
 
 from mycelial.identity import create_client_assertion
+from tools.keycloak_provider import build_provider
 
 ROOT = Path(__file__).resolve().parents[1]
 REALM = "mycelial-identity-compat"
@@ -106,7 +107,9 @@ def client_config(client_id: str, key: RSAKey, *, framework: bool) -> dict[str, 
         "use.jwks.string": "true",
         "jwks.string": json.dumps({"keys": [key.as_dict(alg="RS256", use="sig")]}),
         "token.endpoint.auth.signing.alg": "RS256",
-        "token.endpoint.auth.signing.max.exp": "30",
+        # The required provider enforces exp-iat <=30. A 60s vendor replay-cache
+        # cap retains every otherwise-valid assertion including up to 5s skew.
+        "token.endpoint.auth.signing.max.exp": "60",
         "access.token.signed.response.alg": "RS256",
         "dpop.bound.access.tokens": str(framework).lower(),
     }
@@ -159,7 +162,7 @@ def client_config(client_id: str, key: RSAKey, *, framework: bool) -> dict[str, 
         "clientId": client_id,
         "enabled": True,
         "protocol": "openid-connect",
-        "clientAuthenticatorType": "client-jwt",
+        "clientAuthenticatorType": "mycelial-strict-private-key-jwt",
         "publicClient": False,
         "standardFlowEnabled": False,
         "implicitFlowEnabled": False,
@@ -373,6 +376,29 @@ class IdentityFixture:
             "enabled": True,
             "sslRequired": "all",
             "accessTokenLifespan": 300,
+            "clientAuthenticationFlow": "mycelial-client-authentication",
+            "authenticationFlows": [
+                {
+                    "alias": "mycelial-client-authentication",
+                    "providerId": "client-flow",
+                    "topLevel": True,
+                    "builtIn": False,
+                    "authenticationExecutions": [
+                        {
+                            "authenticator": "client-secret",
+                            "requirement": "ALTERNATIVE",
+                            "priority": 10,
+                            "userSetupAllowed": False,
+                        },
+                        {
+                            "authenticator": "mycelial-strict-private-key-jwt",
+                            "requirement": "ALTERNATIVE",
+                            "priority": 20,
+                            "userSetupAllowed": False,
+                        },
+                    ],
+                }
+            ],
             "defaultDefaultClientScopes": [],
             "defaultOptionalClientScopes": [],
             "clientScopes": [
@@ -409,6 +435,8 @@ class IdentityFixture:
             f"KC_DB_URL=jdbc:postgresql://127.0.0.1:{self.database_port}/keycloak_fixture\n",
         )
         name = f"mycelial-identity-idp-{uuid4().hex}"
+        image = pinned_image("quay.io/keycloak/keycloak:26.8.1")
+        provider = build_provider(self.directory, image, self.docker, self.containers)
         self.containers.append(name)
         self.docker(
             "run",
@@ -429,9 +457,11 @@ class IdentityFixture:
             f"{self.directory}:/fixtures:ro",
             "--volume",
             f"{self.directory / 'realm.json'}:/opt/keycloak/data/import/realm.json:ro",
+            "--volume",
+            f"{provider}:/opt/keycloak/providers/mycelial-strict-private-key-jwt.jar:ro",
             "--env-file",
             str(self.directory / "keycloak.env"),
-            pinned_image("quay.io/keycloak/keycloak:26.8.1"),
+            image,
             "start",
             "--import-realm",
             "--http-enabled=false",

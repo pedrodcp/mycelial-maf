@@ -7,10 +7,12 @@ import os
 import ssl
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from typing import Any
 from uuid import UUID
 
 import httpx2
+import psycopg
 import pytest
 from joserfc import jwt
 from joserfc.jwk import ECKey
@@ -185,6 +187,124 @@ def test_replay_race_across_verifier_processes_and_restart(issuer_fixture: Ident
         queue.join_thread()
     finally:
         client.close()
+
+
+@pytest.mark.parametrize("binding", ["scheme", "method", "uri", "nonce", "token", "key", "role"])
+def test_real_token_cannot_cross_its_proof_or_resource_bindings(
+    issuer_fixture: IdentityFixture, binding: str
+) -> None:
+    profile, principal, resource = records(issuer_fixture)
+    proof_key = ECKey.generate_key("P-256")
+    client = ServiceTokenClient(
+        CLIENT_ID,
+        f"{profile.issuer}/protocol/openid-connect/token",
+        issuer_fixture.service_key,
+        proof_key,
+        tls=issuer_fixture.tls,
+    )
+    keys = TrustedIssuerKeys(profile, tls=issuer_fixture.tls)
+    engine = issuer_fixture.replay_engine()
+    try:
+        token = client.fetch_token(SCOPE)
+        proof = create_dpop_proof(
+            ECKey.generate_key("P-256") if binding == "key" else proof_key,
+            "GET" if binding == "method" else "POST",
+            "https://other.example.test/messages" if binding == "uri" else resource.uri,
+            access_token="another-access-token" if binding == "token" else token.value,
+            nonce="wrong-nonce" if binding == "nonce" else "resource-nonce",
+        )
+        verifier = ServiceVerifier(profile, keys, PostgresReplayStore(engine))
+        with pytest.raises(IdentityDenied):
+            verifier.verify(
+                f"{'Bearer' if binding == 'scheme' else 'DPoP'} {token.value}",
+                proof,
+                "POST",
+                replace(resource, allowed_kinds=frozenset({"owner_service"}))
+                if binding == "role"
+                else resource,
+                principal,
+                nonce="resource-nonce",
+            )
+    finally:
+        keys.close()
+        client.close()
+        engine.dispose()
+
+
+def test_database_outage_denies_calls_and_restart_preserves_consumption(
+    issuer_fixture: IdentityFixture,
+) -> None:
+    profile, principal, resource = records(issuer_fixture)
+    proof_key = ECKey.generate_key("P-256")
+    client = ServiceTokenClient(
+        CLIENT_ID,
+        f"{profile.issuer}/protocol/openid-connect/token",
+        issuer_fixture.service_key,
+        proof_key,
+        tls=issuer_fixture.tls,
+    )
+    keys = TrustedIssuerKeys(profile, tls=issuer_fixture.tls)
+    engine = issuer_fixture.replay_engine()
+    database = issuer_fixture.containers[0]
+    try:
+        token = client.fetch_token(SCOPE)
+        verifier = ServiceVerifier(profile, keys, PostgresReplayStore(engine))
+        consumed = create_dpop_proof(
+            proof_key, "POST", resource.uri, access_token=token.value, nonce="resource-nonce"
+        )
+        original = verifier.verify(
+            f"DPoP {token.value}", consumed, "POST", resource, principal, nonce="resource-nonce"
+        )
+        issuer_fixture.docker("stop", "--time", "1", database)
+        try:
+            with pytest.raises(IdentityDenied, match="replay_store_unavailable"):
+                verifier.verify(
+                    f"DPoP {token.value}",
+                    create_dpop_proof(
+                        proof_key,
+                        "POST",
+                        resource.uri,
+                        access_token=token.value,
+                        nonce="resource-nonce",
+                    ),
+                    "POST",
+                    resource,
+                    principal,
+                    nonce="resource-nonce",
+                )
+        finally:
+            issuer_fixture.docker("start", database)
+        deadline = time.monotonic() + 20
+        while True:
+            try:
+                with issuer_fixture.connect():
+                    break
+            except psycopg.OperationalError:
+                if time.monotonic() >= deadline:
+                    pytest.fail("restarted_database_not_ready")
+                time.sleep(0.2)
+        with pytest.raises(IdentityDenied, match="proof_replay"):
+            verifier.verify(
+                f"DPoP {token.value}", consumed, "POST", resource, principal, nonce="resource-nonce"
+            )
+        retry = verifier.verify(
+            f"DPoP {token.value}",
+            create_dpop_proof(
+                proof_key, "POST", resource.uri, access_token=token.value, nonce="resource-nonce"
+            ),
+            "POST",
+            resource,
+            principal,
+            nonce="resource-nonce",
+        )
+        assert retry.principal_id == original.principal_id
+        assert retry.receiver_id == original.receiver_id
+        assert retry.token_id == original.token_id
+        assert retry.proof_id != original.proof_id
+    finally:
+        keys.close()
+        client.close()
+        engine.dispose()
 
 
 def test_issuer_requires_dpop_and_short_single_use_private_assertions(

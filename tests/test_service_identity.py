@@ -472,3 +472,32 @@ def test_issuer_refresh_is_bounded_across_unknown_keys_rotation_and_outage() -> 
         assert len(requests) == 4
     finally:
         keys.close()
+
+
+def test_keycloak_dpop_confirmation_is_projected_without_granting_other_methods(
+    identity_case: IdentityCase,
+) -> None:
+    token = identity_case.access(
+        cnf={"jkt": identity_case.proof_key.thumbprint(), "kc-jkt-type": "DPoP"}
+    )
+    verified = identity_case.verifier.verify(
+        f"DPoP {token}",
+        identity_case.proof(token),
+        "POST",
+        identity_case.resource,
+        identity_case.principal,
+        nonce="resource-only",
+    )
+    assert verified.principal_id == UUID(int=1)
+    wrong_method = identity_case.access(
+        cnf={"jkt": identity_case.proof_key.thumbprint(), "kc-jkt-type": "other"}
+    )
+    with pytest.raises(IdentityDenied):
+        identity_case.verifier.verify(
+            f"DPoP {wrong_method}",
+            identity_case.proof(wrong_method),
+            "POST",
+            identity_case.resource,
+            identity_case.principal,
+            nonce="resource-only",
+        )

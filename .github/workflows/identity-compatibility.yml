@@ -24,6 +24,10 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.14.7'
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21.0.13+9'
       - name: Install frozen compatibility environment
         run: |
           python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
@@ -34,12 +38,14 @@ jobs:
           MYCELIAL_IDENTITY_INTEGRATION: '1'
         run: |
           mkdir -p build
-          uv run --frozen --no-sync python -m pytest tests/integration/test_service_identity_keycloak.py --junitxml=build/identity-results.xml
+          uv run --frozen --no-sync python -m pytest tests/integration/test_service_identity_keycloak.py --tb=short --no-showlocals --junitxml=build/identity-results.xml
       - name: Preserve safe qualification evidence
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
           name: identity-compatibility-evidence
-          path: build/identity-results.xml
+          path: |
+            build/identity-results.xml
+            build/identity-provider-manifest.json
           if-no-files-found: ignore
           retention-days: 7

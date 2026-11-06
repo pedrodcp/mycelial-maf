@@ -118,7 +118,14 @@ class ServiceVerifier:
                 if thumbprint in self._revoked_proofs:
                     raise IdentityDenied("proof_key_revoked")
             confirmation = claims.get("cnf")
-            if not isinstance(confirmation, dict) or confirmation != {"jkt": thumbprint}:
+            # Keycloak adds a provider confirmation-method tag. Validate that tag,
+            # then project the selected jkt binding rather than rejecting metadata.
+            if (
+                not isinstance(confirmation, dict)
+                or confirmation.get("jkt") != thumbprint
+                or confirmation.get("kc-jkt-type", "DPoP") != "DPoP"
+                or set(confirmation) - {"jkt", "kc-jkt-type"}
+            ):
                 raise IdentityDenied("proof_key_binding_mismatch")
             proof_claims = jwt.decode(proof, proof_key, algorithms=["ES256"]).claims
             issued = _integer(proof_claims, "iat")
