@@ -1,0 +1,10 @@
+# PYTHON_IMAGE is supplied from docs/toolchain/images.lock.json, never a floating tag.
+ARG PYTHON_IMAGE
+FROM ${PYTHON_IMAGE}
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+COPY wheels/ /wheels/
+COPY requirements.txt /requirements.txt
+RUN python -m pip install --no-index --find-links=/wheels --require-hashes --no-cache-dir -r /requirements.txt \
+    && rm -rf /wheels /requirements.txt
+USER 10001:10001
+ENTRYPOINT ["python", "-I", "-m", "mycelial"]

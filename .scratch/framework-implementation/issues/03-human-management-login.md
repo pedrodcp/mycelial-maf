@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 01
 Milestone: M0
-Execution: Implemented and qualified; PR #4 awaits user review/merge.
+Execution: Complete; PR #4 merged into develop.
 Updated: 2026-11-06
 
 **What to build:** An owner or network administrator can authenticate through the selected browser flow, while unattended automation receives separately scoped authority.
@@ -92,3 +92,5 @@ live revocation/membership, production isolation and release qualification remai
 in their owning tickets. [PR #4](https://github.com/pedrodcp/mycelial-maf/pull/4)
 is ready for user review against `develop`. Ticket 04 starts after this PR is
 reviewed and integrated.
+
+- 2026-11-06: User reported the merge. GitHub confirms PR #4 merged into `develop` at `9a2a061627a7729ffd15fd9625ed0a56754a0463` (09:41:52 UTC). Ticket 03 is integrated; ticket 04 is unblocked.

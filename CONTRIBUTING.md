@@ -3,7 +3,9 @@
 ## Current stage
 
 The repository contains the implementation-ready v0.1 specification, with Q1–Q7
-design decisions closed. Application code and qualification remain pending.
+design decisions closed. Build, identity and private service foundations are being
+implemented through reviewed tickets; integrated application and release
+qualification remain pending.
 Follow [AGENTS.md](AGENTS.md), the [specification](.scratch/framework/spec.md) and
 the dependency-ordered [implementation map](.scratch/framework/map.md). A ready
 ticket is specified work, not a report that its implementation/tests passed.

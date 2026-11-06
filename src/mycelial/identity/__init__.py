@@ -4,6 +4,7 @@ from mycelial.identity.client import ServiceTokenClient, create_client_assertion
 from mycelial.identity.keys import TrustedIssuerKeys
 from mycelial.identity.models import (
     IdentityDenied,
+    IdentityUnavailable,
     IssuerProfile,
     PrincipalIdentity,
     ProofUse,
@@ -14,6 +15,7 @@ from mycelial.identity.verification import ServiceVerifier
 
 __all__ = [
     "IdentityDenied",
+    "IdentityUnavailable",
     "IssuerProfile",
     "PrincipalIdentity",
     "PostgresReplayStore",

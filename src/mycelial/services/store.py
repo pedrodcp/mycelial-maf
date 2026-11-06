@@ -1,0 +1,225 @@
+"""Keep service identity, durable proof replay and private relationships in PostgreSQL."""
+
+from __future__ import annotations
+
+import time
+from datetime import UTC, datetime
+from typing import Any, cast
+from uuid import UUID
+
+import rfc8785
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.identity import IdentityDenied, PrincipalIdentity, ProofUse
+from mycelial.identity.models import IdentityUnavailable, PrincipalKind
+from mycelial.services.database import DatabasePools, require_schema
+from mycelial.services.records import PrincipalRegistration
+from mycelial.services.settings import ServiceFault, ServiceSettings
+
+CONTROL_LIMIT = 124 * 1048576
+PAYLOAD_LIMIT = 256 * 1048576
+
+
+def charge(connection: Connection, control: int, payload: int) -> None:
+    """Reserve logical storage atomically, retaining the four-MiB safety reserve."""
+    accepted = connection.execute(
+        text(
+            "UPDATE control.storage_usage SET control_bytes=control_bytes+:control, "
+            "payload_bytes=payload_bytes+:payload WHERE control_bytes+:control BETWEEN 0 "
+            "AND :control_limit AND payload_bytes+:payload BETWEEN 0 AND :payload_limit "
+            "RETURNING singleton"
+        ),
+        {
+            "control": control,
+            "payload": payload,
+            "control_limit": CONTROL_LIMIT,
+            "payload_limit": PAYLOAD_LIMIT,
+        },
+    ).scalar_one_or_none()
+    if accepted is None:
+        raise ServiceFault("rate_limited", 429)
+
+
+class ControlStore:
+    """Read only operator-provisioned identity; no body claim can create a principal."""
+
+    def __init__(self, pools: DatabasePools, settings: ServiceSettings) -> None:
+        """Bind the caller's bounded pools to exactly one configured service."""
+        self.pools = pools
+        self.settings = settings
+
+    def check_ready(self) -> None:
+        """Probe compatibility, role privilege, clock and immutable service bindings."""
+        try:
+            with self.pools.control.connect() as connection:
+                require_schema(connection, runtime=True)
+                row = connection.execute(text("SELECT * FROM control.instance")).mappings().one()
+                if (
+                    str(row["instance_id"]) != self.settings.instance_id
+                    or row["kind"] != self.settings.kind
+                    or (str(row["owner_id"]) if row["owner_id"] else None) != self.settings.owner_id
+                    or str(row["network_id"]) != self.settings.network_id
+                ):
+                    raise ServiceFault("service_database_binding_mismatch")
+                clock = connection.execute(
+                    text("SELECT extract(epoch FROM clock_timestamp())")
+                ).scalar_one()
+                if abs(float(clock) - time.time()) > 5:
+                    raise ServiceFault("untrustworthy_clock")
+                count = connection.execute(
+                    text("SELECT count(*) FROM control.principals WHERE enabled")
+                ).scalar_one()
+                if not count:
+                    raise ServiceFault("identity_registry_empty")
+                if self.settings.kind == "network":
+                    valid = connection.execute(
+                        text("""
+                        SELECT count(*) FROM control.network_authority a
+                        JOIN control.principals p ON p.principal_id=a.administrator_id
+                        JOIN control.principals s ON s.principal_id=a.service_id
+                        WHERE p.kind='network_admin' AND s.kind='network_service'
+                        AND p.enabled AND s.enabled AND p.network_id=:network
+                        AND s.network_id=:network
+                    """),
+                        {"network": UUID(self.settings.network_id)},
+                    ).scalar_one()
+                    if valid != 1:
+                        raise ServiceFault("network_authority_invalid")
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    @staticmethod
+    def _registration(row: Any) -> PrincipalRegistration:
+        identity = PrincipalIdentity(
+            row["principal_id"],
+            row["issuer"],
+            row["subject"],
+            row["client_id"],
+            cast(PrincipalKind, row["kind"]),
+            frozenset(row["scopes"]),
+            row["enabled"],
+        )
+        return PrincipalRegistration(identity, row["owner_id"], row["agent_id"], row["network_id"])
+
+    def lookup(self, issuer: str, subject: str, client_id: str) -> PrincipalRegistration:
+        """Select a registered identity using untrusted hints; this is not authentication."""
+        try:
+            with self.pools.control.connect() as connection:
+                row = (
+                    connection.execute(
+                        text(
+                            "SELECT * FROM control.principals WHERE issuer=:issuer AND "
+                            "subject=:subject AND client_id=:client"
+                        ),
+                        {"issuer": issuer, "subject": subject, "client": client_id},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+            if row is None:
+                raise ServiceFault("unauthenticated", 401)
+            return self._registration(row)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def authorize(
+        self, connection: Connection, principal_id: UUID, scope: str, target_id: UUID
+    ) -> PrincipalRegistration:
+        """Recheck current stored authority; foreign and unknown resources look identical."""
+        if str(target_id) != self.settings.instance_id:
+            raise ServiceFault("not_found", 404)
+        row = (
+            connection.execute(
+                text("SELECT * FROM control.principals WHERE principal_id=:id"),
+                {"id": principal_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None or not row["enabled"]:
+            raise ServiceFault("forbidden", 403)
+        principal = self._registration(row)
+        if scope not in principal.identity.allowed_scopes:
+            raise ServiceFault("forbidden", 403)
+        if self.settings.kind == "agent":
+            if (
+                principal.identity.kind not in {"owner_human", "owner_service"}
+                or str(principal.owner_id) != self.settings.owner_id
+                or principal.agent_id not in {None, target_id}
+            ):
+                raise ServiceFault("not_found", 404)
+        else:
+            administrator = connection.execute(
+                text("SELECT administrator_id FROM control.network_authority")
+            ).scalar_one()
+            if (
+                principal.identity.kind != "network_admin"
+                or principal_id != administrator
+                or str(principal.network_id) != self.settings.network_id
+            ):
+                raise ServiceFault("forbidden", 403)
+        return principal
+
+    def authorize_read(self, principal_id: UUID, scope: str, target_id: UUID) -> None:
+        """Close the relationship transaction before remote identity or response I/O."""
+        try:
+            with self.pools.control.begin() as connection:
+                self.authorize(connection, principal_id, scope, target_id)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def consume(self, use: ProofUse) -> None:
+        """Consume proofs atomically with quota, bounded expiry cleanup and no raw JWTs."""
+        if use.receiver_id != UUID(self.settings.instance_id) or use.retain_until < max(
+            use.seen_at + 120, use.valid_until
+        ):
+            raise IdentityDenied("invalid_proof_retention")
+        try:
+            with self.pools.control.begin() as connection:
+                require_schema(connection, runtime=True)
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                freed = connection.execute(
+                    text("""
+                    WITH expired AS (
+                        SELECT receiver_id,key_thumbprint,proof_id FROM control.proof_replay
+                        WHERE retain_until<clock_timestamp() ORDER BY retain_until LIMIT 1000
+                    ), removed AS (
+                        DELETE FROM control.proof_replay p USING expired e
+                        WHERE (p.receiver_id,p.key_thumbprint,p.proof_id)=
+                              (e.receiver_id,e.key_thumbprint,e.proof_id)
+                        RETURNING logical_bytes
+                    ) SELECT coalesce(sum(logical_bytes),0) FROM removed
+                """)
+                ).scalar_one()
+                metadata = {
+                    "receiverId": str(use.receiver_id),
+                    "keyThumbprint": use.thumbprint,
+                    "proofId": use.proof_id,
+                    "seenAt": datetime.fromtimestamp(use.seen_at, UTC).isoformat(),
+                    "validUntil": datetime.fromtimestamp(use.valid_until, UTC).isoformat(),
+                    "retainUntil": datetime.fromtimestamp(use.retain_until, UTC).isoformat(),
+                }
+                logical = len(rfc8785.dumps(metadata))
+                values = {
+                    "receiver": use.receiver_id,
+                    "thumbprint": use.thumbprint,
+                    "proof": use.proof_id,
+                    "seen": datetime.fromtimestamp(use.seen_at, UTC),
+                    "valid": datetime.fromtimestamp(use.valid_until, UTC),
+                    "retain": datetime.fromtimestamp(use.retain_until, UTC),
+                    "bytes": logical,
+                }
+                inserted = connection.execute(
+                    text(
+                        "INSERT INTO control.proof_replay VALUES "
+                        "(:receiver,:thumbprint,:proof,:seen,:valid,:retain,:bytes) ON "
+                        "CONFLICT DO NOTHING RETURNING 1"
+                    ),
+                    values,
+                ).scalar_one_or_none()
+                if inserted is None:
+                    raise IdentityDenied("proof_replay")
+                charge(connection, logical - int(freed), 0)
+        except SQLAlchemyError, ServiceFault:
+            raise IdentityUnavailable("replay_store_unavailable") from None

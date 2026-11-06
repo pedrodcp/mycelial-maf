@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import argparse
+import json
 import ssl
 import sys
 from importlib.metadata import version
 from pathlib import Path
+from uuid import UUID
 
 from mycelial.identity import IdentityDenied, TrustedIssuerKeys
 from mycelial.identity.browser import browser_login
 from mycelial.identity.configuration import load_management_profile
 from mycelial.identity.human import HumanLogin
+from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
+from mycelial.services.client import DiagnosticsClient
+from mycelial.services.database import migrate
+from mycelial.services.server import serve
+from mycelial.services.settings import ServiceFault, load_database_settings, load_settings
 
 
 def main() -> int:
@@ -41,10 +48,40 @@ def main() -> int:
                 action="store_true",
                 help="Verify a memory-only session, discarded when this command exits",
             )
+    server = commands.add_parser(
+        "serve", help="Start one configured TLS service; never auto-migrate"
+    )
+    server.add_argument("--config", type=Path, required=True)
+    database = commands.add_parser("database", help="Explicit operator-only database tasks")
+    database_commands = database.add_subparsers(dest="operation", required=True)
+    migration = database_commands.add_parser("migrate")
+    migration.add_argument("--migrator", type=Path, required=True)
+    diagnostics = commands.add_parser(
+        "diagnostics", help="Inspect an authorised agent's safe state"
+    )
+    diagnostics.add_argument("--profile", type=Path, required=True)
+    diagnostics.add_argument("--url", required=True)
+    diagnostics.add_argument("--agent-id", type=UUID, required=True)
+    diagnostics.add_argument("--ca-file", type=Path)
+    diagnostics.add_argument("--json", action="store_true")
+    diagnostics.add_argument("--ephemeral", action="store_true")
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
         return 0
+    if args.command in {"serve", "database"}:
+        try:
+            if args.command == "serve":
+                serve(load_settings(args.config))
+            else:
+                migrate(load_database_settings(args.migrator))
+                print("Schema migration complete.")
+            return 0
+        except ServiceFault as error:
+            print(f"Service operation failed: {error.code}.", file=sys.stderr)
+            return 7
+        except KeyboardInterrupt:
+            return 130
     keys = None
     login = None
     credentials = None
@@ -58,7 +95,22 @@ def main() -> int:
         )
         keys = TrustedIssuerKeys(profile.issuer, tls=tls)
         login = HumanLogin(profile, keys, credentials, tls=tls)
-        if args.operation == "login":
+        if args.command == "diagnostics":
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            client = DiagnosticsClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                report = client.read()
+                if args.json:
+                    print(json.dumps(report.model_dump(mode="json"), sort_keys=True))
+                else:
+                    print(
+                        f"{report.agentId}: {report.state}; "
+                        f"schema {report.schemaRevision}; profile {report.profile}"
+                    )
+            finally:
+                client.close()
+        elif args.operation == "login":
             browser_login(login)
             if isinstance(credentials, EphemeralCredentials):
                 print("Authenticated. The ephemeral session ends when this command exits.")
@@ -73,9 +125,15 @@ def main() -> int:
             if result == "remote_revocation_uncertain":
                 return 1
         return 0
+    except ServiceFault as error:
+        print(f"Service operation failed: {error.code}.", file=sys.stderr)
+        return {400: 2, 401: 3, 403: 3, 404: 4, 409: 5, 410: 6, 429: 7, 503: 7}.get(error.status, 1)
+    except IdentityUnavailable:
+        print("Authentication dependency unavailable.", file=sys.stderr)
+        return 7
     except IdentityDenied as error:
         print(f"Authentication failed: {error}.", file=sys.stderr)
-        return 1
+        return 1 if str(error) == "invalid_management_configuration" else 3
     except OSError, ValueError:
         print("Authentication failed: invalid_local_authentication_configuration.", file=sys.stderr)
         return 1

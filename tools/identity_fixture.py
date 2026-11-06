@@ -438,9 +438,20 @@ class IdentityFixture:
             f"KC_DB_PASSWORD={self.issuer_database_password}\n"
             f"KC_DB_URL=jdbc:postgresql://127.0.0.1:{self.database_port}/keycloak_fixture\n",
         )
-        name = f"mycelial-identity-idp-{uuid4().hex}"
         image = pinned_image("quay.io/keycloak/keycloak:26.8.1")
         provider = build_provider(self.directory, image, self.docker, self.containers)
+        self.launch_issuer(image, provider)
+
+    def launch_issuer(
+        self,
+        image: str,
+        provider: Path,
+        *,
+        environment: Path | None = None,
+        configuration: str | None = None,
+    ) -> None:
+        """Run the pinned issuer after an explicit bootstrap or runtime configuration phase."""
+        name = f"mycelial-identity-idp-{uuid4().hex}"
         self.containers.append(name)
         self.docker(
             "run",
@@ -464,8 +475,9 @@ class IdentityFixture:
             "--volume",
             f"{provider}:/opt/keycloak/providers/mycelial-strict-private-key-jwt.jar:ro",
             "--env-file",
-            str(self.directory / "keycloak.env"),
+            str(environment or self.directory / "keycloak.env"),
             image,
+            *([f"--config-file={configuration}"] if configuration else []),
             "start",
             "--import-realm",
             "--http-enabled=false",

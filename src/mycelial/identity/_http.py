@@ -17,7 +17,7 @@ from typing import Any
 import httpx2
 
 from mycelial.identity._wire import load_object
-from mycelial.identity.models import IdentityDenied
+from mycelial.identity.models import IdentityUnavailable
 
 
 @dataclass(frozen=True)
@@ -58,17 +58,17 @@ class IdentityHttp:
         """Apply admission and total time limits without abandoning blocked network threads."""
         deadline = time.monotonic() + 5
         if not self._slots.acquire(timeout=1):
-            raise IdentityDenied("identity_connection_capacity")
+            raise IdentityUnavailable("identity_connection_capacity")
         try:
             with self._state_lock:
                 if self._closed:
-                    raise IdentityDenied("identity_transport_closed")
+                    raise IdentityUnavailable("identity_transport_closed")
                 result = self._workers.submit(
                     self._run_request, method, uri, data, headers, deadline
                 )
             return result.result()
         except CancelledError:
-            raise IdentityDenied("identity_transport_closed") from None
+            raise IdentityUnavailable("identity_transport_closed") from None
         finally:
             self._slots.release()
 
@@ -129,9 +129,9 @@ class IdentityHttp:
                             # Only failures before HTTP dispatch may try another
                             # address. Never retry uncertain POST delivery here.
                             continue
-                    raise IdentityDenied("identity_endpoint_unavailable")
+                    raise IdentityUnavailable("identity_endpoint_unavailable")
         except TimeoutError, OSError, httpx2.HTTPError, ValueError, UnicodeError, RecursionError:
-            raise IdentityDenied("identity_endpoint_unavailable") from None
+            raise IdentityUnavailable("identity_endpoint_unavailable") from None
 
 
 async def _read_response(response: httpx2.Response) -> IdentityResponse:
@@ -141,12 +141,12 @@ async def _read_response(response: httpx2.Response) -> IdentityResponse:
         or response.headers.get("content-encoding", "identity") != "identity"
         or len(response.headers.get_list("dpop-nonce")) > 1
     ):
-        raise IdentityDenied("identity_response_invalid")
+        raise IdentityUnavailable("identity_response_invalid")
     body = bytearray()
     async for chunk in response.aiter_bytes():
         body.extend(chunk)
         if len(body) > 65536:
-            raise IdentityDenied("identity_response_limit")
+            raise IdentityUnavailable("identity_response_limit")
     data = {} if not body and response.status_code in {200, 204} else load_object(bytes(body))
     return IdentityResponse(response.status_code, response.headers, data)
 
@@ -168,24 +168,24 @@ async def _resolve_addresses(hostname: str, port: int) -> list[str]:
     )
     try:
         if process.stdout is None:
-            raise IdentityDenied("identity_resolution_failed")
+            raise IdentityUnavailable("identity_resolution_failed")
         output = bytearray()
         while True:
             chunk = await process.stdout.read(4097 - len(output))
             output.extend(chunk)
             if len(output) > 4096:
-                raise IdentityDenied("identity_resolution_failed")
+                raise IdentityUnavailable("identity_resolution_failed")
             if not chunk:
                 break
         if await process.wait() != 0:
-            raise IdentityDenied("identity_resolution_failed")
+            raise IdentityUnavailable("identity_resolution_failed")
         values = load_object(bytes(output)).get("addresses")
         if not isinstance(values, list) or not 1 <= len(values) <= 16:
-            raise IdentityDenied("identity_resolution_failed")
+            raise IdentityUnavailable("identity_resolution_failed")
         addresses = []
         for value in values:
             if not isinstance(value, str) or "%" in value:
-                raise IdentityDenied("identity_resolution_failed")
+                raise IdentityUnavailable("identity_resolution_failed")
             addresses.append(str(ipaddress.ip_address(value)))
         return addresses
     finally:

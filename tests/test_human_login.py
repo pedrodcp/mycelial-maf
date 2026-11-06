@@ -205,6 +205,7 @@ def test_callback_establishes_only_the_registered_assured_session(fault: str | N
             token = login.complete(attempt, callback)
             assert token.thumbprint == attempt.proof_key.thumbprint()
             assert token.value not in repr(token)
+            assert login.proof(token, "GET", "https://owner-api.test/diagnostics")
             with pytest.raises(IdentityDenied):
                 login.complete(attempt, callback)
     finally:
