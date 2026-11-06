@@ -43,3 +43,87 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-06: User approved aligning membership command reasonCode with the record maximum (256 characters), and membership creation at revision 1 with absent expected revision 0. Contracts and the generic revision rule now explicitly agree.
 
 - 2026-11-06: First vertical slices implement bounded immutable capability definitions, real network authentication/ingress, requested enrollment, administrator admission transactions, status visibility and query-bound directory paging. A saturation regression reproduced control starvation (429) from eight stalled public lookups; separate bounded ordinary/control execution and authentication pools now preserve the control lane. Targeted directory/service/identity tests: 56 passed; Ruff, strict mypy (62 files) and all contract verifiers pass. Real Linux network qualification remains pending; endpoint publication and the CLI are still in progress.
+
+## Answer
+
+Implemented on `codex/05-membership-and-directory`; [PR #6](https://github.com/pedrodcp/mycelial-maf/pull/6)
+targets `develop` and remains draft during final quota qualification. The
+[configuration and reproduction guide](../../../docs/toolchain/directory.md)
+documents the public/control routes, protected agent profile, SDK/CLI, explicit
+operator migration/grant upgrade and resource limits. The [independent review](../reviews/05-code-review.md)
+reports zero remaining actionable Standards and Spec findings.
+
+Trusted bootstrap owns issuer/subject/client/principal/agent/owner/network
+relationships and the sole administrator. Enrollment creates requested
+membership at revision 1, retains absent revision 0 for creation comparison, and
+cannot promote identity or authority. Requested agents see only their own
+status; approval requires current administrator MFA. Requested admissions can
+be rejected; live changes to admitted membership remain unavailable until 07.
+The approved reason-code correction bounds both command and record to 256
+characters, with explicit 256-accepted/257-rejected HTTP/SDK regression coverage.
+
+Capability definitions retain the entire RFC 8785 canonical semantic body under
+its SHA-256, exact provider/name/version and immutable natural key. Bounded local
+schema bundles validate in a fixed resource-limited helper without credential
+inheritance or remote retrieval. Publication does not install code. Endpoint
+publication preserves stable identity and uses expected revisions, caller-retained
+command IDs and committed replay results. Directory pages contain bounded
+metadata and caller/filter-bound continuations; separate exact contract retrieval
+handles Unicode/reserved selectors without substitution. SDK/CLI validate typed
+responses and expose safe role-specific errors.
+
+Migration `0002_directory` adds the private network records and per-publisher
+usage. Runtime never migrates or self-grants. Authenticated publisher and shared
+network charges, state writes and command results share the transaction; full
+quotas refuse admission without a partial write. Public/control authentication,
+DB pools, execution slots and large-upload slots retain separate admission.
+Actual bytes cannot exceed declared Content-Length before copying into retained
+buffers. The schema helper is trusted validation machinery, not an arbitrary-code
+worker sandbox.
+
+| Acceptance ID | Ticket 05 contribution | Remaining integrated boundary |
+| --- | --- | --- |
+| A01 | Real administrator admission, approved discovery, stable endpoints and separate exact contract fetch | Work acceptance, asynchronous tracking/results and both deployment profiles |
+| A02 | Unauthenticated/unapproved directory/publication denials; self-only requested status; private administrator review queue | Task/result ownership and all later protected operations |
+| A17 | Role-scoped network HTTP/SDK/CLI, MFA administrator decisions, protected agent key references and safe errors | Goals/tasks/approvals, planner-context integration and live authority |
+| A24 | Stored one-network bindings, unique agent principal, immutable owner mapping and forged cross-network/body/path denials | Live authority and full multi-owner deployment qualification |
+| A40 | Canonical exact definitions, immutable natural keys/conflict denial, local schema validation and no exact-fetch substitution | Provider acceptance, in-flight contracts and controlled handler upgrades |
+| A80 | Typed public requests/replies, bounded pages/cursors, command/revision/retry consistency, real native CLI and outage semantics | Delivery receipts, execution and cancellation semantics |
+
+`tests/test_directory.py` covers fixed reference digests/copy isolation,
+malformed/local schema rules, metadata/depth/wire bounds, public HTTP authentication
+and ordinary/control saturation, status-response identity/freshness, encoded
+exact fetch/large bodies and private CLI configuration. The six network
+integration cases cover real requested enrollment; MFA admission/exact contracts;
+forged bindings/unapproved visibility; concurrent enrollment/outage/restart;
+native CLI/pagination/grant recovery; and per-authenticated-publisher quotas.
+
+Final local commands (standard CPython 3.14.7, macOS arm64):
+
+```sh
+UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf --offline
+UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python tools/check.py
+UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv build --no-build-isolation --offline
+```
+
+With the final quota/ingress source, full pytest passes **116 tests**, **44
+explicit opt-in skips** (64.09 s). Ruff formatting/lint, strict mypy (64 source
+files), import boundaries, contract/OpenAPI/specification checks and frozen
+wheel/source builds pass. Wheel inspection confirms the packaged schema equals
+its authoritative source, migration inclusion and no private runtime/cache/key
+artifacts in either distribution. Changed documentation links and diff whitespace
+checks pass. The opt-in skips are not interpreted as Linux qualification.
+
+At `3d43ec1`, [real Linux service qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42216788103)
+passes **12 tests, zero failures/errors/skips** (434.497 s), including the seven
+existing service cases and five network enrollment/discovery/native CLI cases.
+Final quota and full-head qualification results are pending below; this ticket
+has not yet been marked complete or offered for merge.
+
+This is the stated slice of A01/A02/A17/A24/A40/A80. Inbox/outbox, physical disk
+admission and remaining coordinator quotas are 06; writable live authority and
+revocation are 07; peer acceptance/execution are 13/14; restricted workers are 15;
+controlled execution upgrades are 31; supported rootless/native topology and
+integrated release evidence remain 34 and later qualification tickets. The
+compatibility harness uses the pinned binary libpq extra and host networking.
+No deployment, worker execution or PR merge is performed by this ticket.

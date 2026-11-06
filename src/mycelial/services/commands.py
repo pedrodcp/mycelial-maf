@@ -21,7 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import require_schema
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge
+from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body
 
 
@@ -89,7 +89,7 @@ class CommandLedger:
         try:
             with self._engine.begin() as connection:
                 require_schema(connection, runtime=True)
-                self.store.authorize(
+                registered = self.store.authorize(
                     connection, identity.principal_id, target.scope, target.instance_id
                 )
                 # Serialize quota and duplicate-ID decisions across processes. Later
@@ -126,7 +126,10 @@ class CommandLedger:
                     "resultId": str(result_id),
                     "recordedAt": recorded_at.isoformat(),
                 }
-                charge(connection, len(rfc8785.dumps(metadata)), len(encoded))
+                control_bytes = len(rfc8785.dumps(metadata))
+                if self.store.settings.kind == "network" and registered.identity.kind == "agent":
+                    charge_publisher(connection, identity.principal_id, control_bytes, len(encoded))
+                charge(connection, control_bytes, len(encoded))
                 connection.execute(
                     text("INSERT INTO payload.command_results VALUES (:id,CAST(:body AS jsonb))"),
                     {"id": result_id, "body": encoded.decode()},

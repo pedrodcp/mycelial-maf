@@ -71,6 +71,8 @@ class IngressCapacity:
             max_workers=8, thread_name_prefix="service-ordinary"
         )
         self.ordinary_permits = threading.BoundedSemaphore(8)
+        self.large_ordinary_bodies = threading.BoundedSemaphore(8)
+        self.large_control_bodies = threading.BoundedSemaphore(8)
         self.source = RateGate(5, 10)
         self.principal = RateGate(20, 40)
         self.aggregate = RateGate(200, 400, 1)
@@ -167,6 +169,7 @@ class BoundedIngress:
             await self.app(scope, receive, send)
             return
         admitted = source_reserved = False
+        body_reservation: threading.BoundedSemaphore | None = None
         source = str((scope.get("client") or ("unknown", 0))[0])
         state: dict[str, Any] = {"ingress": self, "authenticated": False}
         try:
@@ -243,15 +246,28 @@ class BoundedIngress:
                 raise ServiceFault("rate_limited", 429)
             self.active += 1
             admitted = True
+            if length > 65536:
+                body_budget = (
+                    self.capacity.large_control_bodies
+                    if self.listener == "control"
+                    else self.capacity.large_ordinary_bodies
+                )
+                if not body_budget.acquire(blocking=False):
+                    raise ServiceFault("rate_limited", 429)
+                body_reservation = body_budget
             body = bytearray()
             async with asyncio.timeout(10):
                 while True:
                     message = await receive()
                     if message["type"] == "http.disconnect":
                         return
-                    body.extend(message.get("body", b""))
-                    if len(body) > 1048576:
+                    chunk = message.get("body", b"")
+                    received_size = len(body) + len(chunk)
+                    if received_size > 1048576:
                         raise ServiceFault("payload_too_large", 413)
+                    if received_size > length:
+                        raise ServiceFault("invalid_request", 400)
+                    body.extend(chunk)
                     if not message.get("more_body", False):
                         break
                 if len(body) != length or (scope.get("method") in {"GET", "HEAD"} and body):
@@ -275,6 +291,8 @@ class BoundedIngress:
                 scope, receive, send
             )
         finally:
+            if body_reservation is not None:
+                body_reservation.release()
             if source_reserved and state["authenticated"]:
                 self.capacity.source.refund(source)
             if admitted:

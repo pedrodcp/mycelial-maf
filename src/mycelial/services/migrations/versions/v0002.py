@@ -13,6 +13,11 @@ def upgrade() -> None:
     op.execute("""
     CREATE UNIQUE INDEX one_agent_principal ON control.principals(agent_id)
         WHERE kind='agent';
+    CREATE TABLE control.publication_usage (
+        principal_id uuid PRIMARY KEY REFERENCES control.principals,
+        control_bytes bigint NOT NULL DEFAULT 0 CHECK(control_bytes BETWEEN 0 AND 4194304),
+        payload_bytes bigint NOT NULL DEFAULT 0 CHECK(payload_bytes BETWEEN 0 AND 16777216)
+    );
     CREATE TABLE control.memberships (
         agent_id uuid PRIMARY KEY,
         principal_id uuid UNIQUE NOT NULL REFERENCES control.principals,

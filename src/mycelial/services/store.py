@@ -41,6 +41,34 @@ def charge(connection: Connection, control: int, payload: int) -> None:
         raise ServiceFault("rate_limited", 429)
 
 
+def charge_publisher(
+    connection: Connection, principal_id: UUID, control: int, payload: int
+) -> None:
+    """Charge the authenticated publisher's retained records, never a body-selected identity.
+
+    Call within the same transaction and global admission lock as publication/result
+    writes. Quota counters are bounded bookkeeping, not another publication payload.
+    """
+    connection.execute(
+        text(
+            "INSERT INTO control.publication_usage(principal_id) VALUES (:principal) "
+            "ON CONFLICT DO NOTHING"
+        ),
+        {"principal": principal_id},
+    )
+    accepted = connection.execute(
+        text(
+            "UPDATE control.publication_usage SET control_bytes=control_bytes+:control,"
+            "payload_bytes=payload_bytes+:payload WHERE principal_id=:principal "
+            "AND control_bytes+:control BETWEEN 0 AND 4194304 "
+            "AND payload_bytes+:payload BETWEEN 0 AND 16777216 RETURNING principal_id"
+        ),
+        {"principal": principal_id, "control": control, "payload": payload},
+    ).scalar_one_or_none()
+    if accepted is None:
+        raise ServiceFault("rate_limited", 429)
+
+
 class ControlStore:
     """Read only operator-provisioned identity; no body claim can create a principal."""
 
@@ -83,6 +111,7 @@ class ControlStore:
                             ('control.memberships',ARRAY['SELECT','INSERT','UPDATE']),
                             ('control.directory_entries',ARRAY['SELECT','INSERT','UPDATE']),
                             ('control.capabilities',ARRAY['SELECT','INSERT']),
+                            ('control.publication_usage',ARRAY['SELECT','INSERT','UPDATE']),
                             ('payload.capability_bodies',ARRAY['SELECT','INSERT'])
                         ) AS p(table_name,operations)
                         CROSS JOIN LATERAL unnest(p.operations) AS u(operation)

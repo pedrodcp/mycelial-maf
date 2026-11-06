@@ -41,7 +41,7 @@ class IdentityHttp:
         """Bound synchronous callers while async cancellation covers headers and body."""
         if response_limit not in {65536, 1048576}:
             raise ValueError("invalid_transport_response_limit")
-        if type(request_deadline) is not int or request_deadline not in {5, 10}:
+        if request_deadline not in {5, 10}:
             raise ValueError("invalid_transport_deadline")
         self._response_limit = response_limit
         self._request_deadline = request_deadline

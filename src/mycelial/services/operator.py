@@ -254,8 +254,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
     )
     if connection.execute(text("SELECT kind FROM control.instance")).scalar_one() == "network":
         statements += (
-            "GRANT SELECT,INSERT,UPDATE ON control.memberships,"
-            f"control.directory_entries TO {role}",
+            "GRANT SELECT,INSERT,UPDATE ON control.memberships,control.directory_entries,"
+            f"control.publication_usage TO {role}",
             f"GRANT SELECT,INSERT ON control.capabilities,payload.capability_bodies TO {role}",
         )
     for statement in statements:

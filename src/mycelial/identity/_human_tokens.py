@@ -50,12 +50,6 @@ def _common(claims: dict[str, Any], profile: ManagementProfile) -> None:
         or not 0 < expires - issued <= 300
         or now >= expires
     ):
-        print(
-            "[DEBUG-05-timing]",
-            issued if type(issued) is int else "non-integer",
-            expires if type(expires) is int else "non-integer",
-            now,
-        )
         raise IdentityDenied("management_token_not_fresh")
     if "nbf" in claims and (type(claims["nbf"]) is not int or claims["nbf"] > now + 5):
         raise IdentityDenied("management_token_not_yet_valid")

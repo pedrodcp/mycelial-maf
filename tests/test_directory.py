@@ -72,6 +72,7 @@ def test_network_enrollment_requires_authentication_at_public_http_boundary(tmp_
     import asyncio
     import base64
     import threading
+    from collections.abc import AsyncIterator
     from typing import Any
 
     import httpx2
@@ -212,6 +213,54 @@ def test_network_enrollment_requires_authentication_at_public_http_boundary(tmp_
                 assert admitted.status_code == 401
             finally:
                 released.set()
+                await asyncio.gather(*pending)
+
+        # Bound large incomplete uploads before buffering; control calls remain
+        # available while the public byte budget is occupied.
+        body_ready, release_body = asyncio.Event(), asyncio.Event()
+        entered = 0
+
+        async def large_body() -> AsyncIterator[bytes]:
+            nonlocal entered
+            entered += 1
+            if entered == 8:
+                body_ready.set()
+            await release_body.wait()
+            yield b"x" * 1048576
+
+        async with (
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=application, client=("203.0.113.5", 10001)),
+                base_url=settings.public_origin,
+            ) as public,
+            httpx2.AsyncClient(
+                transport=httpx2.ASGITransport(app=control_application),
+                base_url=settings.control_origin,
+            ) as control,
+        ):
+            headers = {"Content-Length": "1048576", "Content-Type": "application/json"}
+            pending = [
+                asyncio.create_task(
+                    public.post(
+                        f"/v1/networks/{network}/capabilities",
+                        content=large_body(),
+                        headers=headers,
+                    )
+                )
+                for _ in range(8)
+            ]
+            try:
+                await asyncio.wait_for(body_ready.wait(), 2)
+                denied = await public.post(
+                    f"/v1/networks/{network}/capabilities", content=b"x" * 1048576, headers=headers
+                )
+                assert denied.status_code == 429
+                admitted = await control.post(
+                    f"/v1/networks/{network}/membership/commands", json={}
+                )
+                assert admitted.status_code == 401
+            finally:
+                release_body.set()
                 await asyncio.gather(*pending)
 
     try:

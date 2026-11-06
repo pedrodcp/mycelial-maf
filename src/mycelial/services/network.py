@@ -21,7 +21,7 @@ from mycelial.services.database import require_schema
 from mycelial.services.pagination import PageQuery
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge
+from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body, encode_component
 
 
@@ -128,6 +128,9 @@ class NetworkStore:
                 "revision": 0,
             }
             record_bytes, entry_bytes = rfc8785.dumps(record), rfc8785.dumps(entry)
+            charge_publisher(
+                connection, identity.principal_id, len(record_bytes) + len(entry_bytes), 0
+            )
             charge(connection, len(record_bytes) + len(entry_bytes), 0)
             connection.execute(
                 text(
@@ -417,6 +420,9 @@ class NetworkStore:
             encoded = rfc8785.dumps(record)
             if len(encoded) > 65536:
                 raise ServiceFault("payload_too_large", 413)
+            charge_publisher(
+                connection, identity.principal_id, len(encoded) - old["logical_bytes"], 0
+            )
             charge(connection, len(encoded) - old["logical_bytes"], 0)
             connection.execute(
                 text(
@@ -486,6 +492,7 @@ class NetworkStore:
                     if existing != definition.sha256:
                         raise ServiceFault("conflict", 409)
                     return publication
+                charge_publisher(connection, identity.principal_id, len(metadata), len(body))
                 charge(connection, len(metadata), len(body))
                 connection.execute(
                     text(

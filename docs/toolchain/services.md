@@ -21,8 +21,8 @@ The exact `DiagnosticsRecord` contains only agent/build/schema/profile/state,
 fixed fault categories and observation time.
 
 `/health/live` and `/health/ready` are local-only, coarse probes. Forwarded headers
-are not trusted. The network process has health/readiness but no business routes
-yet. Unimplemented routes return 404; the CLI keeps their commands unavailable.
+are not trusted. The [network enrollment/directory guide](directory.md) documents its authenticated
+business routes. Unimplemented routes return 404; the CLI keeps their commands unavailable.
 `restricted_linux` deliberately fails readiness until restricted workers land.
 
 ## Operator configuration
@@ -34,9 +34,9 @@ hooks. This synthetic agent example shows every required field:
 ```toml
 version = 1
 kind = "agent"
-instance_id = "00000000-0000-0000-0000-000000000402"
-owner_id = "00000000-0000-0000-0000-000000000401"
-network_id = "00000000-0000-0000-0000-000000000400"
+instance_id = "00000000-0000-4000-8000-000000000402"
+owner_id = "00000000-0000-4000-8000-000000000401"
+network_id = "00000000-0000-4000-8000-000000000400"
 public_origin = "https://agent.example.test:8443/"
 control_origin = "https://agent.example.test:8444/"
 listen_host = "127.0.0.1"
@@ -94,7 +94,7 @@ reference, then run explicitly:
 mycelial database migrate --migrator migrator.toml
 ```
 
-Runtime startup never migrates. Alembic revision `0001_services` is packaged with
+Runtime startup never migrates. Alembic migration head `0002_directory` is packaged with
 the distribution. Migration takes a transaction-scoped per-database advisory lock;
 downgrade is unavailable. Bootstrap uses the migrator engine and reviewed
 principal records through the public operator API:
@@ -113,7 +113,7 @@ settings = load_settings(Path("service.toml"))
 migrator = load_database_settings(Path("migrator.toml"))
 registration = PrincipalRegistration(
     identity=PrincipalIdentity(
-        principal_id=UUID("00000000-0000-0000-0000-000000000301"),
+        principal_id=UUID("00000000-0000-4000-8000-000000000301"),
         issuer=settings.trusts[0].issuer,
         subject="operator-reviewed-issuer-subject",
         client_id="mycelial-native-owner",
@@ -150,10 +150,12 @@ roles and no runtime database/schema CREATE or TEMP privilege.
 
 Ingress enforces control bodies 1 MiB, headers 16 KiB/100 fields,
 10 s request deadlines, 5 s TLS handshake and 2 s keepalive. The command wire
-decoder enforces JSON depth 32 at the transaction seam; HTTP mutation routes
-remain unavailable. Compression and
-transfer encoding are rejected. Authentication runs in eight bounded executor
-slots; cancellation retains the slot until underlying work actually ends.
+decoder enforces JSON depth 32 at the transaction seam. Network mutation routes
+use the same bounded decoder. Compression and transfer encoding are rejected.
+Each listener has eight bounded executor slots; cancellation retains the slot
+until underlying work actually ends. Bodies over 64 KiB reserve one of eight
+buffer slots per listener before receiving bytes. Actual bytes cannot exceed
+the declared Content-Length, including while a request is incomplete.
 Unauthenticated attempts are limited to 5/s burst 10 per source, authenticated
 calls 20/s burst 40 per principal and aggregate requests 200/s burst 400.
 Admission precedes malformed-header/path rejection; only successfully
@@ -165,8 +167,9 @@ every invocation. Same principal/command ID plus identical content returns the
 committed result; changed content or stale revision returns 409. Trusted handlers
 lock/mutate through the supplied transaction only, without external effects or
 independent commits. Quota accounting, mutation and result commit atomically;
-exceptions roll back all changes. The compatibility harness exercises this
-foundation because domain mutation routes arrive in later tickets.
+exceptions roll back all changes. The network enrollment, admission and directory
+commands use this foundation; the operator harness additionally exercises generic
+mutation rollback and revision races. Owner-domain mutations remain in later tickets.
 
 Ordinary control accounting is capped at 124 MiB, preserving the approved 4 MiB
 safety reserve; payload is capped at 256 MiB. Bootstrap metadata, replay proofs
@@ -174,7 +177,8 @@ and command receipts/results charge canonical logical bytes. This is the initial
 storage foundation; broader inbox/outbox/coordinator quota behavior belongs to
 06. JSON rejects duplicate keys, nonfinite numbers and invalid canonical values.
 The pagination value type bounds pages to 25 by default/100 maximum and cursors
-to 512 URL-safe characters; record-list endpoints arrive in their owning tickets.
+to 512 URL-safe characters. Network membership/directory pages are implemented;
+owner record-list endpoints arrive in their owning tickets.
 
 Errors expose only `requestId`, an allowlisted category and a generic message.
 Required authority/transport outages return 503 and CLI exit 7. Invalid credentials
@@ -194,7 +198,7 @@ The CLI uses the same boundary:
 
 ```sh
 mycelial auth login --profile owner.json
-mycelial diagnostics --profile owner.json --url https://agent.example.test:8444/ --agent-id 00000000-0000-0000-0000-000000000402 --json
+mycelial diagnostics --profile owner.json --url https://agent.example.test:8444/ --agent-id 00000000-0000-4000-8000-000000000402 --json
 mycelial auth logout --profile owner.json
 ```
 
@@ -248,7 +252,7 @@ database outage and recovery, and a separately controlled owner cluster.
 This host-networked Linux compatibility harness uses the approved binary libpq
 extra. It establishes service-component behavior, not rootless topology, production
 C-driver/image security, restricted job workers or complete deployment isolation.
-No workers start and no worker credential-delivery path is enabled here. Tickets
-05/06/07 add domain routes, delivery and live authority; 15 adds restricted workers;
+No workers start and no worker credential-delivery path is enabled here. Ticket 05 adds [enrollment/directory routes](directory.md);
+06/07 add delivery and live authority; 15 adds restricted workers;
 34 and later qualification tickets establish supported deployments and release
 gates. Exact passing runs and acceptance mapping are recorded in the ticket Answer.
