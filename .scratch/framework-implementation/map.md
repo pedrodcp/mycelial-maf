@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–05 landed in `develop`; ticket 06 is implemented, independently reviewed and qualified, awaiting PR review/integration. Tickets 07–40 remain unstarted.
+Status: tickets 01–06 landed in `develop`; ticket 07 is claimed and in progress. Tickets 08–40 remain unstarted.
 
 ## Source and working rules
 
@@ -264,3 +264,11 @@ the full specification requirements even where several tickets share an ID.
 - Ticket 07 awaits review/integration of 06. Live peer authority, business
   acceptance/execution, event planning, cancellation, retention and integrated
   deployment/release gates remain in their owning tickets; M1 is not complete.
+
+## Current execution authorization (2026-11-06)
+
+The user authorized progressing all remaining tickets at their dependency frontier,
+using separate branches/worktrees for independent tickets, and squash merging each
+feature PR only after required checks and independent reviews. There is no
+reference workload hardware available: tickets 38 and 39 remain pending, and
+40 remains blocked by them. No paid infrastructure is authorized.

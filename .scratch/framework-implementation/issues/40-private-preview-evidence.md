@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 39
 Milestone: M6
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Blocked on ticket 38/39 reference workload and soak evidence; no release claim.
+Updated: 2026-11-06
 
 **What to build:** A reviewer can decide whether the private v0.1 preview meets every approved release gate using a complete reproducible evidence package and operator instructions.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-06: Blocked on ticket 38/39 reference workload and soak evidence; no release claim. This records scope only; approved blocking edges and acceptance gates remain unchanged.

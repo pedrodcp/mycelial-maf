@@ -87,6 +87,28 @@ class DeliveryClient:
             raise ServiceFault("invalid_service_response")
         return cast(EventReceipt, result)
 
+    def publish_membership_event(self, content: bytes) -> EventReceipt:
+        """Publish a registered network-service hint; a receipt grants no peer authority."""
+        event = event_submission(content)
+        uri = self.base.replace("/v1/owner/agents/", "/v1/agents/") + "events"
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "POST",
+            uri,
+            "network:membership:publish",
+            "EventReceipt",
+            202,
+            rfc8785.dumps(event.body),
+        )
+        if (
+            result["eventRef"] != {"sourceId": event.source_id, "eventId": event.event_id}
+            or result["typeRef"] != event.body["typeRef"]
+            or result["bodySha256"] != event.sha256
+        ):
+            raise ServiceFault("invalid_service_response")
+        return cast(EventReceipt, result)
+
     def read_receipt(self, command_id: UUID) -> ApiReceipt:
         """Read recorded peer delivery separately from a work-request/task decision."""
         result = self._request(

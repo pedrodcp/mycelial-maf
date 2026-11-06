@@ -19,6 +19,7 @@ import rfc8785
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from mycelial.services.authority import LiveAuthority
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.delivery import DeliveryStore, reserve_queue
@@ -38,9 +39,17 @@ class OutgoingDelivery:
 class DeliveryCoordinator:
     """Own at most one ten-second lease and fail closed after loss or replacement."""
 
-    def __init__(self, delivery: DeliveryStore) -> None:
+    def __init__(
+        self,
+        delivery: DeliveryStore,
+        *,
+        authority: LiveAuthority | None = None,
+        compatibility_only: bool = False,
+    ) -> None:
         """Give every process start a new identity; never reuse a previous claim."""
         self.delivery = delivery
+        self.authority = authority
+        self.compatibility_only = compatibility_only
         self.holder = uuid4()
         self.generation = 0
         self._valid_until = 0.0
@@ -234,9 +243,43 @@ class DeliveryCoordinator:
         external effect. Lost responses remain uncertain and retry only the same
         message identity with fresh authentication at the transport boundary.
         """
+        if self.authority is None and not self.compatibility_only:
+            raise ServiceFault("authority_unconfigured")
+        permit = None
+        selected = None
+        if self.authority is not None:
+            try:
+                with self.delivery.store.pools.ordinary.begin() as connection:
+                    self._fence(connection)
+                    selected = (
+                        connection.execute(
+                            text(
+                                "SELECT o.intent_id,p.body FROM control.outbox o JOIN "
+                                "payload.deliveries p "
+                                "ON p.id=o.intent_id WHERE o.state<>'recorded' AND "
+                                "o.due_at<=clock_timestamp() AND "
+                                "(o.claim_generation<>:generation OR "
+                                "o.claim_until<=clock_timestamp()) "
+                                "ORDER BY o.due_at,o.intent_id LIMIT 1"
+                            ),
+                            {"generation": self.generation},
+                        )
+                        .mappings()
+                        .one_or_none()
+                    )
+                if selected is None:
+                    return False
+                permit = self.authority.verify(
+                    UUID(selected["body"]["senderAgentId"]),
+                    UUID(selected["body"]["recipientAgentId"]),
+                )
+            except SQLAlchemyError:
+                raise ServiceFault("storage_unavailable") from None
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
                 self._fence(connection)
+                # Keep the global order: coordinator, usage, then disk evidence.
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 check_disk(connection, dispatch=True)
                 row = (
                     connection.execute(
@@ -256,6 +299,10 @@ class DeliveryCoordinator:
                 )
                 if row is None:
                     return False
+                if self.authority is not None and permit is not None:
+                    if selected is None or selected["intent_id"] != row["intent_id"]:
+                        return False
+                    self.authority.assert_current(connection, permit)
                 attempt = row["attempt_generation"] + 1
                 connection.execute(
                     text(

@@ -164,11 +164,33 @@ class NetworkClient:
         command_id: UUID,
     ) -> MembershipRecord:
         """Submit one revision-checked administrator admission decision."""
+        return self._manage(agent, expected_revision, reason_code, "approved", command_id)
+
+    def suspend(
+        self, agent: UUID, expected_revision: int, reason_code: str, *, command_id: UUID
+    ) -> MembershipRecord:
+        """Withdraw membership without claiming that in-flight remote work stopped."""
+        return self._manage(agent, expected_revision, reason_code, "suspended", command_id)
+
+    def remove(
+        self, agent: UUID, expected_revision: int, reason_code: str, *, command_id: UUID
+    ) -> MembershipRecord:
+        """Permanently close this registration; removal never reassigns its identity."""
+        return self._manage(agent, expected_revision, reason_code, "removed", command_id)
+
+    def _manage(
+        self,
+        agent: UUID,
+        expected_revision: int,
+        reason_code: str,
+        state: Literal["approved", "suspended", "removed"],
+        command_id: UUID,
+    ) -> MembershipRecord:
         body = {
             "commandId": str(command_id),
             "agentId": str(agent),
             "expectedRevision": expected_revision,
-            "state": "approved",
+            "state": state,
             "reasonCode": reason_code,
         }
         validate_record("MembershipCommand", body)
@@ -178,7 +200,7 @@ class NetworkClient:
         if (
             result["networkId"] != str(self.network_id)
             or result["agentId"] != str(agent)
-            or result["state"] != "approved"
+            or result["state"] != state
             or result["revision"] != expected_revision + 1
         ):
             raise ServiceFault("invalid_service_response")

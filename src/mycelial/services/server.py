@@ -12,17 +12,22 @@ import logging
 import signal
 import socket
 import ssl
+from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 from uvicorn.server import ServerState
 
+from mycelial.services.agent_configuration import load_agent_profile
+from mycelial.services.authority import AuthorityStore, LiveAuthority
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
 from mycelial.services.network import NetworkStore
+from mycelial.services.network_client import NetworkClient
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
@@ -156,6 +161,7 @@ async def _serve(
     applications: tuple[BoundedIngress, BoundedIngress],
     context: ssl.SSLContext,
     coordinator: DeliveryCoordinator | None = None,
+    authority: LiveAuthority | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -191,6 +197,23 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(poll()))
+        if authority is not None:
+
+            async def reconcile() -> None:
+                while not stopped.is_set():
+                    started = loop.time()
+                    try:
+                        await applications[0].capacity.run(authority.reconcile, control=False)
+                    except ServiceFault:
+                        pass
+                    try:
+                        await asyncio.wait_for(
+                            stopped.wait(), timeout=max(0.01, 5 - (loop.time() - started))
+                        )
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(reconcile()))
         stopping = asyncio.create_task(stopped.wait())
         await asyncio.wait([*accepting, stopping], return_when=asyncio.FIRST_COMPLETED)
         for task in accepting:
@@ -218,6 +241,8 @@ def serve(settings: ServiceSettings) -> None:
     """Check authority/TLS before binding; run no migration, replica or worker launcher."""
     pools = DatabasePools(settings.database, settings.kind)
     runtime: ServiceRuntime | None = None
+    network_client: NetworkClient | None = None
+    network_session = None
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
     try:
         store = ControlStore(pools, settings)
@@ -230,20 +255,52 @@ def serve(settings: ServiceSettings) -> None:
             logging.getLogger(name).disabled = True
         network = NetworkStore(store) if settings.kind == "network" else None
         delivery = DeliveryStore(store) if settings.kind == "agent" else None
-        coordinator = DeliveryCoordinator(delivery) if delivery is not None else None
+        authority_store = AuthorityStore(store) if settings.kind == "agent" else None
+        authority = None
+        if settings.network_agent_profile is not None and settings.network_origin is not None:
+            profile = load_agent_profile(Path(settings.network_agent_profile))
+            if (
+                str(profile.agent_id) != settings.instance_id
+                or str(profile.network_id) != settings.network_id
+            ):
+                raise ServiceFault("network_identity_binding_mismatch")
+            tls = ssl.create_default_context(cafile=settings.network_ca_file)
+            network_session = profile.token_client(tls)
+            network_client = NetworkClient(
+                settings.network_origin, UUID(settings.network_id), network_session, tls=tls
+            )
+            if authority_store is not None:
+                authority = LiveAuthority(authority_store, network_client)
+        coordinator = (
+            DeliveryCoordinator(delivery, authority=authority) if delivery is not None else None
+        )
         capacity = IngressCapacity(log_descriptor=1)
         applications = (
             create_app(
-                runtime, listener="public", capacity=capacity, network=network, delivery=delivery
+                runtime,
+                listener="public",
+                capacity=capacity,
+                network=network,
+                delivery=delivery,
+                authority=authority_store,
             ),
             create_app(
-                runtime, listener="control", capacity=capacity, network=network, delivery=delivery
+                runtime,
+                listener="control",
+                capacity=capacity,
+                network=network,
+                delivery=delivery,
+                authority=authority_store,
             ),
         )
-        asyncio.run(_serve(settings, applications, settings.tls_context(), coordinator))
+        asyncio.run(_serve(settings, applications, settings.tls_context(), coordinator, authority))
     finally:
         if applications is not None:
             applications[0].close()
         elif runtime is not None:
             runtime.close()
+        if network_client is not None:
+            network_client.close()
+        if network_session is not None:
+            network_session.close()
         pools.close()

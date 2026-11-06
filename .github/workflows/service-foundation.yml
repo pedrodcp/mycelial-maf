@@ -49,12 +49,14 @@ jobs:
           MYCELIAL_SERVICE_INTEGRATION: '1'
           MYCELIAL_DIRECTORY_INTEGRATION: '1'
           MYCELIAL_DELIVERY_INTEGRATION: '1'
+          MYCELIAL_AUTHORITY_INTEGRATION: '1'
           MYCELIAL_SERVICE_IMAGE: mycelial-service-compat:local
           XDG_DATA_HOME: ${{ runner.temp }}/mycelial-service-credentials
         run: |
           mkdir -p build
           dbus-run-session -- bash -e -c '
             python -c "import secrets; print(secrets.token_urlsafe(32))" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            uv run --frozen --no-sync python -m pytest tests/integration/test_live_authority.py --tb=short --no-showlocals --junitxml=build/authority-results.xml
             uv run --frozen --no-sync python -m pytest tests/integration/test_delivery_postgres.py --tb=short --no-showlocals --junitxml=build/delivery-results.xml
             uv run --frozen --no-sync python -m pytest tests/integration/test_services_postgres.py tests/integration/test_network_directory.py --tb=short --no-showlocals --junitxml=build/service-results.xml
           '
@@ -65,6 +67,7 @@ jobs:
         with:
           name: service-foundation-evidence
           path: |
+            build/authority-results.xml
             build/delivery-results.xml
             build/service-results.xml
             build/service-image-manifest.json

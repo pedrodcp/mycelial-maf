@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 06
 Milestone: M1
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementation and qualification in progress.
+Updated: 2026-11-06
 
 **What to build:** Membership suspension, identity revocation and authority outages block affected fresh operations while preserving durable state and visible in-flight uncertainty.
 
@@ -37,3 +37,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-06: Claimed on `codex/07-live-authority-changes` from merged ticket 06 (`252dc3e`). Authorized TDD seams: public HTTP/SDK/CLI and explicit PostgreSQL/Keycloak compatibility harness. Later peer business and worker gates stay closed.

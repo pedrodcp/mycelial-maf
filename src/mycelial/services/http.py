@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mycelial.services.authority import AuthorityStore
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
@@ -319,6 +320,7 @@ def create_app(
     capacity: IngressCapacity | None = None,
     network: NetworkStore | None = None,
     delivery: DeliveryStore | None = None,
+    authority: AuthorityStore | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -371,6 +373,27 @@ def create_app(
         return JSONResponse(await shared.run(runtime.diagnostics))
 
     if runtime.settings.kind == "agent":
+
+        @app.post("/v1/agents/{agent_id}/events")
+        async def membership_event(request: Request, agent_id: str) -> JSONResponse:
+            if agent_id != runtime.settings.instance_id:
+                raise ServiceFault("not_found", 404)
+            identity = await shared.run(
+                runtime.authenticate_membership_event,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                request.url.path,
+                control=False,
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            if authority is None:
+                raise ServiceFault("authority_unconfigured")
+            return JSONResponse(
+                await shared.run(authority.receive_event, identity, await request.body()),
+                status_code=202,
+            )
 
         @app.post("/v1/owner/agents/{agent_id}/events")
         async def owner_event(request: Request, agent_id: str) -> JSONResponse:

@@ -58,6 +58,7 @@ class NetworkStore:
         self.store = store
         self.network = UUID(store.settings.network_id)
         self.ledger = CommandLedger(store)
+        self.safety_ledger = CommandLedger(store, safety=True)
         self.ordinary_ledger = CommandLedger(store, control=False)
 
     def _authorize(
@@ -160,14 +161,8 @@ class NetworkStore:
         )
 
     def manage(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
-        """Let only the sole administrator approve or reject a requested admission.
-
-        Suspension/removal of admitted members and live revocation are ticket 07;
-        those transitions remain unavailable rather than implying stopping effects.
-        """
+        """Apply revision-checked lifecycle changes without claiming remote stopping."""
         body = _body(content, "MembershipCommand")
-        if body["state"] == "suspended":
-            raise ServiceFault("temporarily_unavailable")
         agent = UUID(body["agentId"])
         target = CommandTarget(
             "POST",
@@ -198,7 +193,13 @@ class NetworkStore:
 
         def mutate(connection: Connection) -> dict[str, Any]:
             row = current(connection)
-            if row["state"] != "requested":
+            transitions = {
+                "requested": {"approved", "removed"},
+                "approved": {"suspended", "removed"},
+                "suspended": {"approved", "removed"},
+                "removed": set(),
+            }
+            if body["state"] not in transitions[row["state"]]:
                 raise ServiceFault("conflict", 409)
             record = dict(row["record"])
             record.update(
@@ -225,7 +226,9 @@ class NetworkStore:
             )
             return record
 
-        return self.ledger.execute(identity, target, content, lock_revision=revision, mutate=mutate)
+        # Existing suspension/removal must retain access to the safety reserve.
+        ledger = self.safety_ledger if body["state"] in {"suspended", "removed"} else self.ledger
+        return ledger.execute(identity, target, content, lock_revision=revision, mutate=mutate)
 
     def members(self, identity: AuthenticatedIdentity, query: PageQuery) -> dict[str, Any]:
         """Restrict the admission queue and owner bindings to the current administrator."""

@@ -1,0 +1,110 @@
+# Live authority changes (ticket 07)
+
+This component extends the private TLS service foundation. It does not enable
+peer work/task routes, worker sessions, policies, task stopping or release gates.
+The live PostgreSQL/Keycloak compatibility tests are opt-in Linux checks, distinct
+from the reference 50-agent workload and soak measurements.
+
+## Provisioning and compatibility
+
+Apply forward-only migration `0004_authority` with the migrator, then explicitly
+run `grant_runtime` with operator credentials. Runtime has no DML permission on
+`identity_revocations` or `membership_publishers`; it cannot establish its own
+publisher or erase compromise evidence. Configuration and keys remain private
+external files, outside source and logs. Existing owner-only trust profiles remain
+valid and cannot authenticate peer membership events.
+
+For one issuer serving both roles, configure `audiences = ["owner-api", "peer-api"]`
+and `peer_audience = "peer-api"`. Exactly one other audience is the management
+resource. A separate peer-only issuer may contain only its explicit peer audience;
+it grants no owner route access. JWTs must address exactly the selected resource;
+combined owner/peer audience tokens, ambiguous selectors, and exchanged audiences
+are denied. Network API profiles continue to select their single network audience.
+
+Register the exact network-service principal in the agent's operator-controlled
+registry, with its network binding and `network:membership:publish` scope. Call
+`register_membership_publisher(engine, network_id, principal_id)` once. It cannot
+be substituted with an administrator, owner or admitted agent. The public route
+`POST /v1/agents/{agentId}/events` currently accepts only this membership publisher;
+other peer event types remain unavailable.
+
+`DeliveryClient.publish_membership_event` sends an `EventSubmission` with sourceId
+set to the configured network UUID, typeRef `{name: "membership.changed", version:
+"1"}`, and an exact `MembershipRecord` payload. Keep the event ID and canonical
+content unchanged for a retry; transport authentication uses a new DPoP proof.
+Identical retries return the original receipt. Changed content conflicts. The
+receipt reports durable processing of the hint, never business acceptance or
+confirmed remote stopping. Records consume bounded control storage and bypass
+ordinary inbox/payload queues using the existing safety reserve.
+
+To enable the periodic network check, configure `network_origin`,
+`network_agent_profile` (the existing strict agent-profile JSON with private key
+file references), and optionally `network_ca_file`. Profile agent/network IDs must
+match the runtime. Directory advertisements never select this trust. The supplied
+container fixture copies only these explicit keys and CA references into its
+read-only private service mount.
+
+## Enforcement and recovery
+
+Administrator SDK/CLI operations `approve`, `suspend` and `remove` retain command
+identity, expected revision and exact reason binding. Removed registrations cannot
+reopen. Suspension/removal updates use reserved control storage, preserving
+management under ordinary queue/disk pressure.
+
+Events retain the highest observed revision and can only hold authority. A fresh
+online status response must bind the random query, network, exact agent IDs,
+observation time, revision and state. Same-revision contradictory state fails
+closed; older events cannot overwrite current facts. Only a consistent equal or
+newer live response can clear a hint. Learned suspension facts commit even if
+another member in the same batch is stale or conflicting. No response or event
+changes a task, goal, grant or deadline; reinstatement cannot revive them.
+
+`LiveAuthority.verify(sender, recipient)` performs a new online exchange every
+time. Network loss never uses a cached approval and retains owner-visible holds.
+The coordinator closes SQL before remote I/O, then rechecks the exact observation
+revisions, local clock, leadership and disk boundary under the storage lock before
+committing an uncertain dispatch. Dispatch without a configured authority gate is
+closed; the explicit `compatibility_only` switch exists solely for the ticket 06
+delivery harness. Production installs no peer business transport in this ticket.
+
+Active compatibility subjects persist separately from historical event subjects.
+Verification activates its pair; the trusted owner of a closed collaboration calls
+`deactivate`. Polling runs every five seconds on ordinary workers/pools, one active
+batch of at most 50 per pass with a fair cursor. The component test qualifies the
+10-second revision-observation bound for its active pair. Later task ownership
+and load qualification must prove the bound for all supported active concurrency;
+the batch size is not a network membership capacity limit. Historical event-only
+subjects do not starve active polling or consume an unbounded scan.
+
+Use `revoke_identity` with operator credentials to append an irreversible issuer
+kid, registered client ID or proof thumbprint denial. Every authenticated call
+checks this durable table even with a fresh cached issuer key and unexpired token.
+Restart does not erase denials. Rotate to new keys explicitly under the owning
+issuer/client operator authority; existing identity compatibility tests exercise
+real issuer overlap, client/proof rotation and bounded unknown-key refresh.
+Runtime also compares application/database clocks on each authority boundary;
+clock divergence over five seconds denies fresh operations. Token leeway does not
+extend business deadlines.
+
+Owner-authenticated diagnostics expose bounded safe reason categories, including
+membership state/authority loss and known identity compromise. Records and pending
+or uncertain outbox rows remain intact. Suspension can race after a cross-host
+status response or after a local dispatch claim. Local state records uncertainty;
+it cannot recall disclosed data or prove that an unreachable remote process
+stopped. Worker-safe stopping and task outcome reconciliation belong to later
+execution tickets.
+
+## Qualification commands
+
+```sh
+UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf --offline
+UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python tools/check.py
+MYCELIAL_AUTHORITY_INTEGRATION=1 MYCELIAL_SERVICE_IMAGE=mycelial-service-compat:local .venv/bin/python -m pytest tests/integration/test_live_authority.py --tb=short --no-showlocals
+```
+
+The service workflow builds the frozen image and runs the real authority cases,
+then the existing delivery and service/directory regression cases. The identity
+workflow separately runs real issuer/client/proof rotation. Only safe JUnit and
+public build manifests are retained; fixture keys, tokens, passwords and profiles
+are excluded. Individual acceptance slices are A12/A13/A61/A63; whole integrated
+acceptance and workload/release qualification remain pending.

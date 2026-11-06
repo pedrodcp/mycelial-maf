@@ -42,6 +42,10 @@ class ServiceState(Protocol):
         """Require a current stored relationship for the selected resource."""
         ...
 
+    def check_identity_trust(self, issuer: str, kid: str, client: str, proof: str) -> None:
+        """Recheck trusted clock and durable operator denials before each protected call."""
+        ...
+
     def consume(self, use: ProofUse) -> None:
         """Durably consume a unique proof within its storage budget."""
         ...
@@ -73,9 +77,14 @@ class ServiceRuntime:
                 tls = ssl.create_default_context(cafile=trust.ca_file)
                 keys = TrustedIssuerKeys(profile, tls=tls, transport=transport)
                 self.keys[profile.issuer] = keys
-                self.verifiers[profile.issuer] = ServiceVerifier(profile, keys, state)
+                self.verifiers[profile.issuer] = ServiceVerifier(
+                    profile, keys, state, trust_check=state.check_identity_trust
+                )
                 self.ordinary_verifiers[profile.issuer] = ServiceVerifier(
-                    profile, keys, self.ordinary_state
+                    profile,
+                    keys,
+                    self.ordinary_state,
+                    trust_check=self.ordinary_state.check_identity_trust,
                 )
         except OSError, ValueError, ssl.SSLError:
             self.close()
@@ -130,6 +139,23 @@ class ServiceRuntime:
             "owner:event:publish",
             self.settings.public_origin,
             frozenset({"owner_human", "owner_service"}),
+            ordinary=True,
+        )
+
+    def authenticate_membership_event(
+        self, authorization: str, proof: str, path: str
+    ) -> AuthenticatedIdentity:
+        """Authenticate only the network-service role on the ordinary peer event ingress."""
+        if self.settings.kind != "agent":
+            raise ServiceFault("not_found", 404)
+        return self._authenticate(
+            authorization,
+            proof,
+            "POST",
+            path,
+            "network:membership:publish",
+            self.settings.public_origin,
+            frozenset({"network_service"}),
             ordinary=True,
         )
 
@@ -200,13 +226,20 @@ class ServiceRuntime:
                 raise ServiceFault("unauthenticated", 401)
             registration = state.lookup(issuer, subject, client)
             principal: PrincipalIdentity = registration.identity
-            audiences = verifiers[issuer].profile.audiences
-            if len(audiences) != 1:
-                raise ServiceFault("identity_configuration_invalid")
+            trust = next(trust for trust in self.settings.trusts if trust.issuer == issuer)
+            if scope == "network:membership:publish":
+                if trust.peer_audience is None:
+                    raise ServiceFault("unauthenticated", 401)
+                audience = trust.peer_audience
+            else:
+                audiences = verifiers[issuer].profile.audiences - {trust.peer_audience}
+                if len(audiences) != 1:
+                    raise ServiceFault("identity_configuration_invalid")
+                audience = next(iter(audiences))
             resource = ResourceIdentity(
                 UUID(self.settings.instance_id),
                 origin.rstrip("/") + path,
-                next(iter(audiences)),
+                audience,
                 scope,
                 kinds,
             )
@@ -228,6 +261,19 @@ class ServiceRuntime:
             self.check_ready()
         except ServiceFault as error:
             faults = [error.code]
+        # Owner-only diagnostics are the visible notification surface in this slice.
+        if self.settings.kind == "agent":
+            from mycelial.services.authority import AuthorityStore
+            from mycelial.services.store import ControlStore
+
+            if isinstance(self.state, ControlStore):
+                try:
+                    faults.extend(
+                        code for code in AuthorityStore(self.state).faults() if code not in faults
+                    )
+                except ServiceFault as error:
+                    if error.code not in faults:
+                        faults.append(error.code)
         return {
             "agentId": self.settings.instance_id,
             "buildVersion": version("mycelial-maf"),

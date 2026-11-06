@@ -250,6 +250,9 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         ),
         f"GRANT SELECT,UPDATE ON control.storage_usage TO {role}",
         f"GRANT SELECT ON control.storage_pressure,control.event_sources TO {role}",
+        f"GRANT SELECT ON control.identity_revocations,control.membership_publishers TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.membership_observations TO {role}",
+        f"GRANT SELECT,INSERT ON control.membership_events TO {role}",
         "GRANT SELECT,INSERT,UPDATE ON control.inbox,control.outbox,"
         f"control.delivery_publishers TO {role}",
         f"GRANT SELECT,UPDATE ON control.delivery_usage,control.coordinator TO {role}",
@@ -358,3 +361,63 @@ def register_event_source(
             )
     except SQLAlchemyError:
         raise ServiceFault("operator_event_source_failed") from None
+
+
+def register_membership_publisher(engine: Engine, network: UUID, principal: UUID) -> None:
+    """Pin the network's service identity using operator credentials, never event input."""
+    try:
+        with engine.begin() as connection:
+            accepted = connection.execute(
+                text(
+                    "SELECT p.principal_id FROM control.principals p JOIN control.instance i "
+                    "ON i.network_id=p.network_id WHERE i.kind='agent' AND i.network_id=:network "
+                    "AND p.principal_id=:principal AND p.enabled AND p.kind='network_service' "
+                    "AND 'network:membership:publish'=ANY(p.scopes)"
+                ),
+                {"network": network, "principal": principal},
+            ).scalar_one_or_none()
+            if accepted is None:
+                raise ServiceFault("invalid_membership_publisher")
+            connection.execute(
+                text("INSERT INTO control.membership_publishers VALUES (:network,:principal)"),
+                {"network": network, "principal": principal},
+            )
+    except SQLAlchemyError:
+        raise ServiceFault("operator_publisher_registration_failed") from None
+
+
+def revoke_identity(engine: Engine, issuer: str, kind: str, reference: str, reason: str) -> None:
+    """Append an irreversible scoped denial; runtime roles cannot revoke or un-revoke trust.
+
+    Issuer signing keys use kid, clients use registered client_id, and DPoP keys
+    use the public JWK thumbprint. Rotation uses a new reference and preserves
+    the separately registered principal; a directory write cannot alter these rows.
+    """
+    if (
+        kind not in {"issuer", "client", "proof"}
+        or not 1 <= len(issuer) <= 2048
+        or not 1 <= len(reference) <= 256
+        or not 1 <= len(reason) <= 64
+        or not reason.isascii()
+        or not all(c.isalnum() or c == "_" for c in reason)
+    ):
+        raise ServiceFault("invalid_identity_revocation")
+    try:
+        with engine.begin() as connection:
+            if (
+                connection.execute(
+                    text("SELECT EXISTS(SELECT 1 FROM control.principals WHERE issuer=:issuer)"),
+                    {"issuer": issuer},
+                ).scalar_one()
+                is not True
+            ):
+                raise ServiceFault("unregistered_revocation_issuer")
+            connection.execute(
+                text(
+                    "INSERT INTO control.identity_revocations(issuer,kind,reference,reason_code) "
+                    "VALUES (:issuer,:kind,:reference,:reason) ON CONFLICT DO NOTHING"
+                ),
+                {"issuer": issuer, "kind": kind, "reference": reference, "reason": reason},
+            )
+    except SQLAlchemyError:
+        raise ServiceFault("operator_revocation_failed") from None

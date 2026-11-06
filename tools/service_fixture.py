@@ -401,7 +401,7 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
 
     from tools.identity_fixture import ROOT
 
-    directory = fixture.directory / f"service-{settings.database.name}"
+    directory = fixture.directory / f"service-{settings.database.name}-{uuid4().hex[:8]}"
     directory.mkdir(mode=0o700)
     for source, name in (
         (settings.database.password_file, "database.password"),
@@ -420,6 +420,24 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
         if trust.ca_file:
             write_private(directory / f"issuer-{index}.crt", Path(trust.ca_file).read_bytes())
             data["trusts"][index]["ca_file"] = f"/service/issuer-{index}.crt"
+    if settings.network_agent_profile is not None:
+        from mycelial.services.agent_configuration import load_agent_profile
+
+        profile = load_agent_profile(Path(settings.network_agent_profile))
+        write_private(
+            directory / "network-client.key", Path(profile.assertion_key_file).read_bytes()
+        )
+        write_private(directory / "network-proof.key", Path(profile.proof_key_file).read_bytes())
+        bound = profile.model_dump(mode="json", by_alias=True)
+        bound["assertionKeyFile"], bound["proofKeyFile"] = (
+            "/service/network-client.key",
+            "/service/network-proof.key",
+        )
+        write_private(directory / "network-profile.json", json.dumps(bound))
+        data["network_agent_profile"] = "/service/network-profile.json"
+    if settings.network_ca_file is not None:
+        write_private(directory / "network-ca.crt", Path(settings.network_ca_file).read_bytes())
+        data["network_ca_file"] = "/service/network-ca.crt"
     configuration = ServiceSettings.model_validate(data)
     write_config(directory / "service.toml", configuration)
     name = f"mycelial-service-{uuid4().hex}"

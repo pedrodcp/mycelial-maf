@@ -109,6 +109,35 @@ class ControlStore:
         self._identity_pool = pools.control if control else pools.ordinary
         self._control = control
 
+    @staticmethod
+    def check_clock(connection: Connection) -> None:
+        """Deny fresh authority when the application and authoritative database diverge."""
+        observed = connection.execute(
+            text("SELECT extract(epoch FROM clock_timestamp())")
+        ).scalar_one()
+        if abs(float(observed) - time.time()) > 5:
+            raise ServiceFault("untrustworthy_clock")
+
+    def check_identity_trust(self, issuer: str, kid: str, client: str, proof: str) -> None:
+        """Recheck persisted operator revocations for every call, even with warm keys."""
+        try:
+            with self._identity_pool.begin() as connection:
+                require_schema(connection, runtime=True)
+                self.check_clock(connection)
+                revoked = connection.execute(
+                    text(
+                        "SELECT 1 FROM control.identity_revocations WHERE issuer=:issuer AND "
+                        "((kind='issuer' AND reference=:kid) OR (kind='client' AND "
+                        "reference=:client) "
+                        "OR (kind='proof' AND reference=:proof)) LIMIT 1"
+                    ),
+                    {"issuer": issuer, "kid": kid, "client": client, "proof": proof},
+                ).scalar_one_or_none()
+                if revoked is not None:
+                    raise ServiceFault("identity_revoked", 401)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
     def check_ready(self) -> None:
         """Probe compatibility, role privilege, clock and immutable service bindings."""
         try:
@@ -122,17 +151,17 @@ class ControlStore:
                     or str(row["network_id"]) != self.settings.network_id
                 ):
                     raise ServiceFault("service_database_binding_mismatch")
-                clock = connection.execute(
-                    text("SELECT extract(epoch FROM clock_timestamp())")
-                ).scalar_one()
-                if abs(float(clock) - time.time()) > 5:
-                    raise ServiceFault("untrustworthy_clock")
+                self.check_clock(connection)
                 grants = connection.execute(
                     text("""
                     SELECT bool_and(has_table_privilege(current_user,p.table_name,u.operation))
                     FROM (VALUES
                         ('control.storage_pressure',ARRAY['SELECT']),
                         ('control.event_sources',ARRAY['SELECT']),
+                        ('control.identity_revocations',ARRAY['SELECT']),
+                        ('control.membership_publishers',ARRAY['SELECT']),
+                        ('control.membership_observations',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.membership_events',ARRAY['SELECT','INSERT']),
                         ('control.inbox',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.outbox',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.delivery_publishers',ARRAY['SELECT','INSERT','UPDATE']),
@@ -148,7 +177,8 @@ class ControlStore:
                     or connection.execute(
                         text("""
                             SELECT bool_or(has_table_privilege(current_user,t.name,o.operation))
-                            FROM (VALUES ('control.storage_pressure'),('control.event_sources'))
+                            FROM (VALUES ('control.storage_pressure'),('control.event_sources'),
+                                ('control.identity_revocations'),('control.membership_publishers'))
                                 AS t(name)
                             CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))
                                 AS o(operation)
