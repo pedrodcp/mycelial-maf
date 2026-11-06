@@ -20,7 +20,7 @@ from mycelial.identity import (
     TrustedIssuerKeys,
 )
 from mycelial.identity._wire import inspect_compact, load_object
-from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.identity.models import AuthenticatedIdentity, IdentityUnavailable
 from mycelial.services.database import SCHEMA_REVISION
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -129,9 +129,9 @@ class ServiceRuntime:
             )
             self.state.authorize_read(identity.principal_id, scope, UUID(self.settings.instance_id))
             return identity
-        except IdentityDenied as error:
-            if str(error) in {"replay_store_unavailable", "issuer_key_unavailable"}:
-                raise ServiceFault("temporarily_unavailable") from None
+        except IdentityUnavailable:
+            raise ServiceFault("temporarily_unavailable") from None
+        except IdentityDenied:
             raise ServiceFault("unauthenticated", 401) from None
         except ValueError, TypeError, UnicodeError, RecursionError:
             raise ServiceFault("unauthenticated", 401) from None

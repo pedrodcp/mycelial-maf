@@ -12,7 +12,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied, PrincipalIdentity, ProofUse
-from mycelial.identity.models import PrincipalKind
+from mycelial.identity.models import IdentityUnavailable, PrincipalKind
 from mycelial.services.database import DatabasePools, require_schema
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -222,4 +222,4 @@ class ControlStore:
                     raise IdentityDenied("proof_replay")
                 charge(connection, logical - int(freed), 0)
         except SQLAlchemyError, ServiceFault:
-            raise IdentityDenied("replay_store_unavailable") from None
+            raise IdentityUnavailable("replay_store_unavailable") from None

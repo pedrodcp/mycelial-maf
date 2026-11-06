@@ -204,7 +204,7 @@ def serve(settings: ServiceSettings) -> None:
         runtime.startup()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
             logging.getLogger(name).disabled = True
-        capacity = IngressCapacity()
+        capacity = IngressCapacity(log_descriptor=1)
         applications = (
             create_app(runtime, listener="public", capacity=capacity),
             create_app(runtime, listener="control", capacity=capacity),

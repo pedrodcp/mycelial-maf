@@ -15,6 +15,10 @@ class IdentityDenied(Exception):
     """Expose a safe fault code; never include token, key, HTTP body or DSN values."""
 
 
+class IdentityUnavailable(IdentityDenied):
+    """Distinguish unavailable trusted dependencies from rejected caller credentials."""
+
+
 @dataclass(frozen=True)
 class IssuerProfile:
     """Select trusted issuer/keys and registered audiences from operator configuration."""

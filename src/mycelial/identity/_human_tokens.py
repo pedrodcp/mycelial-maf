@@ -16,7 +16,7 @@ from joserfc.jwk import ECKey
 from mycelial.identity._wire import inspect_compact, token_hash
 from mycelial.identity.client import BoundAccessToken
 from mycelial.identity.keys import TrustedIssuerKeys
-from mycelial.identity.models import IdentityDenied
+from mycelial.identity.models import IdentityDenied, IdentityUnavailable
 
 if TYPE_CHECKING:
     from mycelial.identity.human import ManagementProfile
@@ -153,6 +153,7 @@ def validate_tokens(
         return BoundAccessToken(value, lifetime, proof_key.thumbprint()), refresh, authenticated_at
     except IdentityDenied as error:
         phase = "login" if initial else "refresh"
-        raise IdentityDenied(f"{phase}_{error}") from None
+        category = IdentityUnavailable if isinstance(error, IdentityUnavailable) else IdentityDenied
+        raise category(f"{phase}_{error}") from None
     except JoseError, ValueError, TypeError, UnicodeError, RecursionError:
         raise IdentityDenied("invalid_management_identity_material") from None

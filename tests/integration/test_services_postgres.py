@@ -54,6 +54,21 @@ def test_private_runtime_pools_cannot_migrate_or_read_foreign_database(
             with pytest.raises(PoolTimeout):
                 with pools.ordinary.connect():
                     pass
+        issuer_pool = create_pool(service_fixture.issuer_runtime_settings(), 1, control=True)
+        try:
+            with issuer_pool.connect() as connection:
+                with pytest.raises(SQLAlchemyError):
+                    connection.execute(text("CREATE TABLE public.runtime_ddl_denied(id integer)"))
+        finally:
+            issuer_pool.dispose()
+        issuer_database = first.database.model_copy(update={"name": "keycloak_fixture"})
+        denied_pool = create_pool(issuer_database, 1, control=True)
+        try:
+            with pytest.raises(SQLAlchemyError):
+                with denied_pool.connect():
+                    pass
+        finally:
+            denied_pool.dispose()
         with pools.control.connect() as connection:
             with pytest.raises(SQLAlchemyError):
                 connection.execute(text("CREATE TABLE control.denied(id integer)"))

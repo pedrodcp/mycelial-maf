@@ -12,7 +12,7 @@ from joserfc.errors import JoseError
 from joserfc.jwk import RSAKey
 
 from mycelial.identity._http import IdentityHttp
-from mycelial.identity.models import IdentityDenied, IssuerProfile
+from mycelial.identity.models import IdentityDenied, IdentityUnavailable, IssuerProfile
 
 
 class TrustedIssuerKeys:
@@ -55,11 +55,11 @@ class TrustedIssuerKeys:
                 try:
                     self._refresh()
                     self._last_success = now
-                except IdentityDenied:
+                except IdentityDenied as error:
                     if not self._keys or now - self._last_success >= 300:
-                        raise
+                        raise IdentityUnavailable(str(error)) from None
             if not self._keys or now - self._last_success >= 300:
-                raise IdentityDenied("issuer_key_unavailable")
+                raise IdentityUnavailable("issuer_key_unavailable")
 
     def get(self, kid: str) -> RSAKey:
         """Refresh at most once per 60s and deny keys older than 300s."""
@@ -73,10 +73,12 @@ class TrustedIssuerKeys:
                 try:
                     self._refresh()
                     self._last_success = now
-                except IdentityDenied:
+                except IdentityDenied as error:
                     if kid not in self._keys or now - self._last_success >= 300:
-                        raise
-            if kid not in self._keys or now - self._last_success >= 300:
+                        raise IdentityUnavailable(str(error)) from None
+            if now - self._last_success >= 300:
+                raise IdentityUnavailable("issuer_key_unavailable")
+            if kid not in self._keys:
                 raise IdentityDenied("issuer_key_unavailable")
             return self._keys[kid]
 

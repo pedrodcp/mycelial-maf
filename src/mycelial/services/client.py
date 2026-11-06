@@ -11,10 +11,10 @@ from uuid import UUID
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from mycelial.identity import IdentityDenied
 from mycelial.identity._http import IdentityHttp
 from mycelial.identity._wire import canonical_uri
 from mycelial.identity.human import HumanLogin
+from mycelial.identity.models import IdentityUnavailable
 from mycelial.services.settings import ServiceFault
 
 
@@ -63,15 +63,8 @@ class DiagnosticsClient:
                     "DPoP": self.login.proof(token, "GET", self.uri),
                 },
             )
-        except IdentityDenied as error:
-            if str(error) in {
-                "identity_endpoint_unavailable",
-                "identity_resolution_failed",
-                "identity_connection_capacity",
-                "identity_transport_closed",
-            }:
-                raise ServiceFault("temporarily_unavailable") from None
-            raise
+        except IdentityUnavailable:
+            raise ServiceFault("temporarily_unavailable") from None
         if response.status != 200:
             codes = {
                 400: "invalid_request",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import secrets
 import time
 from dataclasses import dataclass
@@ -16,7 +17,7 @@ from mycelial.services.operator import bootstrap, provision_database
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import DatabaseSettings, ServiceSettings
 from tools.human_fixture import HUMAN_AUDIENCE, HUMAN_CLIENT, HUMAN_SUBJECT, HumanIdentityFixture
-from tools.identity_fixture import available_port, write_private
+from tools.identity_fixture import available_port, pinned_image, write_private
 
 
 @dataclass
@@ -40,6 +41,69 @@ class ServiceFixture(HumanIdentityFixture):
         for client in config["clients"]:
             if client["clientId"] in {HUMAN_CLIENT, "owner-automation"}:
                 client["defaultClientScopes"] = ["owner:records:read"]
+
+    def start_issuer(self) -> None:
+        """Run operator schema/import bootstrap, then replace it with a DML-only issuer."""
+        super().start_issuer()
+        initial = self.containers[-1]
+        mounts = json.loads(self.docker("inspect", "--format", "{{json .Mounts}}", initial))
+        provider = next(
+            Path(mount["Source"])
+            for mount in mounts
+            if mount["Destination"].endswith("mycelial-strict-private-key-jwt.jar")
+        )
+        self.docker("stop", "--time", "10", initial)
+        self.docker("rm", "--volumes", initial)
+        self.containers.remove(initial)
+        password = secrets.token_urlsafe(32)
+        write_private(self.directory / "issuer-runtime.password", password)
+        from psycopg import sql
+
+        with self.connect(database="keycloak_fixture") as connection:
+            connection.execute(
+                sql.SQL(
+                    "CREATE ROLE keycloak_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE "
+                    "NOINHERIT NOBYPASSRLS PASSWORD {}"
+                ).format(sql.Literal(password))
+            )
+            connection.execute("REVOKE CONNECT,TEMPORARY ON DATABASE keycloak_fixture FROM PUBLIC")
+            connection.execute("GRANT CONNECT ON DATABASE keycloak_fixture TO keycloak_runtime")
+            connection.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
+            connection.execute("GRANT USAGE ON SCHEMA public TO keycloak_runtime")
+            connection.execute(
+                "GRANT SELECT,INSERT,UPDATE,DELETE ON ALL TABLES "
+                "IN SCHEMA public TO keycloak_runtime"
+            )
+            connection.execute(
+                "GRANT USAGE,SELECT ON ALL SEQUENCES IN SCHEMA public TO keycloak_runtime"
+            )
+        write_private(self.directory / "keycloak-runtime.env", "KC_DB=postgres\n")
+        configuration = (
+            "db=postgres\ndb-username=keycloak_runtime\n"
+            f"db-password={password}\n"
+            f"db-url=jdbc:postgresql://localhost:{self.database_port}/keycloak_fixture"
+            "?sslmode=verify-full&sslrootcert=/fixtures/tls.crt\n"
+            "spi-connections-jpa--quarkus--migration-strategy=validate\n"
+            "spi-connections-jpa--quarkus--initialize-empty=false\n"
+            "db-pool-initial-size=1\ndb-pool-min-size=1\ndb-pool-max-size=10\n"
+        )
+        write_private(self.directory / "keycloak-runtime.conf", configuration, group_read=True)
+        self.launch_issuer(
+            pinned_image("quay.io/keycloak/keycloak:26.8.1"),
+            provider,
+            environment=self.directory / "keycloak-runtime.env",
+            configuration="/fixtures/keycloak-runtime.conf",
+        )
+
+    def issuer_runtime_settings(self) -> DatabaseSettings:
+        """Expose only a protected reference for testing the issuer's limited DB role."""
+        return self.operator_settings().model_copy(
+            update={
+                "name": "keycloak_fixture",
+                "role": "keycloak_runtime",
+                "password_file": str(self.directory / "issuer-runtime.password"),
+            }
+        )
 
     def start_database(self) -> None:
         """Enable actual certificate-verified database TLS before creating applications."""

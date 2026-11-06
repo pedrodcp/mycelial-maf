@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
+import os
+import stat
 import threading
 import time
 from collections import OrderedDict, deque
@@ -58,7 +61,7 @@ class RateGate:
 class IngressCapacity:
     """Share process-wide rates and bounded executor admission across both listeners."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, log_descriptor: int | None = None) -> None:
         """Retain execution permits until actual thread completion, even after cancellation."""
         self.workers = ThreadPoolExecutor(max_workers=8, thread_name_prefix="service-control")
         self.permits = threading.BoundedSemaphore(8)
@@ -67,6 +70,37 @@ class IngressCapacity:
         self.aggregate = RateGate(200, 400, 1)
         self.fault_log: deque[dict[str, object]] = deque(maxlen=128)
         self.closed = False
+        self.log_descriptor: int | None = None
+        self.log_rate = RateGate(1, 10, 1)
+        if log_descriptor is not None:
+            info = os.fstat(log_descriptor)
+            if (
+                stat.S_ISFIFO(info.st_mode)
+                or stat.S_ISSOCK(info.st_mode)
+                or stat.S_ISCHR(info.st_mode)
+            ):
+                os.set_blocking(log_descriptor, False)
+                self.log_descriptor = log_descriptor
+
+    def fault(self, code: str, status: int) -> dict[str, str]:
+        """Correlate bounded safe faults; never block control work on a log collector."""
+        body = error_body(code)
+        record: dict[str, object] = {
+            "requestId": body["requestId"],
+            "code": body["code"],
+            "status": status,
+        }
+        self.fault_log.append(record)
+        if self.log_descriptor is not None and self.log_rate.allow("fault"):
+            try:
+                os.write(
+                    self.log_descriptor, (json.dumps(record, separators=(",", ":")) + "\n").encode()
+                )
+            except OSError:
+                # The bounded in-memory record remains available when the external
+                # collector is full/unavailable. Audit commands remain durable DB rows.
+                pass
+        return body
 
     async def run[T](self, function: Callable[..., T], *args: Any) -> T:
         """Bound pending plus running work; timeouts never free a still-running permit."""
@@ -127,6 +161,11 @@ class BoundedIngress:
         source = str((scope.get("client") or ("unknown", 0))[0])
         state: dict[str, Any] = {"ingress": self, "authenticated": False}
         try:
+            if not self.capacity.aggregate.allow("service"):
+                raise ServiceFault("rate_limited", 429)
+            if not self.capacity.source.allow(source):
+                raise ServiceFault("rate_limited", 429)
+            source_reserved = True
             headers = scope.get("headers", [])
             if len(headers) > 100 or sum(len(k) + len(v) + 4 for k, v in headers) > 16384:
                 raise ServiceFault("payload_too_large", 413)
@@ -163,11 +202,6 @@ class BoundedIngress:
                 raise ServiceFault("invalid_request", 400)
             if scope.get("scheme") != "https":
                 raise ServiceFault("invalid_request", 400)
-            if not self.capacity.aggregate.allow("service"):
-                raise ServiceFault("rate_limited", 429)
-            if not self.capacity.source.allow(source):
-                raise ServiceFault("rate_limited", 429)
-            source_reserved = True
             management = path.startswith(("/v1/owner/", "/health/"))
             if management != (self.listener == "control"):
                 raise ServiceFault("not_found", 404)
@@ -195,18 +229,17 @@ class BoundedIngress:
 
                 await self.app(scope, bounded_receive, send)
         except ServiceFault as error:
-            self.capacity.fault_log.append(
-                {"code": error_body(error.code)["code"], "status": error.status}
-            )
-            await JSONResponse(error_body(error.code), status_code=error.status)(
-                scope, receive, send
-            )
+            await JSONResponse(
+                self.capacity.fault(error.code, error.status), status_code=error.status
+            )(scope, receive, send)
         except TimeoutError:
-            await JSONResponse(error_body("deadline_reached"), status_code=503)(
+            await JSONResponse(self.capacity.fault("deadline_reached", 503), status_code=503)(
                 scope, receive, send
             )
         except Exception:
-            await JSONResponse(error_body("internal_error"), status_code=500)(scope, receive, send)
+            await JSONResponse(self.capacity.fault("internal_error", 500), status_code=500)(
+                scope, receive, send
+            )
         finally:
             if source_reserved and state["authenticated"]:
                 self.capacity.source.refund(source)

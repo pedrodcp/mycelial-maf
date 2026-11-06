@@ -120,6 +120,11 @@ def test_public_ingress_denies_untrusted_headers_before_authentication(
             assert response.status_code == 400
             response = await client.get("/openapi.json")
             assert response.status_code == 404
+            invalid_statuses = [
+                (await client.get(path, headers={"Host": "evil.test"})).status_code
+                for _ in range(20)
+            ]
+            assert invalid_statuses[-1] == 429
 
     try:
         asyncio.run(exercise())
@@ -158,8 +163,9 @@ def test_service_cli_requires_explicit_configuration_and_operator_migration(tmp_
     assert "Traceback" not in result.stderr
 
 
+@pytest.mark.parametrize("issuer_down", [False, True])
 def test_authenticated_burst_and_replay_use_verified_principal(
-    service_settings: ServiceSettings,
+    service_settings: ServiceSettings, issuer_down: bool
 ) -> None:
     import asyncio
     import time
@@ -207,11 +213,13 @@ def test_authenticated_burst_and_replay_use_verified_principal(
             self.used.add(use.proof_id)
 
     database = DatabaseBoundary()
-    transport = httpx2.MockTransport(
-        lambda request: httpx2.Response(
-            200, json={"keys": [signer.as_dict(alg="RS256", use="sig")]}
-        )
-    )
+
+    def issuer_response(request: httpx2.Request) -> httpx2.Response:
+        if issuer_down:
+            raise httpx2.ConnectError("sensitive-issuer-transport-detail")
+        return httpx2.Response(200, json={"keys": [signer.as_dict(alg="RS256", use="sig")]})
+
+    transport = httpx2.MockTransport(issuer_response)
     runtime = ServiceRuntime(service_settings, database, transport=transport)
     application = create_app(runtime)
     now = int(time.time())
@@ -248,6 +256,10 @@ def test_authenticated_burst_and_replay_use_verified_principal(
                 response = await client.get(
                     uri, headers={"Authorization": f"DPoP {token}", "DPoP": proof}
                 )
+                if issuer_down:
+                    assert response.status_code == 503
+                    assert "sensitive-issuer-transport-detail" not in response.text
+                    return
                 assert response.status_code == 200
             replay = await client.get(
                 uri, headers={"Authorization": f"DPoP {token}", "DPoP": proof}

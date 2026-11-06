@@ -23,7 +23,12 @@ from mycelial.identity._human_tokens import validate_tokens
 from mycelial.identity._wire import canonical_uri, load_object, token_hash
 from mycelial.identity.client import BoundAccessToken, create_dpop_proof
 from mycelial.identity.keys import TrustedIssuerKeys
-from mycelial.identity.models import IdentityDenied, IssuerProfile, PrincipalIdentity
+from mycelial.identity.models import (
+    IdentityDenied,
+    IdentityUnavailable,
+    IssuerProfile,
+    PrincipalIdentity,
+)
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
 
 
@@ -350,6 +355,8 @@ class HumanLogin:
                 if attempt or not nonce or len(nonce) > 256 or not nonce.isascii():
                     raise IdentityDenied("invalid_authorization_server_nonce")
                 continue
+            if response.status >= 500 or response.status == 429:
+                raise IdentityUnavailable("human_token_exchange_unavailable")
             if response.status != 200:
                 raise IdentityDenied("human_token_exchange_denied")
             return response.data

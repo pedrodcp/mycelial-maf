@@ -14,6 +14,7 @@ from mycelial.identity import IdentityDenied, TrustedIssuerKeys
 from mycelial.identity.browser import browser_login
 from mycelial.identity.configuration import load_management_profile
 from mycelial.identity.human import HumanLogin
+from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
 from mycelial.services.client import DiagnosticsClient
 from mycelial.services.database import migrate
@@ -127,6 +128,9 @@ def main() -> int:
     except ServiceFault as error:
         print(f"Service operation failed: {error.code}.", file=sys.stderr)
         return {400: 2, 401: 3, 403: 3, 404: 4, 409: 5, 410: 6, 429: 7, 503: 7}.get(error.status, 1)
+    except IdentityUnavailable:
+        print("Authentication dependency unavailable.", file=sys.stderr)
+        return 7
     except IdentityDenied as error:
         print(f"Authentication failed: {error}.", file=sys.stderr)
         return 1 if str(error) == "invalid_management_configuration" else 3
