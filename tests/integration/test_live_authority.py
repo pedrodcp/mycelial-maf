@@ -452,6 +452,100 @@ def test_verified_identity_is_rechecked_after_a_locally_committed_revocation(
         session.close()
 
 
+def test_reconciliation_cursor_wraps_after_own_only_final_page(environment: Environment) -> None:
+    e = environment
+    own = UUID(e.fixture.agent_id)
+    own_fact = next(row for row in e.authority.facts() if row["agent_id"] == own)
+    peers = [UUID(f"00000000-0000-4000-8000-{index:012x}") for index in range(16, 66)]
+    assert all(peer < own for peer in peers)
+    remote_revision = [1]
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host == "issuer.test":
+            return httpx2.Response(
+                200,
+                json={
+                    "access_token": jwt.encode(
+                        {"alg": "RS256", "kid": "fixture-key"},
+                        {"iss": e.fixture.issuer, "azp": CLIENT_ID},
+                        e.fixture.service_key,
+                        algorithms=["RS256"],
+                    ),
+                    "token_type": "DPoP",
+                    "expires_in": 300,
+                },
+            )
+        body = json.loads(request.content)
+        return httpx2.Response(
+            200,
+            json={
+                "queryId": body["queryId"],
+                "networkId": NETWORK_ID,
+                "checkedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "members": [
+                    {
+                        "agentId": identifier,
+                        "revision": own_fact["revision"]
+                        if identifier == str(own)
+                        else remote_revision[0],
+                        "state": own_fact["state"]
+                        if identifier == str(own)
+                        else "approved"
+                        if remote_revision[0] == 1
+                        else "suspended",
+                    }
+                    for identifier in body["agentIds"]
+                ],
+            },
+        )
+
+    transport = httpx2.MockTransport(reply)
+    session = ServiceTokenClient(
+        CLIENT_ID,
+        "https://issuer.test/token",
+        e.fixture.service_key,
+        ECKey.generate_key("P-256"),
+        transport=transport,
+    )
+    network = NetworkClient("https://network.test/", UUID(NETWORK_ID), session, transport=transport)
+    gate = LiveAuthority(
+        e.authority, network, issuer=e.fixture.issuer, principal=UUID(e.fixture.agent_principal_id)
+    )
+    with e.operator.begin() as connection:
+        previous = list(
+            connection.execute(
+                text("SELECT agent_id FROM control.membership_observations WHERE active")
+            ).scalars()
+        )
+        connection.execute(text("UPDATE control.membership_observations SET active=false"))
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        for peer in peers:
+            e.authority.observe(connection, peer, 1, "approved", live=True)
+        connection.execute(
+            text("UPDATE control.membership_observations SET active=true WHERE agent_id=ANY(:ids)"),
+            {"ids": [*peers, own]},
+        )
+    try:
+        gate.reconcile()  # First 50 peers.
+        remote_revision[0] = 2
+        gate.reconcile()  # Own UUID alone in the last page.
+        gate.reconcile()  # Must wrap and observe the changed first 50 again.
+        facts = {row["agent_id"]: row for row in e.authority.facts()}
+        assert all(facts[peer]["revision"] == 2 and facts[peer]["blocked"] for peer in peers)
+    finally:
+        with e.operator.begin() as connection:
+            connection.execute(text("UPDATE control.membership_observations SET active=false"))
+            connection.execute(
+                text(
+                    "UPDATE control.membership_observations SET active=true "
+                    "WHERE agent_id=ANY(:ids)"
+                ),
+                {"ids": previous},
+            )
+        network.close()
+        session.close()
+
+
 def test_clock_trust_failure_blocks_fresh_identity_authority(
     environment: Environment,
     monkeypatch: pytest.MonkeyPatch,

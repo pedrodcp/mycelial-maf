@@ -450,6 +450,9 @@ class LiveAuthority:
             if not rows:
                 self._after = UUID(int=0)
                 return
+            # Advance before own-status/own-only early returns. Otherwise a local
+            # UUID in the final page can pin the cursor and starve all peers.
+            self._after = rows[-1] if len(rows) == 50 else UUID(int=0)
             try:
                 own = UUID(self.state.store.settings.instance_id)
                 own_status = self.network.status([own], on_token=self._check_token)
@@ -466,7 +469,6 @@ class LiveAuthority:
                 self.unavailable(rows)
                 raise
             error = self._observe_live(result["members"], active=False)
-            self._after = rows[-1] if len(rows) == 50 else UUID(int=0)
             if error is not None:
                 raise error
         except SQLAlchemyError:
