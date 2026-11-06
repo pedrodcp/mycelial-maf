@@ -48,10 +48,15 @@ qualification. Independent source review is separate from runtime evidence.
 The Spec reviewer also confirmed the network deadline correction matches ingress
 bounds, while noting token acquisition is a separate bounded identity operation.
 
+Both reviewers reconfirmed **zero actionable findings** in candidate `c217544`,
+including the 256/257 reason-code boundary and two concurrent endpoint
+publications at one expected revision producing one commit and one conflict.
+They verified diagnostic cleanup and full workflow restoration.
+
 ## Verification
 
-The full local frozen checks with the quota and ingress changes pass **116 tests,
-44 explicit opt-in skips** (64.09 s). Ruff formatting/lint, strict mypy across 64
+The full local frozen checks at `1e9bf5c` with quota, ingress and network deadline
+changes pass **116 tests, 44 explicit opt-in skips** (61.63 s). Ruff formatting/lint, strict mypy across 64
 source files, import boundaries and all contract/OpenAPI/specification verifiers
 pass. Frozen wheel/source builds pass; the wheel schema matches the authoritative
 source exactly, migration `v0002.py` is included, and private runtime/cache/key
@@ -61,8 +66,21 @@ At `3d43ec1`, the [Linux service qualification](https://github.com/pedrodcp/myce
 passes **12/12**, zero skips (434.497 s): seven service foundations and five real
 network PostgreSQL/Keycloak cases, including native CLI, denials, concurrency,
 restart, paging and DML-grant recovery. The additional publisher-quota case and
-final source qualification are still being completed; the ticket Answer records
-their final results before this PR becomes ready for review.
+final source qualification are recorded below and in the ticket Answer.
+
+At `c217544`, [Linux/macOS quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294584)
+passes. [Real identity qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294585)
+passes **31 tests**, zero failures/errors (191.422 s); 13 service/network cases
+are explicitly skipped only in that separate job and run in the service job.
+
+The [final service run at c217544](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294582)
+passes **13/13**, zero failures/errors/skips (624.497 s), including publisher quota
+exhaustion/isolation, committed retry and concurrent endpoint revision fencing.
+The [pre-fix regression](https://github.com/pedrodcp/mycelial-maf/actions/runs/42221466768)
+reproduced a missing quota refusal after the SDK transport correction. The same
+case passes with atomic publisher counters. Temporary diagnostics are removed;
+the full native-keyring/service workflow is restored. Only evidence/tracker
+documentation changes follow the qualified code/test candidate.
 
 Standards: **0 remaining actionable findings**. Spec: **0 remaining actionable
 findings** within ticket 05's approved scope. Neither report establishes full

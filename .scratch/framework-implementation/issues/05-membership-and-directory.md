@@ -4,19 +4,19 @@ Type: task
 Status: ready-for-agent
 Blocked by: 04
 Milestone: M1
-Execution: Claimed; implementation in progress.
+Execution: Implemented, independently reviewed and qualified; PR #6 awaits user review/integration.
 Updated: 2026-11-06
 
 **What to build:** An agent requests network admission, an authorised administrator approves it, and approved participants publish and discover exact capability contracts.
 
 ## Acceptance criteria
 
-- [ ] Enrollment cannot assign owner, identity or administrator authority; membership is revisioned and restricted to one network per participating agent with one current administrator.
-- [ ] Requested/unapproved members have only the documented enrollment/status visibility; ordinary agents cannot inspect the administrator review queue or foreign owner data.
-- [ ] Validate and canonically identify capability definitions using their exact name/version/digest and bounded local-only schemas; reject malformed or conflicting publications.
-- [ ] Directory filters/cursors/pages are bounded and exact contract bodies are fetched separately; endpoint changes preserve stable agent identity and never substitute another contract.
-- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
-- [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
+- [x] Enrollment cannot assign owner, identity or administrator authority; membership is revisioned and restricted to one network per participating agent with one current administrator.
+- [x] Requested/unapproved members have only the documented enrollment/status visibility; ordinary agents cannot inspect the administrator review queue or foreign owner data.
+- [x] Validate and canonically identify capability definitions using their exact name/version/digest and bounded local-only schemas; reject malformed or conflicting publications.
+- [x] Directory filters/cursors/pages are bounded and exact contract bodies are fetched separately; endpoint changes preserve stable agent identity and never substitute another contract.
+- [x] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
+- [x] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
 ## Verification scope
 
@@ -47,7 +47,7 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Answer
 
 Implemented on `codex/05-membership-and-directory`; [PR #6](https://github.com/pedrodcp/mycelial-maf/pull/6)
-targets `develop` and remains draft during final quota qualification. The
+targets `develop` and awaits user review/integration. The
 [configuration and reproduction guide](../../../docs/toolchain/directory.md)
 documents the public/control routes, protected agent profile, SDK/CLI, explicit
 operator migration/grant upgrade and resource limits. The [independent review](../reviews/05-code-review.md)
@@ -106,8 +106,8 @@ UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python tools/check.py
 UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv build --no-build-isolation --offline
 ```
 
-With the final quota/ingress source, full pytest passes **116 tests**, **44
-explicit opt-in skips** (64.09 s). Ruff formatting/lint, strict mypy (64 source
+At `1e9bf5c` with final quota/ingress/deadline source, full pytest passes **116 tests**, **44
+explicit opt-in skips** (61.63 s). Ruff formatting/lint, strict mypy (64 source
 files), import boundaries, contract/OpenAPI/specification checks and frozen
 wheel/source builds pass. Wheel inspection confirms the packaged schema equals
 its authoritative source, migration inclusion and no private runtime/cache/key
@@ -117,8 +117,29 @@ checks pass. The opt-in skips are not interpreted as Linux qualification.
 At `3d43ec1`, [real Linux service qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42216788103)
 passes **12 tests, zero failures/errors/skips** (434.497 s), including the seven
 existing service cases and five network enrollment/discovery/native CLI cases.
-Final quota and full-head qualification results are pending below; this ticket
-has not yet been marked complete or offered for merge.
+At final code/test candidate `c217544`, [full real service qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294582)
+passes **13 tests, zero failures/errors/skips** (624.497 s). This adds real
+per-publisher 16-MiB payload exhaustion, independent publisher allowance, retained
+retry and conservative control-counter exhaustion, plus concurrent endpoint
+publication with exactly one revision commit. The [pre-fix quota regression](https://github.com/pedrodcp/mycelial-maf/actions/runs/42221466768)
+accepted an eighteenth large publication and failed the expected-refusal assertion;
+the same case now returns 429 with no partial publication.
+
+[Real identity qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294585)
+passes **31 tests**, zero failures/errors (191.422 s). Its 13 explicitly skipped
+service/network cases run in the dedicated job above. [Linux/macOS quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294584)
+passes, including frozen builds, dependency audit and license/native inventories.
+Final reviews confirm zero actionable Standards and Spec findings at `c217544`.
+Only evidence/tracker documentation changes follow that qualified candidate.
+
+Safe manifests retain provider SHA-256
+`81fb7d085bf2475a9dcac29c85901b789b5921bafbf951cd15b489a26e2b4db3`,
+service wheel SHA-256
+`649d4d55c24b1521d6fed55fd8a551ef11cd597690575576e82f758d6c510761`
+and seccomp SHA-256
+`6416b47770785a41ac59073cdc77d9fe98517df2799dc83ef207e622de3053f6`.
+Only public manifests and safe JUnit are uploaded; fixture profiles, credentials,
+tokens, private keys and keyring databases remain private.
 
 This is the stated slice of A01/A02/A17/A24/A40/A80. Inbox/outbox, physical disk
 admission and remaining coordinator quotas are 06; writable live authority and
