@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01 and 02 landed in `develop`; tickets 03–40 remain unstarted. Ticket 03 is the next unblocked ticket; ticket 04 still awaits 03.
+Status: tickets 01 and 02 landed in `develop`; ticket 03 is implemented and qualified in PR #4, awaiting user review/merge. Tickets 04–40 remain unstarted; ticket 04 starts after 03 is reviewed and integrated.
 
 ## Source and working rules
 
@@ -210,3 +210,18 @@ the full specification requirements even where several tickets share an ID.
 - The existing combined specification verifier passed unchanged, including the
   seven original milestones and requirement/test-family mapping. These checks
   establish ticket/document consistency, not application or release readiness.
+
+
+## Ticket 03 implementation outcome
+
+- 2026-11-06: [03 — Prove human management login](issues/03-human-management-login.md)
+  implemented on `codex/03-human-management-login`; [PR #4](https://github.com/pedrodcp/mycelial-maf/pull/4)
+  targets `develop` for user review. Browser PKCE/MFA, native-only session storage,
+  refresh/logout continuity and limited automation compatibility are qualified.
+- At code `a4d024a`, full local checks pass **96 tests** (31 explicit Linux-only
+  skips); pinned real Linux issuer/PostgreSQL/Secret Service qualification passes
+  **31/31**, including the 23 existing service cases. Linux/macOS quality, builds
+  and independent Standards/Spec reviews pass. Exact evidence and limitations are
+  in the ticket and [review report](reviews/03-code-review.md).
+- Ticket 04 awaits review/integration of 03. This does not complete later
+  acceptance slices, application services, live authority or release gates.

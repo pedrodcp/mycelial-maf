@@ -41,5 +41,28 @@ authorization, live membership and release qualification remain explicitly defer
 Passing real issuer/native evidence is still required; see the ticket's final
 Answer for exact run results rather than treating test presence as qualification.
 
-Final code re-review and verification results will be appended after the real
-issuer/native run and remaining bounded-configuration checks complete.
+## Final re-review
+
+Both independent agents reviewed `a4d024a` and reported **zero remaining
+actionable Standards findings** and **zero remaining substantiated Spec findings**.
+They additionally reviewed the maintained subject/authentication-time mappers and
+SSO-before-revocation test sequence against pinned Keycloak source. The refresh
+validator follows OIDC Core 12.2: initial nonce mandatory; refreshed nonce optional
+but exact when present; original authentication time retained and checked.
+
+The parent reran the complete frozen verification and distribution builds after
+the refresh change: **96 passed, 31 explicitly skipped** locally; Ruff, strict
+mypy (32 source files), legacy import guard, contract/OpenAPI/spec checks, wheel
+and source archive pass. The independent Standards agent ran 29 human-login cases
+successfully; its one socket-bound test remained sandbox-restricted. The parent
+full suite includes that test with loopback access.
+
+At `a4d024a`, [real Linux qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42195066351)
+passes **31/31**, zero skips, including 8 new human-management and 23 existing
+service/replay cases. Pinned Keycloak/PostgreSQL, protected Secret Service,
+restart/concurrent refresh, MFA/SSO/refresh/logout and receiver denials pass.
+[Linux/macOS quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42195066343)
+also passes. Exact configuration, commands and limitations are in the ticket.
+
+Standards: **0 remaining findings**. Spec: **0 remaining findings** within this
+ticket's slice. Later application, authority and release gates remain pending.
