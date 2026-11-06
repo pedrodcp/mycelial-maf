@@ -25,8 +25,9 @@ Register the exact network-service principal in the agent's operator-controlled
 registry, with its network binding and `network:membership:publish` scope. Call
 `register_membership_publisher(engine, network_id, principal_id, agent_principal_id)` once.
 The receiving full record must match the runtime's own agent/owner and this exact
-operator-bound agent principal. It cannot disclose another member's private record. It cannot
-be substituted with an administrator, owner or admitted agent. The reserved control-origin route
+operator-bound agent principal. It cannot disclose another member's private record.
+Administrators, owners and admitted agents cannot substitute for this publisher.
+The reserved control-origin route
 `POST /v1/agents/{agentId}/events` currently accepts only this membership publisher;
 other peer event types remain unavailable.
 
@@ -36,8 +37,10 @@ set to the configured network UUID, typeRef `{name: "membership.changed", versio
 content unchanged for a retry; transport authentication uses a new DPoP proof.
 Identical retries return the original receipt. Changed content conflicts. The
 receipt reports durable processing of the hint, never business acceptance or
-confirmed remote stopping. Records consume bounded control storage and bypass
-ordinary inbox/payload queues using the existing safety reserve.
+confirmed remote stopping. Processed hint metadata uses bounded control storage
+and its safety reserve without taking an ordinary inbox slot. Retained raw
+administrative event/result content uses payload storage and the separate safety
+payload reserve; it is never copied into control-only backup data.
 
 To enable the periodic network check, configure `network_origin`, exact trusted `network_issuer`,
 `network_agent_profile` (the existing strict agent-profile JSON with private key
@@ -53,17 +56,19 @@ identity, expected revision and exact reason binding. Removed registrations cann
 reopen. Suspension/removal metadata uses the 4 MiB control reserve. Bounded private
 administrative event/result content stays in the payload schema and uses its own
 4 MiB reserve within the unchanged 256 MiB total (ordinary 252 MiB). Exhausting
-either total denies the update without acknowledgement. Ordinary application results still use the payload budget.
+either total denies the update without acknowledgement. Ordinary application
+results still use the ordinary payload allowance.
 
 Events retain the highest observed revision and can only hold authority. A fresh
 online status response must bind the random query, network, exact agent IDs,
 observation time, revision and state. Same-revision contradictory state fails
 closed; older events cannot overwrite current facts. Only a consistent equal or
 newer live response can clear a hint. Learned suspension facts commit even if
-another member in the same batch is stale or conflicting. A contradictory same-revision authenticated event commits a persistent conflict
-hold before returning 409; equal-revision approval cannot clear it. A strictly newer
-coherent live revision is required. No response or event
-changes a task, goal, grant or deadline; reinstatement cannot revive them.
+another member in the same batch is stale or conflicting. A contradictory
+same-revision authenticated event or live response commits a persistent conflict
+hold before rejecting the fact; equal-revision approval cannot clear it. A strictly
+newer coherent live revision is required. No response or event changes a task,
+goal, grant or deadline; reinstatement cannot revive them.
 
 `LiveAuthority.verify(sender, recipient)` performs a new online exchange every
 time. Network loss never uses a cached approval and retains owner-visible holds.
@@ -89,7 +94,8 @@ checks this durable table, retains only its verified public trust tuple, and rec
 it under the same storage lock used by operator revocation before a protected mutation.
 Outbound permits bind the explicitly configured issuer/principal/client, actual
 access-token signing kid, proof thumbprint and assertion-key thumbprint; the claim
-rechecks each scoped denial without deriving trust from a token URL. The table is checked even with a fresh cached issuer key and unexpired token.
+rechecks each scoped denial without deriving trust from a token URL. These checks
+also apply with a fresh cached issuer key and unexpired token.
 Restart does not erase denials. Rotate to new keys explicitly under the owning
 issuer/client operator authority; existing identity compatibility tests exercise
 real issuer overlap, client/proof rotation and bounded unknown-key refresh.
