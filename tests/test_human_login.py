@@ -289,9 +289,24 @@ def test_native_storage_rejects_unsafe_lock_directory(tmp_path: Path) -> None:
         NativeCredentials("a" * 64, lock_directory=directory)
 
 
-@pytest.mark.parametrize("storage_fault", [None, "read", "write", "delete"])
+@pytest.mark.parametrize(
+    "storage_fault,refresh_identity",
+    [
+        (None, None),
+        ("read", None),
+        ("write", None),
+        ("delete", None),
+        (None, "without-nonce"),
+        (None, "same-nonce"),
+        (None, "wrong-nonce"),
+        (None, "new-auth-time"),
+    ],
+)
 def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed(
-    storage_fault: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    storage_fault: str | None,
+    refresh_identity: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -320,6 +335,7 @@ def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed(
         principal.allowed_scopes,
     )
     signing = RSAKey.generate_key(2048, parameters={"kid": "issuer-1"})
+    authenticated_at = int(time.time())
     expected_refresh = ["refresh-1"]
     fault = [False]
     grants: list[str] = []
@@ -360,21 +376,24 @@ def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed(
             "expires_in": 300,
             "token_type": "DPoP",
         }
-        if grant == "authorization_code":
+        if grant == "authorization_code" or refresh_identity:
+            identity_claims: dict[str, object] = {
+                "iss": issuer.issuer,
+                "sub": principal.subject,
+                "aud": principal.client_id,
+                "iat": now,
+                "exp": now + 300,
+                "auth_time": authenticated_at,
+                "acr": "mycelial:mfa",
+            }
+            if grant == "authorization_code" or refresh_identity != "without-nonce":
+                identity_claims["nonce"] = attempt.nonce
+            if grant == "refresh_token" and refresh_identity == "wrong-nonce":
+                identity_claims["nonce"] = "wrong-session-nonce"
+            if grant == "refresh_token" and refresh_identity == "new-auth-time":
+                identity_claims["auth_time"] = authenticated_at - 1
             data["id_token"] = jwt.encode(
-                {"alg": "RS256", "kid": "issuer-1"},
-                {
-                    "iss": issuer.issuer,
-                    "sub": principal.subject,
-                    "aud": principal.client_id,
-                    "iat": now,
-                    "exp": now + 300,
-                    "auth_time": now,
-                    "nonce": attempt.nonce,
-                    "acr": "mycelial:mfa",
-                },
-                signing,
-                algorithms=["RS256"],
+                {"alg": "RS256", "kid": "issuer-1"}, identity_claims, signing, algorithms=["RS256"]
             )
         return httpx2.Response(200, json=data)
 
@@ -418,6 +437,12 @@ def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed(
         query = urlencode({"code": "code", "state": attempt.state, "iss": issuer.issuer})
         callback = f"{attempt.redirect_uri}?{query}"
         login.complete(attempt, callback)
+        if refresh_identity in {"wrong-nonce", "new-auth-time"}:
+            with pytest.raises(IdentityDenied):
+                login.refresh()
+            with pytest.raises(IdentityDenied, match="login_required"):
+                login.refresh()
+            return
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(login.refresh) for _ in range(2)]
             for future in futures:

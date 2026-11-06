@@ -63,7 +63,8 @@ def validate_tokens(
     nonce: str,
     *,
     initial: bool,
-) -> tuple[BoundAccessToken, str]:
+    authenticated_at: int | None = None,
+) -> tuple[BoundAccessToken, str, int]:
     """Check both purposes, exact principal, assurance, audience, nonce and proof key."""
     try:
         value, refresh = data.get("access_token"), data.get("refresh_token")
@@ -117,13 +118,24 @@ def validate_tokens(
             if (
                 identity.get("aud") != profile.principal.client_id
                 or identity.get("azp", profile.principal.client_id) != profile.principal.client_id
-                or not isinstance(identity.get("nonce"), str)
-                or not hmac.compare_digest(identity["nonce"], nonce)
                 or type(identity.get("auth_time")) is not int
                 or not 0 <= identity["auth_time"] <= int(time.time()) + 5
                 or "mycelial_token_use" in identity
             ):
                 raise IdentityDenied("management_id_token_rejected")
+            # OIDC Core 12.2 omits nonce on refresh. If supplied, it must
+            # still match the initial login, whose nonce remains mandatory.
+            if initial or "nonce" in identity:
+                identity_nonce = identity.get("nonce")
+                if (
+                    not isinstance(identity_nonce, str)
+                    or not identity_nonce.isascii()
+                    or not hmac.compare_digest(identity_nonce, nonce)
+                ):
+                    raise IdentityDenied("management_id_token_nonce_rejected")
+            if not initial and identity["auth_time"] != authenticated_at:
+                raise IdentityDenied("management_authentication_time_changed")
+            authenticated_at = identity["auth_time"]
             # OIDC RS256 at_hash is the left half of SHA-256, base64url encoded.
             if "at_hash" in identity:
                 expected = (
@@ -136,7 +148,9 @@ def validate_tokens(
         lifetime = min(expires, access["exp"] - int(time.time()))
         if lifetime <= 0:
             raise IdentityDenied("management_access_expired")
-        return BoundAccessToken(value, lifetime, proof_key.thumbprint()), refresh
+        if authenticated_at is None:
+            raise IdentityDenied("management_authentication_time_missing")
+        return BoundAccessToken(value, lifetime, proof_key.thumbprint()), refresh, authenticated_at
     except IdentityDenied as error:
         phase = "login" if initial else "refresh"
         raise IdentityDenied(f"{phase}_{error}") from None

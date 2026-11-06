@@ -103,15 +103,18 @@ The SDK's `HumanLogin`, `ManagementProfile`, `EphemeralCredentials` and
 `NativeCredentials` are in `mycelial.identity.human` / `.storage`; the shared
 browser adapter is `mycelial.identity.browser.browser_login`. Both ID and access
 JWTs are verified using pinned trusted JWKS, selected RS256 signatures, exact
-identity/audiences and MFA. The ID token additionally binds the login nonce and
-is never used as API authority. Access tokens require the purpose marker, exact
+identity/audiences and MFA. The initial ID token additionally binds the login nonce and is never used as
+API authority. [OIDC Core 12.2](https://openid.net/specs/openid-connect-core-1_0.html#RefreshTokenResponse)
+normally omits nonce from refreshed ID tokens; if present it must match the
+original nonce. A refreshed authentication-time claim must match the retained
+original authentication time. Access tokens require the purpose marker, exact
 requested scope set and the bound P-256 proof key. Returned access material has a
 redacted representation and is not stored in the native credential item.
 
 Default persistent storage explicitly instantiates the built-in macOS Keychain
 or Linux Secret Service backend, without discovering keyring plugins or honoring
 fallback backend configuration. The native item holds only the rotating refresh
-credential, DPoP private key, nonce and a hash binding the complete operator
+credential, DPoP private key, nonce, original authentication time and a hash binding the complete operator
 profile. Plaintext/file/chained backends are not accepted. Backend errors deny
 operation and never select a fallback automatically.
 

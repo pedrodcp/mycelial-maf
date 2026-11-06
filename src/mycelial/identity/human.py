@@ -213,13 +213,13 @@ class HumanLogin:
                 },
                 attempt.proof_key,
             )
-            token, refresh = validate_tokens(
+            token, refresh, authenticated_at = validate_tokens(
                 data, self.profile, self.keys, attempt.proof_key, attempt.nonce, initial=True
             )
-            self._save(refresh, attempt.proof_key, attempt.nonce)
+            self._save(refresh, attempt.proof_key, attempt.nonce, authenticated_at)
             return token
 
-    def _save(self, refresh: str, key: ECKey, nonce: str) -> None:
+    def _save(self, refresh: str, key: ECKey, nonce: str, authenticated_at: int) -> None:
         self.credentials.write(
             json.dumps(
                 {
@@ -227,18 +227,19 @@ class HumanLogin:
                     "key": key.as_dict(private=True),
                     "nonce": nonce,
                     "binding": self.binding,
+                    "auth_time": authenticated_at,
                 }
             )
         )
 
-    def _stored(self) -> tuple[str, ECKey, str]:
+    def _stored(self) -> tuple[str, ECKey, str, int]:
         value = self.credentials.read()
         if value is None:
             raise IdentityDenied("login_required")
         try:
             record = load_object(value.encode())
             if (
-                set(record) != {"refresh", "key", "nonce", "binding"}
+                set(record) != {"refresh", "key", "nonce", "binding", "auth_time"}
                 or record["binding"] != self.binding
             ):
                 raise ValueError
@@ -253,7 +254,13 @@ class HumanLogin:
             key = ECKey.import_key(record["key"])
             if not key.is_private or key.as_dict().get("crv") != "P-256":
                 raise ValueError
-            return refresh, key, nonce
+            authenticated_at = record["auth_time"]
+            if (
+                type(authenticated_at) is not int
+                or not 0 <= authenticated_at <= int(time.time()) + 5
+            ):
+                raise ValueError
+            return refresh, key, nonce, authenticated_at
         except Exception:
             raise IdentityDenied("stored_session_rejected") from None
 
@@ -265,15 +272,21 @@ class HumanLogin:
         browser login, never a retry with the old credential.
         """
         with self.credentials.locked():
-            refresh, key, nonce = self._stored()
+            refresh, key, nonce, authenticated_at = self._stored()
             self.credentials.delete()
             data = self._exchange({"grant_type": "refresh_token", "refresh_token": refresh}, key)
-            token, rotated = validate_tokens(
-                data, self.profile, self.keys, key, nonce, initial=False
+            token, rotated, authenticated_at = validate_tokens(
+                data,
+                self.profile,
+                self.keys,
+                key,
+                nonce,
+                initial=False,
+                authenticated_at=authenticated_at,
             )
             if hmac.compare_digest(rotated, refresh):
                 raise IdentityDenied("refresh_rotation_required")
-            self._save(rotated, key, nonce)
+            self._save(rotated, key, nonce, authenticated_at)
             return token
 
     def logout(self) -> Literal["revoked", "remote_revocation_uncertain", "no_session"]:
@@ -286,7 +299,7 @@ class HumanLogin:
             if self.credentials.read() is None:
                 return "no_session"
             try:
-                refresh, key, _ = self._stored()
+                refresh, key, _, _ = self._stored()
             finally:
                 self.credentials.delete()
             try:
