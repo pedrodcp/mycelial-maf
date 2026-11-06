@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -18,6 +19,7 @@ from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.services.database import require_schema
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
@@ -58,6 +60,8 @@ class CommandLedger:
         """
         body = decode_body(content)
         try:
+            if not isinstance(body["commandId"], str):
+                raise ValueError
             command_id = UUID(body["commandId"])
             expected = body["expectedRevision"]
             if type(expected) is not int or expected < 0:
@@ -82,6 +86,7 @@ class CommandLedger:
         digest = hashlib.sha256(canonical).hexdigest()
         try:
             with self.store.pools.control.begin() as connection:
+                require_schema(connection, runtime=True)
                 self.store.authorize(
                     connection, identity.principal_id, target.scope, target.instance_id
                 )
@@ -110,8 +115,16 @@ class CommandLedger:
                 encoded = rfc8785.dumps(result)
                 if len(encoded) > 65536:
                     raise ServiceFault("payload_too_large", 413)
-                charge(connection, 192, len(encoded))
                 result_id = uuid4()
+                recorded_at = datetime.now(UTC)
+                metadata = {
+                    "principalId": str(identity.principal_id),
+                    "commandId": str(command_id),
+                    "bodySha256": digest,
+                    "resultId": str(result_id),
+                    "recordedAt": recorded_at.isoformat(),
+                }
+                charge(connection, len(rfc8785.dumps(metadata)), len(encoded))
                 connection.execute(
                     text("INSERT INTO payload.command_results VALUES (:id,CAST(:body AS jsonb))"),
                     {"id": result_id, "body": encoded.decode()},
@@ -119,14 +132,16 @@ class CommandLedger:
                 connection.execute(
                     text(
                         "INSERT INTO "
-                        "control.commands(principal_id,command_id,body_sha256,result_id) "
-                        "VALUES (:principal,:command,:digest,:result)"
+                        "control.commands(principal_id,command_id,body_sha256,"
+                        "result_id,recorded_at) "
+                        "VALUES (:principal,:command,:digest,:result,:recorded)"
                     ),
                     {
                         "principal": identity.principal_id,
                         "command": command_id,
                         "digest": digest,
                         "result": result_id,
+                        "recorded": recorded_at,
                     },
                 )
             return result

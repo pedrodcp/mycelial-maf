@@ -11,6 +11,7 @@ from uuid import UUID
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from mycelial.identity import IdentityDenied
 from mycelial.identity._http import IdentityHttp
 from mycelial.identity._wire import canonical_uri
 from mycelial.identity.human import HumanLogin
@@ -52,15 +53,25 @@ class DiagnosticsClient:
 
     def read(self) -> DiagnosticsView:
         """Rotate the session then send a fresh bound proof; never print or persist tokens."""
-        token = self.login.refresh()
-        response = self._http.request(
-            "GET",
-            self.uri,
-            headers={
-                "Authorization": f"DPoP {token.value}",
-                "DPoP": self.login.proof(token, "GET", self.uri),
-            },
-        )
+        try:
+            token = self.login.refresh()
+            response = self._http.request(
+                "GET",
+                self.uri,
+                headers={
+                    "Authorization": f"DPoP {token.value}",
+                    "DPoP": self.login.proof(token, "GET", self.uri),
+                },
+            )
+        except IdentityDenied as error:
+            if str(error) in {
+                "identity_endpoint_unavailable",
+                "identity_resolution_failed",
+                "identity_connection_capacity",
+                "identity_transport_closed",
+            }:
+                raise ServiceFault("temporarily_unavailable") from None
+            raise
         if response.status != 200:
             codes = {
                 400: "invalid_request",

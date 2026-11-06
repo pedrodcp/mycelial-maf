@@ -1,27 +1,41 @@
-"""Run one TLS Uvicorn process with bounded request and shutdown lifetimes."""
+"""Run one process with separately bounded public and control TLS listeners.
+
+The maintained Uvicorn H11 protocol owns HTTP/ASGI framing. Standard-library
+accept/SSL APIs reserve capacity before TLS allocation, so slow ordinary sockets
+cannot consume control slots or create unbounded pending handshake tasks.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import signal
+import socket
+import ssl
+from typing import Any
 
 import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
+from uvicorn.server import ServerState
 
 from mycelial.services.database import DatabasePools
-from mycelial.services.http import create_app
+from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
 from mycelial.services.runtime import ServiceRuntime
-from mycelial.services.settings import ServiceSettings
+from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
 
 
 class DeadlineH11Protocol(H11Protocol):
-    """Bound slow header/body senders without resetting the deadline on every byte."""
+    """Bound complete HTTP request lifetimes, including continuously trickled headers."""
 
-    _deadline: asyncio.TimerHandle | None = None
+    def __init__(self, config: uvicorn.Config, state: ServerState) -> None:
+        """Track actual transport closure separately from request cancellation."""
+        super().__init__(config, state, {})
+        self._deadline: asyncio.TimerHandle | None = None
+        self.closed: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
     def connection_made(self, transport: asyncio.BaseTransport) -> None:
-        """Start the first total request deadline after TLS establishment."""
+        """Start the first request deadline after the bounded TLS handshake."""
         if not isinstance(transport, asyncio.Transport):
             raise TypeError("http_transport_required")
         super().connection_made(transport)
@@ -33,49 +47,172 @@ class DeadlineH11Protocol(H11Protocol):
         self._deadline = self.loop.call_later(10, self.transport.close)
 
     def on_response_complete(self) -> None:
-        """Apply the same fixed bound to the next keep-alive request."""
+        """Start a new bounded interval for a keep-alive request."""
         super().on_response_complete()
         self._arm_deadline()
 
     def connection_lost(self, exc: Exception | None) -> None:
-        """Cancel timers when the transport has ended."""
+        """Release listener capacity only when the complete connection has ended."""
         if self._deadline is not None:
             self._deadline.cancel()
-        super().connection_lost(exc)
+        try:
+            super().connection_lost(exc)
+        finally:
+            if not self.closed.done():
+                self.closed.set_result(None)
+
+
+class TLSListener:
+    """Cap accepted sockets, handshakes and established connections in one permit pool."""
+
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        capacity: int,
+        context: ssl.SSLContext,
+        config: uvicorn.Config,
+        state: ServerState,
+    ) -> None:
+        """Bind one explicit listener; capacity is reserved before the next accept."""
+        self.context, self.config, self.state = context, config, state
+        self.permits = asyncio.Semaphore(capacity)
+        self.connections: set[asyncio.Task[None]] = set()
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            self.socket.bind((host, port))
+            self.socket.listen(capacity)
+            self.socket.setblocking(False)
+        except OSError:
+            self.socket.close()
+            raise ServiceFault("service_listener_unavailable") from None
+
+    async def accept(self) -> None:
+        """Never create more handshake/connection tasks than the configured bound."""
+        while True:
+            await self.permits.acquire()
+            try:
+                connection, _ = await asyncio.get_running_loop().sock_accept(self.socket)
+            except BaseException:
+                self.permits.release()
+                raise
+            task = asyncio.create_task(self._connection(connection))
+            self.connections.add(task)
+            task.add_done_callback(self.connections.discard)
+
+    async def _connection(self, connection: socket.socket) -> None:
+        transport: asyncio.BaseTransport | None = None
+        try:
+            transport, protocol = await asyncio.get_running_loop().connect_accepted_socket(
+                lambda: DeadlineH11Protocol(self.config, self.state),
+                connection,
+                ssl=self.context,
+                ssl_handshake_timeout=5,
+                ssl_shutdown_timeout=2,
+            )
+            await protocol.closed
+        except OSError, TimeoutError:
+            pass
+        finally:
+            if transport is not None:
+                transport.close()
+            connection.close()
+            self.permits.release()
+
+    async def close(self) -> None:
+        """Close the listening socket and cancel the finite set of owned connections."""
+        self.socket.close()
+        tasks = list(self.connections)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _configuration(application: BoundedIngress) -> uvicorn.Config:
+    config = uvicorn.Config(
+        application,
+        workers=1,
+        http=DeadlineH11Protocol,
+        ws="none",
+        proxy_headers=False,
+        server_header=False,
+        access_log=False,
+        log_config=None,
+        log_level="critical",
+        lifespan="off",
+        timeout_keep_alive=2,
+        h11_max_incomplete_event_size=16384,
+    )
+    config.load()
+    return config
+
+
+async def _serve(
+    settings: ServiceSettings,
+    applications: tuple[BoundedIngress, BoundedIngress],
+    context: ssl.SSLContext,
+) -> None:
+    state = ServerState()
+    stopped = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for number in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(number, stopped.set)
+    listeners: list[TLSListener] = []
+    accepting: list[asyncio.Task[Any]] = []
+    try:
+        ordinary, control = (28, 4) if settings.kind == "agent" else (120, 8)
+        for port, capacity, application in (
+            (settings.listen_port, ordinary, applications[0]),
+            (settings.control_port, control, applications[1]),
+        ):
+            listener = TLSListener(
+                settings.listen_host, port, capacity, context, _configuration(application), state
+            )
+            listeners.append(listener)
+            accepting.append(asyncio.create_task(listener.accept()))
+        stopping = asyncio.create_task(stopped.wait())
+        await asyncio.wait([*accepting, stopping], return_when=asyncio.FIRST_COMPLETED)
+        for task in accepting:
+            if task.done() and not task.cancelled() and task.exception() is not None:
+                raise ServiceFault("service_listener_failed") from None
+        stopping.cancel()
+        await asyncio.gather(stopping, return_exceptions=True)
+    finally:
+        for task in accepting:
+            task.cancel()
+        await asyncio.gather(*accepting, return_exceptions=True)
+        for listener in listeners:
+            await listener.close()
+        pending = list(state.tasks)
+        if pending:
+            _, remaining = await asyncio.wait(pending, timeout=10)
+            for task in remaining:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+        for number in (signal.SIGINT, signal.SIGTERM):
+            loop.remove_signal_handler(number)
 
 
 def serve(settings: ServiceSettings) -> None:
-    """Check required authority/TLS before binding; never auto-migrate or log raw HTTP."""
+    """Check authority/TLS before binding; run no migration, replica or worker launcher."""
     pools = DatabasePools(settings.database, settings.kind)
-    runtime = ServiceRuntime(settings, ControlStore(pools, settings))
-    application = create_app(runtime)
+    runtime: ServiceRuntime | None = None
+    applications: tuple[BoundedIngress, BoundedIngress] | None = None
     try:
+        runtime = ServiceRuntime(settings, ControlStore(pools, settings))
         runtime.startup()
-        # Access/exception traces can contain private URL/header/context data.
-        # The bounded ingress fault log owns safe request-independent categories.
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
             logging.getLogger(name).disabled = True
-        config = uvicorn.Config(
-            application,
-            host=settings.listen_host,
-            port=settings.listen_port,
-            workers=1,
-            http=DeadlineH11Protocol,
-            ws="none",
-            proxy_headers=False,
-            server_header=False,
-            access_log=False,
-            log_config=None,
-            log_level="critical",
-            ssl_certfile=settings.tls_certificate,
-            ssl_keyfile=settings.tls_private_key,
-            limit_concurrency=32 if settings.kind == "agent" else 128,
-            backlog=32,
-            timeout_keep_alive=2,
-            timeout_graceful_shutdown=10,
-            h11_max_incomplete_event_size=16384,
+        capacity = IngressCapacity()
+        applications = (
+            create_app(runtime, listener="public", capacity=capacity),
+            create_app(runtime, listener="control", capacity=capacity),
         )
-        uvicorn.Server(config).run()
+        asyncio.run(_serve(settings, applications, settings.tls_context()))
     finally:
-        application.close()
+        if applications is not None:
+            applications[0].close()
+        elif runtime is not None:
+            runtime.close()
         pools.close()

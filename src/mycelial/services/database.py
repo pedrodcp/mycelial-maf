@@ -56,8 +56,9 @@ def require_schema(connection: Connection, *, runtime: bool) -> None:
     ).scalar_one()
     if revision != SCHEMA_REVISION:
         raise ServiceFault("schema_incompatible")
-    if connection.execute(text("SHOW synchronous_commit")).scalar_one() != "on":
-        raise ServiceFault("unsafe_database_durability")
+    for setting in ("synchronous_commit", "fsync", "full_page_writes"):
+        if connection.exec_driver_sql(f"SHOW {setting}").scalar_one() != "on":
+            raise ServiceFault("unsafe_database_durability")
     if runtime:
         safe = connection.execute(
             text("""

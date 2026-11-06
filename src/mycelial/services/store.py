@@ -7,13 +7,14 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import UUID
 
+import rfc8785
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity import IdentityDenied, PrincipalIdentity, ProofUse
 from mycelial.identity.models import PrincipalKind
 from mycelial.services.database import DatabasePools, require_schema
-from mycelial.services.operator import PrincipalRegistration
+from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault, ServiceSettings
 
 CONTROL_LIMIT = 124 * 1048576
@@ -130,7 +131,7 @@ class ControlStore:
             raise ServiceFault("not_found", 404)
         row = (
             connection.execute(
-                text("SELECT * FROM control.principals WHERE principal_id=:id FOR SHARE"),
+                text("SELECT * FROM control.principals WHERE principal_id=:id"),
                 {"id": principal_id},
             )
             .mappings()
@@ -176,6 +177,7 @@ class ControlStore:
             raise IdentityDenied("invalid_proof_retention")
         try:
             with self.pools.control.begin() as connection:
+                require_schema(connection, runtime=True)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 freed = connection.execute(
                     text("""
@@ -190,7 +192,15 @@ class ControlStore:
                     ) SELECT coalesce(sum(logical_bytes),0) FROM removed
                 """)
                 ).scalar_one()
-                logical = 128 + len(use.thumbprint.encode()) + len(use.proof_id.encode())
+                metadata = {
+                    "receiverId": str(use.receiver_id),
+                    "keyThumbprint": use.thumbprint,
+                    "proofId": use.proof_id,
+                    "seenAt": datetime.fromtimestamp(use.seen_at, UTC).isoformat(),
+                    "validUntil": datetime.fromtimestamp(use.valid_until, UTC).isoformat(),
+                    "retainUntil": datetime.fromtimestamp(use.retain_until, UTC).isoformat(),
+                }
+                logical = len(rfc8785.dumps(metadata))
                 values = {
                     "receiver": use.receiver_id,
                     "thumbprint": use.thumbprint,

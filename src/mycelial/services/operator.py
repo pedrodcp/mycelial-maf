@@ -6,27 +6,20 @@ never exposed as service routes or invoked with a runtime role at startup.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import psycopg
+import rfc8785
 from psycopg import sql
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.identity import PrincipalIdentity
 from mycelial.services.database import require_schema
-from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
-
-
-@dataclass(frozen=True)
-class PrincipalRegistration:
-    """Bind a registered identity to independently provisioned ownership relationships."""
-
-    identity: PrincipalIdentity
-    owner_id: UUID | None = None
-    agent_id: UUID | None = None
-    network_id: UUID | None = None
+from mycelial.services.records import PrincipalRegistration
+from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings, read_secret
+from mycelial.services.store import charge
 
 
 def provision_database(
@@ -41,10 +34,6 @@ def provision_database(
     """
     if runtime.name != migrator.name or runtime.role == migrator.role:
         raise ServiceFault("invalid_database_provisioning")
-    from pathlib import Path
-
-    from mycelial.services.settings import read_secret
-
     try:
         url = operator.url()
         with psycopg.connect(
@@ -160,6 +149,41 @@ def bootstrap(
     try:
         with engine.begin() as connection:
             require_schema(connection, runtime=False)
+            metadata = {
+                "instanceId": settings.instance_id,
+                "kind": settings.kind,
+                "ownerId": settings.owner_id,
+                "networkId": settings.network_id,
+            }
+            logical_bytes = len(rfc8785.dumps(metadata))
+            for registration in principals:
+                identity = registration.identity
+                record: dict[str, Any] = {
+                    "principalId": str(identity.principal_id),
+                    "issuer": identity.issuer,
+                    "subject": identity.subject,
+                    "clientId": identity.client_id,
+                    "kind": identity.kind,
+                    "allowedScopes": sorted(identity.allowed_scopes),
+                    "enabled": identity.enabled,
+                    "ownerId": str(registration.owner_id) if registration.owner_id else None,
+                    "agentId": str(registration.agent_id) if registration.agent_id else None,
+                    "networkId": str(registration.network_id) if registration.network_id else None,
+                }
+                encoded = rfc8785.dumps(record)
+                if len(encoded) > 65536:
+                    raise ServiceFault("payload_too_large", 413)
+                logical_bytes += len(encoded)
+            if settings.kind == "network":
+                logical_bytes += len(
+                    rfc8785.dumps(
+                        {
+                            "administratorId": str(administrator_id),
+                            "serviceId": str(network_service_id),
+                        }
+                    )
+                )
+            charge(connection, logical_bytes, 0)
             connection.execute(
                 text(
                     "INSERT INTO control.instance(instance_id,kind,owner_id,network_id) "

@@ -12,7 +12,8 @@ import psycopg
 
 from mycelial.identity import PrincipalIdentity
 from mycelial.services.database import create_pool, migrate
-from mycelial.services.operator import PrincipalRegistration, bootstrap, provision_database
+from mycelial.services.operator import bootstrap, provision_database
+from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import DatabaseSettings, ServiceSettings
 from tools.human_fixture import HUMAN_AUDIENCE, HUMAN_CLIENT, HUMAN_SUBJECT, HumanIdentityFixture
 from tools.identity_fixture import available_port, write_private
@@ -130,6 +131,9 @@ class ServiceFixture(HumanIdentityFixture):
         private_key = self.directory / f"{suffix}.tls.key"
         write_private(private_key, (self.directory / "tls.key").read_bytes())
         port = available_port()
+        control_port = available_port()
+        while control_port == port:
+            control_port = available_port()
         settings = ServiceSettings.model_validate(
             {
                 "version": 1,
@@ -138,6 +142,8 @@ class ServiceFixture(HumanIdentityFixture):
                 "owner_id": str(UUID(int=owner)) if kind == "agent" else None,
                 "network_id": str(UUID(int=400)),
                 "public_origin": f"https://localhost:{port}/",
+                "control_origin": f"https://localhost:{control_port}/",
+                "control_port": control_port,
                 "listen_port": port,
                 "tls_certificate": str(self.directory / "tls.crt"),
                 "tls_private_key": str(private_key),
@@ -315,7 +321,7 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
     with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=2) as client:
         while True:
             try:
-                response = client.get(f"{settings.public_origin}health/ready")
+                response = client.get(f"{settings.control_origin}health/ready")
                 if response.status_code == 200:
                     break
             except httpx2.HTTPError:

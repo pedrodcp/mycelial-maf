@@ -1,13 +1,15 @@
-"""Expose bounded TLS-only management ingress and coarse loopback-only health."""
+"""Bound TLS management ingress, independent control capacity and safe API errors."""
 
 from __future__ import annotations
 
 import asyncio
 import ipaddress
+import threading
 import time
 from collections import OrderedDict, deque
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -22,15 +24,15 @@ from mycelial.services.wire import error_body
 
 
 class RateGate:
-    """Bound unauthenticated IP buckets and authenticated principal bursts in memory."""
+    """Bound identity buckets; the event loop owns all state updates."""
 
     def __init__(self, rate: int, burst: int, capacity: int = 4096) -> None:
-        """Keep bounded identities; when full, deny new identities rather than evict live limits."""
+        """Deny new identities when full rather than evicting live denial state."""
         self.rate, self.burst, self.capacity = rate, burst, capacity
         self._buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
 
     def allow(self, identity: str) -> bool:
-        """Admit one operation; the event loop owns these state updates."""
+        """Reserve one attempt until its authenticated status is known."""
         now = time.monotonic()
         while self._buckets:
             oldest, (_, observed) = next(iter(self._buckets.items()))
@@ -46,38 +48,84 @@ class RateGate:
         self._buckets.move_to_end(identity)
         return allowed
 
+    def refund(self, identity: str) -> None:
+        """Release the unauthenticated-attempt charge only after real authentication."""
+        if identity in self._buckets:
+            tokens, observed = self._buckets[identity]
+            self._buckets[identity] = (min(float(self.burst), tokens + 1), observed)
 
-class BoundedIngress:
-    """Apply limits before routing/JSON/identity work, keeping separate control capacity."""
 
-    def __init__(self, app: ASGIApp, runtime: ServiceRuntime, workers: ThreadPoolExecutor) -> None:
-        """Reserve four agent or eight network control operations plus bounded ordinary slots."""
-        self.app, self.runtime, self.workers = app, runtime, workers
-        self.closed = False
-        self.control_limit = 4 if runtime.settings.kind == "agent" else 8
-        self.ordinary_limit = 28 if runtime.settings.kind == "agent" else 120
-        self.active_control = self.active_ordinary = 0
+class IngressCapacity:
+    """Share process-wide rates and bounded executor admission across both listeners."""
+
+    def __init__(self) -> None:
+        """Retain execution permits until actual thread completion, even after cancellation."""
+        self.workers = ThreadPoolExecutor(max_workers=8, thread_name_prefix="service-control")
+        self.permits = threading.BoundedSemaphore(8)
         self.source = RateGate(5, 10)
         self.principal = RateGate(20, 40)
         self.aggregate = RateGate(200, 400, 1)
         self.fault_log: deque[dict[str, object]] = deque(maxlen=128)
+        self.closed = False
+
+    async def run[T](self, function: Callable[..., T], *args: Any) -> T:
+        """Bound pending plus running work; timeouts never free a still-running permit."""
+        if self.closed or not self.permits.acquire(blocking=False):
+            raise ServiceFault("rate_limited", 429)
+        try:
+            future = self.workers.submit(function, *args)
+        except RuntimeError:
+            self.permits.release()
+            raise ServiceFault("temporarily_unavailable") from None
+        future.add_done_callback(lambda completed: self.permits.release())
+        bridge = asyncio.wrap_future(future)
+        # Observe abandoned failures without logging private exception data. Awaiting
+        # callers still receive the same exception through the shielded future.
+        bridge.add_done_callback(
+            lambda completed: None if completed.cancelled() else completed.exception()
+        )
+        return await asyncio.shield(bridge)
 
     def close(self) -> None:
-        """Join bounded control work and release issuer resources at shutdown."""
+        """Join the finite set of submitted operations during shutdown."""
         if not self.closed:
             self.closed = True
             self.workers.shutdown(wait=True, cancel_futures=True)
+
+
+class BoundedIngress:
+    """Apply bounds before routing, JSON parsing or identity processing."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        runtime: ServiceRuntime,
+        capacity: IngressCapacity,
+        listener: Literal["public", "control"],
+    ) -> None:
+        """Keep listener admission separate while retaining process-wide rates."""
+        self.app, self.runtime, self.capacity, self.listener = app, runtime, capacity, listener
+        self.limit = (
+            (4 if runtime.settings.kind == "agent" else 8)
+            if listener == "control"
+            else (28 if runtime.settings.kind == "agent" else 120)
+        )
+        self.active = 0
+
+    def close(self) -> None:
+        """Join bounded work and release issuer resources once for the shared runtime."""
+        if not self.capacity.closed:
+            self.capacity.close()
             self.runtime.close()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """Return only safe API errors, never backend exception or reflected input details."""
+        """Expose safe structured faults without backend exceptions or input reflections."""
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        control = str(scope.get("path", "")).startswith("/v1/owner/") or str(
-            scope.get("path", "")
-        ).startswith("/health/")
-        admitted = False
+        admitted = source_reserved = False
+        source = str((scope.get("client") or ("unknown", 0))[0])
+        state: dict[str, Any] = {"ingress": self, "authenticated": False}
         try:
             headers = scope.get("headers", [])
             if len(headers) > 100 or sum(len(k) + len(v) + 4 for k, v in headers) > 16384:
@@ -87,44 +135,45 @@ class BoundedIngress:
                 if key in values:
                     raise ServiceFault("invalid_request", 400)
                 values[key] = value
-            origin = urlsplit(self.runtime.settings.public_origin)
-            if not values.get(b"host", b"").isascii():
-                raise ServiceFault("invalid_request", 400)
-            if values.get(b"host", b"").decode("ascii") != origin.netloc:
+            expected = (
+                self.runtime.settings.control_origin
+                if self.listener == "control"
+                else self.runtime.settings.public_origin
+            )
+            host = values.get(b"host", b"")
+            if not host.isascii() or host.decode("ascii") != urlsplit(expected).netloc:
                 raise ServiceFault("invalid_request", 400)
             if (
                 values.get(b"content-encoding", b"identity") != b"identity"
                 or b"transfer-encoding" in values
             ):
                 raise ServiceFault("invalid_request", 400)
-            try:
-                length = int(values.get(b"content-length", b"0"))
-                if length < 0:
-                    raise ValueError
-            except ValueError:
-                raise ServiceFault("invalid_request", 400) from None
+            length_bytes = values.get(b"content-length", b"0")
+            if not length_bytes.isdigit() or len(length_bytes) > 10:
+                raise ServiceFault("invalid_request", 400)
+            length = int(length_bytes)
             if length > 1048576:
                 raise ServiceFault("payload_too_large", 413)
             path = scope.get("path", "")
-            if not path.isascii():
-                raise ServiceFault("invalid_request", 400)
-            if scope.get("raw_path", path.encode()) != path.encode("ascii") or scope.get(
-                "query_string"
+            if (
+                not path.isascii()
+                or scope.get("raw_path", path.encode()) != path.encode()
+                or scope.get("query_string")
             ):
                 raise ServiceFault("invalid_request", 400)
             if scope.get("scheme") != "https":
                 raise ServiceFault("invalid_request", 400)
-            source = str((scope.get("client") or ("unknown", 0))[0])
-            if not self.aggregate.allow("service") or not self.source.allow(source):
+            if not self.capacity.aggregate.allow("service"):
                 raise ServiceFault("rate_limited", 429)
-            if control:
-                if self.active_control >= self.control_limit:
-                    raise ServiceFault("rate_limited", 429)
-                self.active_control += 1
-            else:
-                if self.active_ordinary >= self.ordinary_limit:
-                    raise ServiceFault("rate_limited", 429)
-                self.active_ordinary += 1
+            if not self.capacity.source.allow(source):
+                raise ServiceFault("rate_limited", 429)
+            source_reserved = True
+            management = path.startswith(("/v1/owner/", "/health/"))
+            if management != (self.listener == "control"):
+                raise ServiceFault("not_found", 404)
+            if self.active >= self.limit:
+                raise ServiceFault("rate_limited", 429)
+            self.active += 1
             admitted = True
             body = bytearray()
             async with asyncio.timeout(10):
@@ -137,20 +186,21 @@ class BoundedIngress:
                         raise ServiceFault("payload_too_large", 413)
                     if not message.get("more_body", False):
                         break
-                if scope.get("method") in {"GET", "HEAD"} and body:
+                if len(body) != length or (scope.get("method") in {"GET", "HEAD"} and body):
                     raise ServiceFault("invalid_request", 400)
-                if len(body) != length:
-                    raise ServiceFault("invalid_request", 400)
-                scope["state"] = {"ingress": self}
+                scope["state"] = state
 
                 async def bounded_receive() -> Message:
                     return {"type": "http.request", "body": bytes(body), "more_body": False}
 
                 await self.app(scope, bounded_receive, send)
         except ServiceFault as error:
-            response = JSONResponse(error_body(error.code), status_code=error.status)
-            self.fault_log.append({"code": error_body(error.code)["code"], "status": error.status})
-            await response(scope, receive, send)
+            self.capacity.fault_log.append(
+                {"code": error_body(error.code)["code"], "status": error.status}
+            )
+            await JSONResponse(error_body(error.code), status_code=error.status)(
+                scope, receive, send
+            )
         except TimeoutError:
             await JSONResponse(error_body("deadline_reached"), status_code=503)(
                 scope, receive, send
@@ -158,23 +208,29 @@ class BoundedIngress:
         except Exception:
             await JSONResponse(error_body("internal_error"), status_code=500)(scope, receive, send)
         finally:
+            if source_reserved and state["authenticated"]:
+                self.capacity.source.refund(source)
             if admitted:
-                if control:
-                    self.active_control -= 1
-                else:
-                    self.active_ordinary -= 1
+                self.active -= 1
 
 
-def create_app(runtime: ServiceRuntime) -> BoundedIngress:
-    """Create only implemented routes; keep future business routes and auto-docs closed."""
+def create_app(
+    runtime: ServiceRuntime,
+    *,
+    listener: Literal["public", "control"] = "control",
+    capacity: IngressCapacity | None = None,
+) -> BoundedIngress:
+    """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-    workers = ThreadPoolExecutor(max_workers=8, thread_name_prefix="service-control")
-
-    async def run(function: Any, *args: Any) -> Any:
-        return await asyncio.get_running_loop().run_in_executor(workers, function, *args)
+    shared = capacity or IngressCapacity()
 
     def local(request: Request) -> bool:
-        return request.client is not None and ipaddress.ip_address(request.client.host).is_loopback
+        try:
+            return (
+                request.client is not None and ipaddress.ip_address(request.client.host).is_loopback
+            )
+        except ValueError:
+            return False
 
     @app.get("/health/live")
     async def live(request: Request) -> JSONResponse:
@@ -187,7 +243,7 @@ def create_app(runtime: ServiceRuntime) -> BoundedIngress:
         if not local(request):
             return JSONResponse(error_body("not_found"), status_code=404)
         try:
-            await run(runtime.check_ready)
+            await shared.run(runtime.check_ready)
         except ServiceFault:
             return JSONResponse({"state": "unavailable"}, status_code=503)
         return JSONResponse({"state": "ready"})
@@ -195,13 +251,13 @@ def create_app(runtime: ServiceRuntime) -> BoundedIngress:
     @app.get("/v1/owner/agents/{agent_id}/diagnostics")
     async def diagnostics(request: Request, agent_id: str) -> JSONResponse:
         if runtime.settings.kind != "agent":
-            return JSONResponse(error_body("not_found"), status_code=404)
+            raise ServiceFault("not_found", 404)
         try:
             if UUID(agent_id) != UUID(runtime.settings.instance_id):
                 raise ServiceFault("not_found", 404)
         except ValueError:
             raise ServiceFault("not_found", 404) from None
-        identity = await run(
+        identity = await shared.run(
             runtime.authenticate,
             request.headers.get("authorization", ""),
             request.headers.get("dpop", ""),
@@ -209,26 +265,20 @@ def create_app(runtime: ServiceRuntime) -> BoundedIngress:
             request.url.path,
             "owner:records:read",
         )
-        gate = request.state.ingress
-        if not isinstance(gate, BoundedIngress) or not gate.principal.allow(
-            str(identity.principal_id)
-        ):
+        request.scope["state"]["authenticated"] = True
+        if not shared.principal.allow(str(identity.principal_id)):
             raise ServiceFault("rate_limited", 429)
-        return JSONResponse(await run(runtime.diagnostics))
+        return JSONResponse(await shared.run(runtime.diagnostics))
 
     @app.exception_handler(HTTPException)
-    async def invalid_method(request: Request, error: HTTPException) -> JSONResponse:
+    async def missing(request: Request, error: HTTPException) -> JSONResponse:
         status = 400 if error.status_code == 405 else 404
         return JSONResponse(
             error_body("invalid_request" if status == 400 else "not_found"), status_code=status
         )
 
-    @app.exception_handler(404)
-    async def missing(request: Request, error: Exception) -> JSONResponse:
-        return JSONResponse(error_body("not_found"), status_code=404)
-
     @app.exception_handler(ServiceFault)
     async def denied(request: Request, error: ServiceFault) -> JSONResponse:
         return JSONResponse(error_body(error.code), status_code=error.status)
 
-    return BoundedIngress(app, runtime, workers)
+    return BoundedIngress(app, runtime, shared, listener)

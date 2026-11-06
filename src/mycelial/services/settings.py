@@ -124,6 +124,8 @@ class ServiceSettings(BaseModel):
     owner_id: str | None = None
     network_id: str
     public_origin: str
+    control_origin: str
+    control_port: int
     listen_host: str = "127.0.0.1"
     listen_port: int
     tls_certificate: str
@@ -155,7 +157,16 @@ class ServiceSettings(BaseModel):
             self.trusts
         ):
             raise ValueError("invalid_trust_profiles")
+        if (
+            canonical_uri(self.control_origin) != self.control_origin
+            or urlsplit(self.control_origin).path != "/"
+            or not 1 <= self.control_port <= 65535
+            or self.control_port == self.listen_port
+        ):
+            raise ValueError("separate_control_listener_required")
         for trust in self.trusts:
+            if len(trust.audiences) != 1:
+                raise ValueError("one_service_audience_per_issuer_required")
             trust.profile()
         return self
 

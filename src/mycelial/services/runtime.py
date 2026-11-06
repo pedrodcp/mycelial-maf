@@ -22,7 +22,7 @@ from mycelial.identity import (
 from mycelial.identity._wire import inspect_compact, load_object
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import SCHEMA_REVISION
-from mycelial.services.operator import PrincipalRegistration
+from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault, ServiceSettings
 
 
@@ -119,7 +119,7 @@ class ServiceRuntime:
                 raise ServiceFault("identity_configuration_invalid")
             resource = ResourceIdentity(
                 UUID(self.settings.instance_id),
-                self.settings.public_origin.rstrip("/") + path,
+                self.settings.control_origin.rstrip("/") + path,
                 next(iter(audiences)),
                 scope,
                 frozenset({"owner_human", "owner_service"}),
