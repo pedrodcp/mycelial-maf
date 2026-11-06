@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: ticket 01 landed in `develop`; ticket 02 is implemented/reviewed/qualified with PR #3 awaiting user approval and integration; tickets 03–40 remain unstarted.
+Status: tickets 01 and 02 landed in `develop`; ticket 03 is implemented and qualified in PR #4, awaiting user review/merge. Tickets 04–40 remain unstarted; ticket 04 starts after 03 is reviewed and integrated.
 
 ## Source and working rules
 
@@ -91,6 +91,8 @@ changing the approved scope or silently weakening security.
 | M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
 
 ## Execution progress
+
+- 2026-11-06 — [PR #3](https://github.com/pedrodcp/mycelial-maf/pull/3) merged into `develop` at `898ad980b1248c5da38b8a9faf9f515495c9a13e`, completing [ticket 02](issues/02-service-identity-compatibility.md)'s integration dependency. The user reported the merge and GitHub confirmed it. Ticket 03 is the next unstarted, unblocked ticket; ticket 04 still awaits 03. This merge does not complete M0 or the integrated release gates.
 
 - 2026-11-06 — [02: Prove service identity compatibility](issues/02-service-identity-compatibility.md): implemented and independently reviewed through `9d95c24`, with zero remaining Standards/Spec findings. [Real Linux Keycloak/PostgreSQL qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42185935245) passes all 23 integration tests; local full verification passes 66 tests with 23 Linux-only cases skipped. The [configuration/evidence guide](../../docs/toolchain/service-identity.md) records the user-approved strict assertion provider, exact versions/locks, test mapping and deferred boundaries. [PR #3](https://github.com/pedrodcp/mycelial-maf/pull/3) targets `develop` and remains open for user approval. Ticket 04 remains blocked until both 02 and 03 land; M0 and integrated acceptance/release gates remain pending.
 
@@ -208,3 +210,18 @@ the full specification requirements even where several tickets share an ID.
 - The existing combined specification verifier passed unchanged, including the
   seven original milestones and requirement/test-family mapping. These checks
   establish ticket/document consistency, not application or release readiness.
+
+
+## Ticket 03 implementation outcome
+
+- 2026-11-06: [03 — Prove human management login](issues/03-human-management-login.md)
+  implemented on `codex/03-human-management-login`; [PR #4](https://github.com/pedrodcp/mycelial-maf/pull/4)
+  targets `develop` for user review. Browser PKCE/MFA, native-only session storage,
+  refresh/logout continuity and limited automation compatibility are qualified.
+- At code `a4d024a`, full local checks pass **96 tests** (31 explicit Linux-only
+  skips); pinned real Linux issuer/PostgreSQL/Secret Service qualification passes
+  **31/31**, including the 23 existing service cases. Linux/macOS quality, builds
+  and independent Standards/Spec reviews pass. Exact evidence and limitations are
+  in the ticket and [review report](reviews/03-code-review.md).
+- Ticket 04 awaits review/integration of 03. This does not complete later
+  acceptance slices, application services, live authority or release gates.

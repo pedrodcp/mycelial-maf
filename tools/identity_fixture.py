@@ -369,6 +369,9 @@ class IdentityFixture:
                 raise RuntimeError(f"fixture_operator_request_failed_{response.status_code}")
             return response.json() if response.content else None
 
+    def configure_realm(self, realm: dict[str, Any]) -> None:
+        """Allow a separately scoped compatibility harness to add its client profile."""
+
     def start_issuer(self) -> None:
         """Import an exact realm/client profile without password-grant clients."""
         realm = {
@@ -427,7 +430,8 @@ class IdentityFixture:
                 },
             ],
         }
-        (self.directory / "realm.json").write_text(json.dumps(realm), encoding="utf-8")
+        self.configure_realm(realm)
+        write_private(self.directory / "realm.json", json.dumps(realm), group_read=True)
         write_private(
             self.directory / "keycloak.env",
             "KC_DB=postgres\nKC_DB_USERNAME=keycloak_fixture\n"

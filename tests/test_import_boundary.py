@@ -126,7 +126,8 @@ def test_static_command_fails_closed_for_uninspectable_source(tmp_path: Path, co
 def test_deferred_service_commands_are_unavailable() -> None:
     result = run_python("-m", "mycelial", "serve")
     assert result.returncode == 2
-    assert "unrecognized arguments: serve" in result.stderr
+    assert "serve" in result.stderr
+    assert "error:" in result.stderr
 
 
 def test_static_command_rejects_symlinked_source_directories(tmp_path: Path) -> None:

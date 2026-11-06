@@ -147,7 +147,8 @@ async def _read_response(response: httpx2.Response) -> IdentityResponse:
         body.extend(chunk)
         if len(body) > 65536:
             raise IdentityDenied("identity_response_limit")
-    return IdentityResponse(response.status_code, response.headers, load_object(bytes(body)))
+    data = {} if not body and response.status_code in {200, 204} else load_object(bytes(body))
+    return IdentityResponse(response.status_code, response.headers, data)
 
 
 async def _resolve_addresses(hostname: str, port: int) -> list[str]:

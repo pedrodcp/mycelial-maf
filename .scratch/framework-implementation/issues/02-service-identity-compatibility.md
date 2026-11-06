@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 01
 Milestone: M0
-Execution: Implemented, independently reviewed and CI-qualified; PR #3 awaiting user approval and integration.
+Execution: Complete; PR #3 merged into `develop` at `898ad98` on 2026-11-06.
 Updated: 2026-11-06
 
 **What to build:** A reproducible real-Keycloak compatibility harness obtains and verifies the selected service-token profile before application services depend on it.
@@ -40,6 +40,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-05: Claimed after PR #2 merged into `develop` at `9ae97c1`. Implement and qualify the service identity compatibility boundary before dependent services. Subsequent PRs remain open for user approval.
 - 2026-11-06: User requested continuation of ticket 02 and approved completing the strict assertion provider after the stock Keycloak 26.8.1 integration accepted a 301-second assertion (maximum selected validity: 30 seconds). The provider adds denial-only profile checks before Keycloak's maintained signature/client/replay validation. User selected `9ae97c1` as the final review base. Continue the previously approved service-verifier/replay test boundaries; PR #3 remains open for user approval.
 - 2026-11-06: Implemented and qualified the approved profile. Real issuer/replay integration passes all 23 tests at `9d95c24`; full local verification passes 66 tests with the 23 Linux-only cases explicitly skipped. Independent final Standards and Spec reviews have no remaining actionable findings. Review fixes include header/DNS deadline cancellation and credential-safe pytest assertions. User explicitly authorised pushes to the existing GitHub branch; PR #3 remains open.
+
+- 2026-11-06: User confirmed the merge. GitHub verifies PR #3 merged into `develop` at `898ad980b1248c5da38b8a9faf9f515495c9a13e` (08:40:57 UTC). Ticket 02 is integrated; ticket 03 is the next unstarted, unblocked ticket. Ticket 04 still awaits ticket 03.
 
 ## Answer
 
@@ -79,5 +81,6 @@ deduplication belongs to ticket 06; this harness preserves stable authenticated
 IDs and changes transport proof IDs without claiming that ledger is implemented.
 Application routes, live membership, durable registry-driven revocation,
 full deployed rotation overlap, production isolation and release qualification
-remain deferred. PR #3 targets `develop` and remains open for user approval;
-ticket 04 remains blocked until 02 and 03 land.
+remain deferred. [PR #3](https://github.com/pedrodcp/mycelial-maf/pull/3) merged
+into `develop` at `898ad98` on 2026-11-06. Ticket 02 is complete and integrated;
+ticket 04 remains blocked until ticket 03 lands.
