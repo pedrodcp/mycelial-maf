@@ -108,6 +108,10 @@ and the optional C driver; native libraries require their own deployment review.
 
 ## JOSE boundary and acceptance evidence
 
+The [service identity compatibility guide](service-identity.md) describes ticket
+02's real issuer/replay harness, required strict assertion provider, exact client
+configuration, evidence commands and deferred application boundaries.
+
 The exact lock selects **Authlib 1.9.5**, preferred over the originally permitted
 1.9.4, plus **joserfc 1.8.0**. See the [prior advisory assessment](../../.scratch/framework/runtime-research.md)
 and [maintainer advisory](https://github.com/authlib/authlib/security/advisories/GHSA-f7j6-p4qx-gq99).
