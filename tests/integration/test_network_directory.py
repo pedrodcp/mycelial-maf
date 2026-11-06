@@ -686,12 +686,21 @@ def test_publication_quota_is_per_authenticated_publisher(
         # Seventeen ~960-KiB bodies fit the specified 16-MiB payload allowance;
         # the eighteenth cannot. Exercise real serialized sizes, not DB counters.
         first = None
-        for version in range(1, 18):
-            body["version"] = str(version)
-            definition = CapabilityDefinition.from_body(json.dumps(body).encode())
-            assert sdk.publish_capability(definition).sha256 == definition.sha256
-            if first is None:
-                first = definition
+        with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as client:
+            for version in range(1, 18):
+                body["version"] = str(version)
+                definition = CapabilityDefinition.from_body(json.dumps(body).encode())
+                result = fixture.agent_request(
+                    client,
+                    settings,
+                    "POST",
+                    "capabilities",
+                    dict[str, Any](definition.publication()),
+                )
+                assert result.status_code == 200, f"publication {version}: {result.status_code}"
+                assert result.json()["contractRef"]["sha256"] == definition.sha256
+                if first is None:
+                    first = definition
         body["version"] = "18"
         with pytest.raises(ServiceFault, match="rate_limited"):
             sdk.publish_capability(CapabilityDefinition.from_body(json.dumps(body).encode()))
