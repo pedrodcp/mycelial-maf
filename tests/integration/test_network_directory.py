@@ -612,3 +612,127 @@ def test_native_cli_admission_pagination_and_runtime_grants(
     finally:
         sdk.close()
         tokens.close()
+
+
+def test_publication_quota_is_per_authenticated_publisher(
+    network_environment: NetworkEnvironment,
+) -> None:
+    import json
+    from pathlib import Path
+    from uuid import UUID
+
+    from joserfc.jwk import ECKey
+    from sqlalchemy import text
+
+    from mycelial.capabilities import CapabilityDefinition
+    from mycelial.identity import ServiceTokenClient
+    from mycelial.services.database import create_pool
+    from mycelial.services.network_client import NetworkClient
+    from mycelial.services.settings import ServiceFault
+    from tools.identity_fixture import CLIENT_ID
+
+    fixture, settings, _ = network_environment
+    with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as client:
+        for second in (False, True):
+            enrolled = fixture.agent_request(
+                client,
+                settings,
+                "POST",
+                "enrollment",
+                {
+                    "commandId": str(uuid4()),
+                    "networkId": settings.network_id,
+                    "agentId": fixture.second_agent_id if second else fixture.agent_id,
+                    "principalId": fixture.second_principal_id
+                    if second
+                    else fixture.agent_principal_id,
+                    "apiBaseUri": "https://agent.example.test/",
+                },
+                second=second,
+            )
+            assert enrolled.status_code == 202
+        with fixture.admin_login() as login:
+            for agent in (fixture.agent_id, fixture.second_agent_id):
+                approved = fixture.admin_request(
+                    client,
+                    settings,
+                    login,
+                    "POST",
+                    "membership/commands",
+                    {
+                        "commandId": str(uuid4()),
+                        "agentId": agent,
+                        "expectedRevision": 1,
+                        "state": "approved",
+                        "reasonCode": "reviewed",
+                    },
+                )
+                assert approved.status_code == 200
+    tokens = ServiceTokenClient(
+        CLIENT_ID,
+        f"{fixture.issuer}/protocol/openid-connect/token",
+        fixture.service_key,
+        ECKey.generate_key("P-256"),
+        tls=fixture.tls,
+    )
+    sdk = NetworkClient(settings.public_origin, UUID(settings.network_id), tokens, tls=fixture.tls)
+    body = json.loads(Path("docs/contracts/v1/reference-applications.json").read_text())[
+        "capabilities"
+    ][0]["body"]
+    body.update(providerAgentId=fixture.agent_id, name="quota-large")
+    for field in ("inputSchema", "outputSchema", "decisionMetadataSchema", "supportedConstraints"):
+        body[field] = {"type": "object", "description": "x" * (240 * 1024)}
+    try:
+        # Seventeen ~960-KiB bodies fit the specified16-MiB payload allowance;
+        # the eighteenth cannot. Exercise real serialized sizes, not DB counters.
+        first = None
+        for version in range(1, 18):
+            body["version"] = str(version)
+            definition = CapabilityDefinition.from_body(json.dumps(body).encode())
+            assert sdk.publish_capability(definition).sha256 == definition.sha256
+            if first is None:
+                first = definition
+        body["version"] = "18"
+        with pytest.raises(ServiceFault, match="rate_limited"):
+            sdk.publish_capability(CapabilityDefinition.from_body(json.dumps(body).encode()))
+        assert first is not None
+        assert sdk.publish_capability(first).sha256 == first.sha256
+        small = json.loads(Path("docs/contracts/v1/reference-applications.json").read_text())[
+            "capabilities"
+        ][0]["body"]
+        small.update(providerAgentId=fixture.second_agent_id, name="another-publisher")
+        other = CapabilityDefinition.from_body(json.dumps(small).encode()).publication()
+        with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as client:
+            assert (
+                fixture.agent_request(
+                    client, settings, "POST", "capabilities", other, second=True
+                ).status_code
+                == 200
+            )
+        # Independently fill only the control counter using the approved operator
+        # fault seam. Keep the retained payload charge, so this is conservative.
+        suffix = settings.database.name.removeprefix("network_")
+        migrator = settings.database.model_copy(
+            update={
+                "role": f"migrator_{suffix}",
+                "password_file": str(fixture.directory / f"{suffix}.migrator.password"),
+            }
+        )
+        engine = create_pool(migrator, 1, control=True)
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE control.publication_usage SET control_bytes=4194304 "
+                        "WHERE principal_id=:principal"
+                    ),
+                    {"principal": UUID(fixture.agent_principal_id)},
+                )
+            small.update(providerAgentId=fixture.agent_id, name="control-limit")
+            with pytest.raises(ServiceFault, match="rate_limited"):
+                sdk.publish_capability(CapabilityDefinition.from_body(json.dumps(small).encode()))
+        finally:
+            engine.dispose()
+    finally:
+        sdk.close()
+        tokens.close()
