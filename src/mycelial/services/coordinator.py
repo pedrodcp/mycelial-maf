@@ -1,0 +1,328 @@
+"""Fence bounded local processing and message delivery using PostgreSQL generations.
+
+Handlers are trusted installed code and must do only local SQL in the supplied
+transaction. Transport is a compatibility seam: owning features must recheck live
+membership, policy and request relationships before entering dispatch. An intent
+is marked uncertain before remote I/O; no local transaction spans that I/O.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID, uuid4
+
+import rfc8785
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.services.contracts import validate_record
+from mycelial.services.database import require_schema
+from mycelial.services.delivery import DeliveryStore, reserve_queue
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import charge, check_disk
+
+
+@dataclass(frozen=True)
+class OutgoingDelivery:
+    """Bind one immutable message intent to a trusted local accounting principal."""
+
+    intent_id: UUID
+    principal_id: UUID
+    message: dict[str, Any]
+
+
+class DeliveryCoordinator:
+    """Own at most one ten-second lease and fail closed after loss or replacement."""
+
+    def __init__(self, delivery: DeliveryStore) -> None:
+        """Give every process start a new identity; never reuse a previous claim."""
+        self.delivery = delivery
+        self.holder = uuid4()
+        self.generation = 0
+        self._valid_until = 0.0
+        self._renew_at = 0.0
+
+    def acquire(self) -> bool:
+        """Acquire an expired lease, or renew this exact unexpired generation."""
+        started = time.monotonic()
+        try:
+            with self.delivery.store.pools.ordinary.begin() as connection:
+                require_schema(connection, runtime=True)
+                row = connection.execute(
+                    text(
+                        "UPDATE control.coordinator SET holder=:holder,generation=generation+1,"
+                        "expires_at=clock_timestamp()+interval '10 seconds' "
+                        "WHERE singleton AND expires_at<=clock_timestamp() RETURNING generation"
+                    ),
+                    {"holder": self.holder},
+                ).scalar_one_or_none()
+            if row is None:
+                self._valid_until = 0
+                return False
+            self.generation = row
+            self._valid_until = started + 10
+            self._renew_at = started + 2
+            return True
+        except SQLAlchemyError:
+            self._valid_until = 0
+            raise ServiceFault("storage_unavailable") from None
+
+    def renew(self) -> None:
+        """Renew every two seconds; expiry never resurrects an old generation."""
+        started = time.monotonic()
+        try:
+            with self.delivery.store.pools.ordinary.begin() as connection:
+                self._fence(connection)
+                connection.execute(
+                    text(
+                        "UPDATE control.coordinator SET expires_at=clock_timestamp()+interval "
+                        "'10 seconds' "
+                        "WHERE singleton"
+                    )
+                )
+            self._valid_until = started + 10
+            self._renew_at = started + 2
+        except SQLAlchemyError:
+            self._valid_until = 0
+            raise ServiceFault("storage_unavailable") from None
+
+    def _fence(self, connection: Connection) -> None:
+        require_schema(connection, runtime=True)
+        if time.monotonic() >= self._valid_until:
+            raise ServiceFault("coordinator_fenced")
+        accepted = connection.execute(
+            text(
+                "SELECT generation FROM control.coordinator WHERE singleton AND holder=:holder "
+                "AND generation=:generation AND expires_at>clock_timestamp() FOR UPDATE"
+            ),
+            {"holder": self.holder, "generation": self.generation},
+        ).scalar_one_or_none()
+        if accepted is None:
+            self._valid_until = 0
+            raise ServiceFault("coordinator_fenced")
+
+    def process_one(
+        self, handler: Callable[[dict[str, Any], Connection], list[OutgoingDelivery]]
+    ) -> bool:
+        """Commit inbox processing, domain SQL and immutable outbox intents together."""
+        try:
+            with self.delivery.store.pools.ordinary.begin() as connection:
+                self._fence(connection)
+                # Every admission/processing path locks usage before disk evidence.
+                # Reversing these allows a queued exclusive monitor lock to form
+                # a cycle between otherwise compatible shared disk readers.
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                check_disk(connection, dispatch=True)
+                row = (
+                    connection.execute(
+                        text(
+                            "SELECT i.receipt_id,i.principal_id,p.body FROM control.inbox i "
+                            "JOIN payload.deliveries p ON p.id=i.receipt_id WHERE "
+                            "i.state='pending' "
+                            "AND (i.claim_generation<>:generation OR "
+                            "i.claim_until<=clock_timestamp()) "
+                            "ORDER BY i.sequence LIMIT 1 FOR UPDATE OF i SKIP LOCKED"
+                        ),
+                        {"generation": self.generation},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if row is None:
+                    return False
+                connection.execute(
+                    text(
+                        "UPDATE control.inbox SET claim_generation=:generation,"
+                        "claim_until=clock_timestamp()+interval '10 seconds' WHERE receipt_id=:id"
+                    ),
+                    {"generation": self.generation, "id": row["receipt_id"]},
+                )
+                intents = handler(dict(row["body"]), connection)
+                if len(intents) > 25:
+                    raise ServiceFault("rate_limited", 429)
+                for intent in intents:
+                    self.enqueue(connection, intent)
+                # Check again after trusted handler SQL, including lease expiry.
+                self._fence(connection)
+                connection.execute(
+                    text("UPDATE control.inbox SET state='processed' WHERE receipt_id=:id"),
+                    {"id": row["receipt_id"]},
+                )
+                self._release(connection, row["principal_id"], "inbox")
+                return True
+        except SQLAlchemyError:
+            self._valid_until = 0
+            raise ServiceFault("storage_unavailable") from None
+
+    def enqueue(self, connection: Connection, intent: OutgoingDelivery) -> None:
+        """Add an exact retry-safe protocol message within the domain transaction.
+
+        The caller must already hold the global storage lock. This is installed
+        runtime code, never an API allowing publishers to choose accounting IDs.
+        """
+        validate_record("ProtocolMessage", intent.message)
+        if (
+            intent.message["senderAgentId"] != self.delivery.store.settings.instance_id
+            or intent.message["networkId"] != self.delivery.store.settings.network_id
+        ):
+            raise ServiceFault("forbidden", 403)
+        encoded = rfc8785.dumps(intent.message)
+        if len(encoded) > 1048576:
+            raise ServiceFault("payload_too_large", 413)
+        digest = hashlib.sha256(encoded).hexdigest()
+        existing = (
+            connection.execute(
+                text("SELECT body_sha256,principal_id FROM control.outbox WHERE intent_id=:id"),
+                {"id": intent.intent_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if existing is not None:
+            if existing["body_sha256"] != digest or existing["principal_id"] != intent.principal_id:
+                raise ServiceFault("conflict", 409)
+            return
+        reserve_queue(connection, intent.principal_id, "outbox")
+        # Includes bounded future claim/effect/receipt metadata, independent of payload bytes.
+        charge(connection, 2048, len(encoded))
+        connection.execute(
+            text("INSERT INTO payload.deliveries VALUES (:id,CAST(:body AS jsonb))"),
+            {"id": intent.intent_id, "body": encoded.decode()},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.outbox(intent_id,principal_id,body_sha256) VALUES "
+                "(:id,:principal,:digest)"
+            ),
+            {"id": intent.intent_id, "principal": intent.principal_id, "digest": digest},
+        )
+        connection.execute(text("SELECT pg_notify('mycelial_delivery','')"))
+
+    @staticmethod
+    def _release(connection: Connection, principal: UUID, queue: str) -> None:
+        # queue comes exclusively from fixed local call sites.
+        if queue not in {"inbox", "outbox"}:
+            raise ValueError("invalid_queue")
+        decrements = {
+            "inbox": int(queue == "inbox"),
+            "outbox": int(queue == "outbox"),
+            "principal": principal,
+        }
+        connection.execute(
+            text(
+                "UPDATE control.delivery_usage SET inbox=inbox-:inbox,outbox=outbox-:outbox "
+                "WHERE singleton"
+            ),
+            decrements,
+        )
+        connection.execute(
+            text(
+                "UPDATE control.delivery_publishers SET inbox=inbox-:inbox,outbox=outbox-:outbox "
+                "WHERE principal_id=:principal"
+            ),
+            decrements,
+        )
+
+    def dispatch_one(self, transport: Callable[[dict[str, Any]], dict[str, Any]]) -> bool:
+        """Fence/record an attempt, close SQL, then deliver an unchanged message.
+
+        A dispatch committed before a lease change is in flight, not proof of an
+        external effect. Lost responses remain uncertain and retry only the same
+        message identity with fresh authentication at the transport boundary.
+        """
+        try:
+            with self.delivery.store.pools.ordinary.begin() as connection:
+                self._fence(connection)
+                check_disk(connection, dispatch=True)
+                row = (
+                    connection.execute(
+                        text(
+                            "SELECT o.intent_id,o.body_sha256,o.attempt_generation,p.body "
+                            "FROM control.outbox o JOIN payload.deliveries p "
+                            "ON p.id=o.intent_id "
+                            "WHERE o.state<>'recorded' AND o.due_at<=clock_timestamp() "
+                            "AND (o.claim_generation<>:generation OR "
+                            "o.claim_until<=clock_timestamp()) "
+                            "ORDER BY o.due_at,o.intent_id LIMIT 1 FOR UPDATE OF o SKIP LOCKED"
+                        ),
+                        {"generation": self.generation},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if row is None:
+                    return False
+                attempt = row["attempt_generation"] + 1
+                connection.execute(
+                    text(
+                        "UPDATE control.outbox SET state='uncertain',claim_generation=:generation,"
+                        "attempt_generation=:attempt,claim_until=clock_timestamp()+interval '10 "
+                        "seconds',"
+                        "due_at=clock_timestamp()+interval '1 second' WHERE intent_id=:id"
+                    ),
+                    {"id": row["intent_id"], "generation": self.generation, "attempt": attempt},
+                )
+            # A slow commit cannot outlive the conservative monotonic lease.
+            if time.monotonic() >= self._valid_until:
+                raise ServiceFault("coordinator_fenced")
+            receipt = transport(dict(row["body"]))
+            validate_record("ApiReceipt", receipt)
+            if len(rfc8785.dumps(receipt)) > 1024:
+                raise ServiceFault("invalid_service_response")
+            if (
+                receipt["commandId"] != row["body"]["messageId"]
+                or receipt["bodySha256"] != row["body_sha256"]
+                or receipt["statusPath"]
+                != f"/v1/agents/{row['body']['recipientAgentId']}/receipts/{receipt['commandId']}"
+            ):
+                raise ServiceFault("invalid_service_response")
+            with self.delivery.store.pools.ordinary.begin() as connection:
+                self._fence(connection)
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                completed = connection.execute(
+                    text(
+                        "UPDATE control.outbox SET state='recorded',receipt=CAST(:receipt AS "
+                        "jsonb) "
+                        "WHERE intent_id=:id AND state='uncertain' AND "
+                        "claim_generation=:generation "
+                        "AND attempt_generation=:attempt RETURNING principal_id"
+                    ),
+                    {
+                        "id": row["intent_id"],
+                        "generation": self.generation,
+                        "attempt": attempt,
+                        "receipt": rfc8785.dumps(receipt).decode(),
+                    },
+                ).scalar_one_or_none()
+                if completed is None:
+                    raise ServiceFault("coordinator_fenced")
+                self._release(connection, completed, "outbox")
+            return True
+        except SQLAlchemyError:
+            self._valid_until = 0
+            raise ServiceFault("storage_unavailable") from None
+
+    def poll(
+        self,
+        handler: Callable[[dict[str, Any], Connection], list[OutgoingDelivery]] | None = None,
+        transport: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
+    ) -> None:
+        """Maintain fenced leadership; owning features install processing/dispatch later.
+
+        Called every second, including reconnect. Notifications are optional hints;
+        all actionable state is read from durable tables by process/dispatch methods.
+        """
+        if time.monotonic() >= self._valid_until:
+            if not self.acquire():
+                return
+        elif time.monotonic() >= self._renew_at:
+            self.renew()
+        for _ in range(25):
+            processed = handler is not None and self.process_one(handler)
+            sent = transport is not None and self.dispatch_one(transport)
+            if not processed and not sent:
+                break

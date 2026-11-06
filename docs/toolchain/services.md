@@ -94,7 +94,7 @@ reference, then run explicitly:
 mycelial database migrate --migrator migrator.toml
 ```
 
-Runtime startup never migrates. Alembic migration head `0002_directory` is packaged with
+Runtime startup never migrates. Alembic migration head `0003_delivery` is packaged with
 the distribution. Migration takes a transaction-scoped per-database advisory lock;
 downgrade is unavailable. Bootstrap uses the migrator engine and reviewed
 principal records through the public operator API:
@@ -174,8 +174,8 @@ mutation rollback and revision races. Owner-domain mutations remain in later tic
 Ordinary control accounting is capped at 124 MiB, preserving the approved 4 MiB
 safety reserve; payload is capped at 256 MiB. Bootstrap metadata, replay proofs
 and command receipts/results charge canonical logical bytes. This is the initial
-storage foundation; broader inbox/outbox/coordinator quota behavior belongs to
-06. JSON rejects duplicate keys, nonfinite numbers and invalid canonical values.
+storage foundation; the [durable delivery guide](delivery.md) describes inbox/outbox, physical disk
+admission, coordinator fencing and reserved existing-control writes. JSON rejects duplicate keys, nonfinite numbers and invalid canonical values.
 The pagination value type bounds pages to 25 by default/100 maximum and cursors
 to 512 URL-safe characters. Network membership/directory pages are implemented;
 owner record-list endpoints arrive in their owning tickets.
@@ -253,6 +253,6 @@ This host-networked Linux compatibility harness uses the approved binary libpq
 extra. It establishes service-component behavior, not rootless topology, production
 C-driver/image security, restricted job workers or complete deployment isolation.
 No workers start and no worker credential-delivery path is enabled here. Ticket 05 adds [enrollment/directory routes](directory.md);
-06/07 add delivery and live authority; 15 adds restricted workers;
+[06 adds durable delivery](delivery.md); 07 adds live authority; 15 adds restricted workers;
 34 and later qualification tickets establish supported deployments and release
 gates. Exact passing runs and acceptance mapping are recorded in the ticket Answer.

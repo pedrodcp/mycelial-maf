@@ -4,19 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
-import sys
-import threading
 from dataclasses import dataclass, field
 from typing import Any, Literal, NotRequired, TypedDict, cast
 
 import rfc8785
 
+from mycelial.schema_validation import validate_schemas
 from mycelial.services.contracts import validate_record
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_body
 
-_SCHEMA_SLOT = threading.BoundedSemaphore(1)
 _SCHEMA_FIELDS = ("decisionMetadataSchema", "inputSchema", "outputSchema", "supportedConstraints")
 
 
@@ -76,31 +73,7 @@ class CapabilityDefinition:
             raise ServiceFault("payload_too_large", 413)
         if any(len(rfc8785.dumps(schema)) > 262144 for schema in schemas):
             raise ServiceFault("payload_too_large", 413)
-        if not _SCHEMA_SLOT.acquire(blocking=False):
-            raise ServiceFault("rate_limited", 429)
-        try:
-            # Disable user/CWD imports and bytecode writes. The only environment
-            # setting selects libc allocation, making Linux RLIMIT_AS effective.
-            # No caller environment, credential or executable module name is passed.
-            result = subprocess.run(
-                [sys.executable, "-B", "-s", "-P", "-m", "mycelial._schema_check"],
-                input=rfc8785.dumps(schemas),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env={"PYTHONMALLOC": "malloc"},
-                timeout=5,
-                check=False,
-            )
-            if result.returncode in {-9, -24, 2}:
-                raise ServiceFault("rate_limited", 429)
-            if result.returncode:
-                raise ServiceFault("invalid_request", 400)
-        except subprocess.TimeoutExpired:
-            raise ServiceFault("rate_limited", 429) from None
-        except OSError:
-            raise ServiceFault("temporarily_unavailable") from None
-        finally:
-            _SCHEMA_SLOT.release()
+        validate_schemas(schemas)
         canonical = rfc8785.dumps(body)
         return cls(canonical, hashlib.sha256(canonical).hexdigest())
 

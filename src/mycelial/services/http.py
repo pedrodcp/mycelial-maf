@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mycelial.services.delivery import DeliveryStore
 from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.runtime import ServiceRuntime
@@ -36,7 +37,7 @@ class RateGate:
         self.rate, self.burst, self.capacity = rate, burst, capacity
         self._buckets: OrderedDict[str, tuple[float, float]] = OrderedDict()
 
-    def allow(self, identity: str) -> bool:
+    def allow(self, identity: str, *, reserve: int = 0) -> bool:
         """Reserve one attempt until its authenticated status is known."""
         now = time.monotonic()
         while self._buckets:
@@ -48,7 +49,7 @@ class RateGate:
             return False
         tokens, observed = self._buckets.get(identity, (float(self.burst), now))
         tokens = min(float(self.burst), tokens + (now - observed) * self.rate)
-        allowed = tokens >= 1
+        allowed = tokens >= 1 + reserve
         self._buckets[identity] = (tokens - 1 if allowed else tokens, now)
         self._buckets.move_to_end(identity)
         return allowed
@@ -171,11 +172,15 @@ class BoundedIngress:
         admitted = source_reserved = False
         body_reservation: threading.BoundedSemaphore | None = None
         source = str((scope.get("client") or ("unknown", 0))[0])
+        # Ordinary ingress cannot spend the last source/aggregate burst permits.
+        # Both lanes still share the approved total rates and burst ceilings.
+        source_reserve = 2 if self.listener == "public" else 0
+        aggregate_reserve = 40 if self.listener == "public" else 0
         state: dict[str, Any] = {"ingress": self, "authenticated": False}
         try:
-            if not self.capacity.aggregate.allow("service"):
+            if not self.capacity.aggregate.allow("service", reserve=aggregate_reserve):
                 raise ServiceFault("rate_limited", 429)
-            if not self.capacity.source.allow(source):
+            if not self.capacity.source.allow(source, reserve=source_reserve):
                 raise ServiceFault("rate_limited", 429)
             source_reserved = True
             headers = scope.get("headers", [])
@@ -239,7 +244,15 @@ class BoundedIngress:
             network_management = path.startswith("/v1/networks/") and path.endswith(
                 ("/membership", "/membership/commands")
             )
-            management = path.startswith(("/v1/owner/", "/health/")) or network_management
+            # Owner event publishers have no management authority. Their bodies,
+            # sockets and authentication use ordinary capacity despite the owner path.
+            owner_event = (
+                path == f"/v1/owner/agents/{self.runtime.settings.instance_id}/events"
+                and scope.get("method") == "POST"
+            )
+            management = (
+                path.startswith(("/v1/owner/", "/health/")) and not owner_event
+            ) or network_management
             if management != (self.listener == "control"):
                 raise ServiceFault("not_found", 404)
             if self.active >= self.limit:
@@ -305,6 +318,7 @@ def create_app(
     listener: Literal["public", "control"] = "control",
     capacity: IngressCapacity | None = None,
     network: NetworkStore | None = None,
+    delivery: DeliveryStore | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -355,6 +369,57 @@ def create_app(
         if not shared.principal.allow(str(identity.principal_id)):
             raise ServiceFault("rate_limited", 429)
         return JSONResponse(await shared.run(runtime.diagnostics))
+
+    if runtime.settings.kind == "agent":
+
+        @app.post("/v1/owner/agents/{agent_id}/events")
+        async def owner_event(request: Request, agent_id: str) -> JSONResponse:
+            if agent_id != runtime.settings.instance_id:
+                raise ServiceFault("not_found", 404)
+            identity = await shared.run(
+                runtime.authenticate_event,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                request.url.path,
+                control=False,
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            if delivery is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    delivery.receive_event,
+                    identity,
+                    await request.body(),
+                    control=False,
+                ),
+                status_code=202,
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/receipts/{command_id}")
+        async def owner_receipt(request: Request, agent_id: str, command_id: str) -> JSONResponse:
+            if agent_id != runtime.settings.instance_id:
+                raise ServiceFault("not_found", 404)
+            try:
+                command = UUID(command_id)
+            except ValueError:
+                raise ServiceFault("not_found", 404) from None
+            identity = await shared.run(
+                runtime.authenticate,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                "GET",
+                request.url.path,
+                "owner:records:read",
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            if delivery is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(await shared.run(delivery.read_owner_receipt, identity, command))
 
     if runtime.settings.kind == "network":
 

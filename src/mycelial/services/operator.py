@@ -185,7 +185,7 @@ def bootstrap(
                         }
                     )
                 )
-            charge(connection, logical_bytes, 0)
+            charge(connection, logical_bytes, 0, safety=True)
             connection.execute(
                 text(
                     "INSERT INTO control.instance(instance_id,kind,owner_id,network_id) "
@@ -249,6 +249,11 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
             f"control.principals,control.network_authority TO {role}"
         ),
         f"GRANT SELECT,UPDATE ON control.storage_usage TO {role}",
+        f"GRANT SELECT ON control.storage_pressure,control.event_sources TO {role}",
+        "GRANT SELECT,INSERT,UPDATE ON control.inbox,control.outbox,"
+        f"control.delivery_publishers TO {role}",
+        f"GRANT SELECT,UPDATE ON control.delivery_usage,control.coordinator TO {role}",
+        f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
         f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",
     )
@@ -260,3 +265,96 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         )
     for statement in statements:
         connection.exec_driver_sql(statement)
+
+
+def report_disk_usage(engine: Engine, used_percent: int) -> None:
+    """Publish DB-node disk pressure using a separately trusted monitor credential.
+
+    The monitor samples all PostgreSQL data/WAL/temp filesystems and reports their
+    maximum percentage at least every ten seconds. Runtime has SELECT only.
+    """
+    if type(used_percent) is not int or not 0 <= used_percent <= 100:
+        raise ServiceFault("invalid_disk_telemetry")
+    try:
+        with engine.begin() as connection:
+            # Serialize the sampled high-water change with ordinary admission.
+            connection.execute(text("SELECT pg_advisory_xact_lock(73194506)"))
+            connection.execute(
+                text(
+                    "INSERT INTO control.storage_pressure VALUES(true,:used,clock_timestamp()) "
+                    "ON CONFLICT(singleton) DO UPDATE SET used_percent=excluded.used_percent,"
+                    "observed_at=excluded.observed_at"
+                ),
+                {"used": used_percent},
+            )
+    except SQLAlchemyError:
+        raise ServiceFault("disk_monitor_unavailable") from None
+
+
+def register_event_source(
+    engine: Engine,
+    principal_id: UUID,
+    source_id: str,
+    type_name: str,
+    type_version: str,
+    payload_schema: dict[str, Any] | bool,
+) -> None:
+    """Install an immutable owner event source/type binding under operator authority.
+
+    This provisioning function does not register a principal or expand its scopes.
+    Live authority changes remain a separate boundary in ticket 07.
+    """
+    from mycelial.schema_validation import validate_schemas
+
+    if any(
+        not isinstance(value, str) or not 1 <= len(value) <= 256 or "\x00" in value
+        for value in (source_id, type_name, type_version)
+    ):
+        raise ServiceFault("invalid_event_source", 400)
+    validate_schemas([payload_schema])
+    values: dict[str, Any] = {
+        "principal": principal_id,
+        "source": source_id,
+        "name": type_name,
+        "version": type_version,
+    }
+    encoded = rfc8785.dumps(payload_schema)
+    try:
+        with engine.begin() as connection:
+            require_schema(connection, runtime=False)
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            permitted = connection.execute(
+                text(
+                    "SELECT 1 FROM control.principals p JOIN control.instance i ON "
+                    "p.owner_id=i.owner_id WHERE p.principal_id=:principal AND p.enabled "
+                    "AND p.kind IN ('owner_human','owner_service') "
+                    "AND 'owner:event:publish'=ANY(p.scopes) AND i.kind='agent' "
+                    "AND (p.agent_id IS NULL OR p.agent_id=i.instance_id)"
+                ),
+                values,
+            ).scalar_one_or_none()
+            if permitted is None:
+                raise ServiceFault("forbidden", 403)
+            existing = connection.execute(
+                text(
+                    "SELECT payload_schema FROM control.event_sources "
+                    "WHERE principal_id=:principal "
+                    "AND source_id=:source AND type_name=:name AND type_version=:version"
+                ),
+                values,
+            ).scalar_one_or_none()
+            if existing is not None:
+                if rfc8785.dumps(existing) != encoded:
+                    raise ServiceFault("conflict", 409)
+                return
+            metadata = {**values, "principal": str(principal_id), "schema": payload_schema}
+            charge(connection, len(rfc8785.dumps(metadata)), 0)
+            connection.execute(
+                text(
+                    "INSERT INTO control.event_sources VALUES "
+                    "(:principal,:source,:name,:version,CAST(:schema AS jsonb))"
+                ),
+                {**values, "schema": encoded.decode()},
+            )
+    except SQLAlchemyError:
+        raise ServiceFault("operator_event_source_failed") from None

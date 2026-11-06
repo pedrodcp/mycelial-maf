@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [develop, main]
   push:
-    branches: [develop, main]
+    branches: [develop, main, 'codex/**']
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   service-foundation:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -28,6 +28,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21.0.13+9'
+      - name: Prepare real storage headroom on the disposable runner
+        run: |
+          df -P /
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -P /
       - name: Install frozen compatibility environment
         run: |
           python -m pip install --index-url https://pypi.org/simple --require-hashes -r tools/bootstrap-requirements.txt
@@ -43,12 +48,14 @@ jobs:
         env:
           MYCELIAL_SERVICE_INTEGRATION: '1'
           MYCELIAL_DIRECTORY_INTEGRATION: '1'
+          MYCELIAL_DELIVERY_INTEGRATION: '1'
           MYCELIAL_SERVICE_IMAGE: mycelial-service-compat:local
           XDG_DATA_HOME: ${{ runner.temp }}/mycelial-service-credentials
         run: |
           mkdir -p build
           dbus-run-session -- bash -e -c '
             python -c "import secrets; print(secrets.token_urlsafe(32))" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+            uv run --frozen --no-sync python -m pytest tests/integration/test_delivery_postgres.py --tb=short --no-showlocals --junitxml=build/delivery-results.xml
             uv run --frozen --no-sync python -m pytest tests/integration/test_services_postgres.py tests/integration/test_network_directory.py --tb=short --no-showlocals --junitxml=build/service-results.xml
           '
 
@@ -58,6 +65,7 @@ jobs:
         with:
           name: service-foundation-evidence
           path: |
+            build/delivery-results.xml
             build/service-results.xml
             build/service-image-manifest.json
             build/identity-provider-manifest.json

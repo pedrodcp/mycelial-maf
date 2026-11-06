@@ -21,8 +21,36 @@ CONTROL_LIMIT = 124 * 1048576
 PAYLOAD_LIMIT = 256 * 1048576
 
 
-def charge(connection: Connection, control: int, payload: int) -> None:
+def check_disk(connection: Connection, *, dispatch: bool = False) -> None:
+    """Fail closed on absent/stale PostgreSQL-node telemetry, preserving control I/O.
+
+    A separately privileged node monitor updates this row at least every ten seconds.
+    Runtime roles cannot forge disk evidence. Do not probe a remote DB using local disk.
+    """
+    connection.execute(text("SELECT pg_advisory_xact_lock_shared(73194506)"))
+    accepted = connection.execute(
+        text(
+            "SELECT 1 FROM control.storage_pressure WHERE singleton "
+            "AND observed_at BETWEEN clock_timestamp()-interval '30 seconds' "
+            "AND clock_timestamp()+interval '5 seconds' AND used_percent<:limit"
+        ),
+        {"limit": 90 if dispatch else 80},
+    ).scalar_one_or_none()
+    if accepted is None:
+        raise ServiceFault("storage_pressure")
+
+
+def charge(
+    connection: Connection,
+    control: int,
+    payload: int,
+    *,
+    safety: bool = False,
+    admission: bool = True,
+) -> None:
     """Reserve logical storage atomically, retaining the four-MiB safety reserve."""
+    if admission and not safety:
+        check_disk(connection)
     accepted = connection.execute(
         text(
             "UPDATE control.storage_usage SET control_bytes=control_bytes+:control, "
@@ -33,7 +61,7 @@ def charge(connection: Connection, control: int, payload: int) -> None:
         {
             "control": control,
             "payload": payload,
-            "control_limit": CONTROL_LIMIT,
+            "control_limit": 128 * 1048576 if safety else CONTROL_LIMIT,
             "payload_limit": PAYLOAD_LIMIT,
         },
     ).scalar_one_or_none()
@@ -79,6 +107,7 @@ class ControlStore:
         self.pools = pools
         self.settings = settings
         self._identity_pool = pools.control if control else pools.ordinary
+        self._control = control
 
     def check_ready(self) -> None:
         """Probe compatibility, role privilege, clock and immutable service bindings."""
@@ -98,6 +127,36 @@ class ControlStore:
                 ).scalar_one()
                 if abs(float(clock) - time.time()) > 5:
                     raise ServiceFault("untrustworthy_clock")
+                grants = connection.execute(
+                    text("""
+                    SELECT bool_and(has_table_privilege(current_user,p.table_name,u.operation))
+                    FROM (VALUES
+                        ('control.storage_pressure',ARRAY['SELECT']),
+                        ('control.event_sources',ARRAY['SELECT']),
+                        ('control.inbox',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.outbox',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.delivery_publishers',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.delivery_usage',ARRAY['SELECT','UPDATE']),
+                        ('control.coordinator',ARRAY['SELECT','UPDATE']),
+                        ('payload.deliveries',ARRAY['SELECT','INSERT'])
+                    ) AS p(table_name,operations)
+                    CROSS JOIN LATERAL unnest(p.operations) AS u(operation)
+                """)
+                ).scalar_one()
+                if (
+                    grants is not True
+                    or connection.execute(
+                        text("""
+                            SELECT bool_or(has_table_privilege(current_user,t.name,o.operation))
+                            FROM (VALUES ('control.storage_pressure'),('control.event_sources'))
+                                AS t(name)
+                            CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))
+                                AS o(operation)
+                        """)
+                    ).scalar_one()
+                    is not False
+                ):
+                    raise ServiceFault("runtime_database_grants_missing")
                 count = connection.execute(
                     text("SELECT count(*) FROM control.principals WHERE enabled")
                 ).scalar_one()
@@ -132,6 +191,14 @@ class ControlStore:
                     ).scalar_one()
                     if valid != 1:
                         raise ServiceFault("network_authority_invalid")
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def check_work_ready(self) -> None:
+        """Check dynamic disk admission without disabling startup of the control plane."""
+        try:
+            with self.pools.control.begin() as connection:
+                check_disk(connection, dispatch=True)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -295,6 +362,6 @@ class ControlStore:
                 ).scalar_one_or_none()
                 if inserted is None:
                     raise IdentityDenied("proof_replay")
-                charge(connection, logical - int(freed), 0)
+                charge(connection, logical - int(freed), 0, safety=self._control, admission=False)
         except SQLAlchemyError, ServiceFault:
             raise IdentityUnavailable("replay_store_unavailable") from None

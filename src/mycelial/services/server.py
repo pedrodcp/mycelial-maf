@@ -18,7 +18,9 @@ import uvicorn
 from uvicorn.protocols.http.h11_impl import H11Protocol
 from uvicorn.server import ServerState
 
+from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
+from mycelial.services.delivery import DeliveryStore
 from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
 from mycelial.services.network import NetworkStore
 from mycelial.services.runtime import ServiceRuntime
@@ -153,6 +155,7 @@ async def _serve(
     settings: ServiceSettings,
     applications: tuple[BoundedIngress, BoundedIngress],
     context: ssl.SSLContext,
+    coordinator: DeliveryCoordinator | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -172,6 +175,22 @@ async def _serve(
             )
             listeners.append(listener)
             accepting.append(asyncio.create_task(listener.accept()))
+        if coordinator is not None:
+
+            async def poll() -> None:
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(coordinator.poll, control=False)
+                    except ServiceFault:
+                        # Storage loss invalidates the lease; the next bounded poll
+                        # reconnects. No pending event is discarded or acknowledged.
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(poll()))
         stopping = asyncio.create_task(stopped.wait())
         await asyncio.wait([*accepting, stopping], return_when=asyncio.FIRST_COMPLETED)
         for task in accepting:
@@ -202,20 +221,26 @@ def serve(settings: ServiceSettings) -> None:
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
     try:
         store = ControlStore(pools, settings)
-        ordinary_state = (
-            ControlStore(pools, settings, control=False) if settings.kind == "network" else None
+        ordinary_state = ControlStore(pools, settings, control=False)
+        runtime = ServiceRuntime(
+            settings, store, ordinary_state=ordinary_state, admission_check=store.check_work_ready
         )
-        runtime = ServiceRuntime(settings, store, ordinary_state=ordinary_state)
         runtime.startup()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
             logging.getLogger(name).disabled = True
         network = NetworkStore(store) if settings.kind == "network" else None
+        delivery = DeliveryStore(store) if settings.kind == "agent" else None
+        coordinator = DeliveryCoordinator(delivery) if delivery is not None else None
         capacity = IngressCapacity(log_descriptor=1)
         applications = (
-            create_app(runtime, listener="public", capacity=capacity, network=network),
-            create_app(runtime, listener="control", capacity=capacity, network=network),
+            create_app(
+                runtime, listener="public", capacity=capacity, network=network, delivery=delivery
+            ),
+            create_app(
+                runtime, listener="control", capacity=capacity, network=network, delivery=delivery
+            ),
         )
-        asyncio.run(_serve(settings, applications, settings.tls_context()))
+        asyncio.run(_serve(settings, applications, settings.tls_context(), coordinator))
     finally:
         if applications is not None:
             applications[0].close()

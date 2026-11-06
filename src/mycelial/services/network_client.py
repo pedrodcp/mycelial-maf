@@ -14,12 +14,12 @@ import rfc8785
 from mycelial.capabilities import CapabilityDefinition, ContractReference
 from mycelial.identity._http import IdentityHttp
 from mycelial.identity._wire import canonical_uri
-from mycelial.identity.client import ServiceTokenClient, create_dpop_proof
+from mycelial.identity.client import ServiceTokenClient
 from mycelial.identity.human import HumanLogin
-from mycelial.identity.models import IdentityUnavailable
 from mycelial.services.contracts import validate_record
 from mycelial.services.pagination import DirectoryFilters, PageQuery
 from mycelial.services.settings import ServiceFault
+from mycelial.services.transport import authenticated_request
 from mycelial.services.wire import PageRequest, encode_component
 
 
@@ -121,54 +121,9 @@ class NetworkClient:
         origin = self.control_origin if scope == "network:membership:admin" else self.origin
         uri = f"{origin}v1/networks/{self.network_id}/{suffix}"
         content = rfc8785.dumps(body) if body is not None else None
-        try:
-            proof_uri = canonical_uri(uri.partition("?")[0])
-        except ValueError:
-            raise ServiceFault("invalid_request", 400) from None
-        try:
-            if isinstance(self.session, HumanLogin):
-                token = self.session.refresh()
-                proof = self.session.proof(token, method, proof_uri)
-            else:
-                token = self.session.fetch_token(scope)
-                proof = create_dpop_proof(
-                    self.session.proof_key, method, proof_uri, access_token=token.value
-                )
-            response = self._http.request(
-                method,
-                uri,
-                content=content,
-                headers={
-                    "Authorization": f"DPoP {token.value}",
-                    "DPoP": proof,
-                    **({"Content-Type": "application/json"} if content is not None else {}),
-                },
-            )
-        except IdentityUnavailable:
-            raise ServiceFault("temporarily_unavailable") from None
-        if response.status != expected_status:
-            if 200 <= response.status < 300:
-                raise ServiceFault("invalid_service_response")
-            codes = {
-                400: "invalid_request",
-                401: "unauthenticated",
-                403: "forbidden",
-                404: "not_found",
-                409: "conflict",
-                410: "content_expired",
-                413: "payload_too_large",
-                429: "rate_limited",
-                503: "temporarily_unavailable",
-            }
-            raise ServiceFault(
-                codes.get(response.status, "temporarily_unavailable"),
-                response.status if response.status in codes else 503,
-            )
-        try:
-            validate_record(response_schema, response.data)
-        except ServiceFault:
-            raise ServiceFault("invalid_service_response") from None
-        return response.data
+        return authenticated_request(
+            self._http, self.session, method, uri, scope, response_schema, expected_status, content
+        )
 
     def enroll(
         self, agent: UUID, principal: UUID, api_base_uri: str, *, command_id: UUID

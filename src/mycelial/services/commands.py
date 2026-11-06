@@ -39,9 +39,17 @@ class CommandTarget:
 class CommandLedger:
     """Deduplicate committed results without repeating mutations or external effects."""
 
-    def __init__(self, store: ControlStore, *, control: bool = True) -> None:
-        """Use the instance's reserved control pool and current relationship registry."""
+    def __init__(self, store: ControlStore, *, control: bool = True, safety: bool = False) -> None:
+        """Select a trusted local command lane, never from a caller body.
+
+        Safety is only for existing update/stop/accounting transactions, not new
+        business creation. It preserves control storage and skips ordinary disk
+        admission while still requiring durable writes and the payload ceiling.
+        """
+        if safety and not control:
+            raise ValueError("safety_requires_control_pool")
         self.store = store
+        self._safety = safety
         self._engine = store.pools.control if control else store.pools.ordinary
 
     def execute(
@@ -60,6 +68,8 @@ class CommandLedger:
         Callbacks must use only this transaction: no remote I/O, worker launch or
         independent commits. Domain event/outbox dispatch belongs to later tickets.
         """
+        if self._safety and creation:
+            raise ServiceFault("invalid_request", 400)
         body = decode_body(content)
         try:
             if not isinstance(body["commandId"], str):
@@ -129,7 +139,7 @@ class CommandLedger:
                 control_bytes = len(rfc8785.dumps(metadata))
                 if self.store.settings.kind == "network" and registered.identity.kind == "agent":
                     charge_publisher(connection, identity.principal_id, control_bytes, len(encoded))
-                charge(connection, control_bytes, len(encoded))
+                charge(connection, control_bytes, len(encoded), safety=self._safety)
                 connection.execute(
                     text("INSERT INTO payload.command_results VALUES (:id,CAST(:body AS jsonb))"),
                     {"id": result_id, "body": encoded.decode()},
