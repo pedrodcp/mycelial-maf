@@ -21,6 +21,7 @@ def test_policy_toml_is_strict_and_comments_preserve_semantic_identity() -> None
     for invalid in (
         content + b'\nunknown = "value"',
         content.replace(b"schemaVersion = 1", b"schemaVersion = true"),
+        content.replace(b"schemaVersion = 1", b"schemaVersion = 1.0"),
         content.replace(b"schemaVersion = 1", b'schemaVersion = "1"'),
         content.replace(b'"2026-11-05T12:00:00Z"', b"2026-11-05T12:00:00Z"),
         b'name = "a"\nname = "b"',
@@ -128,6 +129,14 @@ def test_owner_sdk_binds_registration_receipt_and_activation_to_exact_definition
         assert first["statusPath"].endswith(reference["sha256"])
         client.register("policy", policy, command_id=command)
         assert proofs[0] != proofs[1]
+        with pytest.raises(ServiceFault, match="invalid_request"):
+            client.register("policy", {**policy, "schemaVersion": 1.0}, command_id=command)
+        from mycelial.limits import reference_limits
+
+        limits = reference_limits()
+        limits["goalRequestUnits"] = 20.0
+        with pytest.raises(ServiceFault, match="invalid_request"):
+            client.register("limits", limits, command_id=command)
         with pytest.raises(ServiceFault, match="invalid_service_response"):
             client.register("policy", policy, command_id=uuid4())
     finally:
@@ -211,3 +220,26 @@ def test_effective_limits_are_field_specific_and_preserve_committed_context() ->
         effective_limits(defaults, [{"completionSeconds": 1}])
     with pytest.raises(ServiceFault):
         effective_limits(defaults, [{"goalRequestUnits": True}])
+
+
+def test_registered_definition_verification_rejects_mismatched_restored_body() -> None:
+    from uuid import uuid4
+
+    from mycelial.policy import definition_reference, verify_definition
+
+    body = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
+    reference = definition_reference(body)
+    registration = {"commandId": str(uuid4()), "kind": "policy", "body": body}
+    assert verify_definition(registration, reference) == registration
+    tampered = {**registration, "body": {**body, "rules": []}}
+    with pytest.raises(ServiceFault, match="invalid_service_response"):
+        verify_definition(tampered, reference)
+
+
+def test_integer_limits_reject_float_syntax_before_semantic_canonicalisation() -> None:
+    from mycelial.limits import reference_limits, validate_limits
+
+    defaults = reference_limits()
+    for name in ("goalRequestUnits", "pendingTaskLimit", "approvalSeconds"):
+        with pytest.raises(ServiceFault):
+            validate_limits({**defaults, name: float(defaults[name])})

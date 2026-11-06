@@ -7,6 +7,7 @@ installed broker/disclosure adapters. They are deliberately absent from HTTP.
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import re
 import tomllib
@@ -116,7 +117,9 @@ def bounded_model(value: dict[str, Any]) -> dict[str, Any]:
         elif item is not None and type(item) not in {str, int, float, bool}:
             raise ServiceFault("invalid_request", 400)
     try:
-        return decode_body(rfc8785.dumps(value))
+        # Canonical JSON is a fingerprint profile, not a parser: RFC 8785 writes
+        # 1.0 as 1. Preserve original JSON scalar types until strict validation.
+        return decode_body(json.dumps(value, allow_nan=False, ensure_ascii=False).encode())
     except ValueError, TypeError:
         raise ServiceFault("invalid_request", 400) from None
 
@@ -286,3 +289,16 @@ def evaluate_policy(
         return PolicyDecision("allow", "policy_allowed", ids)
     except ServiceFault, ValueError, TypeError, KeyError:
         return PolicyDecision("deny", "policy_evaluation_failed")
+
+
+def verify_definition(registration: dict[str, Any], expected: dict[str, str]) -> dict[str, Any]:
+    """Verify immutable body identity at SDK/restore boundaries, never trust its row ID."""
+    try:
+        normal = bounded_model(registration)
+        validate_record("DefinitionRegistration", normal)
+        validate_record("DefinitionRef", expected)
+        if definition_reference(normal["body"]) != expected:
+            raise ValueError
+        return normal
+    except ServiceFault, ValueError, TypeError, KeyError:
+        raise ServiceFault("invalid_service_response") from None

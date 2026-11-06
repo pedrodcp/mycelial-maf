@@ -27,6 +27,7 @@ from mycelial.policy import (
     definition_reference,
     evaluate_policy,
     validate_policy,
+    verify_definition,
 )
 from mycelial.schema_validation import validate_schemas
 from mycelial.services.commands import CommandLedger, CommandTarget
@@ -57,6 +58,12 @@ class PolicyStore:
         self.store, self.registry = store, registry
         self.agent = UUID(store.settings.instance_id)
         self.base = f"/v1/owner/agents/{self.agent}/"
+
+    def _lock_authority(self, connection: Connection) -> None:
+        """Apply the shared schema/clock/storage guard after any coordinator fence."""
+        require_schema(connection, runtime=True)
+        self.store.check_clock(connection)
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
 
     def _target(self, suffix: str) -> CommandTarget:
         return CommandTarget("POST", self.base + suffix, "owner:policy:manage", self.agent, {})
@@ -159,13 +166,16 @@ class PolicyStore:
             text(
                 "SELECT b.registration FROM control.definitions d JOIN "
                 "payload.definition_bodies b USING(body_id) WHERE d.name=:name AND "
-                "d.version=:version AND d.sha256=:sha256"
+                "d.version=:version AND d.sha256=:sha256 AND b.registration->>'kind'=d.kind"
             ),
             reference,
         ).scalar_one_or_none()
         if body is None:
             raise ServiceFault("definition_unavailable", 404)
-        return dict(body)
+        try:
+            return verify_definition(dict(body), reference)
+        except ServiceFault:
+            raise ServiceFault("definition_unavailable") from None
 
     @staticmethod
     def _slot(kind: str, name: str) -> str:
@@ -353,9 +363,7 @@ class PolicyStore:
         if kind not in {"planning_method", "custom_handler", "goal_type"}:
             raise ServiceFault("definition_unavailable", 403)
         validate_record("DefinitionRef", reference)
-        require_schema(connection, runtime=True)
-        self.store.check_clock(connection)
-        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        self._lock_authority(connection)
         latest = self._latest(connection, kind, reference)
         if latest is None or latest["state"] == "revoked":
             raise ServiceFault("definition_unavailable", 403)
@@ -383,9 +391,7 @@ class PolicyStore:
         """Read singleton authority under the shared mutation lock; never cache grants."""
         if kind not in {"policy", "limits"}:
             raise ServiceFault("invalid_request", 400)
-        require_schema(connection, runtime=True)
-        self.store.check_clock(connection)
-        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        self._lock_authority(connection)
         record = connection.execute(
             text(
                 "SELECT a.record FROM control.activation_slots s JOIN "
@@ -433,9 +439,7 @@ class PolicyStore:
         self, connection: Connection, inherited: list[dict[str, int]] | None = None
     ) -> dict[str, Any]:
         """Defaults precede any override; a revoked/missing activated body fails closed."""
-        require_schema(connection, runtime=True)
-        self.store.check_clock(connection)
-        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        self._lock_authority(connection)
         exists = connection.execute(
             text("SELECT 1 FROM control.activation_slots WHERE slot='limits'")
         ).scalar_one_or_none()

@@ -30,7 +30,10 @@ Control records retain safe kind/name/version/digest references, ownership and
 activation lifecycle. A control-only restore with a missing body cannot evaluate
 or use that definition. Re-register its exact reviewed body with a **new** command
 ID to restore the missing body; the stored kind/name/version/digest and owner/agent
-must still match. This neither activates it nor clears revocation. Repeating an
+must still match. Every restored read/use verifies the complete payload body digest
+against that safe reference and requires its kind to match control metadata. A
+mismatched restored body is unavailable authority. This neither activates it nor
+clears revocation. Repeating an
 old command returns its old result and does not perform restoration.
 
 Ordinary registration/activation uses existing ordinary 252 MiB payload admission
@@ -91,7 +94,8 @@ until exact revocation and only while all other checks pass.
 Policy input is strict TOML normalised to the authoritative `PolicyDefinition`.
 Duplicate/unknown settings, native TOML dates, non-JSON/nonfinite values, coerced
 versions, unregistered operations/facts and executable constructs are rejected.
-Dates must be quoted UTC strings. The pre-parser bounds bytes to 1 MiB and syntax
+Dates must be quoted UTC strings. Original integer/float types are preserved
+until strict validation; canonical fingerprint encoding is never a coercion step. The pre-parser bounds bytes to 1 MiB and syntax
 nesting to 32. Normalised definitions are limited to 4,096 values, depth 24 and
 128 policy rules before recursive schema/evaluator work. Rule IDs are unique.
 The matcher performs no code import, regex matching of content, network lookup,

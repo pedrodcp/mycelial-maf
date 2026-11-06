@@ -108,3 +108,23 @@ artifacts. The warning about a source-local cache did not result in its inclusio
 Independent review and actual Linux qualification remain pending. Commits include
 `[skip ci]`; no remote push, PR or Actions run was triggered. User approved a
 separate local supported Linux VM for qualification; parent coordinates its setup.
+
+
+### Independent review corrections
+
+The fresh Standards axis found a P1 restored-body identity check gap and an
+advisory P3 duplicated guard preamble; the fresh Spec axis found the same P1
+identity gap and P2 scalar coercion through canonical JSON. Corrections centralise
+SDK/restore `verify_definition`, recompute every retained body digest and check its
+kind before use, preserve original integer/float scalar types before strict
+validation, validate policy/limits SDK input before canonical wire encoding, and
+share the schema/clock/storage guard preamble without changing lock order.
+
+Public regressions first failed on `schemaVersion=1.0`, float-valued integer
+limits, SDK canonicalisation and the missing immutable-body verifier, then passed:
+**7 policy tests in 1.20s**, plus Ruff and strict mypy (88 files). The explicit
+real suite now has **14** cases, adding a restore fault that substitutes an allow
+body for an activated deny body. Actual execution remains pending. Final full
+local requalification/build of this correction and both independent delta reviews
+are pending at commit handoff; prior whole-suite counts above describe the
+initial source candidate rather than this corrected head.

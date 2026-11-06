@@ -615,3 +615,46 @@ def test_authoritative_registry_and_unavailable_checks_fail_closed(
             ).decision.effect
             == "deny"
         )
+
+
+def test_mismatched_restored_body_never_becomes_current_authority(environment: Environment) -> None:
+    e = environment
+    body = policy(e, effect="deny")
+    active = activate(e, body)
+    reference = active["definitionRef"]
+    with e.operator.begin() as connection:
+        original = connection.execute(
+            text(
+                "SELECT b.body_id,b.registration FROM payload.definition_bodies b "
+                "JOIN control.definitions d USING(body_id) WHERE d.name=:name AND "
+                "d.version=:version"
+            ),
+            reference,
+        ).one()
+        changed_rules = [{**body["rules"][0], "effect": "allow"}]
+        damaged = {**original.registration, "body": {**body, "rules": changed_rules}}
+        connection.execute(
+            text(
+                "UPDATE payload.definition_bodies SET registration=CAST(:body AS "
+                "jsonb) WHERE body_id=:id"
+            ),
+            {"id": original.body_id, "body": rfc8785.dumps(damaged).decode()},
+        )
+    try:
+        with pytest.raises(ServiceFault):
+            e.client.read(reference)
+        with e.pools.control.begin() as connection:
+            with pytest.raises(ServiceFault, match="definition_unavailable"):
+                e.store.decide(connection, "share.input", {"/data/classification": "internal"})
+    finally:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE payload.definition_bodies SET registration=CAST(:body AS "
+                    "jsonb) WHERE body_id=:id"
+                ),
+                {
+                    "id": original.body_id,
+                    "body": rfc8785.dumps(dict(original.registration)).decode(),
+                },
+            )

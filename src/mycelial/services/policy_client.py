@@ -14,7 +14,13 @@ from mycelial.identity import ServiceTokenClient
 from mycelial.identity._http import IdentityHttp
 from mycelial.identity._wire import canonical_uri
 from mycelial.identity.human import HumanLogin
-from mycelial.policy import definition_reference, parse_policy_toml
+from mycelial.limits import validate_limits
+from mycelial.policy import (
+    definition_reference,
+    parse_policy_toml,
+    validate_policy,
+    verify_definition,
+)
 from mycelial.services.contracts import validate_record
 from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
@@ -67,6 +73,10 @@ class PolicyClient:
         """Register a semantic identity for review; this never activates it."""
         registration: dict[str, Any] = {"commandId": str(command_id), "kind": kind, "body": body}
         validate_record("DefinitionRegistration", registration)
+        if kind == "policy":
+            validate_policy(body)
+        if kind == "limits":
+            validate_limits(body)
         encoded = rfc8785.dumps(registration)
         reference = definition_reference(body)
         result = self._request("POST", "definitions", "ApiReceipt", 201, encoded)
@@ -86,9 +96,7 @@ class PolicyClient:
     def read(self, reference: dict[str, str]) -> dict[str, Any]:
         """Review the exact registered body; a substituted identity is a failed response."""
         result = self._request("GET", definition_path(reference), "DefinitionRegistration", 200)
-        if definition_reference(result["body"]) != reference:
-            raise ServiceFault("invalid_service_response")
-        return result
+        return verify_definition(result, reference)
 
     def change(
         self,
