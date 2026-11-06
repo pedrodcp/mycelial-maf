@@ -760,24 +760,33 @@ def test_existing_control_mutation_survives_ordinary_exhaustion(
             )
             connection.execute(text("UPDATE control.delivery_usage SET inbox=10000,outbox=10000"))
             connection.execute(text("UPDATE control.storage_usage SET control_bytes=130023424"))
-        report_disk_usage(operator, 90)
-        target = CommandTarget(
-            "POST", "/compatibility-existing-stop", "owner:agent:manage", identity.receiver_id, {}
-        )
-        body = rfc8785.dumps({"commandId": str(uuid4()), "expectedRevision": 0})
-        with pytest.raises(ServiceFault, match="storage_pressure"):
-            CommandLedger(store.store).execute(
-                identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
+        with delivery_fixture.disk_faults():
+            report_disk_usage(operator, 90)
+            target = CommandTarget(
+                "POST",
+                "/compatibility-existing-stop",
+                "owner:agent:manage",
+                identity.receiver_id,
+                {},
             )
-        safety = CommandLedger(store.store, safety=True)
-        assert safety.execute(
-            identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
-        ) == {"revision": 1, "value": 1}
-        assert safety.execute(
-            identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
-        ) == {"revision": 1, "value": 1}
-        with pytest.raises(ServiceFault, match="storage_pressure"):
-            store.store.check_work_ready()
+            body = rfc8785.dumps({"commandId": str(uuid4()), "expectedRevision": 0})
+            with pytest.raises(ServiceFault, match="storage_pressure"):
+                CommandLedger(store.store).execute(
+                    identity,
+                    target,
+                    body,
+                    lock_revision=synthetic_revision,
+                    mutate=synthetic_mutation,
+                )
+            safety = CommandLedger(store.store, safety=True)
+            assert safety.execute(
+                identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
+            ) == {"revision": 1, "value": 1}
+            assert safety.execute(
+                identity, target, body, lock_revision=synthetic_revision, mutate=synthetic_mutation
+            ) == {"revision": 1, "value": 1}
+            with pytest.raises(ServiceFault, match="storage_pressure"):
+                store.store.check_work_ready()
     finally:
         pools.close()
         operator.dispose()
