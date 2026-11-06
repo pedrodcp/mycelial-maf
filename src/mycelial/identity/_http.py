@@ -31,9 +31,16 @@ class IdentityHttp:
     """Use certificate verification, fixed time/byte limits and no proxy/redirect fallback."""
 
     def __init__(
-        self, tls: ssl.SSLContext | None = None, transport: httpx2.AsyncBaseTransport | None = None
+        self,
+        tls: ssl.SSLContext | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
+        *,
+        response_limit: int = 65536,
     ) -> None:
         """Bound synchronous callers while async cancellation covers headers and body."""
+        if response_limit not in {65536, 1048576}:
+            raise ValueError("invalid_transport_response_limit")
+        self._response_limit = response_limit
         self._tls = tls or ssl.create_default_context()
         self._transport = transport
         self._workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="identity-http")
@@ -53,9 +60,12 @@ class IdentityHttp:
         uri: str,
         *,
         data: dict[str, str] | None = None,
+        content: bytes | None = None,
         headers: dict[str, str] | None = None,
     ) -> IdentityResponse:
         """Apply admission and total time limits without abandoning blocked network threads."""
+        if content is not None and (len(content) > 1048576 or data is not None):
+            raise ValueError("invalid_transport_request_body")
         deadline = time.monotonic() + 5
         if not self._slots.acquire(timeout=1):
             raise IdentityUnavailable("identity_connection_capacity")
@@ -64,7 +74,7 @@ class IdentityHttp:
                 if self._closed:
                     raise IdentityUnavailable("identity_transport_closed")
                 result = self._workers.submit(
-                    self._run_request, method, uri, data, headers, deadline
+                    self._run_request, method, uri, data, content, headers, deadline
                 )
             return result.result()
         except CancelledError:
@@ -77,18 +87,20 @@ class IdentityHttp:
         method: str,
         uri: str,
         data: dict[str, str] | None,
+        content: bytes | None,
         headers: dict[str, str] | None,
         deadline: float,
     ) -> IdentityResponse:
         # A worker-owned loop supports callers already running an application loop.
         # Each request closes its own async pool; no loop-bound connection is reused.
-        return asyncio.run(self._request(method, uri, data, headers, deadline))
+        return asyncio.run(self._request(method, uri, data, content, headers, deadline))
 
     async def _request(
         self,
         method: str,
         uri: str,
         data: dict[str, str] | None,
+        content: bytes | None,
         headers: dict[str, str] | None,
         deadline: float,
     ) -> IdentityResponse:
@@ -117,6 +129,7 @@ class IdentityHttp:
                                 method,
                                 original.copy_with(host=address),
                                 data=data,
+                                content=content,
                                 headers={
                                     "Accept-Encoding": "identity",
                                     **(headers or {}),
@@ -124,7 +137,7 @@ class IdentityHttp:
                                 },
                                 extensions={"sni_hostname": original.host},
                             ) as response:
-                                return await _read_response(response)
+                                return await _read_response(response, self._response_limit)
                         except httpx2.ConnectError, httpx2.ConnectTimeout:
                             # Only failures before HTTP dispatch may try another
                             # address. Never retry uncertain POST delivery here.
@@ -134,7 +147,7 @@ class IdentityHttp:
             raise IdentityUnavailable("identity_endpoint_unavailable") from None
 
 
-async def _read_response(response: httpx2.Response) -> IdentityResponse:
+async def _read_response(response: httpx2.Response, limit: int = 65536) -> IdentityResponse:
     if (
         len(response.headers.raw) > 100
         or sum(len(k) + len(v) for k, v in response.headers.raw) > 16384
@@ -145,9 +158,13 @@ async def _read_response(response: httpx2.Response) -> IdentityResponse:
     body = bytearray()
     async for chunk in response.aiter_bytes():
         body.extend(chunk)
-        if len(body) > 65536:
+        if len(body) > limit:
             raise IdentityUnavailable("identity_response_limit")
-    data = {} if not body and response.status_code in {200, 204} else load_object(bytes(body))
+    data = (
+        {}
+        if not body and response.status_code in {200, 204}
+        else load_object(bytes(body), max_bytes=limit)
+    )
     return IdentityResponse(response.status_code, response.headers, data)
 
 

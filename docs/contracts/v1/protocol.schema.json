@@ -6457,7 +6457,7 @@
         "reasonCode": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 512
+          "maxLength": 256
         }
       },
       "required": [

@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.services.database import DatabasePools, create_pool, migrate
+from mycelial.services.database import SCHEMA_REVISION, DatabasePools, create_pool, migrate
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
 from tools.service_fixture import ServiceFixture
@@ -457,10 +457,9 @@ def test_network_process_is_separate_and_restricted_profile_fails_readiness(
         assert client.get(settings.control_origin + "health/ready").status_code == 200
         assert (
             client.get(
-                settings.public_origin
-                + "v1/networks/00000000-0000-4000-8000-000000000400/directory"
+                settings.public_origin + f"v1/networks/{settings.network_id}/directory"
             ).status_code
-            == 404
+            == 401
         )
     assert service_fixture.docker("inspect", "--format", "{{.State.Running}}", container) == "true"
     pools = DatabasePools(settings.database, "network")
@@ -584,7 +583,8 @@ def test_unsafe_durability_schema_and_database_outage_fail_closed(
             store.check_ready()
         with operator.begin() as connection:
             connection.execute(
-                text("UPDATE control.alembic_version SET version_num='0001_services'")
+                text("UPDATE control.alembic_version SET version_num=:revision"),
+                {"revision": SCHEMA_REVISION},
             )
         for setting in ("fsync", "full_page_writes"):
             try:

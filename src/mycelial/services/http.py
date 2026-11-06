@@ -21,6 +21,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mycelial.services.network import NetworkStore
+from mycelial.services.pagination import PageQuery
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import error_body
@@ -65,6 +67,10 @@ class IngressCapacity:
         """Retain execution permits until actual thread completion, even after cancellation."""
         self.workers = ThreadPoolExecutor(max_workers=8, thread_name_prefix="service-control")
         self.permits = threading.BoundedSemaphore(8)
+        self.ordinary_workers = ThreadPoolExecutor(
+            max_workers=8, thread_name_prefix="service-ordinary"
+        )
+        self.ordinary_permits = threading.BoundedSemaphore(8)
         self.source = RateGate(5, 10)
         self.principal = RateGate(20, 40)
         self.aggregate = RateGate(200, 400, 1)
@@ -102,16 +108,18 @@ class IngressCapacity:
                 pass
         return body
 
-    async def run[T](self, function: Callable[..., T], *args: Any) -> T:
+    async def run[T](self, function: Callable[..., T], *args: Any, control: bool = True) -> T:
         """Bound pending plus running work; timeouts never free a still-running permit."""
-        if self.closed or not self.permits.acquire(blocking=False):
+        permits = self.permits if control else self.ordinary_permits
+        workers = self.workers if control else self.ordinary_workers
+        if self.closed or not permits.acquire(blocking=False):
             raise ServiceFault("rate_limited", 429)
         try:
-            future = self.workers.submit(function, *args)
+            future = workers.submit(function, *args)
         except RuntimeError:
-            self.permits.release()
+            permits.release()
             raise ServiceFault("temporarily_unavailable") from None
-        future.add_done_callback(lambda completed: self.permits.release())
+        future.add_done_callback(lambda completed: permits.release())
         bridge = asyncio.wrap_future(future)
         # Observe abandoned failures without logging private exception data. Awaiting
         # callers still receive the same exception through the shielded future.
@@ -125,6 +133,7 @@ class IngressCapacity:
         if not self.closed:
             self.closed = True
             self.workers.shutdown(wait=True, cancel_futures=True)
+            self.ordinary_workers.shutdown(wait=True, cancel_futures=True)
 
 
 class BoundedIngress:
@@ -194,15 +203,29 @@ class BoundedIngress:
             if length > 1048576:
                 raise ServiceFault("payload_too_large", 413)
             path = scope.get("path", "")
-            if (
-                not path.isascii()
-                or scope.get("raw_path", path.encode()) != path.encode()
-                or scope.get("query_string")
-            ):
+            if not path.isascii() or scope.get("raw_path", path.encode()) != path.encode():
                 raise ServiceFault("invalid_request", 400)
+            query = scope.get("query_string", b"")
+            directory_page = (
+                scope.get("method") == "GET"
+                and path.startswith("/v1/networks/")
+                and path.endswith("/directory")
+            )
+            member_page = (
+                scope.get("method") == "GET"
+                and path.startswith("/v1/networks/")
+                and path.endswith("/membership")
+            )
+            if query and not (directory_page or member_page):
+                raise ServiceFault("invalid_request", 400)
+            if directory_page or member_page:
+                state["page"] = PageQuery.parse(query, directory=directory_page)
             if scope.get("scheme") != "https":
                 raise ServiceFault("invalid_request", 400)
-            management = path.startswith(("/v1/owner/", "/health/"))
+            network_management = path.startswith("/v1/networks/") and path.endswith(
+                ("/membership", "/membership/commands")
+            )
+            management = path.startswith(("/v1/owner/", "/health/")) or network_management
             if management != (self.listener == "control"):
                 raise ServiceFault("not_found", 404)
             if self.active >= self.limit:
@@ -252,6 +275,7 @@ def create_app(
     *,
     listener: Literal["public", "control"] = "control",
     capacity: IngressCapacity | None = None,
+    network: NetworkStore | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -302,6 +326,112 @@ def create_app(
         if not shared.principal.allow(str(identity.principal_id)):
             raise ServiceFault("rate_limited", 429)
         return JSONResponse(await shared.run(runtime.diagnostics))
+
+    if runtime.settings.kind == "network":
+
+        @app.post("/v1/networks/{network_id}/enrollment")
+        async def enroll(request: Request, network_id: str) -> JSONResponse:
+            if network_id != runtime.settings.network_id:
+                raise ServiceFault("not_found", 404)
+            identity = await shared.run(
+                runtime.authenticate_network,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                "POST",
+                request.url.path,
+                "network:membership:enroll",
+                control=False,
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            if network is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(
+                await shared.run(network.enroll, identity, await request.body(), control=False),
+                status_code=202,
+            )
+
+        async def network_identity(request: Request, network_id: str, scope: str) -> Any:
+            if network_id != runtime.settings.network_id:
+                raise ServiceFault("not_found", 404)
+            identity = await shared.run(
+                runtime.authenticate_network,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                request.method,
+                request.url.path,
+                scope,
+                control=scope == "network:membership:admin",
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            return identity
+
+        @app.post("/v1/networks/{network_id}/membership/commands")
+        async def membership_command(request: Request, network_id: str) -> JSONResponse:
+            identity = await network_identity(request, network_id, "network:membership:admin")
+            if network is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(await shared.run(network.manage, identity, await request.body()))
+
+        @app.get("/v1/networks/{network_id}/membership")
+        async def membership_list(request: Request, network_id: str) -> JSONResponse:
+            identity = await network_identity(request, network_id, "network:membership:admin")
+            if network is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(
+                await shared.run(network.members, identity, request.scope["state"]["page"])
+            )
+
+        @app.post("/v1/networks/{network_id}/membership/status")
+        async def membership_status(request: Request, network_id: str) -> JSONResponse:
+            identity = await network_identity(request, network_id, "network:membership:verify")
+            if network is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(
+                await shared.run(network.status, identity, await request.body(), control=False)
+            )
+
+        @app.post("/v1/networks/{network_id}/capabilities")
+        async def publish_capability(request: Request, network_id: str) -> JSONResponse:
+            identity = await network_identity(request, network_id, "network:directory:publish")
+            if network is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    network.publish_capability, identity, await request.body(), control=False
+                )
+            )
+
+        @app.get("/v1/networks/{network_id}/capabilities/{agent_id}/{name}/{version}/{sha256}")
+        async def capability(
+            request: Request, network_id: str, agent_id: str, name: str, version: str, sha256: str
+        ) -> JSONResponse:
+            identity = await network_identity(request, network_id, "network:directory:read")
+            if network is None:
+                raise ServiceFault("storage_unavailable")
+            try:
+                agent = UUID(agent_id)
+            except ValueError:
+                raise ServiceFault("not_found", 404) from None
+            return JSONResponse(
+                await shared.run(
+                    network.capability, identity, agent, name, version, sha256, control=False
+                )
+            )
+
+        @app.get("/v1/networks/{network_id}/directory")
+        async def directory(request: Request, network_id: str) -> JSONResponse:
+            identity = await network_identity(request, network_id, "network:directory:read")
+            if network is None:
+                raise ServiceFault("storage_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    network.directory, identity, request.scope["state"]["page"], control=False
+                )
+            )
 
     @app.exception_handler(HTTPException)
     async def missing(request: Request, error: HTTPException) -> JSONResponse:

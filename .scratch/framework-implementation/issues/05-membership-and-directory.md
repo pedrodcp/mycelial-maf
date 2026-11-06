@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 04
 Milestone: M1
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementation in progress.
+Updated: 2026-11-06
 
 **What to build:** An agent requests network admission, an authorised administrator approves it, and approved participants publish and discover exact capability contracts.
 
@@ -37,3 +37,9 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-06: Claimed on `codex/05-membership-and-directory` from `develop` at `5ead0107e8a6845bd90f049b7573474fe3aaf711`. User approved public HTTP/SDK/CLI and real PostgreSQL/Keycloak service test seams and this final review base. Worker execution and live revocation remain in later tickets.
+
+- 2026-11-06: User approved aligning membership command reasonCode with the record maximum (256 characters), and membership creation at revision 1 with absent expected revision 0. Contracts and the generic revision rule now explicitly agree.
+
+- 2026-11-06: First vertical slices implement bounded immutable capability definitions, real network authentication/ingress, requested enrollment, administrator admission transactions, status visibility and query-bound directory paging. A saturation regression reproduced control starvation (429) from eight stalled public lookups; separate bounded ordinary/control execution and authentication pools now preserve the control lane. Targeted directory/service/identity tests: 56 passed; Ruff, strict mypy (62 files) and all contract verifiers pass. Real Linux network qualification remains pending; endpoint publication and the CLI are still in progress.

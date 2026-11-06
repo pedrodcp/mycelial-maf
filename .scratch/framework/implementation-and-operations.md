@@ -145,7 +145,9 @@ principal and canonical content. Same ID/content returns the same record, change
 content returns 409. Server-owned principal/owner/receipt/revision fields are
 derived or checked against trusted records, never assigned authority from a body.
 Path/body agent, network, task and request IDs must agree. Update commands use
-expectedRevision. An initial creation has revision zero; stale updates fail 409.
+expectedRevision. An initial creation has revision zero unless its record schema explicitly starts
+at one (`MembershipRecord`); creation still compares against absent revision zero.
+Stale updates fail 409.
 
 Peer message delivery additionally checks kind-specific scopes (`peer:work:request`,
 `peer:task:input`, `peer:task:cancel`, `peer:task:report`, and request relationships).

@@ -44,10 +44,13 @@ def charge(connection: Connection, control: int, payload: int) -> None:
 class ControlStore:
     """Read only operator-provisioned identity; no body claim can create a principal."""
 
-    def __init__(self, pools: DatabasePools, settings: ServiceSettings) -> None:
+    def __init__(
+        self, pools: DatabasePools, settings: ServiceSettings, *, control: bool = True
+    ) -> None:
         """Bind the caller's bounded pools to exactly one configured service."""
         self.pools = pools
         self.settings = settings
+        self._identity_pool = pools.control if control else pools.ordinary
 
     def check_ready(self) -> None:
         """Probe compatibility, role privilege, clock and immutable service bindings."""
@@ -105,7 +108,7 @@ class ControlStore:
     def lookup(self, issuer: str, subject: str, client_id: str) -> PrincipalRegistration:
         """Select a registered identity using untrusted hints; this is not authentication."""
         try:
-            with self.pools.control.connect() as connection:
+            with self._identity_pool.connect() as connection:
                 row = (
                     connection.execute(
                         text(
@@ -150,6 +153,35 @@ class ControlStore:
             ):
                 raise ServiceFault("not_found", 404)
         else:
+            if principal.identity.kind == "agent":
+                if (
+                    str(principal.network_id) != self.settings.network_id
+                    or principal.agent_id is None
+                    or principal.owner_id is None
+                    or scope
+                    not in {
+                        "network:membership:enroll",
+                        "network:membership:verify",
+                        "network:directory:read",
+                        "network:directory:publish",
+                    }
+                ):
+                    raise ServiceFault("forbidden", 403)
+                if scope in {"network:directory:read", "network:directory:publish"}:
+                    state = connection.execute(
+                        text(
+                            "SELECT state FROM control.memberships WHERE agent_id=:agent "
+                            "AND principal_id=:principal AND network_id=:network"
+                        ),
+                        {
+                            "agent": principal.agent_id,
+                            "principal": principal_id,
+                            "network": UUID(self.settings.network_id),
+                        },
+                    ).scalar_one_or_none()
+                    if state != "approved":
+                        raise ServiceFault("forbidden", 403)
+                return principal
             administrator = connection.execute(
                 text("SELECT administrator_id FROM control.network_authority")
             ).scalar_one()
@@ -176,7 +208,7 @@ class ControlStore:
         ):
             raise IdentityDenied("invalid_proof_retention")
         try:
-            with self.pools.control.begin() as connection:
+            with self._identity_pool.begin() as connection:
                 require_schema(connection, runtime=True)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 freed = connection.execute(

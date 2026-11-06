@@ -23,7 +23,7 @@ never claims supplied by a caller to bootstrap its own permission.
 | --- | --- |
 | `IdentityTrustProfile` | Owner-configured issuer/discovery/JWKS, audiences, algorithms, token-purpose/client mapping, MFA assertion and numeric-limits reference. The network profile binds one network; an owner profile binds one owner. |
 | `PrincipalBinding` | Registry mapping exact issuer, subject and OAuth client to one stable principal, its kind, allowed scopes and owner/agent/network relationships. Network identities are registered by the network authority; private management identities by that owner. |
-| `MembershipRecord` | Network-authority record of an agent's membership, with immutable identity/owner binding and monotonically increasing revision. Enrollment creates requested status; the single administrator decides admission and later changes. |
+| `MembershipRecord` | Network-authority record of an agent's membership, with immutable identity/owner binding and monotonically increasing revision. Enrollment creates requested status at revision 1 (creation compares against absent revision 0); the single administrator decides admission and later changes. |
 | `NetworkAuthorityRecord` | Exactly one current administrator and the network service principal. These must resolve to active network-admin/network-service bindings for this profile/network; they are distinct principals. |
 | `AccessTokenClaims` | Minimal projection of required decoded claims after a maintained library validates the real signed token. This object is never accepted from a request body as authentication. |
 | `JobSessionRecord` | Runtime-owned authority for exactly one local job/generation/context. No credential value or full agent token is stored in this record. |
@@ -181,3 +181,7 @@ Standards: [OAuth Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html),
 [JWT client authentication](https://www.rfc-editor.org/rfc/rfc7523.html),
 [native applications](https://www.rfc-editor.org/rfc/rfc8252.html), and
 [Keycloak DPoP](https://www.keycloak.org/securing-apps/dpop).
+
+Ticket 05 contract clarification, approved 2026-11-06: membership command and
+record reason codes share a 256-character maximum. Membership revision starts at
+1 as its record schema requires; creation uses absent expected revision 0.

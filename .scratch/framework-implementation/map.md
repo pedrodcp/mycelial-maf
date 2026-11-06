@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–03 landed in `develop`; ticket 04 is implemented and slice-qualified in PR #5, awaiting user review and merge. Tickets 05–40 remain unstarted.
+Status: tickets 01–04 landed in `develop`; ticket 05 is claimed and in progress. Tickets 06–40 remain unstarted.
 
 ## Source and working rules
 
