@@ -10,11 +10,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: services-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
   service-foundation:
+    name: service-foundation (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [authority, delivery, services]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -46,6 +51,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
       - name: Qualify service PostgreSQL boundary
         env:
+          MYCELIAL_SERVICE_SUITE: ${{ matrix.suite }}
           MYCELIAL_SERVICE_INTEGRATION: '1'
           MYCELIAL_DIRECTORY_INTEGRATION: '1'
           MYCELIAL_DELIVERY_INTEGRATION: '1'
@@ -56,16 +62,29 @@ jobs:
           mkdir -p build
           dbus-run-session -- bash -e -c '
             python -c "import secrets; print(secrets.token_urlsafe(32))" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-            uv run --frozen --no-sync python -m pytest tests/integration/test_live_authority.py --tb=short --no-showlocals --junitxml=build/authority-results.xml
-            uv run --frozen --no-sync python -m pytest tests/integration/test_delivery_postgres.py --tb=short --no-showlocals --junitxml=build/delivery-results.xml
-            uv run --frozen --no-sync python -m pytest tests/integration/test_services_postgres.py tests/integration/test_network_directory.py --tb=short --no-showlocals --junitxml=build/service-results.xml
+            case "$MYCELIAL_SERVICE_SUITE" in
+              authority)
+                tests=(tests/integration/test_live_authority.py)
+                results=authority-results.xml
+                ;;
+              delivery)
+                tests=(tests/integration/test_delivery_postgres.py)
+                results=delivery-results.xml
+                ;;
+              services)
+                tests=(tests/integration/test_services_postgres.py tests/integration/test_network_directory.py)
+                results=service-results.xml
+                ;;
+              *) exit 2 ;;
+            esac
+            uv run --frozen --no-sync python -m pytest "${tests[@]}" --tb=short --no-showlocals --junitxml="build/$results"
           '
 
       - name: Preserve safe qualification evidence
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: service-foundation-evidence
+          name: service-foundation-${{ matrix.suite }}-evidence
           path: |
             build/authority-results.xml
             build/delivery-results.xml

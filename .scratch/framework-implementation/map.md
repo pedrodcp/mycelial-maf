@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–06 landed in `develop`; ticket 07 is implemented, independently reviewed and qualified, awaiting PR review/integration. Tickets 08–40 remain unstarted.
+Status: tickets 01–06 landed in `develop`; ticket 07 is implemented; PR #8 restart-fixture correction and exact-head requalification are in progress. Tickets 08–40 remain unstarted.
 
 ## Source and working rules
 
@@ -292,3 +292,8 @@ preserves the 256 MiB total and separates raw safety content from control data.
 See the [review](reviews/07-code-review.md) and
 [operations guide](../../docs/toolchain/live-authority.md). This does not mark whole
 acceptance/workload/release gates passed; 38/39 remain pending reference hardware.
+
+- PR #8's repeated service run exposed the fixed-delay restart fixture race.
+  Qualification for the authenticated-readiness correction and complete per-suite
+  CI matrix is tracked by [PR #8 checks](https://github.com/pedrodcp/mycelial-maf/pull/8/checks).
+  Initial `f2a60e7` pass counts remain historical until the corrected head passes.

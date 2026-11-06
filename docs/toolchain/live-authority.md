@@ -119,8 +119,8 @@ UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python tools/check.py
 MYCELIAL_AUTHORITY_INTEGRATION=1 MYCELIAL_SERVICE_IMAGE=mycelial-service-compat:local .venv/bin/python -m pytest tests/integration/test_live_authority.py --tb=short --no-showlocals
 ```
 
-The service workflow builds the frozen image and runs the real authority cases,
-then the existing delivery and service/directory regression cases. The identity
+The service workflow builds the same frozen image in three isolated matrix jobs
+and runs the authority, delivery and service/directory suites once each in parallel. The identity
 workflow separately runs real issuer/client/proof rotation. Only safe JUnit and
 public build manifests are retained; fixture keys, tokens, passwords and profiles
 are excluded. Individual acceptance slices are A12/A13/A61/A63; whole integrated
@@ -172,3 +172,21 @@ retrying; migration never deletes live content, borrows control accounting for
 raw data, or expands the quota. Existing ordinary payload beyond the new 252 MiB
 admission ceiling remains retained; only new ordinary payload growth is blocked.
 Non-growing bookkeeping/cleanup remains valid within the overall dimension caps.
+
+
+Restart qualification waits on observed control readiness, never a fixed sleep.
+An unrevoked owner must obtain the exact addressed authenticated diagnostics and
+retained revocation marker before the compromised publisher is tested again.
+Transient availability is retried only within the fixture's existing bounded
+startup window; 401/403, malformed diagnostics, wrong bindings, missing security
+facts and the publisher's strict denial assertion are not treated as readiness.
+The compatibility case repeats this sequence for three process restarts.
+
+
+Each service matrix job retains the same real disk-headroom preparation, pinned
+service/issuer image, native DBus credentials and unchanged timeout/security
+thresholds. Evidence artifacts are named `service-foundation-authority-evidence`,
+`service-foundation-delivery-evidence` and `service-foundation-services-evidence`;
+each contains its safe JUnit plus public manifests. The concurrency key includes
+workflow, head repository and head branch, so push/PR events for the same branch
+replace duplicate runs without mixing unrelated forks or workflows.

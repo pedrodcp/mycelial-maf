@@ -1,7 +1,7 @@
 # Ticket 07 independent review
 
 Fixed base: `252dc3eeb4e3d3556453f71194979a87bedeafdd` (merged ticket 06).
-Final source candidate: `f2a60e74c54e2918bd937cf1a3864c908b6fcfc8`.
+Initially qualified source candidate: `f2a60e74c54e2918bd937cf1a3864c908b6fcfc8`.
 
 Separate, read-only Standards and Spec reviewers followed the two-axis
 code-review skill. Neither reviewer edited this checkout.
@@ -68,3 +68,17 @@ commands, safe public manifests and run links. Qualified source `f2a60e7` passes
 and 31 real identity cases. Source/wheel archive inspection confirms the migration,
 publisher and exact bundled schema without private runtime/password/key artifacts.
 Only evidence/operations documentation follows the qualified implementation.
+
+
+## PR restart qualification correction
+
+A repeated PR service run exposed a fixed-delay restart fixture race after the
+initial pass. The strict revoked-publisher 401 expectation remains unchanged.
+The updated fixture instead observes an unrevoked owner's exact authenticated
+control diagnostics and retained security marker before testing that denial over
+three restarts. Production authorization code is unchanged. The associated CI
+matrix preserves all three real service suites and their pinned profiles in
+isolated jobs; workflow/head-branch concurrency removes duplicate push/PR runs.
+Delta review and final exact-head gate evidence are recorded on
+[PR #8](https://github.com/pedrodcp/mycelial-maf/pull/8). The original source reviews
+and qualification above remain historical evidence for their named candidate.

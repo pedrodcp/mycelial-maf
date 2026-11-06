@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 06
 Milestone: M1
-Execution: Implemented, independently reviewed and qualified; awaiting PR review/integration.
+Execution: Implemented; PR #8 restart-fixture correction and exact-head requalification in progress.
 Updated: 2026-11-06
 
 **What to build:** Membership suspension, identity revocation and authority outages block affected fresh operations while preserving durable state and visible in-flight uncertainty.
@@ -50,10 +50,20 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
   frozen local, Linux/macOS quality, real identity and real service qualification.
   Prepared the feature PR against `develop`; integration remains a separate step.
 
+- 2026-11-06: PR #8's repeated service run exposed a restart fixture race: its
+  first revoked-client call returned 401, but after Docker restart plus a fixed
+  two-second sleep the second call returned transient unavailability. The initial
+  full pass below remains historical. The correction waits for an unrevoked
+  owner's exact authenticated diagnostics and retained revocation marker, then
+  requires the original publisher denial to remain 401 for each of three restart
+  cycles. No production authorization or denial expectation is relaxed. The
+  [PR's exact-head checks](https://github.com/pedrodcp/mycelial-maf/pull/8/checks)
+  supply final qualification; they must pass before integration.
+
 ## Answer
 
-Implemented on `codex/07-live-authority-changes`, targeting `develop`. Final
-source candidate is `f2a60e74c54e2918bd937cf1a3864c908b6fcfc8`; the fixed review
+Implemented on `codex/07-live-authority-changes`, targeting `develop`. The initially qualified
+source candidate was `f2a60e74c54e2918bd937cf1a3864c908b6fcfc8`; the fixed review
 base is merged ticket 06, `252dc3eeb4e3d3556453f71194979a87bedeafdd`.
 [Operations and migration guidance](../../../docs/toolchain/live-authority.md)
 and the [independent Standards/Spec review](../reviews/07-code-review.md) record
@@ -121,7 +131,7 @@ UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv build --no-build-isolation --offline
 .venv/bin/python -m pytest tests/test_live_authority.py tests/test_delivery.py -q
 ```
 
-At final source `f2a60e7`, the complete local check passes **127 tests** with
+At the initially qualified source `f2a60e7`, the complete local check passes **127 tests** with
 **68 explicit Linux-only skips** in **60.86 seconds**, plus Ruff, strict mypy
 across **79 files**, imports, authoritative schemas/OpenAPI/specification and
 source hygiene. Frozen wheel/source builds include the new migration/publisher,
@@ -129,14 +139,14 @@ match the exact packaged protocol schema, and contain no private runtime,
 password or key artifacts. Local sandbox socket denial required the authorized
 full rerun with localhost access; no checks or qualifiers were weakened.
 
-[Final Linux/macOS quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42252825078)
+[Initial Linux/macOS quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42252825078)
 passes both platforms, including frozen builds and dependency audits.
-[Real identity compatibility](https://github.com/pedrodcp/mycelial-maf/actions/runs/42252825045)
+[Initial real identity compatibility](https://github.com/pedrodcp/mycelial-maf/actions/runs/42252825045)
 passes **31 actual tests** in **198.093 seconds**, with zero failures/errors and
 37 explicit skips for the separately executed service cases. This includes actual
 issuer/client/proof rotation, human assurance and native credential checks.
 
-[Final real Linux service qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42252825113)
+[Initial real Linux service qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42252825113)
 passes **13 authority compatibility cases** (266.763 s), **11 delivery cases**
 (160.345 s), and **13 service/directory cases** (458.314 s): **37 total**, zero
 failures, errors or skips. The authority suite uses actual PostgreSQL/Keycloak/TLS
@@ -155,3 +165,28 @@ Only safe JUnit/public manifests were uploaded; private fixture profiles, native
 credential stores, passwords, keys and tokens are excluded. Both independent
 review axes report zero actionable findings at the qualified source. Only
 tracker/review/operations documentation follows that candidate.
+
+
+### Restart fixture and CI correction
+
+The real Linux failing loop was `test_persisted_client_compromise_denies_unexpired_tokens_after_restart`
+in [PR service run 42255922329](https://github.com/pedrodcp/mycelial-maf/actions/runs/42255922329):
+12 authority cases passed, but the post-restart request returned
+`temporarily_unavailable` before the test's expected authenticated denial.
+Docker is unavailable locally, so the same unattended pinned Linux harness is the
+red/green loop. Source inspection establishes the fixture's timing assumption,
+not the precise transient server/issuer/database cause. The correction reuses the
+existing 60-second, no-proxy, TLS/container-liveness readiness loop with an
+unrevoked owner probe; only transient availability is retried. Malformed replies,
+wrong agent/security facts, authentication failures and the revoked publisher's
+separate strict 401 assertion still fail immediately.
+
+The service workflow now qualifies authority, delivery and service/directory suites
+once each in isolated matrix jobs, with the same pinned image, real disk headroom,
+DBus/native credentials, timeouts and safe per-suite evidence. A stable workflow /
+head-repository / head-branch concurrency key coalesces duplicate push/PR runs.
+No suite, profile, threshold or security check is omitted. Final results for this
+correction belong to [PR #8's exact-head checks](https://github.com/pedrodcp/mycelial-maf/pull/8/checks)
+and its PR evidence, rather than a new documentation commit merely recording its
+own CI. The earlier run links and hashes above are historical, not claims for the
+corrected head.
