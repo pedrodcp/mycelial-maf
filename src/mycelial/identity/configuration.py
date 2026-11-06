@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import UUID
@@ -14,9 +16,16 @@ from mycelial.identity.models import IdentityDenied, IssuerProfile, PrincipalIde
 def load_management_profile(path: Path) -> ManagementProfile:
     """Reject ambiguous, oversized or unknown configuration with a content-free error."""
     try:
-        with path.open("rb") as stream:
-            data = load_object(stream.read(16385))
-        if path.stat().st_size > 16384 or set(data) != {
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 16384:
+                raise ValueError
+            content = stream.read(16385)
+            if len(content) > 16384:
+                raise ValueError
+            data = load_object(content)
+        if set(data) != {
             "issuer",
             "jwks_uri",
             "audiences",

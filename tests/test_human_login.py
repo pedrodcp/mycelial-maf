@@ -403,11 +403,13 @@ def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed(
         stored[0] = None
 
     monkeypatch.setattr("platform.system", lambda: "Darwin")
-    monkeypatch.setattr(Keyring, "priority", 5)
     monkeypatch.setattr(Keyring, "get_password", native_read)
     monkeypatch.setattr(Keyring, "set_password", native_write)
     monkeypatch.setattr(Keyring, "delete_password", native_delete)
-    credentials = NativeCredentials(profile.binding, lock_directory=tmp_path / "locks")
+    from unittest.mock import patch
+
+    with patch.object(Keyring, "priority", 5):
+        credentials = NativeCredentials(profile.binding, lock_directory=tmp_path / "locks")
     login = HumanLogin(profile, keys, credentials, transport=transport)
     try:
         attempt = login.begin("http://127.0.0.1:42817/callback")
@@ -421,7 +423,28 @@ def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed(
             for future in futures:
                 assert future.result(timeout=10).thumbprint == attempt.proof_key.thumbprint()
         assert grants == ["authorization_code", "refresh_token", "refresh_token"]
-        assert login.logout() == "revoked"
+        import threading
+
+        barrier = threading.Barrier(2)
+
+        def racing_refresh() -> str:
+            barrier.wait(timeout=5)
+            try:
+                login.refresh()
+                return "refreshed"
+            except IdentityDenied as error:
+                return str(error)
+
+        def racing_logout() -> str:
+            barrier.wait(timeout=5)
+            return login.logout()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            refreshing = pool.submit(racing_refresh)
+            logging_out = pool.submit(racing_logout)
+            assert refreshing.result(timeout=10) in {"refreshed", "login_required"}
+            assert logging_out.result(timeout=10) == "revoked"
+        assert login.logout() == "no_session"
         with pytest.raises(IdentityDenied, match="login_required"):
             login.refresh()
         attempt = login.begin("http://127.0.0.1:42817/callback")
@@ -456,7 +479,10 @@ def test_refresh_rotation_logout_and_uncertain_exchange_are_fail_closed(
         keys.close()
 
 
-def test_cli_auth_help_and_invalid_configuration_do_not_print_input(tmp_path: Path) -> None:
+@pytest.mark.parametrize("source", ["unknown", "oversized", "symlink", "fifo"])
+def test_cli_auth_help_and_invalid_configuration_do_not_print_input(
+    tmp_path: Path, source: str
+) -> None:
     import subprocess
     import sys
 
@@ -470,7 +496,18 @@ def test_cli_auth_help_and_invalid_configuration_do_not_print_input(tmp_path: Pa
     assert help_result.returncode == 0
     assert "--ephemeral" in help_result.stdout
     profile = tmp_path / "profile.json"
-    profile.write_text('{"untrusted":"never-print-this-content"}')
+    if source == "symlink":
+        target = tmp_path / "target.json"
+        target.write_text('{"untrusted":"never-print-this-content"}')
+        profile.symlink_to(target)
+    elif source == "fifo":
+        import os
+
+        os.mkfifo(profile, 0o600)
+    else:
+        profile.write_text(
+            '{"untrusted":"never-print-this-content"}' if source == "unknown" else " " * 16385
+        )
     result = subprocess.run(
         [
             sys.executable,
