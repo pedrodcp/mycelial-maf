@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFault
 
-SCHEMA_REVISION = "0004_authority"
+SCHEMA_REVISION = "0005_policy"
 
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:

@@ -16,10 +16,11 @@ from mycelial.identity.configuration import load_management_profile
 from mycelial.identity.human import HumanLogin
 from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
-from mycelial.services import network_cli
+from mycelial.services import network_cli, policy_cli
 from mycelial.services.client import DiagnosticsClient
 from mycelial.services.database import migrate
 from mycelial.services.delivery_client import DeliveryClient
+from mycelial.services.policy_client import PolicyClient
 from mycelial.services.server import serve
 from mycelial.services.settings import (
     ServiceFault,
@@ -88,6 +89,7 @@ def main() -> int:
         else:
             delivery.add_argument("--command-id", type=UUID, required=True)
     network_cli.register(commands)
+    policy_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
@@ -120,7 +122,16 @@ def main() -> int:
         )
         keys = TrustedIssuerKeys(profile.issuer, tls=tls)
         login = HumanLogin(profile, keys, credentials, tls=tls)
-        if args.command in {"event", "receipt"}:
+        if args.command == "definition":
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            policy_client = PolicyClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                value = policy_cli.execute(args, policy_client)
+                print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
+            finally:
+                policy_client.close()
+        elif args.command in {"event", "receipt"}:
             if isinstance(credentials, EphemeralCredentials):
                 browser_login(login)
             delivery_client = DeliveryClient(args.url, args.agent_id, login, tls=tls)

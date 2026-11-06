@@ -260,6 +260,9 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
         f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",
+        f"GRANT SELECT,INSERT ON control.definitions,payload.definition_bodies TO {role}",
+        "GRANT SELECT,INSERT,UPDATE ON control.activation_slots,"
+        f"control.definition_activations TO {role}",
     )
     if connection.execute(text("SELECT kind FROM control.instance")).scalar_one() == "network":
         statements += (

@@ -29,6 +29,7 @@ from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
 from mycelial.services.membership_publisher import MembershipPublisher, load_publisher_profile
 from mycelial.services.network import NetworkStore
 from mycelial.services.network_client import NetworkClient
+from mycelial.services.policy import PolicyStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
@@ -311,6 +312,7 @@ def serve(settings: ServiceSettings) -> None:
                 network=network,
                 delivery=delivery,
                 authority=authority_store,
+                policy=PolicyStore(store) if settings.kind == "agent" else None,
             ),
             create_app(
                 runtime,
@@ -319,6 +321,7 @@ def serve(settings: ServiceSettings) -> None:
                 network=network,
                 delivery=delivery,
                 authority=authority_store,
+                policy=PolicyStore(store) if settings.kind == "agent" else None,
             ),
         )
         asyncio.run(

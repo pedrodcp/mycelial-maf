@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 07
 Milestone: M2
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Implemented locally; independent review and actual Linux qualification pending.
+Updated: 2026-11-06
 
 **What to build:** An owner can review and explicitly activate immutable policy/limits definitions that determine permitted runtime actions outside planner reasoning.
 
@@ -38,3 +38,73 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-06: Claimed after ticket 07 merged as `8198e206838cab1a6d71ed957779da2cad6bd662`. Authorized TDD seams: public HTTP/SDK/CLI and explicit real PostgreSQL/Keycloak compatibility harness. Installed typed facts and activation slots follow the conservative defaults documented with this implementation; later broker, approvals, workers and renewal execution remain unavailable.
+
+## Answer
+
+Local implementation candidate on `codex/08-owner-policy-activation`, based on
+merged ticket 07 `8198e206838cab1a6d71ed957779da2cad6bd662`. The
+[operations guide](../../../docs/toolchain/policies.md) records installed registry
+names/types, activation slots, security boundaries, migration/grants, fixed-limit
+rejections, missing-body restore and deferred execution/accounting.
+
+Implemented immutable owner-private registration/review, explicit revisioned
+activation/revocation and pagination through the existing HTTP contracts, SDK and
+CLI. Strict bounded TOML and semantic identities reject unknown/coerced/executable
+content. Runtime-controlled typed conditions fail closed on unknown facts,
+unavailable custom checks and unmatched permissions. Deny and approval precedence
+are independent of model reasoning. Transaction-local snapshots fence changed
+policy; exact pinned method/handler revocation retains distinct active replacements.
+
+Migration `0005_policy` keeps arbitrary private definition bodies only in payload
+storage, with safe references and lifecycle in control. Revocation retains the
+existing independent control and administrative payload reserves. Exact reviewed
+re-registration can repair a missing body with a new command without activating
+it or clearing revocation. Limits preserve original inputs and use field-specific
+inheritance plus combined invariants; fixed physical alternatives explicitly fail
+activation. Later grants, broker effects, budget/task accounting, workers, and
+renewal execution stay unavailable.
+
+| Acceptance ID | Local evidence and implemented slice | Remaining actual/integrated gates |
+| --- | --- | --- |
+| A18 / A30 | Public evaluator tests: deny dominates, approval outranks allow, unknown facts/checks fail closed; guard never treats a stray approval as permission | Actual policy harness; exact grant consumption in 10 and integrated security in 35 |
+| A64 | Strict TOML/typed registry and immutable semantic identity; owner API/SDK/CLI register/review/CAS/revoke; safe self-reference digest | Actual scope/role/CAS/pinned identity/restore harness and later installed code boundary |
+| A65 | Eager missing-fact failure including negation/branches; optional unavailable custom checks deny; no matching path denies | Actual transaction guard checks; restricted custom workers in 20 and integrated security in 35 |
+| A67 | Exact approved defaults, typed invariant checks, field-specific inheritance; no context/counter/deadline reset API | Actual limits profile harness; allocation/retry/provider/deadline behavior in 09/11/13/18/36 |
+| A70 | Desired-capacity admission guard preserves committed count; fixed control/host alternatives rejected; existing reserves retained | Actual storage rollback/safety lane harness and physical job/draining behavior in 16/36 |
+| A80 | Typed SDK/CLI owner routes, exact response binding, fresh proofs, command dedup/CAS and bounded pagination | Actual HTTP/SDK/MFA-native CLI, role and restart suite; later commands in their owning tickets |
+
+TDD at the authorised public SDK and installed compatibility seams began with
+missing parser/evaluator/client failures, then passed each slice. A separate UTC
+`in` test failed on textual timestamp comparison before conversion was corrected
+to instant comparison. Local full frozen verification at the initial source
+candidate passed **132 tests**, with **80 explicit Linux-only skips**, in **66.91s**;
+Ruff, strict mypy across **88 files**, imports and authoritative contracts/OpenAPI/
+specification also passed. Subsequent boundary hardening and final commands/results
+are recorded below before handoff.
+
+The real policy suite and all existing actual Linux regressions remain pending.
+GitHub Actions quota is exhausted; no push, PR publication or workflow trigger
+will occur while the user's constraint holds. The existing service matrix is
+prepared to run `policy` independently when execution is authorised. This ticket
+is not merge-qualified and claims no whole acceptance, workload, soak or release
+gate. Hardware 38/39 remains pending and 40 blocked.
+
+Final local commands (frozen CPython 3.14.7; authorised localhost socket access):
+
+```sh
+UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf --offline
+UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python tools/check.py
+UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv build --no-build-isolation --offline
+```
+
+Final local result: **132 passed, 81 explicit Linux-only skips in 56.83s**, including
+five public policy tests; **13** new actual policy cases remain unexecuted. Ruff,
+strict mypy (88 files), imports and authoritative contracts/OpenAPI/specification
+pass. Source/wheel builds pass; archive inspection confirms the exact packaged
+schema/reference limits and new migration, with no runtime/venv/password/key
+artifacts. The warning about a source-local cache did not result in its inclusion.
+Independent review and actual Linux qualification remain pending. Commits include
+`[skip ci]`; no remote push, PR or Actions run was triggered. User approved a
+separate local supported Linux VM for qualification; parent coordinates its setup.

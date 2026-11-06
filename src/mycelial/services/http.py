@@ -25,9 +25,10 @@ from mycelial.services.authority import AuthorityStore
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
+from mycelial.services.policy import PolicyStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
-from mycelial.services.wire import capability_path_parts, error_body
+from mycelial.services.wire import capability_path_parts, definition_path_parts, error_body
 
 
 class RateGate:
@@ -220,7 +221,15 @@ class BoundedIngress:
                 and scope.get("method") == "GET"
                 and b"/capabilities/" in raw_path
             )
-            if contract_path:
+            definition_path = (
+                self.runtime.settings.kind == "agent"
+                and scope.get("method") == "GET"
+                and b"/definitions/" in raw_path
+            )
+            if definition_path:
+                definition_path_parts(raw_path)
+                state["external_path"] = raw_path.decode("ascii")
+            elif contract_path:
                 capability_path_parts(raw_path)
                 state["external_path"] = raw_path.decode("ascii")
             elif not path.isascii() or raw_path != path.encode():
@@ -236,9 +245,14 @@ class BoundedIngress:
                 and path.startswith("/v1/networks/")
                 and path.endswith("/membership")
             )
-            if query and not (directory_page or member_page):
+            activation_page = (
+                scope.get("method") == "GET"
+                and path.startswith("/v1/owner/agents/")
+                and path.endswith("/activations")
+            )
+            if query and not (directory_page or member_page or activation_page):
                 raise ServiceFault("invalid_request", 400)
-            if directory_page or member_page:
+            if directory_page or member_page or activation_page:
                 state["page"] = PageQuery.parse(query, directory=directory_page)
             if scope.get("scheme") != "https":
                 raise ServiceFault("invalid_request", 400)
@@ -327,6 +341,7 @@ def create_app(
     network: NetworkStore | None = None,
     delivery: DeliveryStore | None = None,
     authority: AuthorityStore | None = None,
+    policy: PolicyStore | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -379,6 +394,61 @@ def create_app(
         return JSONResponse(await shared.run(runtime.diagnostics))
 
     if runtime.settings.kind == "agent":
+
+        async def policy_identity(request: Request, agent_id: str) -> Any:
+            if agent_id != runtime.settings.instance_id:
+                raise ServiceFault("not_found", 404)
+            identity = await shared.run(
+                runtime.authenticate,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                request.method,
+                request.scope["state"].get("external_path", request.url.path),
+                "owner:records:read" if request.method == "GET" else "owner:policy:manage",
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            if policy is None:
+                raise ServiceFault("policy_unavailable")
+            return identity
+
+        @app.post("/v1/owner/agents/{agent_id}/definitions")
+        async def register_definition(request: Request, agent_id: str) -> JSONResponse:
+            identity = await policy_identity(request, agent_id)
+            if policy is None:
+                raise ServiceFault("policy_unavailable")
+            return JSONResponse(
+                await shared.run(policy.register, identity, await request.body()), status_code=201
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/definitions/{selectors:path}")
+        async def read_definition(request: Request, agent_id: str, selectors: str) -> JSONResponse:
+            identity = await policy_identity(request, agent_id)
+            if policy is None:
+                raise ServiceFault("policy_unavailable")
+            name, version, sha256 = definition_path_parts(request.scope["raw_path"])
+            return JSONResponse(
+                await shared.run(
+                    policy.read, identity, {"name": name, "version": version, "sha256": sha256}
+                )
+            )
+
+        @app.post("/v1/owner/agents/{agent_id}/activations")
+        async def activate_definition(request: Request, agent_id: str) -> JSONResponse:
+            identity = await policy_identity(request, agent_id)
+            if policy is None:
+                raise ServiceFault("policy_unavailable")
+            return JSONResponse(await shared.run(policy.change, identity, await request.body()))
+
+        @app.get("/v1/owner/agents/{agent_id}/activations")
+        async def list_activations(request: Request, agent_id: str) -> JSONResponse:
+            identity = await policy_identity(request, agent_id)
+            if policy is None:
+                raise ServiceFault("policy_unavailable")
+            return JSONResponse(
+                await shared.run(policy.activations, identity, request.scope["state"]["page"])
+            )
 
         @app.post("/v1/agents/{agent_id}/events")
         async def membership_event(request: Request, agent_id: str) -> JSONResponse:

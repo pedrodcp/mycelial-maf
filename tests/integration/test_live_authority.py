@@ -572,7 +572,9 @@ def test_dispatch_denial_preserves_queue_and_lost_send_remains_uncertain(
     e.fixture.docker("stop", "--time", "1", e.service_container)
     with e.operator.begin() as connection:
         connection.execute(text("UPDATE control.coordinator SET expires_at='-infinity'"))
-    coordinator = DeliveryCoordinator(DeliveryStore(e.authority.store), authority=e.gate)
+    coordinator = DeliveryCoordinator(
+        DeliveryStore(e.authority.store), authority=e.gate, compatibility_only=True
+    )
     assert coordinator.acquire()
     identifier = uuid4()
     body: dict[str, Any] = {
