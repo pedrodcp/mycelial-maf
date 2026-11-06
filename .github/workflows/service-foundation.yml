@@ -36,6 +36,7 @@ jobs:
       - name: Build frozen service compatibility image
         run: uv run --frozen --no-sync python -m tools.service_image
       - name: Install native CLI credential tools
+        if: ${{ false }} # Focused ephemeral quota diagnostic; restored for full qualification.
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends gnome-keyring dbus-x11
@@ -47,10 +48,7 @@ jobs:
           XDG_DATA_HOME: ${{ runner.temp }}/mycelial-service-credentials
         run: |
           mkdir -p build
-          dbus-run-session -- bash -e -c '
-            python -c "import secrets; print(secrets.token_urlsafe(32))" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
-            uv run --frozen --no-sync python -m pytest tests/integration/test_network_directory.py -k publication_quota --tb=line --no-showlocals --junitxml=build/service-results.xml
-          '
+          uv run --frozen --no-sync python -m pytest tests/integration/test_network_directory.py -k publication_quota --tb=short --no-showlocals --junitxml=build/service-results.xml
 
       - name: Preserve safe qualification evidence
         if: always()

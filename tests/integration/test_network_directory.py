@@ -110,15 +110,30 @@ def test_administrator_admission_and_exact_published_contracts() -> None:
                 )
                 try:
                     assert admin.members()["items"] == [requested]
+                    with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as client:
+                        oversized_reason = fixture.admin_request(
+                            client,
+                            settings,
+                            login,
+                            "POST",
+                            "membership/commands",
+                            {
+                                "commandId": str(uuid4()),
+                                "agentId": fixture.agent_id,
+                                "expectedRevision": 1,
+                                "state": "approved",
+                                "reasonCode": "r" * 257,
+                            },
+                        )
+                        assert oversized_reason.status_code == 400
                     command = uuid4()
                     approved = admin.approve(
-                        UUID(fixture.agent_id), 1, "registration_reviewed", command_id=command
+                        UUID(fixture.agent_id), 1, "r" * 256, command_id=command
                     )
                     assert approved["state"] == "approved" and approved["revision"] == 2
+                    assert approved["reasonCode"] == "r" * 256
                     assert (
-                        admin.approve(
-                            UUID(fixture.agent_id), 1, "registration_reviewed", command_id=command
-                        )
+                        admin.approve(UUID(fixture.agent_id), 1, "r" * 256, command_id=command)
                         == approved
                     )
                     with pytest.raises(ServiceFault, match="conflict"):
