@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 01
 Milestone: M0
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementation in progress.
+Updated: 2026-11-06
 
 **What to build:** An owner or network administrator can authenticate through the selected browser flow, while unattended automation receives separately scoped authority.
 
@@ -37,3 +37,4 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+- 2026-11-06: Claimed on `codex/03-human-management-login`, based on `develop` at `898ad980b1248c5da38b8a9faf9f515495c9a13e`. User approved public login/session SDK/CLI seams and the real Keycloak browser-flow compatibility harness; this develop commit is also the agreed final review base. Application authorisation and membership remain in later tickets.

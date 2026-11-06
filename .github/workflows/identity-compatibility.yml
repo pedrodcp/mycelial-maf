@@ -38,7 +38,7 @@ jobs:
           MYCELIAL_IDENTITY_INTEGRATION: '1'
         run: |
           mkdir -p build
-          uv run --frozen --no-sync python -m pytest tests/integration/test_service_identity_keycloak.py --tb=short --no-showlocals --junitxml=build/identity-results.xml
+          uv run --frozen --no-sync python -m pytest tests/integration --tb=line --no-showlocals --junitxml=build/identity-results.xml
       - name: Preserve safe qualification evidence
         if: always()
         uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
