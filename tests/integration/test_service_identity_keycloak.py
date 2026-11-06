@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import multiprocessing
 import os
 import ssl
@@ -9,13 +10,13 @@ import time
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx2
 import psycopg
 import pytest
 from joserfc import jwt
-from joserfc.jwk import ECKey
+from joserfc.jwk import ECKey, RSAKey
 from sqlalchemy import URL, create_engine
 
 from mycelial.identity import (
@@ -30,7 +31,14 @@ from mycelial.identity import (
     create_client_assertion,
     create_dpop_proof,
 )
-from tools.identity_fixture import AUDIENCE, CLIENT_ID, SCOPE, SUBJECT, IdentityFixture
+from tools.identity_fixture import (
+    AUDIENCE,
+    CLIENT_ID,
+    CLIENT_UUID,
+    SCOPE,
+    SUBJECT,
+    IdentityFixture,
+)
 
 pytestmark = [
     pytest.mark.acceptance("A58", "A59", "A63", "A81"),
@@ -231,9 +239,258 @@ def test_real_token_cannot_cross_its_proof_or_resource_bindings(
         engine.dispose()
 
 
+def test_issuer_requires_dpop_and_short_single_use_private_assertions(
+    issuer_fixture: IdentityFixture,
+) -> None:
+    endpoint = f"{issuer_fixture.issuer}/protocol/openid-connect/token"
+    key = ECKey.generate_key("P-256")
+    assertion = create_client_assertion(CLIENT_ID, endpoint, issuer_fixture.service_key)
+    body = {
+        "grant_type": "client_credentials",
+        "client_id": CLIENT_ID,
+        "scope": SCOPE,
+        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+        "client_assertion": assertion,
+    }
+    with httpx2.Client(verify=issuer_fixture.tls, trust_env=False, timeout=5) as client:
+        missing_proof = client.post(endpoint, data=body)
+        assert missing_proof.status_code == 400
+        assert missing_proof.json().get("error") in {"invalid_request", "invalid_dpop_proof"}
+        body["client_assertion"] = create_client_assertion(
+            CLIENT_ID, endpoint, issuer_fixture.service_key
+        )
+        first = client.post(
+            endpoint, data=body, headers={"DPoP": create_dpop_proof(key, "POST", endpoint)}
+        )
+        assert first.status_code == 200
+        replayed = client.post(
+            endpoint, data=body, headers={"DPoP": create_dpop_proof(key, "POST", endpoint)}
+        )
+        assert replayed.status_code in {400, 401}
+        assert replayed.json().get("error") == "invalid_client"
+        now = int(time.time())
+        body["client_assertion"] = jwt.encode(
+            {"alg": "RS256", "kid": "client-a-1"},
+            {
+                "iss": CLIENT_ID,
+                "sub": CLIENT_ID,
+                "aud": endpoint,
+                "iat": now,
+                "exp": now + 301,
+                "jti": "too-long-assertion",
+            },
+            issuer_fixture.service_key,
+            algorithms=["RS256"],
+        )
+        too_long = client.post(
+            endpoint, data=body, headers={"DPoP": create_dpop_proof(key, "POST", endpoint)}
+        )
+        assert too_long.status_code in {400, 401}
+        assert too_long.json().get("error") == "invalid_client"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "31-second-lifetime",
+        "future",
+        "expired",
+        "missing-iat",
+        "empty-jti",
+        "wrong-issuer",
+        "realm-audience",
+        "multiple-audiences",
+        "wrong-key",
+        "wrong-client",
+    ],
+)
+def test_real_issuer_rejects_invalid_assertion_profiles(
+    issuer_fixture: IdentityFixture, case: str
+) -> None:
+    endpoint = f"{issuer_fixture.issuer}/protocol/openid-connect/token"
+    now = int(time.time())
+    claims: dict[str, Any] = {
+        "iss": CLIENT_ID,
+        "sub": CLIENT_ID,
+        "aud": endpoint,
+        "iat": now,
+        "exp": now + 30,
+        "jti": uuid4().hex,
+    }
+    changes: dict[str, dict[str, Any]] = {
+        "31-second-lifetime": {"exp": now + 31},
+        "future": {"iat": now + 30, "exp": now + 60},
+        "expired": {"iat": now - 40, "exp": now - 10},
+        "empty-jti": {"jti": ""},
+        "wrong-issuer": {"iss": "unregistered-client"},
+        "realm-audience": {"aud": issuer_fixture.issuer},
+        "multiple-audiences": {"aud": [endpoint]},
+    }
+    claims.update(changes.get(case, {}))
+    if case == "missing-iat":
+        del claims["iat"]
+    signing_key = (
+        RSAKey.generate_key(2048, parameters={"kid": "client-a-1"})
+        if case == "wrong-key"
+        else issuer_fixture.service_key
+    )
+    assertion = jwt.encode(
+        {"alg": "RS256", "kid": "client-a-1"}, claims, signing_key, algorithms=["RS256"]
+    )
+    with httpx2.Client(verify=issuer_fixture.tls, trust_env=False, timeout=5) as client:
+        response = client.post(
+            endpoint,
+            data={
+                "grant_type": "client_credentials",
+                "scope": SCOPE,
+                "client_id": "fixture-operator" if case == "wrong-client" else CLIENT_ID,
+                "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
+                "client_assertion": assertion,
+            },
+            headers={"DPoP": create_dpop_proof(ECKey.generate_key("P-256"), "POST", endpoint)},
+        )
+        assert response.status_code in {400, 401}
+        assert response.json().get("error") == "invalid_client"
+
+
+def test_real_client_and_proof_rotation_preserves_registered_principal(
+    issuer_fixture: IdentityFixture,
+) -> None:
+    profile, principal, resource = records(issuer_fixture)
+    old_config = issuer_fixture.operator_request("GET", f"/clients/{CLIENT_UUID}")
+    rotated = RSAKey.generate_key(2048, parameters={"kid": "client-a-rotated"})
+    proof_key = ECKey.generate_key("P-256")
+    client = ServiceTokenClient(
+        CLIENT_ID,
+        f"{profile.issuer}/protocol/openid-connect/token",
+        rotated,
+        proof_key,
+        tls=issuer_fixture.tls,
+    )
+    keys = TrustedIssuerKeys(profile, tls=issuer_fixture.tls)
+    engine = issuer_fixture.replay_engine()
+    try:
+        updated = {**old_config, "attributes": {**old_config["attributes"]}}
+        updated["attributes"]["jwks.string"] = json.dumps(
+            {
+                "keys": [
+                    issuer_fixture.service_key.as_dict(alg="RS256", use="sig"),
+                    rotated.as_dict(alg="RS256", use="sig"),
+                ]
+            }
+        )
+        issuer_fixture.operator_request("PUT", f"/clients/{CLIENT_UUID}", updated)
+        token = client.fetch_token(SCOPE)
+        verifier = ServiceVerifier(profile, keys, PostgresReplayStore(engine))
+        result = verifier.verify(
+            f"DPoP {token.value}",
+            create_dpop_proof(
+                proof_key, "POST", resource.uri, access_token=token.value, nonce="resource-nonce"
+            ),
+            "POST",
+            resource,
+            principal,
+            nonce="resource-nonce",
+        )
+        assert result.principal_id == principal.principal_id
+        verifier.revoke_proof_key(proof_key.thumbprint())
+        with pytest.raises(IdentityDenied, match="proof_key_revoked"):
+            verifier.verify(
+                f"DPoP {token.value}",
+                create_dpop_proof(
+                    proof_key,
+                    "POST",
+                    resource.uri,
+                    access_token=token.value,
+                    nonce="resource-nonce",
+                ),
+                "POST",
+                resource,
+                principal,
+                nonce="resource-nonce",
+            )
+    finally:
+        issuer_fixture.operator_request("PUT", f"/clients/{CLIENT_UUID}", old_config)
+        keys.close()
+        client.close()
+        engine.dispose()
+
+
+def test_real_issuer_rotation_keeps_overlap_and_honours_compromise(
+    issuer_fixture: IdentityFixture,
+) -> None:
+    profile, principal, resource = records(issuer_fixture)
+    proof_key = ECKey.generate_key("P-256")
+    client = ServiceTokenClient(
+        CLIENT_ID,
+        f"{profile.issuer}/protocol/openid-connect/token",
+        issuer_fixture.service_key,
+        proof_key,
+        tls=issuer_fixture.tls,
+    )
+    clock = [0.0]
+    keys = TrustedIssuerKeys(profile, tls=issuer_fixture.tls, clock=lambda: clock[0])
+    engine = issuer_fixture.replay_engine()
+    component_id = None
+    try:
+        before = issuer_fixture.operator_request("GET", "/keys")["active"]["RS256"]
+        old_token = client.fetch_token(SCOPE)
+        verifier = ServiceVerifier(profile, keys, PostgresReplayStore(engine))
+
+        def verify(token: str) -> UUID:
+            proof = create_dpop_proof(
+                proof_key, "POST", resource.uri, access_token=token, nonce="resource-nonce"
+            )
+            return verifier.verify(
+                f"DPoP {token}", proof, "POST", resource, principal, nonce="resource-nonce"
+            ).principal_id
+
+        assert verify(old_token.value) == principal.principal_id
+        realm = issuer_fixture.operator_request("GET", "")
+        component_name = f"rotation-{uuid4().hex}"
+        issuer_fixture.operator_request(
+            "POST",
+            "/components",
+            {
+                "name": component_name,
+                "parentId": realm["id"],
+                "providerId": "rsa-generated",
+                "providerType": "org.keycloak.keys.KeyProvider",
+                "config": {
+                    "priority": ["200"],
+                    "enabled": ["true"],
+                    "active": ["true"],
+                    "algorithm": ["RS256"],
+                    "keySize": ["2048"],
+                },
+            },
+        )
+        components = issuer_fixture.operator_request("GET", f"/components?name={component_name}")
+        component_id = next(item["id"] for item in components if item["name"] == component_name)
+        after = issuer_fixture.operator_request("GET", "/keys")["active"]["RS256"]
+        assert after != before
+        new_token = client.fetch_token(SCOPE)
+        # The real issuer rotates; a controllable monotonic cache clock avoids a 60s sleep.
+        clock[0] = 60
+        assert verify(new_token.value) == principal.principal_id
+        assert verify(old_token.value) == principal.principal_id
+        keys.revoke(before)
+        with pytest.raises(IdentityDenied, match="issuer_key_revoked"):
+            verify(old_token.value)
+        assert verify(new_token.value) == principal.principal_id
+    finally:
+        if component_id is not None:
+            issuer_fixture.operator_request("DELETE", f"/components/{component_id}")
+        keys.close()
+        client.close()
+        engine.dispose()
+
+
 def test_database_outage_denies_calls_and_restart_preserves_consumption(
     issuer_fixture: IdentityFixture,
 ) -> None:
+    # Run this shared-server fault last: Keycloak's own pool also loses connections.
+    # This scenario qualifies replay recovery, not the issuer's reconnect strategy.
     profile, principal, resource = records(issuer_fixture)
     proof_key = ECKey.generate_key("P-256")
     client = ServiceTokenClient(
@@ -305,53 +562,3 @@ def test_database_outage_denies_calls_and_restart_preserves_consumption(
         keys.close()
         client.close()
         engine.dispose()
-
-
-def test_issuer_requires_dpop_and_short_single_use_private_assertions(
-    issuer_fixture: IdentityFixture,
-) -> None:
-    endpoint = f"{issuer_fixture.issuer}/protocol/openid-connect/token"
-    key = ECKey.generate_key("P-256")
-    assertion = create_client_assertion(CLIENT_ID, endpoint, issuer_fixture.service_key)
-    body = {
-        "grant_type": "client_credentials",
-        "client_id": CLIENT_ID,
-        "scope": SCOPE,
-        "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer",
-        "client_assertion": assertion,
-    }
-    with httpx2.Client(verify=issuer_fixture.tls, trust_env=False, timeout=5) as client:
-        missing_proof = client.post(endpoint, data=body)
-        assert missing_proof.status_code == 400
-        assert missing_proof.json().get("error") in {"invalid_request", "invalid_dpop_proof"}
-        body["client_assertion"] = create_client_assertion(
-            CLIENT_ID, endpoint, issuer_fixture.service_key
-        )
-        first = client.post(
-            endpoint, data=body, headers={"DPoP": create_dpop_proof(key, "POST", endpoint)}
-        )
-        assert first.status_code == 200
-        replayed = client.post(
-            endpoint, data=body, headers={"DPoP": create_dpop_proof(key, "POST", endpoint)}
-        )
-        assert replayed.status_code in {400, 401}
-        assert replayed.json().get("error") == "invalid_client"
-        now = int(time.time())
-        body["client_assertion"] = jwt.encode(
-            {"alg": "RS256", "kid": "client-a-1"},
-            {
-                "iss": CLIENT_ID,
-                "sub": CLIENT_ID,
-                "aud": endpoint,
-                "iat": now,
-                "exp": now + 301,
-                "jti": "too-long-assertion",
-            },
-            issuer_fixture.service_key,
-            algorithms=["RS256"],
-        )
-        too_long = client.post(
-            endpoint, data=body, headers={"DPoP": create_dpop_proof(key, "POST", endpoint)}
-        )
-        assert too_long.status_code in {400, 401}
-        assert too_long.json().get("error") == "invalid_client"
