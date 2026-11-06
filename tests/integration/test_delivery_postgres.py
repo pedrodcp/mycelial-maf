@@ -61,10 +61,10 @@ def prepare(
     return store, identity, pools, operator
 
 
-def event(event_id: str = "42", payload: int = 1) -> bytes:
+def event(event_id: str = "42", payload: int = 1, *, source: str = "source") -> bytes:
     return rfc8785.dumps(
         {
-            "sourceId": "source",
+            "sourceId": source,
             "eventId": event_id,
             "typeRef": {"name": "changed", "version": "1"},
             "payload": payload,
@@ -87,7 +87,7 @@ def test_receipt_survives_restart_and_conflicting_redelivery(
         with pytest.raises(ServiceFault, match="conflict"):
             restarted.receive_event(identity, event(payload=2))
         with pytest.raises(ServiceFault, match="forbidden"):
-            restarted.receive_event(identity, event().replace(b"source", b"forged"))
+            restarted.receive_event(identity, event(source="forged"))
     finally:
         pools.close()
         operator.dispose()
