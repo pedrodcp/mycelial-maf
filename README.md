@@ -19,6 +19,8 @@ Application runtime implementation and release qualification remain pending.
 - [Repository setup](docs/repository-setup.md): repository configuration and limitations.
 - [Build and verification](docs/toolchain/README.md): frozen development installation,
   project checks, dependency/native-library inventory and qualification limits.
+- [Service identity compatibility](docs/toolchain/service-identity.md): real issuer
+  and durable replay qualification, strict assertion provider and remaining gates.
 
 Offline specification checks do not establish runtime security or measured capacity.
 The [Q7 release gates](.scratch/framework/workload-and-release.md) define the evidence
