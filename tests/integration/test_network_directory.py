@@ -69,6 +69,7 @@ def test_registered_agent_enrolls_without_acquiring_approval() -> None:
 
 def test_administrator_admission_and_exact_published_contracts() -> None:
     import json
+    from concurrent.futures import ThreadPoolExecutor
     from datetime import UTC, datetime
     from pathlib import Path
     from uuid import UUID
@@ -199,6 +200,33 @@ def test_administrator_admission_and_exact_published_contracts() -> None:
             }
             with pytest.raises(ServiceFault, match="not_found"):
                 agent.capability(wrong)
+
+            def publish_concurrently(index: int) -> httpx2.Response:
+                with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as client:
+                    return fixture.agent_request(
+                        client,
+                        settings,
+                        "PUT",
+                        f"directory/{fixture.agent_id}",
+                        {
+                            "commandId": str(uuid4()),
+                            "networkId": settings.network_id,
+                            "agentId": fixture.agent_id,
+                            "apiBaseUri": f"https://endpoint-{index}.example.test/",
+                            "capabilityRefs": [publication["contractRef"]],
+                            "availability": "available",
+                            "reportedAt": observed,
+                            "expectedRevision": 2,
+                        },
+                    )
+
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                published = list(workers.map(publish_concurrently, range(2)))
+            assert sorted(response.status_code for response in published) == [200, 409]
+            winner = next(response.json() for response in published if response.status_code == 200)
+            assert winner["revision"] == 3 and winner["agentId"] == fixture.agent_id
+            assert agent.directory()["entries"] == [winner]
+            assert agent.capability(publication["contractRef"]).publication() == publication
         finally:
             agent.close()
             tokens.close()
