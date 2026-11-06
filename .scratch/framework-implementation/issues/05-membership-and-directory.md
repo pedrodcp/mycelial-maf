@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 04
 Milestone: M1
-Execution: Implemented, independently reviewed and qualified; PR #6 awaits user review/integration.
+Execution: Merged into develop via PR #6 on 2026-11-06.
 Updated: 2026-11-06
 
 **What to build:** An agent requests network admission, an authorised administrator approves it, and approved participants publish and discover exact capability contracts.
@@ -47,7 +47,7 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Answer
 
 Implemented on `codex/05-membership-and-directory`; [PR #6](https://github.com/pedrodcp/mycelial-maf/pull/6)
-targets `develop` and awaits user review/integration. The
+was merged into `develop` on 2026-11-06. The
 [configuration and reproduction guide](../../../docs/toolchain/directory.md)
 documents the public/control routes, protected agent profile, SDK/CLI, explicit
 operator migration/grant upgrade and resource limits. The [independent review](../reviews/05-code-review.md)
@@ -148,3 +148,5 @@ controlled execution upgrades are 31; supported rootless/native topology and
 integrated release evidence remain 34 and later qualification tickets. The
 compatibility harness uses the pinned binary libpq extra and host networking.
 No deployment, worker execution or PR merge is performed by this ticket.
+
+- 2026-11-06: Confirmed PR #6 merged into `develop` at `b6ec0330c0c90509eb5be5893f3ac16b94fd9d68`; ticket 06 may proceed under the approved dependency map.

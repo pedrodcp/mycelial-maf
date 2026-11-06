@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–05 landed in `develop`; ticket 06 is claimed. Tickets 07–40 remain unstarted.
+Status: tickets 01–05 landed in `develop`; ticket 06 is implemented, independently reviewed and qualified, awaiting PR review/integration. Tickets 07–40 remain unstarted.
 
 ## Source and working rules
 
@@ -245,3 +245,22 @@ the full specification requirements even where several tickets share an ID.
   live-authority and topology gates are in the [service guide](../../docs/toolchain/services.md)
   and ticket Answer. Await user review/merge before starting ticket 05; M1 and
   integrated acceptance/release qualification remain pending.
+
+
+## Ticket 06 implementation outcome
+
+- 2026-11-06: [06 — Deliver messages durably under bounded capacity](issues/06-durable-bounded-delivery.md)
+  implemented on `codex/06-durable-bounded-delivery`, targeting `develop` for review.
+  Canonical durable receipts, atomic inbox/outbox, fenced generations, one-second
+  recovery polling, explicit admission limits and reserved control recovery are
+  implemented. The [operations guide](../../docs/toolchain/delivery.md) records
+  required migration/grants/monitor setup and deliberately closed later surfaces.
+- At final code/test candidate `1a81602`, [real Linux qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42239845527)
+  passes 11 delivery plus 13 service/directory cases, zero failures/errors/skips.
+  [Linux/macOS quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42239845553)
+  passes 123 tests with 55 explicit Linux integration skips on each OS, including
+  frozen builds, audit and inventories. Independent [Standards/Spec reviews](reviews/06-code-review.md)
+  conclude zero actionable findings. Only tracker/evidence documentation follows.
+- Ticket 07 awaits review/integration of 06. Live peer authority, business
+  acceptance/execution, event planning, cancellation, retention and integrated
+  deployment/release gates remain in their owning tickets; M1 is not complete.
