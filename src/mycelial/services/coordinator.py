@@ -23,6 +23,7 @@ from mycelial.services.authority import LiveAuthority
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.delivery import DeliveryStore, reserve_queue
+from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 
@@ -45,11 +46,15 @@ class DeliveryCoordinator:
         *,
         authority: LiveAuthority | None = None,
         compatibility_only: bool = False,
+        policy: PolicyStore | None = None,
+        policy_context: Callable[[Connection, dict[str, Any]], tuple[str, dict[str, Any]]]
+        | None = None,
     ) -> None:
         """Give every process start a new identity; never reuse a previous claim."""
         self.delivery = delivery
         self.authority = authority
         self.compatibility_only = compatibility_only
+        self.policy, self.policy_context = policy, policy_context
         self.holder = uuid4()
         self.generation = 0
         self._valid_until = 0.0
@@ -243,8 +248,11 @@ class DeliveryCoordinator:
         external effect. Lost responses remain uncertain and retry only the same
         message identity with fresh authentication at the transport boundary.
         """
-        if self.authority is None and not self.compatibility_only:
-            raise ServiceFault("authority_unconfigured")
+        if not self.compatibility_only:
+            if self.authority is None:
+                raise ServiceFault("authority_unconfigured")
+            if self.policy is None or self.policy_context is None:
+                raise ServiceFault("policy_unconfigured")
         permit = None
         selected = None
         if self.authority is not None:
@@ -303,6 +311,10 @@ class DeliveryCoordinator:
                     if selected is None or selected["intent_id"] != row["intent_id"]:
                         return False
                     self.authority.assert_current(connection, permit)
+                if self.policy is not None and self.policy_context is not None:
+                    operation, facts = self.policy_context(connection, dict(row["body"]))
+                    snapshot = self.policy.decide(connection, operation, facts)
+                    self.policy.assert_current(connection, snapshot)
                 attempt = row["attempt_generation"] + 1
                 connection.execute(
                     text(

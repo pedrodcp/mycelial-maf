@@ -1,0 +1,447 @@
+"""Serialise owner definition activation with fresh transaction-local policy checks.
+
+Control stores only safe references and activation lifecycle. Arbitrary rule
+literals, schemas and configuration bodies live in payload storage. Missing bodies
+on restore are unavailable authority, even when an activation reference survived.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+import rfc8785
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.limits import LOCAL_FIELDS, effective_limits, reference_limits, validate_limits
+from mycelial.policy import (
+    DEFAULT_REGISTRY,
+    PolicyDecision,
+    PolicyRegistry,
+    bounded_model,
+    definition_reference,
+    evaluate_policy,
+    validate_policy,
+    verify_definition,
+)
+from mycelial.schema_validation import validate_schemas
+from mycelial.services.commands import CommandLedger, CommandTarget
+from mycelial.services.contracts import validate_record
+from mycelial.services.database import require_schema
+from mycelial.services.pagination import PageQuery
+from mycelial.services.policy_client import definition_path
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import ControlStore, charge
+from mycelial.services.wire import decode_body
+
+
+@dataclass(frozen=True)
+class PolicySnapshot:
+    """Bind a decision to one current policy revision; this is not an execution grant."""
+
+    activation_id: UUID
+    revision: int
+    sha256: str
+    decision: PolicyDecision
+
+
+class PolicyStore:
+    """Provide owner CRUD and installed transaction-local enforcement integration."""
+
+    def __init__(self, store: ControlStore, registry: PolicyRegistry = DEFAULT_REGISTRY) -> None:
+        """Use a trusted installed registry; no request can supply or widen it."""
+        self.store, self.registry = store, registry
+        self.agent = UUID(store.settings.instance_id)
+        self.base = f"/v1/owner/agents/{self.agent}/"
+
+    def _lock_authority(self, connection: Connection) -> None:
+        """Apply the shared schema/clock/storage guard after any coordinator fence."""
+        require_schema(connection, runtime=True)
+        self.store.check_clock(connection)
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+
+    def _target(self, suffix: str) -> CommandTarget:
+        return CommandTarget("POST", self.base + suffix, "owner:policy:manage", self.agent, {})
+
+    def _validate(self, registration: dict[str, Any]) -> dict[str, str]:
+        registration = bounded_model(registration)
+        validate_record("DefinitionRegistration", registration)
+        kind, body = registration["kind"], registration["body"]
+        if kind == "policy":
+            validate_policy(body, self.registry)
+        if kind == "limits":
+            validate_limits(body)
+        for name in ("ownerId", "agentId"):
+            expected = self.store.settings.owner_id if name == "ownerId" else str(self.agent)
+            if name in body and body[name] != expected:
+                raise ServiceFault("forbidden", 403)
+        reference = definition_reference(body)
+        if any(not 1 <= len(reference[key]) <= 256 for key in ("name", "version")):
+            raise ServiceFault("invalid_request", 400)
+        self_ref = body.get("definitionRef", body.get("handlerRef"))
+        if self_ref is not None and self_ref != reference:
+            raise ServiceFault("invalid_request", 400)
+        schemas = [body[key] for key in ("inputSchema", "outputSchema") if key in body]
+        if schemas:
+            validate_schemas(schemas)
+        return reference
+
+    def register(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
+        """Register immutable content without activation, preserving exact retry identity."""
+        registration = decode_body(content)
+        reference = self._validate(registration)
+        encoded = rfc8785.dumps(registration)
+
+        def mutate(connection: Connection) -> dict[str, Any]:
+            row = (
+                connection.execute(
+                    text("SELECT * FROM control.definitions WHERE name=:name AND version=:version"),
+                    reference,
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is not None and (
+                row["sha256"] != reference["sha256"] or row["kind"] != registration["kind"]
+            ):
+                raise ServiceFault("conflict", 409)
+            body_id = row["body_id"] if row is not None else uuid4()
+            present = connection.execute(
+                text("SELECT 1 FROM payload.definition_bodies WHERE body_id=:id"), {"id": body_id}
+            ).scalar_one_or_none()
+            if present is None:
+                charge(connection, 1024 if row is None else 0, len(encoded))
+                connection.execute(
+                    text("INSERT INTO payload.definition_bodies VALUES (:id,CAST(:body AS jsonb))"),
+                    {"id": body_id, "body": encoded.decode()},
+                )
+            if row is None:
+                connection.execute(
+                    text(
+                        "INSERT INTO control.definitions VALUES "
+                        "(:name,:version,:sha256,:kind,:body)"
+                    ),
+                    {**reference, "kind": registration["kind"], "body": body_id},
+                )
+            return {
+                "receiptId": str(uuid4()),
+                "commandId": registration["commandId"],
+                "bodySha256": hashlib.sha256(encoded).hexdigest(),
+                "recordedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "state": "recorded",
+                "statusPath": self.base + definition_path(reference),
+            }
+
+        return CommandLedger(self.store).execute(
+            identity,
+            self._target("definitions"),
+            content,
+            lock_revision=lambda connection: 0,
+            mutate=mutate,
+            creation=True,
+        )
+
+    def read(self, identity: AuthenticatedIdentity, reference: dict[str, str]) -> dict[str, Any]:
+        """Review exact private content; a retained reference alone is insufficient."""
+        validate_record("DefinitionRef", reference)
+        try:
+            with self.store.pools.control.begin() as connection:
+                require_schema(connection, runtime=True)
+                self.store.authorize(
+                    connection, identity.principal_id, "owner:records:read", identity.receiver_id
+                )
+                self.store.assert_identity_current(connection, identity)
+                return self._body(connection, reference)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    @staticmethod
+    def _body(connection: Connection, reference: dict[str, str]) -> dict[str, Any]:
+        body = connection.execute(
+            text(
+                "SELECT b.registration FROM control.definitions d JOIN "
+                "payload.definition_bodies b USING(body_id) WHERE d.name=:name AND "
+                "d.version=:version AND d.sha256=:sha256 AND b.registration->>'kind'=d.kind"
+            ),
+            reference,
+        ).scalar_one_or_none()
+        if body is None:
+            raise ServiceFault("definition_unavailable", 404)
+        try:
+            return verify_definition(dict(body), reference)
+        except ServiceFault:
+            raise ServiceFault("definition_unavailable") from None
+
+    @staticmethod
+    def _slot(kind: str, name: str) -> str:
+        return kind if kind in {"policy", "limits"} else f"{kind}:{name}"
+
+    def change(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
+        """CAS exact activations; revocation retains safe lifecycle under storage pressure."""
+        command = decode_body(content)
+        validate_record("ActivationCommand", command)
+        if type(command["expectedRevision"]) is not int:
+            raise ServiceFault("invalid_request", 400)
+        kind, reference = command["kind"], command["definitionRef"]
+        slot = self._slot(kind, reference["name"])
+        previous: dict[str, Any] | None = None
+
+        def lock_revision(connection: Connection) -> int:
+            nonlocal previous
+            row = (
+                connection.execute(
+                    text(
+                        "SELECT s.revision,a.record FROM control.activation_slots s JOIN "
+                        "control.definition_activations a USING(activation_id) WHERE s.slot=:slot "
+                        "FOR UPDATE OF s"
+                    ),
+                    {"slot": slot},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is not None:
+                previous = dict(row["record"])
+                return int(row["revision"])
+            return 0
+
+        def mutate(connection: Connection) -> dict[str, Any]:
+            revoke_current = previous is not None and previous["definitionRef"] == reference
+            if command["command"] == "revoke":
+                if kind in {"policy", "limits"} and not revoke_current:
+                    raise ServiceFault("conflict", 409)
+                latest = self._latest(connection, kind, reference)
+                if latest is None or latest["state"] == "revoked":
+                    raise ServiceFault("conflict", 409)
+            else:
+                registered = self._body(connection, reference)
+                if registered["kind"] != kind:
+                    raise ServiceFault("conflict", 409)
+                self._validate(registered)
+                if kind == "limits":
+                    defaults = reference_limits()
+                    if any(
+                        registered["body"][name] != defaults[name]
+                        for name in LOCAL_FIELDS | {"replayRetentionSeconds"}
+                    ):
+                        raise ServiceFault("local_limit_reconfiguration_unavailable", 400)
+                # Renewal root/goal authority and execution belong to ticket 24.
+                if kind == "renewal_policy":
+                    raise ServiceFault("renewal_policy_unavailable")
+            now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+            if (
+                previous is not None
+                and previous["state"] == "active"
+                and (command["command"] == "activate" or revoke_current)
+            ):
+                previous.update(
+                    state="superseded" if command["command"] == "activate" else "revoked",
+                    changedAt=now,
+                )
+                connection.execute(
+                    text(
+                        "UPDATE control.definition_activations SET record=CAST(:record AS jsonb) "
+                        "WHERE activation_id=:id"
+                    ),
+                    {
+                        "record": rfc8785.dumps(previous).decode(),
+                        "id": UUID(previous["activationId"]),
+                    },
+                )
+            record = {
+                "activationId": str(uuid4()),
+                "agentId": str(self.agent),
+                "ownerId": self.store.settings.owner_id,
+                "kind": kind,
+                "definitionRef": reference,
+                "revision": command["expectedRevision"] + 1,
+                "state": "active" if command["command"] == "activate" else "revoked",
+                "activatedByPrincipalId": str(identity.principal_id),
+                "activatedAt": now,
+                "changedAt": now,
+            }
+            charge(connection, 2048, 0, safety=command["command"] == "revoke")
+            connection.execute(
+                text(
+                    "INSERT INTO control.definition_activations VALUES (:id,CAST(:record AS jsonb))"
+                ),
+                {"id": UUID(record["activationId"]), "record": rfc8785.dumps(record).decode()},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO control.activation_slots VALUES (:slot,:revision,:id) ON "
+                    "CONFLICT(slot) DO UPDATE SET "
+                    "revision=EXCLUDED.revision,activation_id=EXCLUDED.activation_id"
+                ),
+                {
+                    "slot": slot,
+                    "revision": record["revision"],
+                    "id": (
+                        UUID(previous["activationId"])
+                        if command["command"] == "revoke"
+                        and not revoke_current
+                        and previous is not None
+                        else UUID(record["activationId"])
+                    ),
+                },
+            )
+            return record
+
+        return CommandLedger(self.store, safety=command["command"] == "revoke").execute(
+            identity,
+            self._target("activations"),
+            content,
+            lock_revision=lock_revision,
+            mutate=mutate,
+        )
+
+    def activations(self, identity: AuthenticatedIdentity, query: PageQuery) -> dict[str, Any]:
+        """List bounded owner-private lifecycle records with query-bound continuations."""
+        try:
+            with self.store.pools.control.begin() as connection:
+                require_schema(connection, runtime=True)
+                self.store.authorize(
+                    connection, identity.principal_id, "owner:records:read", identity.receiver_id
+                )
+                self.store.assert_identity_current(connection, identity)
+                after = query.after(
+                    identity.principal_id,
+                    UUID(self.store.settings.network_id),
+                    f"activations:{self.agent}",
+                )
+                rows = list(
+                    connection.execute(
+                        text(
+                            "SELECT activation_id,record FROM control.definition_activations WHERE "
+                            "activation_id>:after ORDER BY activation_id LIMIT :limit"
+                        ),
+                        {"after": after, "limit": query.page.limit + 1},
+                    ).mappings()
+                )
+                result: dict[str, Any] = {
+                    "items": [dict(row["record"]) for row in rows[: query.page.limit]]
+                }
+                if len(rows) > query.page.limit:
+                    result["nextCursor"] = query.cursor(
+                        rows[query.page.limit - 1]["activation_id"],
+                        identity.principal_id,
+                        UUID(self.store.settings.network_id),
+                        f"activations:{self.agent}",
+                    )
+                return result
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    @staticmethod
+    def _latest(
+        connection: Connection, kind: str, reference: dict[str, str]
+    ) -> dict[str, Any] | None:
+        row = connection.execute(
+            text(
+                "SELECT record FROM control.definition_activations WHERE record->>'kind'=:kind "
+                "AND record->'definitionRef'->>'sha256'=:digest "
+                "AND record->'definitionRef'=CAST(:ref AS jsonb) "
+                "ORDER BY (record->>'revision')::bigint DESC LIMIT 1"
+            ),
+            {"kind": kind, "digest": reference["sha256"], "ref": rfc8785.dumps(reference).decode()},
+        ).scalar_one_or_none()
+        return dict(row) if row is not None else None
+
+    def require_definition(
+        self, connection: Connection, kind: str, reference: dict[str, str], *, pinned: bool = False
+    ) -> dict[str, Any]:
+        """Fence exact methods/handlers; superseded pins survive until exact revocation.
+
+        This establishes owner activation only. Installed image/profile checks,
+        context authority and worker isolation remain independently mandatory.
+        """
+        if kind not in {"planning_method", "custom_handler", "goal_type"}:
+            raise ServiceFault("definition_unavailable", 403)
+        validate_record("DefinitionRef", reference)
+        self._lock_authority(connection)
+        latest = self._latest(connection, kind, reference)
+        if latest is None or latest["state"] == "revoked":
+            raise ServiceFault("definition_unavailable", 403)
+        if not pinned:
+            current = connection.execute(
+                text(
+                    "SELECT a.record FROM control.activation_slots s JOIN "
+                    "control.definition_activations a USING(activation_id) WHERE s.slot=:slot"
+                ),
+                {"slot": self._slot(kind, reference["name"])},
+            ).scalar_one_or_none()
+            if (
+                current is None
+                or current["state"] != "active"
+                or current["definitionRef"] != reference
+            ):
+                raise ServiceFault("definition_unavailable", 403)
+        registration = self._body(connection, reference)
+        if registration["kind"] != kind:
+            raise ServiceFault("definition_unavailable", 403)
+        self._validate(registration)
+        return dict(registration["body"])
+
+    def current(self, connection: Connection, kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Read singleton authority under the shared mutation lock; never cache grants."""
+        if kind not in {"policy", "limits"}:
+            raise ServiceFault("invalid_request", 400)
+        self._lock_authority(connection)
+        record = connection.execute(
+            text(
+                "SELECT a.record FROM control.activation_slots s JOIN "
+                "control.definition_activations a USING(activation_id) WHERE s.slot=:slot"
+            ),
+            {"slot": kind},
+        ).scalar_one_or_none()
+        if record is None or record["state"] != "active":
+            raise ServiceFault("policy_unavailable", 403)
+        registration = self._body(connection, record["definitionRef"])
+        self._validate(registration)
+        return dict(record), dict(registration["body"])
+
+    def decide(
+        self, connection: Connection, operation: str, trusted_facts: dict[str, Any]
+    ) -> PolicySnapshot:
+        """Evaluate trusted adapter facts inside its owning dispatch/acceptance transaction.
+
+        Caller first holds any coordinator fence, then this takes storage usage;
+        disk evidence follows. Identity/membership/job/approval checks are separate
+        mandatory broker guards, never supplied as policy facts or overridden here.
+        """
+        record, policy = self.current(connection, "policy")
+        return PolicySnapshot(
+            UUID(record["activationId"]),
+            record["revision"],
+            record["definitionRef"]["sha256"],
+            evaluate_policy(policy, operation, trusted_facts, self.registry),
+        )
+
+    def assert_current(self, connection: Connection, snapshot: PolicySnapshot) -> None:
+        """Reject unconsumed policy evidence after any activation/revocation revision."""
+        record, _ = self.current(connection, "policy")
+        if (
+            record["activationId"] != str(snapshot.activation_id)
+            or record["revision"] != snapshot.revision
+            or record["definitionRef"]["sha256"] != snapshot.sha256
+        ):
+            raise ServiceFault("policy_changed", 403)
+        if snapshot.decision.effect != "allow":
+            # A required approval cannot execute until ticket 10 atomically binds it.
+            raise ServiceFault("policy_denied", 403)
+
+    def limits(
+        self, connection: Connection, inherited: list[dict[str, int]] | None = None
+    ) -> dict[str, Any]:
+        """Defaults precede any override; a revoked/missing activated body fails closed."""
+        self._lock_authority(connection)
+        exists = connection.execute(
+            text("SELECT 1 FROM control.activation_slots WHERE slot='limits'")
+        ).scalar_one_or_none()
+        profile = reference_limits() if exists is None else self.current(connection, "limits")[1]
+        return effective_limits(profile, inherited or ())

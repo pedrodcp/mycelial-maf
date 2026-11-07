@@ -193,6 +193,10 @@ class ControlStore:
                     SELECT bool_and(has_table_privilege(current_user,p.table_name,u.operation))
                     FROM (VALUES
                         ('control.storage_pressure',ARRAY['SELECT']),
+                        ('control.definitions',ARRAY['SELECT','INSERT']),
+                        ('payload.definition_bodies',ARRAY['SELECT','INSERT']),
+                        ('control.activation_slots',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.definition_activations',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.event_sources',ARRAY['SELECT']),
                         ('control.identity_revocations',ARRAY['SELECT']),
                         ('control.membership_publishers',ARRAY['SELECT']),

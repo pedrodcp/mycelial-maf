@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 06
 Milestone: M1
-Execution: Implemented; PR #8 restart-fixture correction and exact-head requalification in progress.
+Execution: Complete; PR #8 squash merged into `develop` as `8198e20`.
 Updated: 2026-11-06
 
 **What to build:** Membership suspension, identity revocation and authority outages block affected fresh operations while preserving durable state and visible in-flight uncertainty.
@@ -190,3 +190,5 @@ correction belong to [PR #8's exact-head checks](https://github.com/pedrodcp/myc
 and its PR evidence, rather than a new documentation commit merely recording its
 own CI. The earlier run links and hashes above are historical, not claims for the
 corrected head.
+
+- 2026-11-06: [PR #8](https://github.com/pedrodcp/mycelial-maf/pull/8) merged at 17:17:59Z as `8198e206838cab1a6d71ed957779da2cad6bd662`. Both final review axes reported zero findings; all six CI jobs passed. Final [quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42258320183), [identity](https://github.com/pedrodcp/mycelial-maf/actions/runs/42258320193) and [service](https://github.com/pedrodcp/mycelial-maf/actions/runs/42258320357) checks establish corrected-head qualification: 13 authority (244.711 s), 11 delivery (177.453 s), 13 service/directory (570.206 s), and 31 actual identity cases (189.068 s; 37 separately run service skips). Full local check: 127 passed, 68 explicit Linux-only skips, 60.35 s. Earlier results above remain historical.

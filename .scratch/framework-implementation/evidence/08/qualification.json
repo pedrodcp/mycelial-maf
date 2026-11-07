@@ -1,0 +1,67 @@
+{
+  "sourceCommit": "901c1c300eab0fc0c7a0cca0020e8a13a7ae3e5b",
+  "uniqueIntegrationPasses": 82,
+  "artifacts": {
+    "policy-final-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 70.446,
+      "sha256": "f7817816e0da77cfe6492d0ded516d247cb4128976d974039a485d380324f27a"
+    },
+    "authority-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 229.693,
+      "sha256": "dc9f2f7f6de6dc09739a15a0e12f8fd1bc86fb104788a5c8a0b2f0508b0c6ac1"
+    },
+    "delivery-results.xml": {
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 11,
+      "seconds": 113.15,
+      "sha256": "b82be11d2830dc5426d507da2c4e681270292ba67fbd2f25d54a89c7d08c7b18"
+    },
+    "service-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 358.355,
+      "sha256": "5fa9172dc4703033dcdc2fafe294f4999166398252217f2496eff520c8270f7e"
+    },
+    "identity-results.xml": {
+      "tests": 82,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 51,
+      "passed": 31,
+      "seconds": 131.222,
+      "sha256": "7b719151fa656b12d06d5c949160ff24f0e39d8d804d4def384ec5e07e9d427c"
+    },
+    "local-host-manifest.json": {
+      "sha256": "7d7e23531643e7d17f58ad2507bc5ce565fa67b7b9b089cc069847b81a453778"
+    },
+    "service-image-manifest.json": {
+      "sha256": "ead7313646112789af18d037a28166101337940c245a0aff42f34598e0876237"
+    },
+    "identity-provider-manifest.json": {
+      "sha256": "194d8ea262d1913d0f3053f2b7e811edea43dcbc6ff0d242d4f0190df4187c22"
+    },
+    "dependency-audit.json": {
+      "sha256": "079fbe8444e09dfb990c154cc12af27ad242ac15ec37badd2e52986e9b9d4981"
+    },
+    "native-credential-packages.txt": {
+      "sha256": "b44c3d1ad062239186d5d124dbb84f3c757c1ee441d4655fac216b48c11d0139"
+    }
+  },
+  "uniqueLinuxPassesIncludingPolicyUnitTests": 90
+}

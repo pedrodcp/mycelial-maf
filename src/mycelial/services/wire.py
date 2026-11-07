@@ -71,6 +71,12 @@ class PageRequest:
 
 def error_body(code: str) -> dict[str, str]:
     """Return only an allowlisted API category, generic message and fresh request ID."""
+    if code == "local_limit_reconfiguration_unavailable":
+        return {
+            "requestId": str(uuid4()),
+            "code": "unsupported_version",
+            "message": "This profile requires unavailable operator boundary reconfiguration.",
+        }
     safe = (
         code
         if code
@@ -123,5 +129,29 @@ def capability_path_parts(raw_path: bytes) -> tuple[str, str, str, str]:
         ):
             raise ValueError
         return decoded[5], decoded[6], decoded[7], decoded[8]
+    except ValueError, UnicodeError:
+        raise ServiceFault("invalid_request", 400) from None
+
+
+def definition_path_parts(raw_path: bytes) -> tuple[str, str, str]:
+    """Decode exact owner definition selectors once, retaining raw DPoP URI bytes."""
+    from urllib.parse import unquote_to_bytes
+
+    try:
+        parts = raw_path.decode("ascii").split("/")
+        if (
+            len(raw_path) > 2048
+            or len(parts) != 9
+            or parts[:4] != ["", "v1", "owner", "agents"]
+            or parts[5] != "definitions"
+        ):
+            raise ValueError
+        decoded = [unquote_to_bytes(part).decode("utf-8") for part in parts]
+        if any(
+            encode_component(value) != encoded
+            for value, encoded in zip(decoded, parts, strict=True)
+        ):
+            raise ValueError
+        return decoded[6], decoded[7], decoded[8]
     except ValueError, UnicodeError:
         raise ServiceFault("invalid_request", 400) from None

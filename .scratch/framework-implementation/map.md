@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–06 landed in `develop`; ticket 07 is implemented; PR #8 restart-fixture correction and exact-head requalification are in progress. Tickets 08–40 remain unstarted.
+Updated: 2026-11-07. User-approved breakdown: 40 implementation tickets.
+Status: tickets 01–07 landed in `develop`; ticket 08 is implemented, independently reviewed and locally qualified for merge. Tickets 09–40 remain unstarted.
 
 ## Source and working rules
 
@@ -297,3 +297,9 @@ acceptance/workload/release gates passed; 38/39 remain pending reference hardwar
   Qualification for the authenticated-readiness correction and complete per-suite
   CI matrix is tracked by [PR #8 checks](https://github.com/pedrodcp/mycelial-maf/pull/8/checks).
   Initial `f2a60e7` pass counts remain historical until the corrected head passes.
+
+- 2026-11-06: Ticket 07 [PR #8](https://github.com/pedrodcp/mycelial-maf/pull/8) merged as `8198e20` after all six corrected-head CI jobs and both review axes passed. Its Answer records final evidence. Ticket 08 is claimed on `codex/08-owner-policy-activation`; its implementation and qualification are in progress.
+
+## Ticket 08 local implementation candidate
+
+[Owner policy activation](issues/08-owner-policy-activation.md) adds strict bounded TOML, immutable private definitions, explicit owner CAS activation/revocation, typed fail-closed decisions and limits guards through HTTP/SDK/CLI. The [operations guide](../../docs/toolchain/policies.md) records mandatory security and deferred execution boundaries. Corrected source `901c1c3` passes 135 local tests and all 82 unique actual Linux integration cases; both independent review axes have zero residual findings. Hosted Actions quota is exhausted: the user authorises publishing/merging green PRs with local results recorded in the PR and `[skip ci]` commits. See the [review](reviews/08-code-review.md), [safe evidence](evidence/08/qualification.json) and [PR evidence](08-pr.md). Whole acceptance/workload/release gates remain pending.
