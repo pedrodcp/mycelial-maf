@@ -99,12 +99,12 @@ class CommandLedger:
         try:
             with self._engine.begin() as connection:
                 require_schema(connection, runtime=True)
+                # Authority changes and mutations use the same lock. A principal
+                # disabled while this command waits must be checked after the wait.
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 registered = self.store.authorize(
                     connection, identity.principal_id, target.scope, target.instance_id
                 )
-                # Serialize quota and duplicate-ID decisions across processes. Later
-                # feature rows are additionally locked by their supplied record loader.
-                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 self.store.assert_identity_current(connection, identity)
                 existing = (
                     connection.execute(

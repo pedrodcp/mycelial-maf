@@ -16,7 +16,8 @@ from mycelial.identity.configuration import load_management_profile
 from mycelial.identity.human import HumanLogin
 from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
-from mycelial.services import network_cli, policy_cli
+from mycelial.services import approval_cli, network_cli, policy_cli
+from mycelial.services.approval_client import ApprovalClient
 from mycelial.services.client import DiagnosticsClient
 from mycelial.services.database import migrate
 from mycelial.services.delivery_client import DeliveryClient
@@ -90,6 +91,7 @@ def main() -> int:
             delivery.add_argument("--command-id", type=UUID, required=True)
     network_cli.register(commands)
     policy_cli.register(commands)
+    approval_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
@@ -131,6 +133,15 @@ def main() -> int:
                 print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
             finally:
                 policy_client.close()
+        elif args.command == "approval":
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            approval_client = ApprovalClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                value = approval_cli.execute(args, approval_client)
+                print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
+            finally:
+                approval_client.close()
         elif args.command in {"event", "receipt"}:
             if isinstance(credentials, EphemeralCredentials):
                 browser_login(login)

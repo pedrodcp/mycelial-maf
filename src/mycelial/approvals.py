@@ -1,0 +1,53 @@
+"""Validate exact single-use approval records without treating them as credentials."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+
+from mycelial.policy import bounded_model
+from mycelial.services.contracts import validate_record
+from mycelial.services.settings import ServiceFault
+
+
+def validate_binding(value: dict[str, Any]) -> dict[str, Any]:
+    """Require exact local context identity and a non-widening authority deadline."""
+    binding = bounded_model(value)
+    validate_record("ApprovalBinding", binding)
+    context = binding["context"]
+    local = context.get("taskRef", context.get("goalRef"))
+    if local is not None and local["agentId"] != binding["agentId"]:
+        raise ServiceFault("invalid_request", 400)
+    if context["kind"] == "task" and datetime.fromisoformat(
+        binding["authorityEndsAt"]
+    ) > datetime.fromisoformat(context["completeBy"]):
+        raise ServiceFault("invalid_request", 400)
+    return binding
+
+
+def validate_approval(value: dict[str, Any]) -> dict[str, Any]:
+    """Reject inconsistent lifecycle/time bindings even when JSON shape is valid."""
+    record = bounded_model(value)
+    validate_record("ApprovalRecord", record)
+    binding = validate_binding(record["binding"])
+    if type(record["revision"]) is not int:
+        raise ServiceFault("invalid_request", 400)
+    created = datetime.fromisoformat(record["createdAt"])
+    if datetime.fromisoformat(record["updatedAt"]) < created:
+        raise ServiceFault("invalid_request", 400)
+    expires = datetime.fromisoformat(record.get("expiresAt", binding["authorityEndsAt"]))
+    if expires > datetime.fromisoformat(binding["authorityEndsAt"]):
+        raise ServiceFault("invalid_request", 400)
+    if "grantedAt" in record:
+        granted = datetime.fromisoformat(record["grantedAt"])
+        if not created <= granted < expires:
+            raise ServiceFault("invalid_request", 400)
+    if record["state"] == "consumed":
+        if (
+            not datetime.fromisoformat(record["grantedAt"])
+            <= datetime.fromisoformat(record["consumedAt"])
+            < expires
+            or record["actionIntentId"] != binding["actionId"]
+        ):
+            raise ServiceFault("invalid_request", 400)
+    return record

@@ -12,7 +12,7 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import rfc8785
@@ -24,10 +24,11 @@ from mycelial.broker_http import BrokerHttp, DispatchDenied, SendAuthority
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import bounded_model
 from mycelial.schema_validation import validate_instance
+from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
-from mycelial.services.policy import PolicyStore
+from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
 from mycelial.services.wire import decode_value
@@ -88,6 +89,7 @@ class ProtectedBroker:
         self.secret_resolver = secret_resolver
         self.compatibility_only = compatibility_only
         self.policy = PolicyStore(store)
+        self.approvals = ApprovalStore(store)
         self.agent = UUID(store.settings.instance_id)
 
     def _lock(self, connection: Connection) -> None:
@@ -135,7 +137,10 @@ class ProtectedBroker:
         context: BrokerContext,
         body: dict[str, Any],
         permit: MembershipPermit | None = None,
-    ) -> datetime:
+        *,
+        phase: Literal["propose", "claim", "dispatch"] = "dispatch",
+        claim: UUID | None = None,
+    ) -> tuple[datetime, PolicySnapshot]:
         intent, job = body["intent"], context.job
         if (
             intent["jobId"] != job["jobId"]
@@ -165,7 +170,25 @@ class ProtectedBroker:
             **{f"/contract/{key}": value for key, value in job["contractRef"].items()},
         }
         snapshot = self.policy.decide(connection, "action.execute", facts)
-        self.policy.assert_current(connection, snapshot)
+        approval_ref = intent.get("approvalRef")
+        if phase == "propose":
+            if snapshot.decision.effect == "deny":
+                raise ServiceFault("policy_denied", 403)
+        elif approval_ref is not None:
+            if snapshot.decision.effect != "require_approval":
+                raise ServiceFault("approval_path_changed", 403)
+            if phase == "dispatch":
+                if claim is None:
+                    raise ServiceFault("dispatch_claim_unavailable", 403)
+                expiry = self.approvals.assert_consumed(
+                    connection,
+                    UUID(approval_ref),
+                    self._approval_binding(connection, context, body),
+                    claim,
+                )
+                deadline = min(deadline, expiry)
+        else:
+            self.policy.assert_current(connection, snapshot)
         if permit is not None:
             if self.authority is None or {agent for agent, _ in permit.members} != {
                 self.agent,
@@ -173,7 +196,7 @@ class ProtectedBroker:
             }:
                 raise ServiceFault("membership_authority_unavailable", 403)
             self.authority.assert_current(connection, permit)
-        return deadline
+        return deadline, snapshot
 
     def _read(
         self, connection: Connection, action_id: UUID
@@ -236,12 +259,7 @@ class ProtectedBroker:
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
-                record, _, row = self._read(connection, action_id)
-                if row["task_id"] != UUID(context.job["context"]["taskRef"]["taskId"]) or row[
-                    "operation_id"
-                ] != UUID(context.job["context"]["operationId"]):
-                    raise ServiceFault("not_found", 404)
-                return record
+                return self._owned(connection, context, action_id)[0]
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -327,9 +345,11 @@ class ProtectedBroker:
                     "parameters": normal,
                     "peerAgentId": str(context.peer_agent),
                 }
-                intent["completeBy"] = (
-                    self._guard(connection, context, body).isoformat().replace("+00:00", "Z")
-                )
+                deadline, snapshot = self._guard(connection, context, body, phase="propose")
+                intent["completeBy"] = deadline.isoformat().replace("+00:00", "Z")
+                approval = uuid4() if snapshot.decision.effect == "require_approval" else None
+                if approval is not None:
+                    intent["approvalRef"] = str(approval)
                 validate_record("ActionIntent", intent)
                 encoded = rfc8785.dumps(body)
                 # Reserve future result/receipt capacity before any dispatch. Later
@@ -359,6 +379,77 @@ class ProtectedBroker:
                         "body": hashlib.sha256(encoded).hexdigest(),
                     },
                 )
+                if approval is not None:
+                    self.approvals.propose(
+                        connection,
+                        approval,
+                        self._approval_binding(connection, context, body),
+                        snapshot,
+                    )
+                    return self._read(connection, identifier)[0]
+            return self._dispatch(session, identifier, body, manifest)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def _owned(
+        self, connection: Connection, context: BrokerContext, identifier: UUID
+    ) -> tuple[BrokerRecord, dict[str, Any], Any]:
+        """Check task visibility before reading private bodies or reporting content loss."""
+        visible = connection.execute(
+            text(
+                "SELECT 1 FROM control.broker_actions WHERE action_id=:id AND "
+                "task_id=:task AND operation_id=:operation"
+            ),
+            {
+                "id": identifier,
+                "task": UUID(context.job["context"]["taskRef"]["taskId"]),
+                "operation": UUID(context.job["context"]["operationId"]),
+            },
+        ).scalar_one_or_none()
+        if visible is None:
+            raise ServiceFault("not_found", 404)
+        return self._read(connection, identifier)
+
+    def _approval_binding(
+        self, connection: Connection, context: BrokerContext, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Bind exact JSON and destination while keeping raw paths/data outside control."""
+        intent = body["intent"]
+        manifest = self.registry.resolve(intent["adapterRef"])
+        current, _ = self.policy.current(connection, "policy")
+        recipient = {
+            "adapterRef": intent["adapterRef"],
+            "origin": manifest.origin,
+            "method": manifest.method,
+            "path": body["path"],
+        }
+        return {
+            "ownerId": self.store.settings.owner_id,
+            "agentId": str(self.agent),
+            "actionId": intent["actionId"],
+            "context": context.job["context"],
+            "recipientRef": "https-operation:" + _digest(recipient),
+            "operationKind": "action.execute",
+            "parametersSha256": intent["parametersSha256"],
+            "dataSha256": _digest(body["parameters"]),
+            "policyRef": current["definitionRef"],
+            "authorityEndsAt": intent["completeBy"],
+        }
+
+    def resume_approval(self, session: object, identifier: UUID) -> BrokerRecord:
+        """Explicitly resume retained intent; granting approval never launches work."""
+        if not self.compatibility_only or self.context_authority is None:
+            raise ServiceFault("execution_boundary_unavailable", 403)
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                context = self._context(connection, session)
+                record, body, row = self._owned(connection, context, identifier)
+                if row["claim_id"] is not None or row["result_sha256"] is not None:
+                    return record
+                if "approvalRef" not in record.intent:
+                    raise ServiceFault("approval_unavailable", 403)
+                manifest = self.registry.resolve(record.intent["adapterRef"])
             return self._dispatch(session, identifier, body, manifest)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -396,15 +487,22 @@ class ProtectedBroker:
         self, session: object, identifier: UUID, body: dict[str, Any], manifest: OperationManifest
     ) -> BrokerRecord:
         claim: UUID | None = None
+        committed = False
         try:
             permit = self._permit(body)
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
-                deadline = self._guard(connection, context, body, permit)
-                _, body, row = self._read(connection, identifier)
+                record, body, row = self._read(connection, identifier)
                 if row["claim_id"] is not None or row["result_sha256"] is not None:
-                    return self._read(connection, identifier)[0]
+                    return record
+                deadline, _ = self._guard(connection, context, body, permit, phase="claim")
+                binding = None
+                approval = body["intent"].get("approvalRef")
+                if approval is not None:
+                    binding = self._approval_binding(connection, context, body)
+                    if not self.approvals.ready(connection, UUID(approval), binding):
+                        return record
                 check_disk(connection, dispatch=True)
                 claim = uuid4()
                 connection.execute(
@@ -415,6 +513,10 @@ class ProtectedBroker:
                     ),
                     {"claim": claim, "id": identifier},
                 )
+                if binding is not None:
+                    expiry = self.approvals.consume(connection, UUID(approval), binding, claim)
+                    deadline = min(deadline, expiry)
+            committed = True
             # From this commit onward a crash is uncertain. No lease expiry,
             # restart, lost response or new broker instance may reclaim this action.
             response = self.http.send(
@@ -436,6 +538,8 @@ class ProtectedBroker:
         except DispatchDenied:
             return self._finish(identifier, claim, "failed", "confirmed_not_applied", None)
         except ServiceFault, ValueError, TypeError:
+            if not committed:
+                return self._finish(identifier, None, "failed", "confirmed_not_applied", None)
             return self._finish(identifier, claim, "unknown", "unknown", None)
 
     def _before_send(
@@ -457,7 +561,7 @@ class ProtectedBroker:
         with self.store.pools.ordinary.begin() as connection:
             self._lock(connection)
             context = self._context(connection, session)
-            deadline = self._guard(connection, context, body, permit)
+            deadline, _ = self._guard(connection, context, body, permit, claim=claim)
             _, retained, row = self._read(connection, identifier)
             if (
                 retained != body

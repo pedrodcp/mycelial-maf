@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import AuthorityStore
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.network import NetworkStore
@@ -248,7 +249,7 @@ class BoundedIngress:
             activation_page = (
                 scope.get("method") == "GET"
                 and path.startswith("/v1/owner/agents/")
-                and path.endswith("/activations")
+                and path.endswith(("/activations", "/approvals"))
             )
             if query and not (directory_page or member_page or activation_page):
                 raise ServiceFault("invalid_request", 400)
@@ -342,6 +343,7 @@ def create_app(
     delivery: DeliveryStore | None = None,
     authority: AuthorityStore | None = None,
     policy: PolicyStore | None = None,
+    approvals: ApprovalStore | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -395,7 +397,9 @@ def create_app(
 
     if runtime.settings.kind == "agent":
 
-        async def policy_identity(request: Request, agent_id: str) -> Any:
+        async def owner_identity(
+            request: Request, agent_id: str, manage_scope: str = "owner:policy:manage"
+        ) -> Any:
             if agent_id != runtime.settings.instance_id:
                 raise ServiceFault("not_found", 404)
             identity = await shared.run(
@@ -404,18 +408,16 @@ def create_app(
                 request.headers.get("dpop", ""),
                 request.method,
                 request.scope["state"].get("external_path", request.url.path),
-                "owner:records:read" if request.method == "GET" else "owner:policy:manage",
+                "owner:records:read" if request.method == "GET" else manage_scope,
             )
             request.scope["state"]["authenticated"] = True
             if not shared.principal.allow(str(identity.principal_id)):
                 raise ServiceFault("rate_limited", 429)
-            if policy is None:
-                raise ServiceFault("policy_unavailable")
             return identity
 
         @app.post("/v1/owner/agents/{agent_id}/definitions")
         async def register_definition(request: Request, agent_id: str) -> JSONResponse:
-            identity = await policy_identity(request, agent_id)
+            identity = await owner_identity(request, agent_id)
             if policy is None:
                 raise ServiceFault("policy_unavailable")
             return JSONResponse(
@@ -424,7 +426,7 @@ def create_app(
 
         @app.get("/v1/owner/agents/{agent_id}/definitions/{selectors:path}")
         async def read_definition(request: Request, agent_id: str, selectors: str) -> JSONResponse:
-            identity = await policy_identity(request, agent_id)
+            identity = await owner_identity(request, agent_id)
             if policy is None:
                 raise ServiceFault("policy_unavailable")
             name, version, sha256 = definition_path_parts(request.scope["raw_path"])
@@ -436,18 +438,61 @@ def create_app(
 
         @app.post("/v1/owner/agents/{agent_id}/activations")
         async def activate_definition(request: Request, agent_id: str) -> JSONResponse:
-            identity = await policy_identity(request, agent_id)
+            identity = await owner_identity(request, agent_id)
             if policy is None:
                 raise ServiceFault("policy_unavailable")
             return JSONResponse(await shared.run(policy.change, identity, await request.body()))
 
         @app.get("/v1/owner/agents/{agent_id}/activations")
         async def list_activations(request: Request, agent_id: str) -> JSONResponse:
-            identity = await policy_identity(request, agent_id)
+            identity = await owner_identity(request, agent_id)
             if policy is None:
                 raise ServiceFault("policy_unavailable")
             return JSONResponse(
                 await shared.run(policy.activations, identity, request.scope["state"]["page"])
+            )
+
+        def approval_identifier(value: str) -> UUID:
+            try:
+                identifier = UUID(value)
+                if identifier.version != 4 or str(identifier) != value:
+                    raise ValueError
+                return identifier
+            except ValueError:
+                raise ServiceFault("invalid_request", 400) from None
+
+        @app.get("/v1/owner/agents/{agent_id}/approvals")
+        async def list_approvals(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id, "owner:approval:manage")
+            if approvals is None:
+                raise ServiceFault("approval_unavailable")
+            return JSONResponse(
+                await shared.run(approvals.approvals, identity, request.scope["state"]["page"])
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/approvals/{approval_id}")
+        async def read_approval(request: Request, agent_id: str, approval_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id, "owner:approval:manage")
+            if approvals is None:
+                raise ServiceFault("approval_unavailable")
+            return JSONResponse(
+                await shared.run(approvals.read, identity, approval_identifier(approval_id))
+            )
+
+        @app.post("/v1/owner/agents/{agent_id}/approvals/{approval_id}/commands")
+        async def change_approval(
+            request: Request, agent_id: str, approval_id: str
+        ) -> JSONResponse:
+            identity = await owner_identity(request, agent_id, "owner:approval:manage")
+            if approvals is None:
+                raise ServiceFault("approval_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    approvals.change,
+                    identity,
+                    approval_identifier(approval_id),
+                    await request.body(),
+                )
             )
 
         @app.post("/v1/agents/{agent_id}/events")

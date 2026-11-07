@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-07. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–08 landed in `develop`; ticket 09 is implemented, independently reviewed and locally qualified for merge. Tickets 10–40 remain unstarted.
+Status: tickets 01–09 landed in `develop`; ticket 10 is claimed. Tickets 11–40 remain unstarted.
 
 ## Source and working rules
 
@@ -315,3 +315,5 @@ the frozen dependency audit is clean. [PR #10](https://github.com/pedrodcp/mycel
 and [safe evidence](evidence/09/qualification.json) retain commands, profiles and
 results without hosted Actions. This is component qualification, not worker,
 workload, soak, rootless deployment or whole release qualification.
+
+- 2026-11-07: Ticket 09 merged through [PR #10](https://github.com/pedrodcp/mycelial-maf/pull/10) as `bdf35d1` after 140 local tests, 99 unique actual Linux integration passes, a clean dependency audit and zero residual findings on both review axes. Ticket 10 is claimed on `codex/10-single-use-approvals`.

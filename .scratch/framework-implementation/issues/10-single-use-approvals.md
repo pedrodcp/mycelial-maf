@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 09
 Milestone: M2
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementing exact owner approval lifecycle and atomic broker consumption.
+Updated: 2026-11-07
 
 **What to build:** An authorised owner can review, grant or revoke one operation approval and observe its single-use consumption together with the protected action record.
 
@@ -37,3 +37,7 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-07: Claimed after ticket 09 merged in [PR #10](https://github.com/pedrodcp/mycelial-maf/pull/10) as `bdf35d10e01112c172faee40a0cbc51ceb84dae9`. Use the approved owner HTTP/SDK/CLI and explicit real broker compatibility seams. Owner commands record grants/revocation; a separate exact broker dispatch step consumes a grant with its durable claim. No production worker action API is enabled before ticket 14. Validation stays local, with results in PR descriptions and `[skip ci]` commits.
+
+- 2026-11-07: User requested stopping after this issue is completed and merged into `develop`. Do not claim ticket 11 or later in this run.
