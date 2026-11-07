@@ -100,6 +100,27 @@ class WorkClient:
             raise ServiceFault("invalid_service_response")
         return result
 
+    def task(self, task_id: UUID) -> dict[str, Any]:
+        """Inspect an accepted task without obtaining its input or an execution permit."""
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "GET",
+            self.base + f"/tasks/{task_id}",
+            "peer:task:read",
+            "TaskView",
+            200,
+            None,
+        )
+        if (
+            result["taskRef"] != {"agentId": str(self.provider), "taskId": str(task_id)}
+            or result["requesterAgentId"] != str(self.requester)
+            or result["acceptedTerms"]["capabilityRef"]["providerAgentId"] != str(self.provider)
+            or type(result["revision"]) is not int
+        ):
+            raise ServiceFault("invalid_service_response")
+        return result
+
     def close(self) -> None:
         """Close this transport without taking ownership of caller identity credentials."""
         self._http.close()

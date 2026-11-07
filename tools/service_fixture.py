@@ -449,6 +449,11 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
         if ca_file is not None:
             write_private(directory / f"{prefix}-ca.crt", Path(ca_file).read_bytes())
             data[f"{prefix}_ca_file"] = f"/service/{prefix}-ca.crt"
+    if settings.work_contract_profile is not None:
+        write_private(
+            directory / "work-contracts.json", Path(settings.work_contract_profile).read_bytes()
+        )
+        data["work_contract_profile"] = "/service/work-contracts.json"
     configuration = ServiceSettings.model_validate(data)
     write_config(directory / "service.toml", configuration)
     name = f"mycelial-service-{uuid4().hex}"

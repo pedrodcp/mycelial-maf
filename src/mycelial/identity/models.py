@@ -118,3 +118,4 @@ class AuthenticatedIdentity:
     token_id: str
     proof_id: str
     trust: VerifiedTrust | None = None
+    scopes: frozenset[str] = frozenset()

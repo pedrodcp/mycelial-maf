@@ -169,6 +169,12 @@ class ServiceRuntime:
             "peer:disclosure:request",
             "peer:disclosure:claim",
             "peer:disclosure:read",
+            "peer:message:deliver",
+            "peer:work:request",
+            "peer:task:input",
+            "peer:task:read",
+            "peer:task:report",
+            "peer:task:cancel",
         }:
             raise ServiceFault("forbidden", 403)
         return self._authenticate(

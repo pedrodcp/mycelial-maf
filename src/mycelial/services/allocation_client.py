@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ssl
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -28,11 +29,13 @@ class AllocationClient:
         *,
         tls: ssl.SSLContext | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
+        on_token: Callable[[str], None] | None = None,
     ) -> None:
         """Pin an operator-selected HTTPS endpoint independently of received goal references."""
         if canonical_uri(origin) != origin or not origin.endswith("/"):
             raise ValueError("canonical_service_origin_required")
         self.agent, self.session = authority_agent, session
+        self.on_token = on_token
         self.base = f"{origin}v1/agents/{authority_agent}/allocations"
         self._http = IdentityHttp(tls, transport, request_deadline=10)
 
@@ -52,6 +55,7 @@ class AllocationClient:
             "AllocationRecord",
             200,
             rfc8785.dumps(body),
+            on_token=self.on_token,
         )
         if (
             result["binding"] != binding

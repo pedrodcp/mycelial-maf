@@ -152,6 +152,7 @@ class ServiceVerifier:
                 _text(claims, "jti"),
                 proof_id,
                 VerifiedTrust(self.profile.issuer, kid, principal.client_id, thumbprint),
+                scopes=frozenset(_text(claims, "scope", 4096).split(" ")),
             )
         except JoseError, ValueError, TypeError, UnicodeError, RecursionError:
             raise IdentityDenied("invalid_identity_material") from None

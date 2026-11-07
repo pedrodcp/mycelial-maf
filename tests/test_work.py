@@ -113,3 +113,25 @@ def test_work_receipt_is_not_acceptance_and_requires_both_message_and_kind_scope
     finally:
         client.close()
         session.close()
+
+
+def test_request_unit_binding_matches_the_published_execution_profile() -> None:
+    import json
+    from pathlib import Path
+
+    from mycelial.work import allocation_binding
+
+    examples = json.loads(Path("docs/contracts/v1/execution-examples.json").read_text())
+    expected = next(
+        case["data"] for case in examples["valid"] if case["schema"] == "AllocationBinding"
+    )
+    assert (
+        expected["intentSha256"]
+        == "b1b400af5abca405bdab65c7b347c12acd64cffcbcc8c7b07b04c3272c2e548c"
+    )
+    assert allocation_binding(examples["requestMessage"]) == expected
+    draft = examples["requestMessage"]
+    draft["payload"].pop("requestUnitRef")
+    assert allocation_binding(draft) == expected
+    draft["payload"]["decisionMetadata"] = {"changed": True}
+    assert allocation_binding(draft)["intentSha256"] != expected["intentSha256"]
