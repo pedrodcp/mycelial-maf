@@ -6,10 +6,14 @@ import json
 import socket
 import ssl
 import threading
+from collections.abc import Callable
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Self
 
+from mycelial.broker import OperationManifest
+from mycelial.broker_http import BrokerHttp, BrokerResponse, DispatchDenied, SendAuthority
 from tools.identity_fixture import create_tls_files
 
 
@@ -49,6 +53,19 @@ class EffectLedger:
                 if self.path == "/effects/lost":
                     self.connection.shutdown(socket.SHUT_RDWR)
                     return
+                if self.path == "/effects/trickle":
+                    self.send_response(200)
+                    self.send_header("Content-Length", "40")
+                    self.end_headers()
+                    for _ in range(40):
+                        if ledger.stopped.wait(0.1):
+                            return
+                        try:
+                            self.wfile.write(b"x")
+                            self.wfile.flush()
+                        except OSError:
+                            return
+                    return
                 content = b'{"applied":true}'
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -56,6 +73,7 @@ class EffectLedger:
                 self.end_headers()
                 self.wfile.write(content)
 
+        self.stopped = threading.Event()
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(directory / "tls.crt", directory / "tls.key")
@@ -70,6 +88,31 @@ class EffectLedger:
 
     def __exit__(self, *args: object) -> None:
         """Close the loopback service and join its listener thread."""
+        self.stopped.set()
         self.server.shutdown()
         self.server.server_close()
         self.thread.join(timeout=2)
+
+
+class GateHttp(BrokerHttp):
+    """Pause the public dispatch seam after durable claim and before real HTTPS."""
+
+    def __init__(self, *, tls: ssl.SSLContext) -> None:
+        """Keep fixture gates outside the runtime's claim and policy implementation."""
+        super().__init__(tls=tls)
+        self.entered = threading.Event()
+        self.released = threading.Event()
+
+    def send(
+        self,
+        manifest: OperationManifest,
+        path: str,
+        content: bytes,
+        authority_ends: datetime,
+        before_send: Callable[[], SendAuthority],
+    ) -> BrokerResponse:
+        """Wait at most ten seconds, then delegate to the unchanged real transport."""
+        self.entered.set()
+        if not self.released.wait(10):
+            raise DispatchDenied("fixture_gate_expired")
+        return super().send(manifest, path, content, authority_ends, before_send)

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -119,7 +119,15 @@ class ProtectedBroker:
         ):
             raise ServiceFault("job_authority_unavailable", 403)
         self.store.assert_identity_current(connection, context.identity)
-        return context
+        if len(context.allowed_adapters) > 64 or len(context.inherited_limits) > 8:
+            raise ServiceFault("job_authority_unavailable", 403)
+        return replace(
+            context,
+            job=job,
+            trusted_facts=bounded_model(context.trusted_facts),
+            allowed_adapters=tuple(bounded_model(ref) for ref in context.allowed_adapters),
+            inherited_limits=tuple(bounded_model(limits) for limits in context.inherited_limits),
+        )
 
     def _guard(
         self,
@@ -153,7 +161,7 @@ class ProtectedBroker:
             "/identity/ownerId": self.store.settings.owner_id,
             "/identity/agentId": str(self.agent),
             "/recipient/agentId": str(context.peer_agent),
-            "/context/completeBy": deadline.isoformat(),
+            "/context/completeBy": deadline.isoformat().replace("+00:00", "Z"),
             **{f"/contract/{key}": value for key, value in job["contractRef"].items()},
         }
         snapshot = self.policy.decide(connection, "action.execute", facts)
@@ -194,7 +202,7 @@ class ProtectedBroker:
             raise ServiceFault("action_body_unavailable")
         intent["state"] = row["state"]
         if row["claimed_at"] is not None:
-            intent["dispatchedAt"] = row["claimed_at"].isoformat()
+            intent["dispatchedAt"] = row["claimed_at"].isoformat().replace("+00:00", "Z")
             intent["updatedAt"] = intent["dispatchedAt"]
         result = row["result"]
         if row["result_sha256"] is not None and (
@@ -208,6 +216,8 @@ class ProtectedBroker:
             validate_record("ActionReceipt", receipt)
             if receipt["actionId"] != str(action_id) or receipt["agentId"] != intent["agentId"]:
                 raise ServiceFault("action_result_unavailable")
+        if receipt is not None:
+            intent["updatedAt"] = receipt["observedAt"]
         return BrokerRecord(intent, receipt, result["value"] if result else None), body, row
 
     def inspect(self, session: object, action_id: UUID) -> BrokerRecord:
@@ -272,7 +282,7 @@ class ProtectedBroker:
                         raise ServiceFault("conflict", 409)
                     return self._read(connection, existing["action_id"])[0]
                 identifier = uuid4()
-                now = datetime.now(UTC).isoformat()
+                now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 intent = {
                     "actionId": str(identifier),
                     "actionKey": action_key,
@@ -299,7 +309,9 @@ class ProtectedBroker:
                     "parameters": normal,
                     "peerAgentId": str(context.peer_agent),
                 }
-                intent["completeBy"] = self._guard(connection, context, body).isoformat()
+                intent["completeBy"] = (
+                    self._guard(connection, context, body).isoformat().replace("+00:00", "Z")
+                )
                 validate_record("ActionIntent", intent)
                 encoded = rfc8785.dumps(body)
                 # Reserve future result/receipt capacity before any dispatch. Later
@@ -429,7 +441,7 @@ class ProtectedBroker:
                 "receiptId": str(uuid4()),
                 "agentId": str(self.agent),
                 "actionId": str(identifier),
-                "observedAt": datetime.now(UTC).isoformat(),
+                "observedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
                 "outcome": outcome,
                 "effectState": effect,
                 "evidenceRefs": [],

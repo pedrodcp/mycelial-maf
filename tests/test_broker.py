@@ -105,3 +105,68 @@ def test_https_transport_checks_authority_before_sending_and_never_follows_redir
             assert ledger.effects == [{}]
         finally:
             transport.close()
+
+
+def test_registry_snapshots_schemas_and_requires_exact_manifest_identity() -> None:
+    from mycelial.broker import OperationManifest, OperationRegistry
+    from mycelial.policy import definition_reference
+    from mycelial.services.settings import ServiceFault
+
+    schema = {"type": "object", "additionalProperties": False}
+    manifest = OperationManifest(
+        name="ledger",
+        version="1",
+        origin="https://ledger.example/",
+        method="POST",
+        path_families=("/effects/",),
+        input_schema=schema,
+        output_schema=True,
+        retry_safety="no_automatic_repeat",
+    )
+    reference = definition_reference(manifest.model_dump(mode="json"))
+    registry = OperationRegistry((manifest,))
+    manifest.input_schema["additionalProperties"] = True  # type: ignore[index]
+    selected = registry.resolve(reference)
+    assert selected.input_schema == {"type": "object", "additionalProperties": False}
+    with pytest.raises(ServiceFault, match="operation_unavailable"):
+        registry.resolve({**reference, "sha256": "a" * 64})
+
+
+def test_transport_clamps_trickling_response_to_fresh_authority_deadline(tmp_path: Path) -> None:
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.broker import OperationManifest
+    from mycelial.broker_http import BrokerHttp, SendAuthority
+    from mycelial.services.settings import ServiceFault
+    from tools.broker_fixture import EffectLedger
+
+    with EffectLedger(tmp_path) as ledger:
+        manifest = OperationManifest(
+            name="ledger",
+            version="1",
+            origin=ledger.origin,
+            method="POST",
+            path_families=("/effects/",),
+            input_schema=True,
+            output_schema=True,
+            retry_safety="no_automatic_repeat",
+            private_addresses=("127.0.0.1", "::1"),
+        )
+        transport = BrokerHttp(tls=ledger.tls)
+        started = time.monotonic()
+        try:
+            with pytest.raises(ServiceFault, match="external_effect_unknown"):
+                transport.send(
+                    manifest,
+                    "/effects/trickle",
+                    b"{}",
+                    datetime.now(UTC) + timedelta(seconds=20),
+                    lambda: SendAuthority(
+                        "synthetic-secret", datetime.now(UTC) + timedelta(seconds=0.25)
+                    ),
+                )
+            assert time.monotonic() - started < 1.5
+            assert ledger.effects == [{}]
+        finally:
+            transport.close()

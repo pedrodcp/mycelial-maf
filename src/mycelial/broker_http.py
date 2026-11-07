@@ -116,7 +116,11 @@ class BrokerHttp:
         try:
             async with asyncio.timeout_at(deadline) as total_timeout:
                 uri = urlsplit(manifest.destination(path))
-                if self.tls.verify_mode != ssl.CERT_REQUIRED or not self.tls.check_hostname:
+                if (
+                    self.tls.verify_mode != ssl.CERT_REQUIRED
+                    or not self.tls.check_hostname
+                    or self.tls.minimum_version < ssl.TLSVersion.TLSv1_2
+                ):
                     raise DispatchDenied("verified_broker_tls_required")
                 if uri.hostname is None:
                     raise DispatchDenied("destination_forbidden", 403)
@@ -153,7 +157,8 @@ class BrokerHttp:
                 total_timeout.reschedule(deadline)
                 secret = authority.secret
                 if secret is not None and (
-                    not secret.isascii()
+                    type(secret) is not str
+                    or not secret.isascii()
                     or not 1 <= len(secret) <= 8192
                     or any(ord(char) < 33 or ord(char) > 126 for char in secret)
                 ):
