@@ -6,6 +6,7 @@ import os
 import platform
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,6 +17,7 @@ from mycelial.identity import ServiceTokenClient
 from mycelial.policy import definition_reference
 from mycelial.services.approval_client import ApprovalClient
 from mycelial.services.approvals import ApprovalStore
+from mycelial.services.broker import BrokerRecord
 from tests.integration.test_broker_postgres import Environment as BrokerEnvironment
 from tests.integration.test_broker_postgres import activate_policy
 from tests.integration.test_broker_postgres import environment as _broker_environment
@@ -139,3 +141,283 @@ def test_owner_grant_is_separate_and_exact_broker_resume_consumes_once(
     assert b.broker.resume_approval(b.session, UUID(proposed.intent["actionId"])) == result
     assert e.client.change(identifier, 1, command="grant", command_id=command) == granted
     assert b.destination.effects == before + [{"amount": 101}]
+
+
+def propose(e: Environment, amount: int, *, path: str = "/effects/add") -> BrokerRecord:
+    """Create a new exact proposal without changing an already-current approval policy."""
+    b = e.broker
+    with b.authority.pools.control.begin() as connection:
+        _, body = b.policy.current(connection, "policy")
+    if body["rules"][0]["effect"] != "require_approval":
+        activate_policy(b, "require_approval")
+    reference = definition_reference(b.manifest.model_dump(mode="json"))
+    return b.broker.execute(b.session, uuid4().hex, reference, path, {"amount": amount})
+
+
+def grant(
+    e: Environment, proposed: BrokerRecord, *, expires_at: str | None = None
+) -> dict[str, Any]:
+    """Use the public owner SDK; the command cannot start the proposed operation."""
+    identifier = UUID(proposed.intent["approvalRef"])
+    pending = e.client.read(identifier)
+    return e.client.change(
+        identifier, pending["revision"], command="grant", command_id=uuid4(), expires_at=expires_at
+    )
+
+
+def test_owner_cas_duplicate_commands_and_revocation_cannot_dispatch(
+    environment: Environment,
+) -> None:
+    from mycelial.services.settings import ServiceFault
+    from mycelial.services.wire import PageRequest
+
+    e = environment
+    before = list(e.broker.destination.effects)
+    proposed = propose(e, 102)
+    identifier = UUID(proposed.intent["approvalRef"])
+    command = uuid4()
+    first = e.client.change(identifier, 1, command="grant", command_id=command)
+    assert e.client.change(identifier, 1, command="grant", command_id=command) == first
+    with pytest.raises(ServiceFault, match="conflict"):
+        e.client.change(identifier, 1, command="revoke", command_id=uuid4())
+    with pytest.raises(ServiceFault, match="conflict"):
+        e.client.change(identifier, 1, command="revoke", command_id=command)
+    revoked = e.client.change(identifier, first["revision"], command="revoke", command_id=uuid4())
+    assert revoked["state"] == "revoked"
+    assert revoked["binding"] == first["binding"]
+    stopped = e.broker.broker.resume_approval(e.broker.session, UUID(proposed.intent["actionId"]))
+    assert stopped.receipt is not None and stopped.receipt["effectState"] == "confirmed_not_applied"
+    with pytest.raises(ServiceFault, match="conflict"):
+        e.client.change(identifier, revoked["revision"], command="grant", command_id=uuid4())
+    page = e.client.approvals(PageRequest(limit=1))
+    assert len(page["items"]) == 1
+    assert e.broker.destination.effects == before
+
+
+def test_grant_cannot_override_policy_denial_or_changed_content(environment: Environment) -> None:
+    from mycelial.services.settings import ServiceFault
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 103)
+    identifier = UUID(proposed.intent["approvalRef"])
+    grant(e, proposed)
+    before = list(b.destination.effects)
+    reference = definition_reference(b.manifest.model_dump(mode="json"))
+    with pytest.raises(ServiceFault, match="conflict"):
+        b.broker.execute(
+            b.session, proposed.intent["actionKey"], reference, "/effects/add", {"amount": 104}
+        )
+    with pytest.raises(ServiceFault, match="conflict"):
+        b.broker.execute(
+            b.session, proposed.intent["actionKey"], reference, "/effects/lost", {"amount": 103}
+        )
+    activate_policy(b, "deny")
+    try:
+        assert e.client.read(identifier)["state"] == "revoked"
+        result = b.broker.resume_approval(b.session, UUID(proposed.intent["actionId"]))
+        assert (
+            result.receipt is not None and result.receipt["effectState"] == "confirmed_not_applied"
+        )
+        with pytest.raises(ServiceFault, match="policy_denied"):
+            b.broker.execute(b.session, uuid4().hex, reference, "/effects/add", {"amount": 103})
+        assert b.destination.effects == before
+    finally:
+        activate_policy(b, "require_approval")
+
+
+def test_concurrent_resume_consumes_one_grant_and_sends_once(environment: Environment) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tests.integration.test_broker_postgres import make_broker
+    from tools.broker_fixture import GateHttp
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 105)
+    grant(e, proposed)
+    identifier = UUID(proposed.intent["actionId"])
+    before = list(b.destination.effects)
+    http = GateHttp(tls=b.destination.tls)
+    held = make_broker(b, http)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            first = workers.submit(held.resume_approval, b.session, identifier)
+            try:
+                assert http.entered.wait(10)
+                second = b.broker.resume_approval(b.session, identifier)
+                assert second.intent["state"] == "uncertain" and second.receipt is None
+                assert e.client.read(UUID(proposed.intent["approvalRef"]))["state"] == "consumed"
+                assert b.destination.effects == before
+            finally:
+                http.released.set()
+            finished = first.result(timeout=15)
+        assert b.destination.effects == before + [{"amount": 105}]
+        assert b.broker.resume_approval(b.session, identifier) == finished
+    finally:
+        http.released.set()
+        http.close()
+
+
+def test_consumed_approval_expiry_before_io_stays_spent(environment: Environment) -> None:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.services.settings import ServiceFault
+    from tests.integration.test_broker_postgres import make_broker
+    from tools.broker_fixture import GateHttp
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 106)
+    short = (datetime.now(UTC) + timedelta(seconds=2)).isoformat().replace("+00:00", "Z")
+    granted = grant(e, proposed, expires_at=short)
+    identifier = UUID(proposed.intent["approvalRef"])
+    before = list(b.destination.effects)
+    http = GateHttp(tls=b.destination.tls)
+    broker = make_broker(b, http)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            pending = workers.submit(
+                broker.resume_approval, b.session, UUID(proposed.intent["actionId"])
+            )
+            try:
+                assert http.entered.wait(10)
+                assert e.client.read(identifier)["state"] == "consumed"
+                remaining = (
+                    datetime.fromisoformat(granted["expiresAt"]) - datetime.now(UTC)
+                ).total_seconds()
+                time.sleep(max(0, remaining) + 0.03)
+            finally:
+                http.released.set()
+            stopped = pending.result(timeout=15)
+        assert (
+            stopped.receipt is not None
+            and stopped.receipt["effectState"] == "confirmed_not_applied"
+        )
+        consumed = e.client.read(identifier)
+        assert consumed["state"] == "consumed"
+        with pytest.raises(ServiceFault, match="conflict"):
+            e.client.change(identifier, consumed["revision"], command="grant", command_id=uuid4())
+        assert b.destination.effects == before
+    finally:
+        http.released.set()
+        http.close()
+
+
+def test_lost_response_and_new_broker_never_refund_consumed_authority(
+    environment: Environment,
+) -> None:
+    from mycelial.broker_http import BrokerHttp
+    from tests.integration.test_broker_postgres import make_broker
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 107, path="/effects/lost")
+    granted = grant(e, proposed)
+    before = list(b.destination.effects)
+    result = b.broker.resume_approval(b.session, UUID(proposed.intent["actionId"]))
+    assert result.receipt is not None and result.receipt["effectState"] == "unknown"
+    http = BrokerHttp(tls=b.destination.tls)
+    try:
+        fresh = make_broker(b, http)
+        assert fresh.resume_approval(b.session, UUID(proposed.intent["actionId"])) == result
+        consumed = e.client.read(UUID(proposed.intent["approvalRef"]))
+        assert consumed["state"] == "consumed" and consumed["expiresAt"] == granted["expiresAt"]
+        assert b.destination.effects == before + [{"amount": 107}]
+    finally:
+        http.close()
+
+
+@pytest.mark.parametrize("kind", ["agent", "network_admin"])
+def test_owner_scope_and_audience_cannot_promote_another_role(
+    environment: Environment, kind: str
+) -> None:
+    from mycelial.services.settings import ServiceFault
+
+    e = environment
+    proposed = propose(e, 108)
+    identifier = UUID(proposed.intent["approvalRef"])
+    with e.broker.authority.operator.begin() as connection:
+        previous = (
+            connection.execute(
+                text(
+                    "SELECT kind,owner_id,agent_id,network_id FROM control.principals "
+                    "WHERE principal_id=:id"
+                ),
+                {"id": UUID(AUTOMATION_SUBJECT)},
+            )
+            .mappings()
+            .one()
+        )
+        connection.execute(
+            text(
+                "UPDATE control.principals SET kind=:kind,owner_id=:owner,agent_id=:agent "
+                "WHERE principal_id=:id"
+            ),
+            {
+                "kind": kind,
+                "owner": previous["owner_id"] if kind == "agent" else None,
+                "agent": previous["agent_id"] if kind == "agent" else None,
+                "id": UUID(AUTOMATION_SUBJECT),
+            },
+        )
+    try:
+        with pytest.raises(ServiceFault):
+            e.client.change(identifier, 1, command="grant", command_id=uuid4())
+    finally:
+        with e.broker.authority.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.principals SET kind=:kind,owner_id=:owner,agent_id=:agent,"
+                    "network_id=:network WHERE principal_id=:id"
+                ),
+                {
+                    "kind": previous["kind"],
+                    "owner": previous["owner_id"],
+                    "agent": previous["agent_id"],
+                    "network": previous["network_id"],
+                    "id": UUID(AUTOMATION_SUBJECT),
+                },
+            )
+    assert e.client.read(identifier)["state"] == "pending"
+
+
+def test_consumption_and_claim_roll_back_together_on_storage_fault(
+    environment: Environment,
+) -> None:
+    from mycelial.services.settings import ServiceFault
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 109)
+    granted = grant(e, proposed)
+    before = list(b.destination.effects)
+    with b.authority.operator.begin() as connection:
+        connection.exec_driver_sql("""
+            CREATE FUNCTION control.reject_approval_consume() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.record->>'state'='consumed' THEN
+                    RAISE EXCEPTION 'synthetic_consume_fault';
+                END IF;
+                RETURN NEW;
+            END $$
+        """)
+        connection.exec_driver_sql(
+            "CREATE TRIGGER reject_consume BEFORE UPDATE ON control.approvals "
+            "FOR EACH ROW EXECUTE FUNCTION control.reject_approval_consume()"
+        )
+    try:
+        with pytest.raises(ServiceFault, match="storage_unavailable"):
+            b.broker.resume_approval(b.session, UUID(proposed.intent["actionId"]))
+        assert e.client.read(UUID(proposed.intent["approvalRef"])) == granted
+        retained = b.broker.inspect(b.session, UUID(proposed.intent["actionId"]))
+        assert retained.intent["state"] == "recorded" and retained.receipt is None
+        assert b.destination.effects == before
+    finally:
+        with b.authority.operator.begin() as connection:
+            connection.exec_driver_sql("DROP TRIGGER reject_consume ON control.approvals")
+            connection.exec_driver_sql("DROP FUNCTION control.reject_approval_consume()")
+    b.broker.resume_approval(b.session, UUID(proposed.intent["actionId"]))
+    assert b.destination.effects == before + [{"amount": 109}]

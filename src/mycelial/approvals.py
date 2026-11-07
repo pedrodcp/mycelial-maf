@@ -33,7 +33,12 @@ def validate_approval(value: dict[str, Any]) -> dict[str, Any]:
     if type(record["revision"]) is not int:
         raise ServiceFault("invalid_request", 400)
     created = datetime.fromisoformat(record["createdAt"])
-    if datetime.fromisoformat(record["updatedAt"]) < created:
+    updated = datetime.fromisoformat(record["updatedAt"])
+    if updated < created or any(
+        not created <= datetime.fromisoformat(record[field]) <= updated
+        for field in ("grantedAt", "consumedAt", "revokedAt")
+        if field in record
+    ):
         raise ServiceFault("invalid_request", 400)
     expires = datetime.fromisoformat(record.get("expiresAt", binding["authorityEndsAt"]))
     if expires > datetime.fromisoformat(binding["authorityEndsAt"]):

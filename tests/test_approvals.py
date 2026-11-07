@@ -11,6 +11,8 @@ pytestmark = pytest.mark.acceptance("A08", "A18", "A30", "A66", "A80")
 
 
 def test_owner_sdk_binds_exact_approval_and_rejects_coerced_revision() -> None:
+    import json
+
     import httpx2
     from joserfc.jwk import ECKey, RSAKey
 
@@ -76,11 +78,38 @@ def test_owner_sdk_binds_exact_approval_and_rejects_coerced_revision() -> None:
         result = client.change(approval, 1, command="grant", command_id=uuid4())
         assert result["state"] == "granted" and result["revision"] == 2
         assert proofs[0] != proofs[1]
-        with pytest.raises(ServiceFault, match="invalid_request"):
-            client.change(approval, 1.0, command="grant", command_id=uuid4())  # type: ignore[arg-type]
+        for revision in (1.0, True, "1"):
+            with pytest.raises(ServiceFault, match="invalid_request"):
+                client.change(approval, revision, command="grant", command_id=uuid4())  # type: ignore[arg-type]
         assert len(proofs) == 2
         with pytest.raises(ServiceFault, match="invalid_service_response"):
             client.read(uuid4())
+        original = json.loads(json.dumps(record))
+        invalid = [
+            {**original, "revision": 1.0},
+            {
+                **original,
+                "state": "granted",
+                "grantedAt": "2026-11-07T12:00:30Z",
+                "expiresAt": "2026-11-07T12:01:30Z",
+                "grantedByPrincipalId": str(uuid4()),
+            },
+            {
+                **original,
+                "state": "consumed",
+                "grantedAt": "2026-11-07T12:00:30Z",
+                "updatedAt": "2026-11-07T12:01:30Z",
+                "consumedAt": "2026-11-07T12:01:30Z",
+                "expiresAt": "2026-11-07T12:01:30Z",
+                "grantedByPrincipalId": str(uuid4()),
+                "actionIntentId": str(action),
+            },
+        ]
+        for substituted in invalid:
+            record.clear()
+            record.update(substituted)
+            with pytest.raises(ServiceFault, match="invalid_service_response"):
+                client.read(approval)
     finally:
         client.close()
         session.close()
