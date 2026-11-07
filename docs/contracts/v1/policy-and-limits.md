@@ -180,3 +180,8 @@ metadata retains independent ordinary/total limits of 124/128 MiB. Payload
 content remains in the payload schema and is charged to payload usage, including
 private administrator reason text. This changes neither overall total nor
 application authority. An exhausted safety reserve fails closed without receipt.
+
+`PolicyDefinition.allowInlineInput` is an optional boolean, default false. An owner
+must explicitly set it true before initial inline input is disclosed. The sender
+and every original authority check their own current flag in addition to
+`share.input`; it grants no acceptance, execution, or later-input permission.

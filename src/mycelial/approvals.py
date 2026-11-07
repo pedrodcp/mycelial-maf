@@ -15,15 +15,13 @@ def validate_binding(value: dict[str, Any]) -> dict[str, Any]:
     binding = bounded_model(value)
     validate_record("ApprovalBinding", binding)
     context = binding["context"]
-    local = context.get("taskRef", context.get("goalRef"))
-    # An original data authority can approve disclosure for another agent's
-    # exact context. This grants data permission only; execution approvals must
-    # still refer to their own local context and never adopt remote authority.
-    if (
-        local is not None
-        and local["agentId"] != binding["agentId"]
-        and binding["operationKind"] != "share.input"
-    ):
+    local = context.get("taskRef", context.get("goalRef", context.get("rootGoalRef")))
+    # Original disclosure and a provider's decision about a foreign request are
+    # legitimate owner operations. Neither exception grants foreign execution.
+    remote_context_allowed = binding["operationKind"] == "share.input" or (
+        binding["operationKind"] == "work.accept" and context["kind"] == "request"
+    )
+    if local is not None and local["agentId"] != binding["agentId"] and not remote_context_allowed:
         raise ServiceFault("invalid_request", 400)
     if context["kind"] == "task" and datetime.fromisoformat(
         binding["authorityEndsAt"]

@@ -15,6 +15,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity, VerifiedTrust
 from mycelial.schema_validation import validate_instance
 from mycelial.services.allocation_client import AllocationClient
+from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
 from mycelial.services.delivery import DeliveryStore
@@ -68,6 +69,7 @@ class WorkStore:
         )
         self.policy, self.delivery = PolicyStore(store), DeliveryStore(store)
         self.authority = authority
+        self.approvals = ApprovalStore(store)
         tls = ssl.create_default_context(cafile=store.settings.peer_ca_file)
         self.roots = {
             UUID(agent): AllocationClient(
@@ -130,12 +132,14 @@ class WorkStore:
             text(
                 "UPDATE control.work_requests SET decision=CAST(:decision AS "
                 "jsonb),reserved=:reserved,"
-                "task_id=:task WHERE requester_id=:sender AND request_id=:request"
+                "task_id=:task,approval_id=:approval WHERE requester_id=:sender "
+                "AND request_id=:request"
             ),
             {
                 "decision": rfc8785.dumps(row["decision"]).decode(),
                 "reserved": row["reserved"],
                 "task": row["task_id"],
+                "approval": row["approval_id"],
                 "sender": row["requester_id"],
                 "request": row["request_id"],
             },
@@ -207,6 +211,224 @@ class WorkStore:
             raise ServiceFault("disclosure_binding_changed", 403)
         return permission
 
+    @staticmethod
+    def _task_row(connection: Connection, sender: UUID, task: UUID) -> dict[str, Any]:
+        row = (
+            connection.execute(
+                text(
+                    "SELECT t.*,p.contract,p.input,p.provenance FROM control.work_tasks t "
+                    "LEFT JOIN payload.work_tasks p USING(task_id) WHERE task_id=:task AND "
+                    "requester_id=:sender"
+                ),
+                {"task": task, "sender": sender},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ServiceFault("not_found", 404)
+        return dict(row)
+
+    @staticmethod
+    def _save_task(connection: Connection, row: dict[str, Any]) -> None:
+        validate_record("TaskView", row["record"])
+        if len(rfc8785.dumps(row["record"])) > 12288:
+            raise ServiceFault("payload_too_large", 413)
+        connection.execute(
+            text(
+                "UPDATE control.work_tasks SET input_received=:received,input_sha256=:sha,"
+                "input_delete_by=:delete_by,record=CAST(:record AS jsonb) WHERE task_id=:task"
+            ),
+            {
+                "task": row["task_id"],
+                "received": row["input_received"],
+                "sha": row["input_sha256"],
+                "delete_by": row["input_delete_by"],
+                "record": rfc8785.dumps(row["record"]).decode(),
+            },
+        )
+
+    def _advance_task(self, connection: Connection, row: dict[str, Any]) -> None:
+        view, now = row["record"], datetime.now(UTC)
+        if view["lifecycle"] != "open":
+            return
+        terms = view["acceptedTerms"]
+        reason = None
+        if (
+            not row["input_received"]
+            and "inputDueBy" in terms
+            and now >= datetime.fromisoformat(terms["inputDueBy"])
+        ):
+            reason = "input_missing"
+        elif now >= datetime.fromisoformat(terms["completeBy"]):
+            reason = "deadline_elapsed"
+        elif row["input_delete_by"] is not None and now >= row["input_delete_by"]:
+            reason = "content_expired"
+        if reason is None:
+            return
+        view.update(
+            lifecycle="expired",
+            outcomeReason=reason,
+            updatedAt=timestamp(now),
+            revision=view["revision"] + 1,
+        )
+        for key in ("progress", "waitReasons", "readyAt"):
+            view.pop(key, None)
+        if view["executionObservation"]["state"] in {
+            "not_started",
+            "stopped",
+            "completed",
+            "failed",
+        }:
+            request = self._load(connection, row["requester_id"], row["request_id"])
+            self._release(connection, request)
+            self._save(connection, request)
+        else:
+            # Expiry cannot fabricate supervisor stopping or reclaim uncertain
+            # physical capacity. Worker tickets supply the actual stop evidence.
+            view["cancellation"].update(state="requested", updatedAt=timestamp(now))
+        self._save_task(connection, row)
+
+    def _known_receipt(
+        self, identity: AuthenticatedIdentity, message: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        with self.store.pools.ordinary.begin() as connection:
+            sender = require_peer(
+                self.store,
+                connection,
+                identity,
+                MESSAGE_SCOPES[message["kind"]],
+                agent=message["senderAgentId"],
+            )
+            row = (
+                connection.execute(
+                    text(
+                        "SELECT body_sha256,receipt FROM control.inbox WHERE "
+                        "principal_id=:principal "
+                        "AND channel='message' AND source_id=:sender AND external_id=:message"
+                    ),
+                    {
+                        "principal": identity.principal_id,
+                        "sender": str(sender),
+                        "message": message["messageId"],
+                    },
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                return None
+            if row["body_sha256"] != digest(message):
+                raise ServiceFault("conflict", 409)
+            receipt = dict(row["receipt"])
+        membership = self._membership(sender)
+        with self.store.pools.ordinary.begin() as connection:
+            require_peer(
+                self.store, connection, identity, MESSAGE_SCOPES[message["kind"]], agent=str(sender)
+            )
+            self._current(connection, membership)
+        # Historical receipt only: no new body, task, input or dispatch permit.
+        return receipt
+
+    def _receive_input(
+        self,
+        identity: AuthenticatedIdentity,
+        message: dict[str, Any],
+        content: bytes,
+        receipt: UUID | None,
+    ) -> dict[str, Any]:
+        if receipt is None:
+            raise ServiceFault("forbidden", 403)
+        payload = message["payload"]
+        if payload["taskRef"]["agentId"] != self.store.settings.instance_id:
+            raise ServiceFault("not_found", 404)
+        task = UUID(payload["taskRef"]["taskId"])
+        expired = False
+        with self.store.pools.ordinary.begin() as connection:
+            sender = require_peer(
+                self.store, connection, identity, "peer:task:input", agent=message["senderAgentId"]
+            )
+            row = self._task_row(connection, sender, task)
+            self._advance_task(connection, row)
+            expired = row["record"]["lifecycle"] != "open"
+        if expired:
+            raise ServiceFault("deadline_reached", 410)
+        if payload["delivery"]["kind"] != "inline":
+            raise ServiceFault("unsupported_version", 400)
+        terms = row["record"]["acceptedTerms"]
+        if terms["inputMode"] != "deferred" or not terms["inputRequired"]:
+            raise ServiceFault("conflict", 409)
+        if row["input_received"]:
+            raise ServiceFault("conflict", 409)
+        self.contracts.select(terms["capabilityRef"], new=False)
+        if row["contract"] is None:
+            raise ServiceFault("content_expired", 410)
+        validate_instance(row["contract"]["inputSchema"], payload["delivery"]["input"])
+        permission = self.disclosures.authorize(
+            identity, receipt, digest(disclosure_content(message))
+        )
+        binding = permission.offer.binding
+        context = {
+            "kind": "task",
+            "taskRef": row["record"]["taskRef"],
+            **{
+                key: terms[key] for key in ("rootGoalRef", "requestId", "operationId", "completeBy")
+            },
+        }
+        if (
+            binding["transferId"] != message["messageId"]
+            or binding["purpose"] != "task.input"
+            or binding["context"] != context
+            or datetime.fromisoformat(binding["completeBy"])
+            > datetime.fromisoformat(terms["inputDueBy"])
+        ):
+            raise ServiceFault("disclosure_binding_changed", 403)
+        with self.store.pools.ordinary.begin() as connection:
+            require_peer(self.store, connection, identity, "peer:task:input", agent=str(sender))
+            self.disclosures.assert_current(connection, identity, permission)
+            row = self._task_row(connection, sender, task)
+            self._advance_task(connection, row)
+            if row["record"]["lifecycle"] != "open":
+                connection.commit()
+                raise ServiceFault("deadline_reached", 410)
+            if row["input_received"]:
+                raise ServiceFault("conflict", 409)
+            self.contracts.select(terms["capabilityRef"], new=False)
+            encoded = rfc8785.dumps(payload["delivery"]["input"])
+            # Receipt expiry limits transfer, not already-retained input use.
+            # Preserve the earliest actual content-retention bound instead.
+            deletion = min(
+                datetime.fromisoformat(binding["deleteBy"]),
+                datetime.fromisoformat(row["provenance"]["deleteBy"]),
+            )
+            provenance = {"request": row["provenance"], "input": binding}
+            if len(rfc8785.dumps(provenance)) > 65536:
+                raise ServiceFault("payload_too_large", 413)
+            charge(connection, 0, len(encoded))
+            connection.execute(
+                text(
+                    "UPDATE payload.work_tasks SET input=CAST(:input AS "
+                    "jsonb),provenance=CAST(:provenance AS jsonb) WHERE task_id=:id"
+                ),
+                {
+                    "id": task,
+                    "input": encoded.decode(),
+                    "provenance": rfc8785.dumps(provenance).decode(),
+                },
+            )
+            row.update(
+                input_received=True,
+                input_sha256=digest(payload["delivery"]),
+                input_delete_by=deletion,
+            )
+            row["record"].update(
+                waitReasons=["capacity"],
+                updatedAt=timestamp(datetime.now(UTC)),
+                revision=row["record"]["revision"] + 1,
+            )
+            self._save_task(connection, row)
+            return self._receipt(connection, identity, content)
+
     def receive(
         self, identity: AuthenticatedIdentity, content: bytes, receipt: UUID | None
     ) -> dict[str, Any]:
@@ -215,6 +437,19 @@ class WorkStore:
         validate_record("ProtocolMessage", message)
         if not {"peer:message:deliver", MESSAGE_SCOPES[message["kind"]]} <= identity.scopes:
             raise ServiceFault("forbidden", 403)
+        if (
+            message["networkId"] != self.store.settings.network_id
+            or message["recipientAgentId"] != self.store.settings.instance_id
+        ):
+            raise ServiceFault("forbidden", 403)
+        try:
+            known = self._known_receipt(identity, message)
+            if known is not None:
+                return known
+            if message["kind"] == "task.input":
+                return self._receive_input(identity, message, content, receipt)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
         if message["kind"] != "work.request":
             raise ServiceFault("unsupported_version", 400)
         if receipt is None:
@@ -255,9 +490,7 @@ class WorkStore:
                 validate_instance(body["decisionMetadataSchema"], request["decisionMetadata"])
                 validate_instance(body["supportedConstraints"], request.get("constraints", {}))
                 if request["inputDelivery"]["mode"] == "inline":
-                    decline = (
-                        "policy_denied"  # Closed until the explicit inline exception is enabled.
-                    )
+                    validate_instance(body["inputSchema"], request["inputDelivery"]["input"])
                 elif not request["inputDelivery"]["inputRequired"]:
                     validate_instance(body["inputSchema"], None)
             except ServiceFault as error:
@@ -374,14 +607,8 @@ class WorkStore:
                     if row["request_sha256"] != digest(request):
                         raise ServiceFault("conflict", 409)
                 result = self._receipt(connection, identity, content)
-            # The receipt is durable even when an authority becomes unavailable.
-            # Processing never turns an uncertain claim into fabricated acceptance.
-            try:
-                self.process(sender, UUID(request["requestId"]))
-            except ServiceFault:
-                # Durable receipt is independent of a temporarily blocked domain
-                # decision. Status remains pending until retry or fixed expiry.
-                pass
+            # Admission runs through the bounded durable coordinator. Remote
+            # root/approval availability must not delay a recorded delivery reply.
             return result
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -403,6 +630,13 @@ class WorkStore:
                 require_peer(
                     self.store, connection, identity, "peer:work:request", agent=str(sender)
                 )
+                if row["approval_id"] is not None:
+                    approval = self.approvals.inspect(connection, row["approval_id"])
+                    if approval["state"] == "pending":
+                        return
+                    if approval["state"] != "granted":
+                        self._close(connection, row, "declined", "policy_denied")
+                        return
             try:
                 permission = self._permission(identity, message, row["disclosure_receipt_id"])
                 root = self.roots.get(UUID(message["payload"]["rootGoalRef"]["agentId"]))
@@ -463,10 +697,39 @@ class WorkStore:
                         },
                     },
                 )
-                if snapshot.decision.effect != "allow":
+                if snapshot.decision.effect == "deny":
                     self._close(connection, row, "declined", "policy_denied")
                     return
-                self.policy.assert_current(connection, snapshot)
+                current_policy, _ = self.policy.current(connection, "policy")
+                approval_binding = {
+                    "ownerId": self.store.settings.owner_id,
+                    "agentId": self.store.settings.instance_id,
+                    "actionId": message["messageId"],
+                    "context": request_context(payload),
+                    "recipientRef": f"work-accept:{sender}:{request}",
+                    "operationKind": "work.accept",
+                    "parametersSha256": row["request_sha256"],
+                    "dataSha256": digest(disclosure_content(message)),
+                    "policyRef": current_policy["definitionRef"],
+                    "authorityEndsAt": timestamp(row["accept_ends_at"]),
+                }
+                if snapshot.decision.effect == "require_approval":
+                    if row["approval_id"] is None:
+                        proposed_id = uuid4()
+                        row["approval_id"] = proposed_id
+                        self.approvals.propose(connection, proposed_id, approval_binding, snapshot)
+                        self._save(connection, row)
+                        return
+                    try:
+                        if not self.approvals.ready(
+                            connection, row["approval_id"], approval_binding
+                        ):
+                            return
+                    except ServiceFault:
+                        self._close(connection, row, "declined", "policy_denied")
+                        return
+                else:
+                    self.policy.assert_current(connection, snapshot)
                 limits = self.policy.limits(connection)
                 issued = datetime.fromisoformat(claimed["issuedAt"])
                 if any(
@@ -502,6 +765,14 @@ class WorkStore:
                     self._close(connection, row, "expired", "deadline_elapsed")
                     return
                 task = uuid4()
+                if snapshot.decision.effect == "require_approval":
+                    self.approvals.consume(
+                        connection,
+                        row["approval_id"],
+                        approval_binding,
+                        task,
+                        approval_seconds=limits["approvalSeconds"],
+                    )
                 terms = row["terms"]
                 missing = terms["inputMode"] == "deferred" and terms["inputRequired"]
                 view = {
@@ -532,24 +803,32 @@ class WorkStore:
                 connection.execute(
                     text(
                         "INSERT INTO control.work_tasks VALUES "
-                        "(:task,:sender,:request,:received,NULL,NULL,CAST(:record AS jsonb))"
+                        "(:task,:sender,:request,:received,:input_sha,:delete_by,"
+                        "CAST(:record AS jsonb))"
                     ),
                     {
                         "task": task,
                         "sender": sender,
                         "request": request,
                         "received": not missing,
+                        "input_sha": digest(payload["inputDelivery"]["input"])
+                        if terms["inputMode"] == "inline"
+                        else None,
+                        "delete_by": row["delete_by"],
                         "record": rfc8785.dumps(view).decode(),
                     },
                 )
                 connection.execute(
                     text(
                         "INSERT INTO payload.work_tasks VALUES (:task,CAST(:contract AS "
-                        "jsonb),NULL,CAST(:provenance AS jsonb))"
+                        "jsonb),CAST(:input AS jsonb),CAST(:provenance AS jsonb))"
                     ),
                     {
                         "task": task,
                         "contract": rfc8785.dumps(contract_body).decode(),
+                        "input": rfc8785.dumps(payload["inputDelivery"]["input"]).decode()
+                        if terms["inputMode"] == "inline"
+                        else None,
                         "provenance": rfc8785.dumps(permission.offer.binding).decode(),
                     },
                 )
@@ -600,36 +879,47 @@ class WorkStore:
             with self.store.pools.ordinary.begin() as connection:
                 require_peer(self.store, connection, identity, "peer:task:read", agent=str(sender))
                 self._current(connection, membership)
-                record = connection.execute(
-                    text(
-                        "SELECT record FROM control.work_tasks WHERE task_id=:id AND "
-                        "requester_id=:sender"
-                    ),
-                    {"id": task, "sender": sender},
-                ).scalar_one_or_none()
-                if record is None:
-                    raise ServiceFault("not_found", 404)
-                validate_record("TaskView", record)
-                return dict(record)
+                row = self._task_row(connection, sender, task)
+                self._advance_task(connection, row)
+                validate_record("TaskView", row["record"])
+                return dict(row["record"])
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
     def poll(self) -> None:
-        """Bound each coordinator pass; durable pending work survives process restart."""
+        """Sweep bounded due tasks and pending requests, preserving durable wait age."""
         try:
+            with self.store.pools.ordinary.begin() as connection:
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                due = list(
+                    connection.execute(
+                        text(
+                            "SELECT task_id,requester_id FROM control.work_tasks WHERE "
+                            "record->>'lifecycle'='open' AND ("
+                            "CAST(record->'acceptedTerms'->>'completeBy' AS "
+                            "timestamptz)<=clock_timestamp() OR "
+                            "(NOT input_received AND CAST(record->'acceptedTerms'->>'inputDueBy' "
+                            "AS timestamptz)<=clock_timestamp()) OR "
+                            "input_delete_by<=clock_timestamp()) "
+                            "ORDER BY task_id LIMIT 4"
+                        )
+                    ).mappings()
+                )
+                for item in due:
+                    row = self._task_row(connection, item["requester_id"], item["task_id"])
+                    self._advance_task(connection, row)
             with self.store.pools.ordinary.begin() as connection:
                 rows = list(
                     connection.execute(
                         text(
                             "SELECT requester_id,request_id FROM control.work_requests WHERE "
-                            "decision->>'decision'='pending' "
-                            "ORDER BY received_at,request_id LIMIT 4"
+                            "decision->>'decision'='pending' ORDER BY received_at,request_id "
+                            "LIMIT 4"
                         )
                     ).mappings()
                 )
-            for row in rows:
-                self.process(row["requester_id"], row["request_id"])
-
+            for pending in rows:
+                self.process(pending["requester_id"], pending["request_id"])
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 

@@ -254,6 +254,7 @@ class DisclosureStore:
                     agent=request["senderAgentId"],
                 )
                 self._current(connection, permits)
+                self.policy.require_inline_input(connection, request["purpose"])
                 digest = disclosure_digest(request)
                 existing = (
                     connection.execute(

@@ -417,6 +417,7 @@ class DisclosureBroker:
         )
         if datetime.now(UTC) >= ends:
             raise ServiceFault("authority_expired", 403)
+        self.policy.require_inline_input(connection, body["purpose"])
         snapshot = self.policy.decide(
             connection,
             "share.input",

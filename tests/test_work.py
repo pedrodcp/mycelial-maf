@@ -135,3 +135,55 @@ def test_request_unit_binding_matches_the_published_execution_profile() -> None:
     assert allocation_binding(draft) == expected
     draft["payload"]["decisionMetadata"] = {"changed": True}
     assert allocation_binding(draft)["intentSha256"] != expected["intentSha256"]
+
+
+def test_owner_can_explicitly_register_inline_exception_through_policy_sdk() -> None:
+    from pathlib import Path
+
+    from mycelial.services.policy_client import PolicyClient
+
+    agent = uuid4()
+    observed: list[dict[str, Any]] = []
+
+    def respond(call: httpx2.Request) -> httpx2.Response:
+        if call.url.host == "identity.test":
+            return httpx2.Response(
+                200, json={"access_token": "synthetic", "token_type": "DPoP", "expires_in": 300}
+            )
+        import json
+
+        observed.append(json.loads(call.content))
+        body = observed[-1]
+        from mycelial.policy import definition_reference
+        from mycelial.services.policy_client import definition_path
+
+        return httpx2.Response(
+            201,
+            json={
+                "receiptId": str(uuid4()),
+                "commandId": body["commandId"],
+                "bodySha256": hashlib.sha256(rfc8785.dumps(body)).hexdigest(),
+                "recordedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "state": "recorded",
+                "statusPath": f"/v1/owner/agents/{agent}/"
+                + definition_path(definition_reference(body["body"])),
+            },
+        )
+
+    transport = httpx2.MockTransport(respond)
+    session = ServiceTokenClient(
+        "owner",
+        "https://identity.test/token",
+        RSAKey.generate_key(2048, parameters={"kid": "owner-key"}),
+        ECKey.generate_key("P-256"),
+        transport=transport,
+    )
+    client = PolicyClient("https://provider.test/", agent, session, transport=transport)
+    content = Path("docs/contracts/v1/policy-example.toml").read_text()
+    content = content.replace("schemaVersion = 1", "schemaVersion = 1\nallowInlineInput = true")
+    try:
+        client.register_toml(content.encode(), command_id=uuid4())
+        assert observed[0]["body"]["allowInlineInput"] is True
+    finally:
+        client.close()
+        session.close()
