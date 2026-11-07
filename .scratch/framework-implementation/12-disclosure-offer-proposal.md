@@ -43,5 +43,5 @@ Neither an event nor a portable record can grant authority. The same durable
 single-dispatch and admission checks still apply.
 
 Status: user approved the authenticated preflight endpoint on 2026-11-07.
-The endpoint and exact receipt-bound delivery are implemented across tickets 12–13;
-they confer no task acceptance or execution authority.
+The preflight endpoint is implemented in ticket 12; actual receipt-bound
+message/input admission follows in ticket 13. Neither grants execution authority.

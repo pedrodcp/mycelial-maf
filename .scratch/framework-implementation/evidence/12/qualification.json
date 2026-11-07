@@ -1,0 +1,116 @@
+{
+  "sourceCommit": "c90f2b412095946498b7ce91cf5eacf43323682d",
+  "sourceTreeSha256": "d502d4a29f89f149ca68cc9a2737aabf121de0bc74c6bce6ac5d51fb35444961",
+  "uniqueIntegrationPasses": 147,
+  "artifacts": {
+    "disclosures-results.xml": {
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 14,
+      "seconds": 358.894,
+      "sha256": "e7c747bd07f5e7df7613ea1f53195648c3d752e273ca83de83d3f9aed6a0dbfd"
+    },
+    "goals-results.xml": {
+      "tests": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 16,
+      "seconds": 256.575,
+      "sha256": "8a0a9d1ccc2ece06199ad5a5b27295361fa751275043af259d3fca852864ee93"
+    },
+    "approvals-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 108.934,
+      "sha256": "a7efb151e13cf395f014211198595b13ed3652d0bf5084a0afe6411216ec0d8a"
+    },
+    "broker-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 95.502,
+      "sha256": "975b456e481b8764af42f36125b0849920f01f60c0b64ed7f1fbc83d508cd1d8"
+    },
+    "policy-results.xml": {
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 14,
+      "seconds": 69.831,
+      "sha256": "9c93935f4c6b6405f0a4fa4e017c79f2b84065f927c0682548269d6a697fa451"
+    },
+    "authority-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 229.775,
+      "sha256": "1ea6ba381f0172a8bcbcaf7d7a7a53eea45d59786ff29581dcee7a1bacf61c4f"
+    },
+    "delivery-results.xml": {
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 11,
+      "seconds": 135.772,
+      "sha256": "2e1e1683ed3f077ab7b4e7493aacaa9f4491aaffd4580802927146cb55b0cfda"
+    },
+    "services-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 323.559,
+      "sha256": "5c6df7fbb264cac12a50c7000ef2a56a979943c8be855e9229a2098cae403431"
+    },
+    "identity-results.xml": {
+      "tests": 147,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 116,
+      "passed": 31,
+      "seconds": 136.684,
+      "sha256": "7eed135ea6eef215c50111fd1591fdf5467e457b9a5f6c11c1684d68e3d2b857"
+    },
+    "source-manifest.json": {
+      "sha256": "3610352508edab7b55d6ca7448256394ac49a77804f666996f5028fdac4b3ee7"
+    },
+    "service-image-manifest.json": {
+      "sha256": "62a435f5f4d7c4796fb585049231536b7f3e255d3b21dbedefd72864bc0ba2df"
+    },
+    "identity-provider-manifest.json": {
+      "sha256": "194d8ea262d1913d0f3053f2b7e811edea43dcbc6ff0d242d4f0190df4187c22"
+    },
+    "dependency-audit.json": {
+      "sha256": "079fbe8444e09dfb990c154cc12af27ad242ac15ec37badd2e52986e9b9d4981"
+    },
+    "local-host-manifest.json": {
+      "sha256": "099a518a6cbb130bc94f55db7c8b59570d909f63dc99d0677cb7d9fc3f5618e3"
+    },
+    "native-inventory.json": {
+      "sha256": "a0b6d8c76a2aa5ab7b1ef2b91496744461bd5130918427d231a1520fc4c1a88a"
+    },
+    "disclosure-review-red.xml": {
+      "sha256": "31e7539dce5496433a2a20bfb0f99b197dc797a5687b4cb69d78e939f510336a"
+    }
+  },
+  "uniqueLinuxPassesIncludingPublicUnitTests": 156,
+  "beforeFix": {
+    "sourceCommit": "e35fbbe",
+    "tests": 2,
+    "failures": 2,
+    "notes": "Baseline implementation with added regressions: rejected preflight reserved an unauthorized action; slow later authority allowed bytes after an earlier source revoked consent."
+  }
+}
