@@ -66,8 +66,12 @@ class EffectLedger:
                         except OSError:
                             return
                     return
-                content = b'{"applied":true}'
-                self.send_response(200)
+                content = (
+                    b'{"applied":true},"ignored":42'
+                    if self.path == "/effects/malformed"
+                    else b'{"applied":true}'
+                )
+                self.send_response(500 if self.path == "/effects/failed" else 200)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(content)))
                 self.end_headers()

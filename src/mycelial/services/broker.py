@@ -21,7 +21,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.broker import OperationManifest, OperationRegistry
 from mycelial.broker_http import BrokerHttp, DispatchDenied, SendAuthority
-from mycelial.identity._wire import load_object
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import bounded_model
 from mycelial.schema_validation import validate_instance
@@ -31,6 +30,7 @@ from mycelial.services.database import require_schema
 from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
+from mycelial.services.wire import decode_value
 
 
 @dataclass(frozen=True)
@@ -175,8 +175,9 @@ class ProtectedBroker:
             self.authority.assert_current(connection, permit)
         return deadline
 
-    @staticmethod
-    def _read(connection: Connection, action_id: UUID) -> tuple[BrokerRecord, dict[str, Any], Any]:
+    def _read(
+        self, connection: Connection, action_id: UUID
+    ) -> tuple[BrokerRecord, dict[str, Any], Any]:
         row = (
             connection.execute(
                 text(
@@ -197,12 +198,20 @@ class ProtectedBroker:
         validate_record("ActionIntent", intent)
         if (
             intent["actionId"] != str(action_id)
+            or intent["agentId"] != str(self.agent)
+            or UUID(intent["jobId"]) != row["job_id"]
+            or intent["generation"] != row["generation"]
+            or UUID(intent["taskRef"]["taskId"]) != row["task_id"]
+            or UUID(intent["operationId"]) != row["operation_id"]
+            or hashlib.sha256(intent["actionKey"].encode()).hexdigest() != row["action_key_sha256"]
             or _digest(body["parameters"]) != intent["parametersSha256"]
         ):
             raise ServiceFault("action_body_unavailable")
         intent["state"] = row["state"]
         if row["claimed_at"] is not None:
-            intent["dispatchedAt"] = row["claimed_at"].isoformat().replace("+00:00", "Z")
+            intent["dispatchedAt"] = (
+                row["claimed_at"].astimezone(UTC).isoformat().replace("+00:00", "Z")
+            )
             intent["updatedAt"] = intent["dispatchedAt"]
         result = row["result"]
         if row["result_sha256"] is not None and (
@@ -218,6 +227,7 @@ class ProtectedBroker:
                 raise ServiceFault("action_result_unavailable")
         if receipt is not None:
             intent["updatedAt"] = receipt["observedAt"]
+        validate_record("ActionIntent", intent)
         return BrokerRecord(intent, receipt, result["value"] if result else None), body, row
 
     def inspect(self, session: object, action_id: UUID) -> BrokerRecord:
@@ -250,37 +260,45 @@ class ProtectedBroker:
             raise ServiceFault("execution_boundary_unavailable", 403)
         if type(action_key) is not str or not 1 <= len(action_key) <= 256:
             raise ServiceFault("invalid_request", 400)
-        manifest = self.registry.resolve(adapter_ref)
-        manifest.destination(path)
-        normal = bounded_model({"parameters": parameters})["parameters"]
-        validate_instance(manifest.input_schema, normal)
-        request_sha = _digest(
-            {"adapterRef": adapter_ref, "path": path, "parameters": normal, "purpose": purpose}
-        )
+        try:
+            request = bounded_model(
+                {
+                    "adapterRef": adapter_ref,
+                    "path": path,
+                    "parameters": parameters,
+                    "purpose": purpose,
+                }
+            )
+            validate_record("DefinitionRef", request["adapterRef"])
+            request_sha = _digest(request)
+            adapter_ref, path, normal, purpose = (
+                request["adapterRef"],
+                request["path"],
+                request["parameters"],
+                request["purpose"],
+            )
+        except ValueError, TypeError, RecursionError:
+            raise ServiceFault("invalid_request", 400) from None
+        action_key = bounded_model({"actionKey": action_key})["actionKey"]
         key_sha = hashlib.sha256(action_key.encode()).hexdigest()
         try:
+            # Retained evidence needs current session authority, not reinstallation
+            # of a removed adapter or another expensive schema validation job.
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
-                existing = (
-                    connection.execute(
-                        text(
-                            "SELECT action_id,request_sha256 FROM control.broker_actions WHERE "
-                            "task_id=:task AND operation_id=:operation AND action_key_sha256=:key"
-                        ),
-                        {
-                            "task": UUID(context.job["context"]["taskRef"]["taskId"]),
-                            "operation": UUID(context.job["context"]["operationId"]),
-                            "key": key_sha,
-                        },
-                    )
-                    .mappings()
-                    .one_or_none()
-                )
-                if existing is not None:
-                    if existing["request_sha256"] != request_sha:
-                        raise ServiceFault("conflict", 409)
-                    return self._read(connection, existing["action_id"])[0]
+                retained = self._retained(connection, context, key_sha, request_sha)
+                if retained is not None:
+                    return retained
+            manifest = self.registry.resolve(adapter_ref)
+            manifest.destination(path)
+            validate_instance(manifest.input_schema, normal)
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                context = self._context(connection, session)
+                retained = self._retained(connection, context, key_sha, request_sha)
+                if retained is not None:
+                    return retained
                 identifier = uuid4()
                 now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 intent = {
@@ -345,6 +363,30 @@ class ProtectedBroker:
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
+    def _retained(
+        self, connection: Connection, context: BrokerContext, key_sha: str, request_sha: str
+    ) -> BrokerRecord | None:
+        row = (
+            connection.execute(
+                text(
+                    "SELECT action_id,request_sha256 FROM control.broker_actions WHERE "
+                    "task_id=:task AND operation_id=:operation AND action_key_sha256=:key"
+                ),
+                {
+                    "task": UUID(context.job["context"]["taskRef"]["taskId"]),
+                    "operation": UUID(context.job["context"]["operationId"]),
+                    "key": key_sha,
+                },
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        if row["request_sha256"] != request_sha:
+            raise ServiceFault("conflict", 409)
+        return self._read(connection, row["action_id"])[0]
+
     def _permit(self, body: dict[str, Any]) -> MembershipPermit:
         if self.authority is None:
             raise ServiceFault("membership_authority_unavailable", 403)
@@ -385,9 +427,7 @@ class ProtectedBroker:
             outcome = "failed"
             value = None
             if 200 <= response.status < 300:
-                value = load_object(b'{"result":' + response.content + b"}", max_bytes=1048576)[
-                    "result"
-                ]
+                value = decode_value(response.content)
                 validate_instance(manifest.output_schema, value)
                 outcome = "succeeded"
             # HTTP success alone does not prove a business effect. Reconciliation

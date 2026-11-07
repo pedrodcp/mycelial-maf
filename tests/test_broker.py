@@ -151,6 +151,7 @@ def test_transport_clamps_trickling_response_to_fresh_authority_deadline(tmp_pat
             input_schema=True,
             output_schema=True,
             retry_safety="no_automatic_repeat",
+            secret_handle="ledger",  # noqa: S106 - public credential handle.
             private_addresses=("127.0.0.1", "::1"),
         )
         transport = BrokerHttp(tls=ledger.tls)
@@ -170,3 +171,62 @@ def test_transport_clamps_trickling_response_to_fresh_authority_deadline(tmp_pat
             assert ledger.effects == [{}]
         finally:
             transport.close()
+
+
+def test_timed_out_guards_keep_bounded_capacity_and_can_never_send_late(tmp_path: Path) -> None:
+    import threading
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.broker import OperationManifest
+    from mycelial.broker_http import BrokerHttp, DispatchDenied, SendAuthority
+    from tools.broker_fixture import EffectLedger
+
+    with EffectLedger(tmp_path) as ledger:
+        manifest = OperationManifest(
+            name="ledger",
+            version="1",
+            origin=ledger.origin,
+            method="POST",
+            path_families=("/effects/",),
+            input_schema=True,
+            output_schema=True,
+            secret_handle="ledger",  # noqa: S106 - public handle.
+            retry_safety="no_automatic_repeat",
+            private_addresses=("127.0.0.1", "::1"),
+        )
+        transport = BrokerHttp(tls=ledger.tls)
+        released = threading.Event()
+        entered: list[int] = []
+
+        def blocked() -> SendAuthority:
+            entered.append(1)
+            released.wait(10)
+            return SendAuthority("synthetic-secret", datetime.now(UTC) + timedelta(seconds=20))
+
+        try:
+            for count in range(4):
+                started = time.monotonic()
+                with pytest.raises(DispatchDenied, match="authority_expired"):
+                    transport.send(
+                        manifest,
+                        "/effects/add",
+                        b"{}",
+                        datetime.now(UTC) + timedelta(seconds=1),
+                        blocked,
+                    )
+                assert time.monotonic() - started < 1.6
+                assert len(entered) == count + 1
+            with pytest.raises(DispatchDenied, match="rate_limited"):
+                transport.send(
+                    manifest,
+                    "/effects/add",
+                    b"{}",
+                    datetime.now(UTC) + timedelta(seconds=3),
+                    blocked,
+                )
+            assert len(entered) == 4 and ledger.effects == []
+        finally:
+            released.set()
+            transport.close()
+        assert ledger.effects == []

@@ -291,6 +291,8 @@ def test_new_broker_and_replacement_job_return_retained_action_without_redispatc
     try:
         assert fresh.execute(e.session, key, reference, "/effects/lost", {"amount": 3}) == result
         assert fresh.inspect(e.session, UUID(result.intent["actionId"])) == result
+        fresh.registry = OperationRegistry((e.manifest.model_copy(update={"version": "2"}),))
+        assert fresh.execute(e.session, key, reference, "/effects/lost", {"amount": 3}) == result
         assert e.destination.effects == before + [{"amount": 3}]
     finally:
         http.close()
@@ -501,3 +503,263 @@ def test_live_authority_withdrawal_after_claim_stops_http_dispatch(
             )
         if withdrawal in {"policy", "approval"}:
             activate_policy(e, "allow")
+
+
+def activate_completion_limit(e: Environment, seconds: int) -> None:
+    """Activate a tighter desired deadline without changing an existing task's start."""
+    from mycelial.limits import reference_limits
+    from mycelial.services.pagination import PageQuery
+    from mycelial.services.wire import PageRequest
+
+    identity = AuthenticatedIdentity(
+        UUID(int=301), UUID(e.authority.agent_settings.instance_id), "harness", "fresh"
+    )
+    page = e.policy.activations(identity, PageQuery(PageRequest(limit=25)))
+    revision = next(
+        (
+            item["revision"]
+            for item in page["items"]
+            if item["kind"] == "limits" and item["state"] == "active"
+        ),
+        0,
+    )
+    body = reference_limits()
+    body.update(name=f"broker-limits-{uuid4().hex}", completionSeconds=seconds)
+    e.policy.register(
+        identity, rfc8785.dumps({"commandId": str(uuid4()), "kind": "limits", "body": body})
+    )
+    e.policy.change(
+        identity,
+        rfc8785.dumps(
+            {
+                "commandId": str(uuid4()),
+                "expectedRevision": revision,
+                "kind": "limits",
+                "definitionRef": definition_reference(body),
+                "command": "activate",
+            }
+        ),
+    )
+
+
+def test_tighter_limits_after_claim_use_original_context_start(environment: Environment) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tools.broker_fixture import GateHttp
+
+    e = environment
+    reference = definition_reference(e.manifest.model_dump(mode="json"))
+    before = list(e.destination.effects)
+    with e.authority.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT record FROM payload.compatibility_broker_jobs")
+        ).scalar_one()
+        changed = json.loads(json.dumps(previous))
+        changed["startedAt"] = (
+            (datetime.now(UTC) - timedelta(seconds=120)).isoformat().replace("+00:00", "Z")
+        )
+        connection.execute(
+            text("UPDATE payload.compatibility_broker_jobs SET record=CAST(:body AS jsonb)"),
+            {"body": json.dumps(changed)},
+        )
+    http = GateHttp(tls=e.destination.tls)
+    broker = make_broker(e, http)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            pending = workers.submit(
+                broker.execute, e.session, uuid4().hex, reference, "/effects/add", {"amount": 7}
+            )
+            try:
+                assert http.entered.wait(10)
+                activate_completion_limit(e, 60)
+            finally:
+                http.released.set()
+            record = pending.result(timeout=15)
+        assert (
+            record.receipt is not None and record.receipt["effectState"] == "confirmed_not_applied"
+        )
+        assert e.destination.effects == before
+    finally:
+        http.released.set()
+        http.close()
+        activate_completion_limit(e, 600)
+        with e.authority.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE payload.compatibility_broker_jobs SET record=CAST(:body AS jsonb)"),
+                {"body": json.dumps(previous)},
+            )
+
+
+def test_inspection_preserves_canonical_utc_under_database_session_timezone(
+    environment: Environment,
+) -> None:
+    e = environment
+    reference = definition_reference(e.manifest.model_dump(mode="json"))
+    original = e.broker.execute(e.session, uuid4().hex, reference, "/effects/add", {"amount": 8})
+
+    def paris_context(connection: Connection, session: object) -> BrokerContext:
+        context = context_authority(e.authority, connection, session)
+        connection.exec_driver_sql("SET LOCAL TIME ZONE 'Europe/Paris'")
+        return context
+
+    http = BrokerHttp(tls=e.destination.tls)
+    alternate = ProtectedBroker(
+        e.authority.authority.store,
+        e.broker.registry,
+        http,
+        context_authority=paris_context,
+        compatibility_only=True,
+    )
+    try:
+        assert alternate.inspect(e.session, UUID(original.intent["actionId"])) == original
+    finally:
+        http.close()
+
+
+def test_malformed_standalone_response_never_becomes_successful_json(
+    environment: Environment,
+) -> None:
+    e = environment
+    reference = definition_reference(e.manifest.model_dump(mode="json"))
+    before = list(e.destination.effects)
+    record = e.broker.execute(
+        e.session, uuid4().hex, reference, "/effects/malformed", {"amount": 9}
+    )
+    assert record.receipt is not None and record.receipt["outcome"] == "unknown"
+    assert record.receipt["effectState"] == "unknown" and record.result is None
+    assert e.destination.effects == before + [{"amount": 9}]
+
+
+def test_default_boundary_is_closed_and_http_failure_keeps_effect_unknown(
+    environment: Environment,
+) -> None:
+    e = environment
+    reference = definition_reference(e.manifest.model_dump(mode="json"))
+    before = list(e.destination.effects)
+    disabled = ProtectedBroker(e.authority.authority.store, e.broker.registry, e.broker.http)
+    with pytest.raises(ServiceFault, match="execution_boundary_unavailable"):
+        disabled.execute(e.session, uuid4().hex, reference, "/effects/add", {"amount": 10})
+    assert e.destination.effects == before
+    key = uuid4().hex
+    record = e.broker.execute(e.session, key, reference, "/effects/failed", {"amount": 10})
+    assert record.receipt is not None and record.receipt["outcome"] == "failed"
+    assert record.receipt["effectState"] == "unknown"
+    assert e.broker.execute(e.session, key, reference, "/effects/failed", {"amount": 10}) == record
+    assert e.destination.effects == before + [{"amount": 10}]
+
+
+def test_membership_suspension_after_claim_prevents_the_effect(environment: Environment) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from mycelial.services.network_client import NetworkClient
+    from tools.broker_fixture import GateHttp
+    from tools.network_fixture import NETWORK_ID
+
+    e = environment
+    own = UUID(e.authority.fixture.agent_id)
+    revision = e.authority.agent.status([own])["members"][0]["revision"]
+    reference = definition_reference(e.manifest.model_dump(mode="json"))
+    before = list(e.destination.effects)
+    http = GateHttp(tls=e.destination.tls)
+    broker = make_broker(e, http)
+    suspended = False
+    try:
+        with e.authority.fixture.admin_login() as login:
+            admin = NetworkClient(
+                e.authority.network_settings.control_origin,
+                UUID(NETWORK_ID),
+                login,
+                tls=e.authority.fixture.tls,
+            )
+            try:
+                with ThreadPoolExecutor(max_workers=1) as workers:
+                    pending = workers.submit(
+                        broker.execute,
+                        e.session,
+                        uuid4().hex,
+                        reference,
+                        "/effects/add",
+                        {"amount": 11},
+                    )
+                    try:
+                        assert http.entered.wait(10)
+                        admin.suspend(own, revision, "suspended", command_id=uuid4())
+                        suspended = True
+                    finally:
+                        http.released.set()
+                    record = pending.result(timeout=15)
+                assert (
+                    record.receipt is not None
+                    and record.receipt["effectState"] == "confirmed_not_applied"
+                )
+                assert e.destination.effects == before
+            finally:
+                if suspended:
+                    admin.approve(own, revision + 1, "reviewed", command_id=uuid4())
+                admin.close()
+    finally:
+        http.released.set()
+        http.close()
+
+
+def test_after_effect_crash_retains_a_non_reclaimable_unknown_claim(
+    environment: Environment,
+) -> None:
+    from collections.abc import Callable
+
+    from mycelial.broker_http import BrokerResponse, SendAuthority
+
+    class CrashAfterResponse(BrokerHttp):
+        def send(
+            self,
+            manifest: OperationManifest,
+            path: str,
+            content: bytes,
+            authority_ends: datetime,
+            before_send: Callable[[], SendAuthority],
+        ) -> BrokerResponse:
+            super().send(manifest, path, content, authority_ends, before_send)
+            raise SystemExit("synthetic_after_effect_crash")
+
+    e = environment
+    reference = definition_reference(e.manifest.model_dump(mode="json"))
+    key = uuid4().hex
+    before = list(e.destination.effects)
+    http = CrashAfterResponse(tls=e.destination.tls)
+    try:
+        with pytest.raises(SystemExit, match="synthetic_after_effect_crash"):
+            make_broker(e, http).execute(e.session, key, reference, "/effects/add", {"amount": 12})
+    finally:
+        http.close()
+    retained = e.broker.execute(e.session, key, reference, "/effects/add", {"amount": 12})
+    assert retained.intent["state"] == "uncertain" and retained.receipt is None
+    assert e.destination.effects == before + [{"amount": 12}]
+
+
+def test_storage_quota_denial_rolls_back_before_any_effect(environment: Environment) -> None:
+    from mycelial.services.store import CONTROL_LIMIT
+
+    e = environment
+    reference = definition_reference(e.manifest.model_dump(mode="json"))
+    key = uuid4().hex
+    before = list(e.destination.effects)
+    with e.authority.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT control_bytes FROM control.storage_usage")
+        ).scalar_one()
+        connection.execute(
+            text("UPDATE control.storage_usage SET control_bytes=:full"),
+            {"full": CONTROL_LIMIT - 1000},
+        )
+    try:
+        with pytest.raises(ServiceFault, match="rate_limited"):
+            e.broker.execute(e.session, key, reference, "/effects/add", {"amount": 13})
+        assert e.destination.effects == before
+    finally:
+        with e.authority.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.storage_usage SET control_bytes=:previous"),
+                {"previous": previous},
+            )
+    e.broker.execute(e.session, key, reference, "/effects/add", {"amount": 13})
+    assert e.destination.effects == before + [{"amount": 13}]

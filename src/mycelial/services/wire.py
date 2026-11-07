@@ -26,14 +26,12 @@ def _constant(value: str) -> None:
     raise ValueError
 
 
-def decode_body(value: bytes) -> dict[str, Any]:
-    """Reject oversized, duplicate, nonfinite, non-object and overly nested JSON."""
+def decode_value(value: bytes) -> Any:
+    """Parse one standalone bounded JSON value without coercion or wrapper concatenation."""
     if len(value) > 1048576:
         raise ServiceFault("payload_too_large", 413)
     try:
         result = json.loads(value, object_pairs_hook=_pairs, parse_constant=_constant)
-        if not isinstance(result, dict):
-            raise ValueError
         pending = [(result, 0)]
         while pending:
             item, depth = pending.pop()
@@ -52,6 +50,14 @@ def decode_body(value: bytes) -> dict[str, Any]:
         return result
     except ValueError, TypeError, UnicodeError, RecursionError:
         raise ServiceFault("invalid_request", 400) from None
+
+
+def decode_body(value: bytes) -> dict[str, Any]:
+    """Retain the control API's strict object-root requirement."""
+    result = decode_value(value)
+    if not isinstance(result, dict):
+        raise ServiceFault("invalid_request", 400)
+    return result
 
 
 @dataclass(frozen=True)

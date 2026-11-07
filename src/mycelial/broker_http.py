@@ -15,7 +15,7 @@ import ssl
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -43,7 +43,7 @@ class BrokerResponse:
     """Return bounded untrusted bytes without interpreting external effect state."""
 
     status: int
-    content: bytes
+    content: bytes = field(repr=False)
 
 
 class BrokerHttp:
@@ -54,6 +54,7 @@ class BrokerHttp:
         self.tls = tls or ssl.create_default_context()
         self._workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="broker-https")
         self._slots = threading.BoundedSemaphore(4)
+        self._guard_slots = threading.BoundedSemaphore(4)
         self._lock = threading.Lock()
         self._closed = False
 
@@ -103,6 +104,39 @@ class BrokerHttp:
     ) -> BrokerResponse:
         return asyncio.run(self._send(manifest, path, content, deadline, before_send))
 
+    def _start_guard(self, before_send: Callable[[], SendAuthority]) -> Future[SendAuthority]:
+        """Run at most four guards, with no queue or capacity reuse after a timeout.
+
+        Only this callback computes authority/credentials; it cannot access the
+        socket. Timed-out work keeps its original slot until it actually returns.
+        Daemon threads cannot prevent shutdown or later resume a cancelled send.
+        """
+        with self._lock:
+            if self._closed:
+                raise DispatchDenied("broker_closed")
+            if not self._guard_slots.acquire(blocking=False):
+                raise DispatchDenied("rate_limited", 429)
+        pending: Future[SendAuthority] = Future()
+
+        def run_guard() -> None:
+            try:
+                if pending.set_running_or_notify_cancel():
+                    try:
+                        pending.set_result(before_send())
+                    except BaseException:
+                        # No callback exception, private context or credential may
+                        # escape to a thread traceback or an external error body.
+                        pending.set_exception(ServiceFault("authority_check_unavailable"))
+            finally:
+                self._guard_slots.release()
+
+        try:
+            threading.Thread(target=run_guard, name="broker-authority", daemon=True).start()
+        except RuntimeError:
+            self._guard_slots.release()
+            raise DispatchDenied("authority_check_unavailable") from None
+        return pending
+
     async def _send(
         self,
         manifest: OperationManifest,
@@ -149,13 +183,15 @@ class BrokerHttp:
                     or peer[1] != port
                 ):
                     raise DispatchDenied("connection_address_mismatch", 403)
-                authority = before_send()
+                authority = await asyncio.wrap_future(self._start_guard(before_send))
                 if authority.expires_at.tzinfo is None:
                     raise DispatchDenied("authority_expired", 403)
                 remaining = (authority.expires_at - datetime.now(UTC)).total_seconds()
                 deadline = min(deadline, time.monotonic() + remaining)
                 total_timeout.reschedule(deadline)
                 secret = authority.secret
+                if (manifest.secret_handle is None) != (secret is None):
+                    raise DispatchDenied("credential_unavailable")
                 if secret is not None and (
                     type(secret) is not str
                     or not secret.isascii()
@@ -182,8 +218,11 @@ class BrokerHttp:
             if not written:
                 raise DispatchDenied(error.code, error.status) from None
             raise ServiceFault("external_effect_unknown") from None
+        except TimeoutError:
+            if not written:
+                raise DispatchDenied("authority_expired", 403) from None
+            raise ServiceFault("external_effect_unknown") from None
         except (
-            TimeoutError,
             OSError,
             ValueError,
             IdentityUnavailable,
