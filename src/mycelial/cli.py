@@ -16,11 +16,12 @@ from mycelial.identity.configuration import load_management_profile
 from mycelial.identity.human import HumanLogin
 from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
-from mycelial.services import approval_cli, network_cli, policy_cli
+from mycelial.services import approval_cli, goal_cli, network_cli, policy_cli
 from mycelial.services.approval_client import ApprovalClient
 from mycelial.services.client import DiagnosticsClient
 from mycelial.services.database import migrate
 from mycelial.services.delivery_client import DeliveryClient
+from mycelial.services.goal_client import GoalClient
 from mycelial.services.policy_client import PolicyClient
 from mycelial.services.server import serve
 from mycelial.services.settings import (
@@ -92,6 +93,7 @@ def main() -> int:
     network_cli.register(commands)
     policy_cli.register(commands)
     approval_cli.register(commands)
+    goal_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
@@ -133,6 +135,15 @@ def main() -> int:
                 print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
             finally:
                 policy_client.close()
+        elif args.command == "goal":
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            goal_client = GoalClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                value = goal_cli.execute(args, goal_client)
+                print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
+            finally:
+                goal_client.close()
         elif args.command == "approval":
             if isinstance(credentials, EphemeralCredentials):
                 browser_login(login)

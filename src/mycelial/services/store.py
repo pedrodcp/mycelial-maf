@@ -194,6 +194,9 @@ class ControlStore:
                     FROM (VALUES
                         ('control.storage_pressure',ARRAY['SELECT']),
                         ('control.approvals',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.goals',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.request_allocations',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('payload.goal_inputs',ARRAY['SELECT','INSERT']),
                         ('control.broker_actions',ARRAY['SELECT','INSERT','UPDATE']),
                         ('payload.broker_actions',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.definitions',ARRAY['SELECT','INSERT']),

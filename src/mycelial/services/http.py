@@ -21,9 +21,11 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from mycelial.services.allocations import AllocationStore
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import AuthorityStore
 from mycelial.services.delivery import DeliveryStore
+from mycelial.services.goals import GoalStore
 from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicyStore
@@ -249,7 +251,7 @@ class BoundedIngress:
             activation_page = (
                 scope.get("method") == "GET"
                 and path.startswith("/v1/owner/agents/")
-                and path.endswith(("/activations", "/approvals"))
+                and path.endswith(("/activations", "/approvals", "/goals"))
             )
             if query and not (directory_page or member_page or activation_page):
                 raise ServiceFault("invalid_request", 400)
@@ -344,6 +346,8 @@ def create_app(
     authority: AuthorityStore | None = None,
     policy: PolicyStore | None = None,
     approvals: ApprovalStore | None = None,
+    goals: GoalStore | None = None,
+    allocations: AllocationStore | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -493,6 +497,81 @@ def create_app(
                     approval_identifier(approval_id),
                     await request.body(),
                 )
+            )
+
+        @app.post("/v1/owner/agents/{agent_id}/goals")
+        async def submit_goal(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id, "owner:goal:manage")
+            if goals is None:
+                raise ServiceFault("goal_unavailable")
+            return JSONResponse(
+                await shared.run(goals.submit, identity, await request.body()), status_code=201
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/goals")
+        async def list_goals(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if goals is None:
+                raise ServiceFault("goal_unavailable")
+            return JSONResponse(
+                await shared.run(goals.goals, identity, request.scope["state"]["page"])
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/goals/{goal_id}")
+        async def read_goal(request: Request, agent_id: str, goal_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if goals is None:
+                raise ServiceFault("goal_unavailable")
+            return JSONResponse(
+                await shared.run(goals.read, identity, approval_identifier(goal_id))
+            )
+
+        @app.post("/v1/owner/agents/{agent_id}/goals/{goal_id}/commands")
+        async def change_goal(request: Request, agent_id: str, goal_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id, "owner:goal:manage")
+            if goals is None:
+                raise ServiceFault("goal_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    goals.change, identity, approval_identifier(goal_id), await request.body()
+                )
+            )
+
+        async def allocation_identity(request: Request, agent_id: str, scope: str) -> Any:
+            if agent_id != runtime.settings.instance_id:
+                raise ServiceFault("not_found", 404)
+            identity = await shared.run(
+                runtime.authenticate_peer,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                request.method,
+                request.url.path,
+                scope,
+                control=False,
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            return identity
+
+        @app.post("/v1/agents/{agent_id}/allocations")
+        async def allocate_unit(request: Request, agent_id: str) -> JSONResponse:
+            identity = await allocation_identity(request, agent_id, "peer:budget:allocate")
+            if allocations is None:
+                raise ServiceFault("allocation_authority_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    allocations.allocate, identity, await request.body(), control=False
+                )
+            )
+
+        @app.post("/v1/agents/{agent_id}/allocations/claims")
+        async def claim_unit(request: Request, agent_id: str) -> JSONResponse:
+            identity = await allocation_identity(request, agent_id, "peer:budget:claim")
+            if allocations is None:
+                raise ServiceFault("allocation_authority_unavailable")
+            return JSONResponse(
+                await shared.run(allocations.claim, identity, await request.body(), control=False)
             )
 
         @app.post("/v1/agents/{agent_id}/events")

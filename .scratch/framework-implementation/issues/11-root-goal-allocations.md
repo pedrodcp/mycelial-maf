@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 08
 Milestone: M2
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/11-root-goal-allocations`.
+Updated: 2026-11-07
 
 **What to build:** An owner can manage a root goal and its cumulative allowances while participants obtain and claim exact request units from that goal authority.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-07: Claimed after merged 08–10. User confirmed public HTTP/SDK/CLI and real PostgreSQL/Keycloak compatibility test boundaries for 11–13, local validation without Actions, and squash merges after green validation/review. Review base: `ce43a9b`.

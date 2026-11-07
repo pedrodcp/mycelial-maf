@@ -114,7 +114,7 @@ gap between a last local check and a remote effect is not a distributed transact
 
 ## Persistence and operator upgrade
 
-Stop affected services, explicitly migrate to current forward-only `0007_approvals`, apply
+Stop affected services, explicitly migrate to current forward-only `0008_goals`, apply
 `grant_runtime` with the operator/migrator role, verify readiness, then reopen.
 Runtime cannot perform DDL or grant itself privileges. Upgrade the network and
 agents together because their required schema revision changes. Use forward

@@ -159,6 +159,26 @@ class ServiceRuntime:
             ordinary=False,
         )
 
+    def authenticate_peer(
+        self, authorization: str, proof: str, method: str, path: str, scope: str
+    ) -> AuthenticatedIdentity:
+        """Verify only registered agents against the configured peer audience."""
+        if self.settings.kind != "agent" or scope not in {
+            "peer:budget:allocate",
+            "peer:budget:claim",
+        }:
+            raise ServiceFault("forbidden", 403)
+        return self._authenticate(
+            authorization,
+            proof,
+            method,
+            path,
+            scope,
+            self.settings.public_origin,
+            frozenset({"agent"}),
+            ordinary=True,
+        )
+
     def authenticate_network(
         self, authorization: str, proof: str, method: str, path: str, scope: str
     ) -> AuthenticatedIdentity:
@@ -227,7 +247,7 @@ class ServiceRuntime:
             registration = state.lookup(issuer, subject, client)
             principal: PrincipalIdentity = registration.identity
             trust = next(trust for trust in self.settings.trusts if trust.issuer == issuer)
-            if scope == "network:membership:publish":
+            if scope == "network:membership:publish" or scope.startswith("peer:"):
                 if trust.peer_audience is None:
                     raise ServiceFault("unauthenticated", 401)
                 audience = trust.peer_audience
@@ -264,12 +284,17 @@ class ServiceRuntime:
         # Owner-only diagnostics are the visible notification surface in this slice.
         if self.settings.kind == "agent":
             from mycelial.services.authority import AuthorityStore
+            from mycelial.services.goals import GoalStore
             from mycelial.services.store import ControlStore
 
             if isinstance(self.state, ControlStore):
                 try:
                     faults.extend(
-                        code for code in AuthorityStore(self.state).faults() if code not in faults
+                        code
+                        for code in (
+                            AuthorityStore(self.state).faults() + GoalStore(self.state).faults()
+                        )
+                        if code not in faults
                     )
                 except ServiceFault as error:
                     if error.code not in faults:
