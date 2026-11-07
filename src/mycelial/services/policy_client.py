@@ -108,6 +108,10 @@ class PolicyClient:
         command_id: UUID,
     ) -> dict[str, Any]:
         """Activate or revoke an exact digest under monotonic compare-and-swap control."""
+        # Canonical JSON normalises integral floats; reject them before encoding
+        # so the SDK preserves the server's strict revision contract.
+        if type(expected_revision) is not int:
+            raise ServiceFault("invalid_request", 400)
         body: dict[str, Any] = {
             "commandId": str(command_id),
             "expectedRevision": expected_revision,

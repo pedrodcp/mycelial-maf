@@ -131,7 +131,12 @@ def scalar_valid(value: Any, kind: str) -> bool:
     if kind == "boolean":
         return type(value) is bool
     if kind == "number":
-        return type(value) in {int, float} and math.isfinite(value)
+        try:
+            return type(value) in {int, float} and math.isfinite(value)
+        except OverflowError:
+            # An adapter can supply a Python integer outside the numeric domain;
+            # it remains an invalid required fact rather than an evaluator crash.
+            return False
     if kind == "time":
         try:
             return (

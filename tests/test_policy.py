@@ -137,6 +137,10 @@ def test_owner_sdk_binds_registration_receipt_and_activation_to_exact_definition
         limits["goalRequestUnits"] = 20.0
         with pytest.raises(ServiceFault, match="invalid_request"):
             client.register("limits", limits, command_id=command)
+        for revision in (0.0, True, "0"):
+            with pytest.raises(ServiceFault, match="invalid_request"):
+                client.change("policy", reference, revision, command_id=command)  # type: ignore[arg-type]
+        assert len(proofs) == 2
         with pytest.raises(ServiceFault, match="invalid_service_response"):
             client.register("policy", policy, command_id=uuid4())
     finally:
@@ -243,3 +247,23 @@ def test_integer_limits_reject_float_syntax_before_semantic_canonicalisation() -
     for name in ("goalRequestUnits", "pendingTaskLimit", "approvalSeconds"):
         with pytest.raises(ServiceFault):
             validate_limits({**defaults, name: float(defaults[name])})
+
+
+def test_out_of_range_numeric_facts_fail_closed_without_raising() -> None:
+    from mycelial.policy import PolicyRegistry, evaluate_policy
+
+    registry = PolicyRegistry(frozenset({"action.execute"}), {"/count": "number"})
+    policy = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
+    policy["rules"] = [
+        {
+            "ruleId": "count",
+            "operations": ["action.execute"],
+            "effect": "allow",
+            "reasonCode": "allowed",
+            "when": {"fact": "/count", "op": "gte", "valueType": "number", "value": 1},
+        }
+    ]
+    for value in (10**400, float("inf"), float("nan")):
+        assert (
+            evaluate_policy(policy, "action.execute", {"/count": value}, registry).effect == "deny"
+        )
