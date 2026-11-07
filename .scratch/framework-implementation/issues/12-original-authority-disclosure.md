@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 10
 Milestone: M2
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/12-original-authority-disclosure`.
+Updated: 2026-11-07
 
 **What to build:** A sender and recipient obtain online permission from every original data authority before disclosing identified content to a new participant.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-07: Claimed after merged ticket10. The user confirmed public HTTP/SDK/CLI and real compatibility boundaries for11–13, local validation/no Actions, and green-validation squash merges. Independent work uses a managed checkout while11 qualification finishes.
