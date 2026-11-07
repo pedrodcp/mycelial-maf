@@ -293,6 +293,11 @@ def work_environment(
             "maxLength": 200000,
         }
         contract = CapabilityDefinition.from_body(rfc8785.dumps(wide))
+    if isinstance(configuration, dict) and configuration.get("wide_input"):
+        wide_input: dict[str, Any] = dict(contract.publication()["body"])
+        wide_input["version"] = "input-bound"
+        wide_input["inputSchema"]["properties"]["message"]["maxLength"] = 200000
+        contract = CapabilityDefinition.from_body(rfc8785.dumps(wide_input))
     manifest = fixture.directory / ("work-contracts-" + uuid4().hex + ".json")
     write_private(
         manifest,
@@ -537,6 +542,7 @@ def request_with_disclosure(
     inline: bool = False,
     capability_ref: dict[str, Any] | None = None,
     metadata: dict[str, Any] | None = None,
+    inline_input: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], UUID]:
     base, _, owner, _, _, goal = e.disclosure.case
     protected: dict[str, Any] = {
@@ -545,7 +551,10 @@ def request_with_disclosure(
         "constraints": {},
     }
     if inline:
-        protected["inputDelivery"] = {"mode": "inline", "input": {"message": "hello"}}
+        protected["inputDelivery"] = {
+            "mode": "inline",
+            "input": inline_input if inline_input is not None else {"message": "hello"},
+        }
     content = e.disclosure.origins.register_original(
         owner,
         uuid4(),
@@ -1496,3 +1505,182 @@ def test_schema_valid_metadata_still_obeys_the_owner_byte_limit(
     decision = decided(e, UUID(message["payload"]["requestId"]))
     assert decision["decision"] == "declined" and decision["decline"] == {"code": "invalid_request"}
     assert "taskRef" not in decision
+
+
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
+def test_requester_rejects_malformed_delivery_before_intent_or_request_charge(
+    work_environment: WorkEnvironment,
+) -> None:
+    from mycelial.services.requester import WorkPeer, WorkRequester, WorkSearchScope
+    from mycelial.services.settings import ServiceFault
+
+    e = work_environment
+    base, goals, owner, identity, _, goal = e.disclosure.case
+    policy = e.disclosure.policies.read(e.source_policy["definitionRef"])["body"]
+    policy.update(name="validate-request-" + uuid4().hex)
+    policy["rules"].append(
+        {
+            "ruleId": "request-echo",
+            "operations": ["work.request"],
+            "when": {"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
+            "effect": "allow",
+            "reasonCode": "owner_policy",
+        }
+    )
+    e.disclosure.policies.register("policy", policy, command_id=uuid4())
+    e.disclosure.policies.change(
+        "policy", definition_reference(policy), e.source_policy["revision"], command_id=uuid4()
+    )
+    deliveries: list[Any] = [
+        {"mode": "deferred", "inputRequired": True, "extra": "untrusted"},
+        {},
+        None,
+        {"mode": "unknown"},
+        {"mode": "deferred", "inputRequired": "true"},
+        {"mode": "deferred", "inputRequired": True},
+    ]
+    artifacts = [
+        e.disclosure.origins.register_original(
+            owner,
+            uuid4(),
+            rfc8785.dumps(
+                {
+                    "decisionMetadata": {"format": "json", "size": 10},
+                    "inputDelivery": delivery,
+                    "constraints": {},
+                }
+            ),
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=10),
+            allow_minimal_control=True,
+        )
+        for delivery in deliveries
+    ]
+    opaque = object()
+    now = datetime.now(UTC)
+    scope = WorkSearchScope(
+        uuid4(),
+        identity,
+        UUID(goal["goalRef"]["goalId"]),
+        uuid4(),
+        frozenset(item.artifact_id for item in artifacts),
+        now,
+        now + timedelta(seconds=60),
+        now + timedelta(seconds=90),
+        now + timedelta(seconds=180),
+    )
+
+    def context(connection: Any, supplied: object) -> WorkSearchScope:
+        if supplied is not opaque:
+            raise ServiceFault("context_unavailable", 403)
+        return scope
+
+    requester = WorkRequester(
+        base.authority.store,
+        network=base.agent,
+        peers={UUID(e.settings.instance_id): WorkPeer(e.client, e.preflight)},
+        units={UUID(base.agent_settings.instance_id): e.units},
+        originals={UUID(base.agent_settings.instance_id): e.source},
+        authority=base.gate,
+        context_authority=context,
+        compatibility_only=True,
+    )
+    for artifact in artifacts[:-1]:
+        with pytest.raises(ServiceFault, match="invalid_request"):
+            requester.start(opaque, artifact.artifact_id, "echo")
+        assert goals.read(owner, scope.goal_id)["workBudget"]["requestsUsed"] == 0
+    # A rejected bundle did not occupy this durable operation with malformed intent.
+    result = requester.start(opaque, artifacts[-1].artifact_id, "echo")
+    until = time.monotonic() + 20
+    while result["state"] != "accepted" and time.monotonic() < until:
+        result = requester.advance(opaque)
+        time.sleep(0.5)
+    assert result["state"] == "accepted" and result["requestCount"] == 1
+    assert goals.read(owner, scope.goal_id)["workBudget"]["requestsUsed"] == 1
+
+
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 60, "candidates": 3, "wide_input": True}], indirect=True
+)
+def test_inline_task_copy_cannot_cross_payload_quota_during_acceptance(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    source = e.disclosure.policies.read(e.source_policy["definitionRef"])["body"]
+    source.update(name="large-inline-" + uuid4().hex, allowInlineInput=True)
+    e.disclosure.policies.register("policy", source, command_id=uuid4())
+    e.disclosure.policies.change(
+        "policy", definition_reference(source), e.source_policy["revision"], command_id=uuid4()
+    )
+    current = next(
+        item
+        for item in e.policies.activations()["items"]
+        if item["kind"] == "policy" and item["state"] == "active"
+    )
+    policy = e.policies.read(current["definitionRef"])["body"]
+    policy.update(name="quota-approval-" + uuid4().hex)
+    policy["rules"][0]["effect"] = "require_approval"
+    e.policies.register("policy", policy, command_id=uuid4())
+    e.policies.change(
+        "policy", definition_reference(policy), current["revision"], command_id=uuid4()
+    )
+    message, permission = request_with_disclosure(
+        e,
+        inline=True,
+        inline_input={"message": "m" * 131072},
+        accept_seconds=60,
+        input_seconds=90,
+        complete_seconds=180,
+    )
+    e.client.deliver(message, disclosure_receipt=permission)
+    until = time.monotonic() + 20
+    proposal = None
+    while proposal is None and time.monotonic() < until:
+        proposal = next(
+            (
+                item
+                for item in e.approvals.approvals()["items"]
+                if item["binding"]["actionId"] == message["messageId"]
+            ),
+            None,
+        )
+        if proposal is None:
+            time.sleep(0.5)
+    assert proposal is not None
+    # Operator-only fixture pressure includes all copies retained before acceptance.
+    # Behavioral assertions stay at the authenticated owner/request/task surfaces.
+    with e.operator.begin() as connection:
+        retained = connection.execute(
+            text("SELECT payload_bytes FROM control.storage_usage WHERE singleton")
+        ).scalar_one()
+        connection.execute(
+            text("UPDATE control.storage_usage SET payload_bytes=:used WHERE singleton"),
+            {"used": 252 * 1048576 - 98304},
+        )
+    try:
+        e.approvals.change(
+            UUID(proposal["approvalId"]),
+            proposal["revision"],
+            command="grant",
+            command_id=uuid4(),
+            expires_at=proposal["binding"]["authorityEndsAt"],
+        )
+        until = time.monotonic() + 10
+        while time.monotonic() < until:
+            decision = e.client.request(UUID(message["payload"]["requestId"]))
+            assert decision["decision"] == "pending" and "taskRef" not in decision
+            time.sleep(0.5)
+        assert e.approvals.read(UUID(proposal["approvalId"]))["state"] == "granted"
+    finally:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.storage_usage SET payload_bytes=:used WHERE singleton"),
+                {"used": retained},
+            )
+    decision = decided(e, UUID(message["payload"]["requestId"]))
+    assert decision["decision"] == "accepted"
+    assert e.approvals.read(UUID(proposal["approvalId"]))["state"] == "consumed"
+    assert (
+        e.client.task(UUID(decision["taskRef"]["taskId"]))["executionObservation"]["state"]
+        == "not_started"
+    )

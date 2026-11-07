@@ -802,14 +802,6 @@ class WorkStore:
                     self._close(connection, row, "expired", "deadline_elapsed")
                     return
                 task = uuid4()
-                if snapshot.decision.effect == "require_approval":
-                    self.approvals.consume(
-                        connection,
-                        row["approval_id"],
-                        approval_binding,
-                        task,
-                        approval_seconds=limits["approvalSeconds"],
-                    )
                 terms = row["terms"]
                 missing = terms["inputMode"] == "deferred" and terms["inputRequired"]
                 view = {
@@ -836,7 +828,30 @@ class WorkStore:
                 }
                 validate_record("TaskView", view)
                 contract_body: dict[str, Any] = dict(entry.definition.publication()["body"])
-                charge(connection, TASK_CONTROL_BYTES, len(rfc8785.dumps(contract_body)) + 65536)
+                encoded_input = (
+                    rfc8785.dumps(payload["inputDelivery"]["input"])
+                    if terms["inputMode"] == "inline"
+                    else None
+                )
+                encoded_provenance = rfc8785.dumps(permission.offer.binding)
+                if len(encoded_provenance) > 65536:
+                    raise ServiceFault("payload_too_large", 413)
+                # The provenance reservation also covers later bounded input
+                # provenance. Inline input is a distinct retained copy and must
+                # be charged in full before consuming approval or exposing a task.
+                charge(
+                    connection,
+                    TASK_CONTROL_BYTES,
+                    len(rfc8785.dumps(contract_body)) + len(encoded_input or b"") + 65536,
+                )
+                if snapshot.decision.effect == "require_approval":
+                    self.approvals.consume(
+                        connection,
+                        row["approval_id"],
+                        approval_binding,
+                        task,
+                        approval_seconds=limits["approvalSeconds"],
+                    )
                 connection.execute(
                     text(
                         "INSERT INTO control.work_tasks VALUES "
@@ -863,10 +878,8 @@ class WorkStore:
                     {
                         "task": task,
                         "contract": rfc8785.dumps(contract_body).decode(),
-                        "input": rfc8785.dumps(payload["inputDelivery"]["input"]).decode()
-                        if terms["inputMode"] == "inline"
-                        else None,
-                        "provenance": rfc8785.dumps(permission.offer.binding).decode(),
+                        "input": encoded_input.decode() if encoded_input is not None else None,
+                        "provenance": encoded_provenance.decode(),
                     },
                 )
                 row["task_id"] = task

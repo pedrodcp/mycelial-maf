@@ -458,6 +458,7 @@ class WorkRequester:
                 content = decode_body(source.data)
                 if set(content) != {"decisionMetadata", "inputDelivery", "constraints"}:
                     raise ServiceFault("invalid_request", 400)
+                validate_record("InputDelivery", content["inputDelivery"])
                 validate_instance(definition["decisionMetadataSchema"], content["decisionMetadata"])
                 validate_instance(definition["supportedConstraints"], content["constraints"])
                 payload = {
@@ -491,6 +492,21 @@ class WorkRequester:
                     "recipientAgentId": str(provider),
                     "payload": payload,
                 }
+                # Validate the complete shape and body/depth bounds before any
+                # authority I/O or accounting. This temporary UUID-width placeholder
+                # is never persisted, sent or treated as an issued request unit.
+                validation_only = {
+                    **message,
+                    "payload": {
+                        **payload,
+                        "requestUnitRef": {
+                            "authorityAgentId": self.store.settings.instance_id,
+                            "goalId": str(scope.goal_id),
+                            "allocationId": str(request),
+                        },
+                    },
+                }
+                validate_record("ProtocolMessage", decode_body(rfc8785.dumps(validation_only)))
                 active, _ = self.policy.current(connection, "policy")
                 record: dict[str, Any] = {
                     "state": "preparing",
