@@ -6,22 +6,36 @@ import os
 import platform
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from joserfc.jwk import ECKey
-from sqlalchemy import text
+from sqlalchemy import Engine, text
 
 from mycelial.identity import ServiceTokenClient
+from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import definition_reference
 from mycelial.services.database import DatabasePools, create_pool
 from mycelial.services.goal_client import GoalClient
+from mycelial.services.goals import GoalStore
 from mycelial.services.policy_client import PolicyClient
+from tests.integration.test_live_authority import Environment as AuthorityEnvironment
 from tests.integration.test_live_authority import environment as _authority_environment
 from tools.goal_fixture import GoalFixture
 from tools.human_fixture import AUTOMATION_SUBJECT, HUMAN_SUBJECT
 from tools.service_fixture import start_service
+
+type GoalEnvironment = tuple[GoalFixture, GoalClient, PolicyClient, Engine]
+type AllocationCase = tuple[
+    AuthorityEnvironment,
+    GoalStore,
+    AuthenticatedIdentity,
+    AuthenticatedIdentity,
+    AuthenticatedIdentity,
+    dict[str, Any],
+]
 
 authority_environment = _authority_environment
 
@@ -35,7 +49,7 @@ pytestmark = [
 
 
 @pytest.fixture(scope="module")
-def environment() -> Iterator[tuple[GoalFixture, GoalClient, PolicyClient, Any]]:
+def environment() -> Iterator[GoalEnvironment]:
     fixture = GoalFixture.start()
     assert isinstance(fixture, GoalFixture)
     pools = operator = session = client = policies = None
@@ -100,7 +114,7 @@ def submission(policies: PolicyClient, *, units: int = 5) -> dict[str, Any]:
 
 
 def test_owner_submission_is_durable_deduplicated_and_budget_controls_preserve_usage(
-    environment: tuple[GoalFixture, GoalClient, PolicyClient, Any],
+    environment: GoalEnvironment,
 ) -> None:
     _, client, policies, _ = environment
     body = submission(policies)
@@ -134,7 +148,7 @@ def test_owner_submission_is_durable_deduplicated_and_budget_controls_preserve_u
 
 
 @pytest.fixture
-def allocation_case(authority_environment: Any) -> Iterator[tuple[Any, Any, Any, Any, Any, Any]]:
+def allocation_case(authority_environment: AuthorityEnvironment) -> Iterator[AllocationCase]:
     import rfc8785
 
     from mycelial.identity.models import AuthenticatedIdentity
@@ -247,7 +261,7 @@ def allocation_case(authority_environment: Any) -> Iterator[tuple[Any, Any, Any,
         )
 
 
-def request_binding(e: Any, goal: dict[str, Any]) -> dict[str, Any]:
+def request_binding(e: AuthorityEnvironment, goal: dict[str, Any]) -> dict[str, Any]:
     now = datetime.now(UTC)
     return {
         "networkId": e.agent_settings.network_id,
@@ -270,7 +284,7 @@ def request_binding(e: Any, goal: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_final_request_unit_race_and_retransmission_do_not_refund_or_repurpose(
-    allocation_case: Any,
+    allocation_case: AllocationCase,
 ) -> None:
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
@@ -327,7 +341,9 @@ def test_final_request_unit_race_and_retransmission_do_not_refund_or_repurpose(
     )
 
 
-def test_provider_claim_is_exact_and_separate_from_durable_acceptance(allocation_case: Any) -> None:
+def test_provider_claim_is_exact_and_separate_from_durable_acceptance(
+    allocation_case: AllocationCase,
+) -> None:
     import rfc8785
 
     from mycelial.services.allocations import AllocationStore
@@ -354,7 +370,9 @@ def test_provider_claim_is_exact_and_separate_from_durable_acceptance(allocation
     assert goals.read(owner, UUID(goal["goalRef"]["goalId"]))["workBudget"]["requestsUsed"] == 1
 
 
-def test_only_recorded_accepted_parent_can_continue_during_suspension(allocation_case: Any) -> None:
+def test_only_recorded_accepted_parent_can_continue_during_suspension(
+    allocation_case: AllocationCase,
+) -> None:
     import rfc8785
 
     from mycelial.services.allocations import AllocationStore
@@ -431,7 +449,7 @@ def test_only_recorded_accepted_parent_can_continue_during_suspension(allocation
 
 
 def test_claimed_uncertainty_holds_outstanding_capacity_and_units_stay_charged(
-    allocation_case: Any,
+    allocation_case: AllocationCase,
 ) -> None:
     import rfc8785
 
@@ -454,7 +472,7 @@ def test_claimed_uncertainty_holds_outstanding_capacity_and_units_stay_charged(
 
 
 def test_owner_commands_reject_changed_intent_stale_revision_and_terminal_reactivation(
-    environment: Any,
+    environment: GoalEnvironment,
 ) -> None:
     from mycelial.services.settings import ServiceFault
 
@@ -485,7 +503,7 @@ def test_owner_commands_reject_changed_intent_stale_revision_and_terminal_reacti
 
 
 def test_budget_exhaustion_notification_and_explicit_increase_preserve_charges(
-    allocation_case: Any,
+    allocation_case: AllocationCase,
 ) -> None:
     import rfc8785
 
@@ -534,7 +552,7 @@ def test_budget_exhaustion_notification_and_explicit_increase_preserve_charges(
 
 
 def test_owner_goal_cli_uses_real_mfa_for_submission_and_budget(
-    environment: Any, tmp_path: Any
+    environment: GoalEnvironment, tmp_path: Path
 ) -> None:
     import json
     import subprocess
@@ -660,7 +678,7 @@ def test_owner_goal_cli_uses_real_mfa_for_submission_and_budget(
 
 
 def test_owner_role_scope_and_foreign_ownership_denials_preserve_no_creation(
-    environment: Any,
+    environment: GoalEnvironment,
 ) -> None:
     from mycelial.services.settings import ServiceFault
 
@@ -716,7 +734,7 @@ def test_owner_role_scope_and_foreign_ownership_denials_preserve_no_creation(
 
 
 def test_unclaimed_expiry_releases_capacity_without_refunding_issued_units(
-    allocation_case: Any,
+    allocation_case: AllocationCase,
 ) -> None:
     import time
 
@@ -743,7 +761,7 @@ def test_unclaimed_expiry_releases_capacity_without_refunding_issued_units(
 
 
 def test_unavailable_or_revoked_allocation_authority_cannot_issue_new_units(
-    allocation_case: Any,
+    allocation_case: AllocationCase,
 ) -> None:
     import rfc8785
 
@@ -775,7 +793,7 @@ def test_unavailable_or_revoked_allocation_authority_cannot_issue_new_units(
 
 
 def test_public_peer_sdk_uses_exact_audience_and_online_provider_claim(
-    allocation_case: Any,
+    allocation_case: AllocationCase,
 ) -> None:
     import json
 
@@ -801,7 +819,7 @@ def test_public_peer_sdk_uses_exact_audience_and_online_provider_claim(
         )
     for name, key, identity in (
         ("goal-peer", e.fixture.service_key, peer),
-        ("goal-provider", e.fixture.second_key, provider),
+        ("goal-provider", e.fixture.other_key, provider),
     ):
         configuration = client_config(name, key, framework=True)
         configuration["id"] = str(uuid4())
@@ -861,7 +879,7 @@ def test_public_peer_sdk_uses_exact_audience_and_online_provider_claim(
         )
         for name, key in (
             ("goal-peer", e.fixture.service_key),
-            ("goal-provider", e.fixture.second_key),
+            ("goal-provider", e.fixture.other_key),
         )
     ]
     clients = [
@@ -888,3 +906,166 @@ def test_public_peer_sdk_uses_exact_audience_and_online_provider_claim(
             client.close()
         for session in sessions:
             session.close()
+
+
+@pytest.mark.parametrize("lifecycle", ["suspended", "achieved"])
+def test_exhausted_continuation_never_unsuspends_root_after_budget_increase(
+    allocation_case: AllocationCase,
+    lifecycle: str,
+) -> None:
+    import rfc8785
+
+    from mycelial.services.allocations import AllocationStore
+    from mycelial.services.settings import ServiceFault
+
+    e, goals, owner, peer, provider, goal = allocation_case
+    allocations = AllocationStore(goals, e.gate)
+    binding = request_binding(e, goal)
+    unit = allocations.allocate(peer, rfc8785.dumps({"binding": binding}))
+    allocations.claim(
+        provider, rfc8785.dumps({"allocationId": unit["allocationId"], "binding": binding})
+    )
+    task = {"agentId": e.fixture.second_agent_id, "taskId": str(uuid4())}
+    allocations.observe_acceptance(
+        provider,
+        UUID(unit["allocationId"]),
+        {
+            "state": "accepted",
+            "reportedByAgentId": e.fixture.second_agent_id,
+            "observedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            "taskRef": task,
+        },
+    )
+    current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
+    goals.change(
+        owner,
+        UUID(goal["goalRef"]["goalId"]),
+        rfc8785.dumps(
+            {
+                "commandId": str(uuid4()),
+                "goalId": goal["goalRef"]["goalId"],
+                "expectedRevision": current["revision"],
+                "command": "suspend",
+            }
+        ),
+    )
+    if lifecycle == "achieved":
+        # Installed compatibility fixture for the future goal controller's
+        # already-confirmed outcome; no owner/peer request can assert achievement.
+        achieved = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
+        achieved.update(
+            lifecycle="achieved",
+            satisfaction={
+                "state": "satisfied",
+                "checkRef": achieved["satisfactionCheckRefs"][0],
+                "checkedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            },
+        )
+        with e.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.goals SET record=CAST(:record AS jsonb) WHERE goal_id=:id"),
+                {"record": rfc8785.dumps(achieved).decode(), "id": UUID(goal["goalRef"]["goalId"])},
+            )
+    child = {
+        **binding,
+        "requesterAgentId": e.fixture.second_agent_id,
+        "recipientAgentId": e.fixture.agent_id,
+        "scope": "accepted_task",
+        "parentTaskRef": task,
+        "capabilityRef": {**binding["capabilityRef"], "providerAgentId": e.fixture.agent_id},
+    }
+    for _ in range(4):
+        child["requestId"] = str(uuid4())
+        issued = allocations.allocate(provider, rfc8785.dumps({"binding": child}))
+        allocations.observe_acceptance(
+            peer,
+            UUID(issued["allocationId"]),
+            {
+                "state": "declined",
+                "reportedByAgentId": e.fixture.agent_id,
+                "observedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            },
+        )
+    with pytest.raises(ServiceFault, match="request_allowance_exhausted"):
+        allocations.allocate(
+            provider, rfc8785.dumps({"binding": {**child, "requestId": str(uuid4())}})
+        )
+    current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
+    assert current["lifecycle"] == lifecycle and current["workBudget"]["requestsUsed"] == 5
+    increased = goals.change(
+        owner,
+        UUID(goal["goalRef"]["goalId"]),
+        rfc8785.dumps(
+            {
+                "commandId": str(uuid4()),
+                "goalId": goal["goalRef"]["goalId"],
+                "expectedRevision": current["revision"],
+                "command": "increase_request_limit",
+                "newRequestLimit": 8,
+            }
+        ),
+    )
+    assert increased["lifecycle"] == lifecycle and increased["workBudget"]["requestsUsed"] == 5
+    with pytest.raises(ServiceFault, match="goal_stopped"):
+        allocations.allocate(peer, rfc8785.dumps({"binding": request_binding(e, goal)}))
+
+
+def test_resume_never_reopens_closed_units_or_acceptance_during_suspension(
+    allocation_case: AllocationCase,
+) -> None:
+    import rfc8785
+
+    from mycelial.services.allocations import AllocationStore
+    from mycelial.services.settings import ServiceFault
+
+    e, goals, owner, peer, provider, goal = allocation_case
+    allocations = AllocationStore(goals, e.gate)
+    binding = request_binding(e, goal)
+    issued = allocations.allocate(peer, rfc8785.dumps({"binding": binding}))
+
+    def control(command: str) -> None:
+        current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
+        goals.change(
+            owner,
+            UUID(goal["goalRef"]["goalId"]),
+            rfc8785.dumps(
+                {
+                    "commandId": str(uuid4()),
+                    "goalId": goal["goalRef"]["goalId"],
+                    "expectedRevision": current["revision"],
+                    "command": command,
+                }
+            ),
+        )
+
+    control("suspend")
+    control("resume")
+    with pytest.raises(ServiceFault, match="conflict"):
+        allocations.claim(
+            provider, rfc8785.dumps({"allocationId": issued["allocationId"], "binding": binding})
+        )
+    retained = allocations.allocate(peer, rfc8785.dumps({"binding": binding}))
+    assert (
+        retained["closeReason"] == "goal_stopped"
+        and retained["acceptanceObservation"]["state"] == "unknown"
+    )
+    binding = request_binding(e, goal)
+    second = allocations.allocate(peer, rfc8785.dumps({"binding": binding}))
+    allocations.claim(
+        provider, rfc8785.dumps({"allocationId": second["allocationId"], "binding": binding})
+    )
+    control("suspend")
+    late = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+    control("resume")
+    with pytest.raises(ServiceFault, match="goal_stopped"):
+        allocations.observe_acceptance(
+            provider,
+            UUID(second["allocationId"]),
+            {
+                "state": "accepted",
+                "reportedByAgentId": e.fixture.second_agent_id,
+                "observedAt": late,
+                "taskRef": {"agentId": e.fixture.second_agent_id, "taskId": str(uuid4())},
+            },
+        )
+    assert goals.read(owner, UUID(goal["goalRef"]["goalId"]))["workBudget"]["requestsUsed"] == 2

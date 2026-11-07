@@ -254,7 +254,9 @@ class AllocationStore:
                 ):
                     record = row["record"]
                     record.update(
-                        lifecycle="blocked",
+                        lifecycle="blocked"
+                        if record["lifecycle"] in {"active", "blocked"}
+                        else record["lifecycle"],
                         blockers=list(
                             dict.fromkeys(
                                 [*record.get("blockers", []), "request_allowance_exhausted"]
@@ -387,6 +389,13 @@ class AllocationStore:
                     and record["binding"]["scope"] == "goal_plan"
                     and root["scope_closed_at"] is not None
                     and datetime.fromisoformat(observation["observedAt"]) >= root["scope_closed_at"]
+                ):
+                    raise ServiceFault("goal_stopped", 403)
+                if (
+                    observation["state"] == "accepted"
+                    and "claimClosedAt" in record
+                    and datetime.fromisoformat(observation["observedAt"])
+                    >= datetime.fromisoformat(record["claimClosedAt"])
                 ):
                     raise ServiceFault("goal_stopped", 403)
                 prior = record["acceptanceObservation"]

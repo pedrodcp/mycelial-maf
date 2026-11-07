@@ -85,6 +85,55 @@ class GoalStore:
             {"goal": row["goal_id"], "record": rfc8785.dumps(record).decode()},
         )
 
+    def close_unanswered(
+        self,
+        connection: Connection,
+        goal: UUID,
+        *,
+        root_only: bool,
+        closed_at: datetime | None = None,
+    ) -> None:
+        """Irreversibly withdraw unanswered claims without inventing non-execution.
+
+        Unclaimed units never admitted work and can release their reservation.
+        Claimed units remain uncertain until the provider's durable decision is
+        reconciled. Resume never erases this per-request stop boundary.
+        """
+        now = closed_at or datetime.now(UTC)
+        rows = connection.execute(
+            text(
+                "SELECT allocation_id,record,reservation_held FROM control.request_allocations "
+                "WHERE goal_id=:goal AND record->'acceptanceObservation'->>'state'='unknown'"
+            ),
+            {"goal": goal},
+        ).mappings()
+        for row in rows:
+            record = dict(row["record"])
+            if "claimClosedAt" in record or (
+                root_only and record["binding"]["scope"] != "goal_plan"
+            ):
+                continue
+            record.update(
+                claimClosedAt=timestamp(now),
+                closeReason="goal_stopped",
+                revision=record["revision"] + 1,
+            )
+            validate_record("AllocationRecord", record)
+            encoded = rfc8785.dumps(record)
+            if len(encoded) > 7168:
+                raise ServiceFault("payload_too_large", 413)
+            connection.execute(
+                text(
+                    "UPDATE control.request_allocations SET record=CAST(:record AS jsonb),"
+                    "reservation_held=:held WHERE allocation_id=:id"
+                ),
+                {
+                    "id": row["allocation_id"],
+                    "record": encoded.decode(),
+                    "held": row["reservation_held"] and record["state"] == "claimed",
+                },
+            )
+
     def advance(self, connection: Connection, row: dict[str, Any]) -> None:
         """Project deadline expiry without claiming any accepted tasks have stopped."""
         record = row["record"]
@@ -101,6 +150,12 @@ class GoalStore:
                 updatedAt=timestamp(datetime.now(UTC)),
             )
             self.save(connection, row)
+            self.close_unanswered(
+                connection,
+                row["goal_id"],
+                root_only=False,
+                closed_at=datetime.fromisoformat(record["deadline"]),
+            )
             connection.execute(
                 text(
                     "UPDATE control.goals SET scope_closed_at=coalesce(scope_closed_at,:at) "
@@ -344,6 +399,8 @@ class GoalStore:
             else:
                 record["lifecycle"] = "suspended" if command == "suspend" else "cancelled"
             record.update(revision=record["revision"] + 1, updatedAt=timestamp(datetime.now(UTC)))
+            if command in {"suspend", "cancel"}:
+                self.close_unanswered(connection, goal, root_only=command == "suspend")
             if command in {"suspend", "cancel", "resume"}:
                 connection.execute(
                     text(
