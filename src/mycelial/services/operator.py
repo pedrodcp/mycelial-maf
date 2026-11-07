@@ -272,6 +272,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT,UPDATE ON control.disclosure_offers TO {role}",
         f"GRANT SELECT,INSERT ON control.work_contracts TO {role}",
         f"GRANT SELECT,UPDATE ON control.work_capacity TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.work_searches,control.work_attempts TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON payload.work_attempts TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.work_requests,control.work_tasks TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON payload.work_requests,payload.work_tasks TO {role}",
         f"GRANT SELECT,INSERT ON payload.disclosure_offers TO {role}",

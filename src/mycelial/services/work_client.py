@@ -36,6 +36,7 @@ class WorkClient:
         """Bind operator-selected HTTPS and exact local/remote identities, not response paths."""
         if canonical_uri(origin) != origin or not origin.endswith("/"):
             raise ValueError("canonical_service_origin_required")
+        self.origin = origin
         self.provider, self.requester, self.session = provider, requester, session
         self.base = f"{origin}v1/agents/{provider}"
         self._http = IdentityHttp(tls, transport, request_deadline=10)

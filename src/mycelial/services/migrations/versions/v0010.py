@@ -11,6 +11,18 @@ depends_on = None
 def upgrade() -> None:
     """Keep safe identity/terms/decisions in control and private request/input bytes in payload."""
     op.execute("""
+    CREATE TABLE control.work_searches (
+        goal_id uuid NOT NULL, operation_id uuid NOT NULL, scope_id uuid NOT NULL,
+        artifact_id uuid NOT NULL, name varchar(256) NOT NULL, record jsonb NOT NULL,
+        PRIMARY KEY(goal_id,operation_id)
+    );
+    CREATE TABLE control.work_attempts (
+        action_id uuid PRIMARY KEY, goal_id uuid NOT NULL, operation_id uuid NOT NULL,
+        provider_id uuid NOT NULL, request_id uuid UNIQUE NOT NULL, record jsonb NOT NULL
+    );
+    CREATE TABLE payload.work_attempts (
+        action_id uuid PRIMARY KEY, message jsonb NOT NULL, contract jsonb NOT NULL
+    );
     CREATE TABLE control.work_capacity (
         singleton boolean PRIMARY KEY DEFAULT true CHECK(singleton),
         pending integer NOT NULL DEFAULT 0 CHECK(pending>=0),

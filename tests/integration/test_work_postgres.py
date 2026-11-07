@@ -188,10 +188,14 @@ class WorkEnvironment:
     client: WorkClient
     container: str
     source_policy: dict[str, Any]
+    root_settings: ServiceSettings
+    acceptance_seconds: int = 15
 
 
 @pytest.fixture
-def work_environment(disclosure_environment: DisclosureEnvironment) -> Iterator[WorkEnvironment]:
+def work_environment(
+    disclosure_environment: DisclosureEnvironment, request: pytest.FixtureRequest
+) -> Iterator[WorkEnvironment]:
     e = disclosure_environment
     base = e.case[0]
     fixture = base.fixture
@@ -399,7 +403,66 @@ def work_environment(disclosure_environment: DisclosureEnvironment) -> Iterator[
         requester,
         tls=fixture.tls,
     )
+    original_case = e.case
+    long_goal: dict[str, Any] | None = None
+    restore_limits: dict[str, str] | None = None
+    long_limit_revision: int | None = None
+    acceptance_seconds: int = getattr(request, "param", 15)
     try:
+        if acceptance_seconds != 15:
+            from mycelial.limits import reference_limits
+
+            # Explicit owner profiles are fixed before creating a NEW inherited
+            # goal. The default-window cases remain at 15 seconds. Composite
+            # broker/race cases use 60 seconds on the small compatibility host;
+            # neither a retry nor a policy change extends an existing goal/request.
+            with base.operator.begin() as connection:
+                active = connection.execute(
+                    text(
+                        "SELECT a.record FROM control.activation_slots s JOIN "
+                        "control.definition_activations a USING(activation_id) "
+                        "WHERE s.slot='limits'"
+                    )
+                ).scalar_one_or_none()
+            if active is not None:
+                restore_limits = active["definitionRef"]
+            else:
+                defaults = reference_limits()
+                defaults["name"] = "restore-defaults-" + uuid4().hex
+                e.policies.register("limits", defaults, command_id=uuid4())
+                restore_limits = definition_reference(defaults)
+            limits = reference_limits()
+            limits.update(
+                name="composite-work-" + uuid4().hex,
+                acceptanceSeconds=acceptance_seconds,
+                inputDeliverySeconds=acceptance_seconds + 30,
+                completionSeconds=acceptance_seconds + 120,
+            )
+            e.policies.register("limits", limits, command_id=uuid4())
+            activation = e.policies.change(
+                "limits",
+                definition_reference(limits),
+                active["revision"] if active is not None else 0,
+                command_id=uuid4(),
+            )
+            long_limit_revision = activation["revision"]
+            policies.register("limits", limits, command_id=uuid4())
+            policies.change("limits", definition_reference(limits), 0, command_id=uuid4())
+            _, goals, original_owner, original_peer, original_provider, original_goal = (
+                original_case
+            )
+            long_goal = goals.submit(
+                original_owner,
+                rfc8785.dumps(
+                    {
+                        "commandId": str(uuid4()),
+                        "goalId": str(uuid4()),
+                        "goalTypeRef": original_goal["goalTypeRef"],
+                        "requestLimit": 5,
+                    }
+                ),
+            )
+            e.case = (base, goals, original_owner, original_peer, original_provider, long_goal)
         yield WorkEnvironment(
             e,
             settings,
@@ -416,8 +479,28 @@ def work_environment(disclosure_environment: DisclosureEnvironment) -> Iterator[
             client,
             container,
             source_policy,
+            root_settings,
+            acceptance_seconds,
         )
     finally:
+        if long_goal is not None:
+            _, goals, original_owner, _, _, _ = original_case
+            current = goals.read(original_owner, UUID(long_goal["goalRef"]["goalId"]))
+            goals.change(
+                original_owner,
+                UUID(long_goal["goalRef"]["goalId"]),
+                rfc8785.dumps(
+                    {
+                        "commandId": str(uuid4()),
+                        "goalId": long_goal["goalRef"]["goalId"],
+                        "expectedRevision": current["revision"],
+                        "command": "cancel",
+                    }
+                ),
+            )
+        e.case = original_case
+        if restore_limits is not None and long_limit_revision is not None:
+            e.policies.change("limits", restore_limits, long_limit_revision, command_id=uuid4())
         for sdk in (policies, approvals, network, source, preflight, units, client):
             sdk.close()
         for credentials in (requester, provider, owner, provider_network_session):
@@ -817,3 +900,224 @@ def test_changed_content_contract_and_application_schema_have_safe_denials(
     assert declined["decision"] == "declined" and declined["decline"] == {"code": "invalid_request"}
     assert "taskRef" not in declined
 
+
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
+def test_requester_separates_own_work_permission_and_restores_same_acceptance(
+    work_environment: WorkEnvironment,
+) -> None:
+    from mycelial.services.requester import WorkPeer, WorkRequester, WorkSearchScope
+    from mycelial.services.settings import ServiceFault
+
+    e = work_environment
+    base, goals, owner, identity, _, goal = e.disclosure.case
+    content = e.disclosure.origins.register_original(
+        owner,
+        uuid4(),
+        rfc8785.dumps(
+            {
+                "decisionMetadata": {"format": "json", "size": 10},
+                "inputDelivery": {"mode": "deferred", "inputRequired": True},
+                "constraints": {},
+            }
+        ),
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=10),
+        allow_minimal_control=True,
+    )
+    opaque = object()
+    now = datetime.now(UTC)
+    scope = WorkSearchScope(
+        scope_id=uuid4(),
+        identity=identity,
+        goal_id=UUID(goal["goalRef"]["goalId"]),
+        operation_id=uuid4(),
+        artifact_ids=frozenset({content.artifact_id}),
+        started_at=now,
+        accept_by=now + timedelta(seconds=e.acceptance_seconds),
+        input_due_by=now + timedelta(seconds=e.acceptance_seconds + 30),
+        complete_by=now + timedelta(seconds=e.acceptance_seconds + 120),
+    )
+
+    def context(connection: Any, session: object) -> WorkSearchScope:
+        if session is not opaque:
+            raise ServiceFault("context_unavailable", 403)
+        return scope
+
+    def restore() -> WorkRequester:
+        return WorkRequester(
+            base.authority.store,
+            network=base.agent,
+            peers={UUID(e.settings.instance_id): WorkPeer(e.client, e.preflight)},
+            units={UUID(base.agent_settings.instance_id): e.units},
+            originals={UUID(base.agent_settings.instance_id): e.source},
+            authority=base.gate,
+            context_authority=context,
+            compatibility_only=True,
+        )
+
+    requester = restore()
+    # Sharing permission and a root allowance do not authorize a work request.
+    with pytest.raises(ServiceFault, match="policy_denied"):
+        requester.start(opaque, content.artifact_id, "echo")
+    assert goals.read(owner, scope.goal_id)["workBudget"]["requestsUsed"] == 0
+    policy = e.disclosure.policies.read(e.source_policy["definitionRef"])["body"]
+    policy.update(name="send-work-" + uuid4().hex)
+    policy["rules"].append(
+        {
+            "ruleId": "request-echo",
+            "operations": ["work.request"],
+            "when": {"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
+            "effect": "allow",
+            "reasonCode": "owner_policy",
+        }
+    )
+    e.disclosure.policies.register("policy", policy, command_id=uuid4())
+    e.disclosure.policies.change(
+        "policy", definition_reference(policy), e.source_policy["revision"], command_id=uuid4()
+    )
+    requester.start(opaque, content.artifact_id, "echo")
+    until = time.monotonic() + 12
+    while True:
+        result = requester.advance(opaque)
+        if result["state"] == "accepted" or time.monotonic() >= until:
+            break
+        time.sleep(0.2)
+    assert result["state"] == "accepted", result
+    assert result["candidateCount"] == 1
+    assert result["requestCount"] == 1 and result["attemptsUsed"] == 1
+    resumed = restore().advance(opaque)
+    assert resumed["taskRef"] == result["taskRef"]
+    assert resumed["requestCount"] == 1 and resumed["completeBy"] == timestamp(scope.complete_by)
+    assert goals.read(owner, scope.goal_id)["workBudget"]["requestsUsed"] == 1
+
+
+def test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task(
+    work_environment: WorkEnvironment,
+) -> None:
+    import httpx2
+
+    from mycelial.services.settings import ServiceFault
+    from tools.service_fixture import wait_for_service_ready
+
+    e = work_environment
+    message, permission = request_with_disclosure(e)
+    recorded: list[dict[str, Any]] = []
+
+    def lose_reply(request: httpx2.Request) -> httpx2.Response:
+        with httpx2.Client(
+            verify=e.disclosure.case[0].fixture.tls, trust_env=False, timeout=10
+        ) as http:
+            response = http.request(
+                request.method,
+                str(request.url),
+                content=request.content,
+                headers=dict(request.headers),
+            )
+        assert response.status_code == 202
+        recorded.append(response.json())
+        raise httpx2.ReadTimeout("synthetic reply loss after real durable delivery")
+
+    lossy = WorkClient(
+        e.settings.public_origin,
+        UUID(e.settings.instance_id),
+        UUID(message["senderAgentId"]),
+        e.requester,
+        tls=e.disclosure.case[0].fixture.tls,
+        transport=httpx2.MockTransport(lose_reply),
+    )
+    try:
+        with pytest.raises(ServiceFault, match="temporarily_unavailable"):
+            lossy.deliver(message, disclosure_receipt=permission)
+    finally:
+        lossy.close()
+    decision = decided(e, UUID(message["payload"]["requestId"]))
+    assert decision["decision"] == "accepted"
+    fixture = e.disclosure.case[0].fixture
+    fixture.docker("restart", "--time", "1", e.container)
+    wait_for_service_ready(fixture, e.settings, e.container)
+    assert e.client.deliver(message, disclosure_receipt=permission) == recorded[0]
+    restored = e.client.request(UUID(message["payload"]["requestId"]))
+    assert restored["taskRef"] == decision["taskRef"]
+    task = e.client.task(UUID(restored["taskRef"]["taskId"]))
+    assert task["executionObservation"]["state"] == "not_started"
+    assert task["acceptedTerms"] == decision["acceptedTerms"]
+    assert (
+        e.disclosure.case[1].read(
+            e.disclosure.case[2], UUID(message["payload"]["rootGoalRef"]["goalId"])
+        )["workBudget"]["requestsUsed"]
+        == 1
+    )
+
+
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
+def test_concurrent_admission_counts_input_waits_against_pending_capacity(
+    work_environment: WorkEnvironment,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from mycelial.limits import reference_limits
+    from mycelial.services.settings import ServiceFault
+
+    e = work_environment
+    limits = reference_limits()
+    limits.update(
+        name="pending-one-" + uuid4().hex,
+        pendingTaskLimit=1,
+        runningTaskLimit=1,
+        acceptanceSeconds=e.acceptance_seconds,
+        inputDeliverySeconds=e.acceptance_seconds + 30,
+        completionSeconds=e.acceptance_seconds + 120,
+    )
+    current_limits = next(
+        item
+        for item in e.policies.activations()["items"]
+        if item["kind"] == "limits" and item["state"] == "active"
+    )
+    e.policies.register("limits", limits, command_id=uuid4())
+    e.policies.change(
+        "limits", definition_reference(limits), current_limits["revision"], command_id=uuid4()
+    )
+    requests = [
+        request_with_disclosure(
+            e,
+            accept_seconds=e.acceptance_seconds,
+            input_seconds=e.acceptance_seconds + 30,
+            complete_seconds=e.acceptance_seconds + 120,
+        )
+        for _ in range(2)
+    ]
+    barrier = Barrier(2)
+
+    def deliver(item: tuple[dict[str, Any], UUID]) -> dict[str, Any]:
+        barrier.wait(timeout=10)
+        for retry in range(3):
+            try:
+                return e.client.deliver(item[0], disclosure_receipt=item[1])
+            except ServiceFault as error:
+                delay = 2**retry
+                if (
+                    error.status != 429
+                    or retry == 2
+                    or (
+                        datetime.now(UTC) + timedelta(seconds=delay)
+                        >= datetime.fromisoformat(item[0]["payload"]["acceptBy"])
+                    )
+                ):
+                    raise
+                # Ingress overload permits a bounded transport retry of this
+                # exact message/unit, never a replacement business request.
+                time.sleep(delay)
+        raise AssertionError("bounded delivery loop did not terminate")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        receipts = list(pool.map(deliver, requests))
+    assert all(receipt["state"] == "recorded" for receipt in receipts)
+    decisions = [decided(e, UUID(message["payload"]["requestId"])) for message, _ in requests]
+    assert sorted(result["decision"] for result in decisions) == ["accepted", "declined"]
+    refused = next(result for result in decisions if result["decision"] == "declined")
+    assert refused["decline"] == {"code": "busy"} and "taskRef" not in refused
+    accepted = next(result for result in decisions if result["decision"] == "accepted")
+    task = e.client.task(UUID(accepted["taskRef"]["taskId"]))
+    assert task["waitReasons"] == ["input_missing"]
+    assert task["executionObservation"]["state"] == "not_started"

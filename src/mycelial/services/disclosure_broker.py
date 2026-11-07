@@ -79,6 +79,7 @@ class DisclosureScope:
     artifact_ids: frozenset[UUID]
     purposes: frozenset[str]
     inherited_limits: tuple[dict[str, int], ...] = ()
+    dispatch_allowed: bool = True
 
 
 ContextAuthority = Callable[[Connection, object], DisclosureScope]
@@ -394,6 +395,8 @@ class DisclosureBroker:
     ) -> tuple[datetime, RegisteredContent]:
         body = row["body"]
         if phase in {"claim", "io"}:
+            if scope.dispatch_allowed is not True:
+                raise ServiceFault("enclosing_action_unclaimed", 403)
             check_disk(connection, dispatch=True)
         if row["artifact_id"] not in scope.artifact_ids or body["purpose"] not in scope.purposes:
             raise ServiceFault("context_unavailable", 403)
