@@ -459,7 +459,11 @@ def test_owner_cli_uses_real_mfa_and_never_launches_work(
     proposed = propose(e, 110)
     identifier = proposed.intent["approvalRef"]
     before = list(b.destination.effects)
-    trust = b.authority.agent_settings.trusts[0].profile()
+    trust = (
+        b.authority.agent_settings.trusts[0]
+        .model_copy(update={"audiences": [HUMAN_AUDIENCE]})
+        .profile()
+    )
     principal = PrincipalIdentity(
         UUID(HUMAN_SUBJECT),
         trust.issuer,
@@ -841,3 +845,104 @@ def test_proposal_quota_fault_rolls_back_approval_and_action_together(
             connection.execute(
                 text("UPDATE control.storage_usage SET control_bytes=:prior"), {"prior": previous}
             )
+
+
+def activate_approval_limit(e: Environment, seconds: int) -> None:
+    """Activate a reviewed local security lifetime through the real policy store."""
+    import rfc8785
+
+    from mycelial.identity.models import AuthenticatedIdentity
+    from mycelial.limits import reference_limits
+    from mycelial.services.pagination import PageQuery
+
+    b = e.broker
+    identity = AuthenticatedIdentity(
+        UUID(int=301), UUID(b.authority.agent_settings.instance_id), "harness", "fresh"
+    )
+    page = b.policy.activations(identity, PageQuery())
+    revision = next(
+        (
+            item["revision"]
+            for item in page["items"]
+            if item["kind"] == "limits" and item["state"] == "active"
+        ),
+        0,
+    )
+    body = reference_limits()
+    body.update(name=f"approval-limit-{uuid4().hex}", approvalSeconds=seconds)
+    b.policy.register(
+        identity, rfc8785.dumps({"commandId": str(uuid4()), "kind": "limits", "body": body})
+    )
+    b.policy.change(
+        identity,
+        rfc8785.dumps(
+            {
+                "commandId": str(uuid4()),
+                "expectedRevision": revision,
+                "kind": "limits",
+                "definitionRef": definition_reference(body),
+                "command": "activate",
+            }
+        ),
+    )
+
+
+@pytest.mark.parametrize("source", ["inherited", "local"])
+@pytest.mark.parametrize("boundary", ["claim", "io"])
+def test_effective_approval_lifetime_binds_claim_and_queued_io(
+    environment: Environment, source: str, boundary: str
+) -> None:
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from dataclasses import replace
+    from datetime import UTC, datetime
+
+    from tests.integration.test_broker_postgres import context_authority, make_broker
+    from tools.broker_fixture import GateHttp
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 117)
+    granted = grant(e, proposed)
+    before = list(b.destination.effects)
+    http = GateHttp(tls=b.destination.tls)
+    broker = make_broker(b, http)
+    if source == "inherited":
+        # Installed context supplies an accepted ancestor's tighter bound. A
+        # received request or model assertion cannot change this authority.
+        broker.context_authority = lambda connection, session: replace(
+            context_authority(b.authority, connection, session),
+            inherited_limits=({"approvalSeconds": 1},),
+        )
+
+    def tighten_and_wait() -> None:
+        if source == "local":
+            activate_approval_limit(e, 1)
+        elapsed = (datetime.now(UTC) - datetime.fromisoformat(granted["grantedAt"])).total_seconds()
+        time.sleep(max(0, 1.05 - elapsed))
+
+    try:
+        identifier = UUID(proposed.intent["actionId"])
+        if boundary == "claim":
+            tighten_and_wait()
+            http.released.set()
+            stopped = broker.resume_approval(b.session, identifier)
+        else:
+            with ThreadPoolExecutor(max_workers=1) as workers:
+                future = workers.submit(broker.resume_approval, b.session, identifier)
+                try:
+                    assert http.entered.wait(10)
+                    tighten_and_wait()
+                finally:
+                    http.released.set()
+                stopped = future.result(timeout=15)
+        assert stopped.receipt is not None
+        assert stopped.receipt["effectState"] == "confirmed_not_applied"
+        assert b.destination.effects == before
+        if boundary == "io":
+            assert e.client.read(UUID(proposed.intent["approvalRef"]))["state"] == "consumed"
+    finally:
+        http.released.set()
+        http.close()
+        if source == "local":
+            activate_approval_limit(e, 60)
