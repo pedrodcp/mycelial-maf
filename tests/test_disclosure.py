@@ -97,3 +97,73 @@ def test_recipient_claim_is_online_exact_and_repeated_reads_do_not_create_permit
     finally:
         client.close()
         session.close()
+
+
+def test_preflight_receipt_is_bound_to_the_exact_offer_and_recipient() -> None:
+    from mycelial.services.disclosure_client import DisclosureClient
+
+    authority, sender, recipient = uuid4(), uuid4(), uuid4()
+    binding: dict[str, Any] = {
+        "actionId": str(uuid4()),
+        "transferId": str(uuid4()),
+        "senderAgentId": str(sender),
+        "recipientAgentId": str(recipient),
+        "context": {"kind": "goal", "goalRef": {"agentId": str(sender), "goalId": str(uuid4())}},
+        "dataSha256": "a" * 64,
+        "purpose": "decision_metadata",
+        "deleteBy": "2026-11-08T12:00:00Z",
+        "completeBy": "2026-11-07T12:10:00Z",
+        "originRefs": [
+            {
+                "authorityAgentId": str(authority),
+                "artifactId": str(uuid4()),
+                "originalOwnerId": str(uuid4()),
+                "sha256": "b" * 64,
+            }
+        ],
+    }
+    body: dict[str, Any] = {
+        "binding": binding,
+        "decisions": [
+            {
+                "originRef": binding["originRefs"][0],
+                "disclosureId": str(uuid4()),
+                "requestSha256": "c" * 64,
+            }
+        ],
+    }
+    receipt = {
+        key: binding[key]
+        for key in ("actionId", "transferId", "senderAgentId", "recipientAgentId", "dataSha256")
+    }
+    receipt.update(
+        receiptId=str(uuid4()),
+        offerSha256=hashlib.sha256(rfc8785.dumps(body)).hexdigest(),
+        expiresAt=binding["completeBy"],
+    )
+
+    def respond(call: httpx2.Request) -> httpx2.Response:
+        if call.url.host == "identity.test":
+            return httpx2.Response(
+                200, json={"access_token": "synthetic", "token_type": "DPoP", "expires_in": 300}
+            )
+        assert call.url.path == f"/v1/agents/{recipient}/disclosure-offers"
+        return httpx2.Response(202, json=receipt)
+
+    transport = httpx2.MockTransport(respond)
+    session = ServiceTokenClient(
+        "peer",
+        "https://identity.test/token",
+        RSAKey.generate_key(2048, parameters={"kid": "1"}),
+        ECKey.generate_key("P-256"),
+        transport=transport,
+    )
+    client = DisclosureClient("https://recipient.test/", recipient, session, transport=transport)
+    try:
+        assert client.offer(body) == receipt
+        receipt["recipientAgentId"] = str(sender)
+        with pytest.raises(ServiceFault, match="invalid_service_response"):
+            client.offer(body)
+    finally:
+        client.close()
+        session.close()

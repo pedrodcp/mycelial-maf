@@ -25,6 +25,8 @@ from mycelial.services.allocations import AllocationStore
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import AuthorityStore
 from mycelial.services.delivery import DeliveryStore
+from mycelial.services.disclosure_offers import DisclosureInbox
+from mycelial.services.disclosures import DisclosureStore
 from mycelial.services.goals import GoalStore
 from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
@@ -348,6 +350,8 @@ def create_app(
     approvals: ApprovalStore | None = None,
     goals: GoalStore | None = None,
     allocations: AllocationStore | None = None,
+    disclosures: DisclosureStore | None = None,
+    disclosure_inbox: DisclosureInbox | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -537,7 +541,7 @@ def create_app(
                 )
             )
 
-        async def allocation_identity(request: Request, agent_id: str, scope: str) -> Any:
+        async def peer_identity(request: Request, agent_id: str, scope: str) -> Any:
             if agent_id != runtime.settings.instance_id:
                 raise ServiceFault("not_found", 404)
             identity = await shared.run(
@@ -556,7 +560,7 @@ def create_app(
 
         @app.post("/v1/agents/{agent_id}/allocations")
         async def allocate_unit(request: Request, agent_id: str) -> JSONResponse:
-            identity = await allocation_identity(request, agent_id, "peer:budget:allocate")
+            identity = await peer_identity(request, agent_id, "peer:budget:allocate")
             if allocations is None:
                 raise ServiceFault("allocation_authority_unavailable")
             return JSONResponse(
@@ -567,11 +571,57 @@ def create_app(
 
         @app.post("/v1/agents/{agent_id}/allocations/claims")
         async def claim_unit(request: Request, agent_id: str) -> JSONResponse:
-            identity = await allocation_identity(request, agent_id, "peer:budget:claim")
+            identity = await peer_identity(request, agent_id, "peer:budget:claim")
             if allocations is None:
                 raise ServiceFault("allocation_authority_unavailable")
             return JSONResponse(
                 await shared.run(allocations.claim, identity, await request.body(), control=False)
+            )
+
+        @app.post("/v1/agents/{agent_id}/disclosure-offers")
+        async def offer_disclosure(request: Request, agent_id: str) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:disclosure:request")
+            if disclosure_inbox is None:
+                raise ServiceFault("disclosure_authority_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    disclosure_inbox.submit, identity, await request.body(), control=False
+                ),
+                status_code=202,
+            )
+
+        @app.post("/v1/agents/{agent_id}/disclosures")
+        async def request_disclosure(request: Request, agent_id: str) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:disclosure:request")
+            if disclosures is None:
+                raise ServiceFault("disclosure_authority_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    disclosures.request, identity, await request.body(), control=False
+                ),
+                status_code=202,
+            )
+
+        @app.post("/v1/agents/{agent_id}/disclosures/claims")
+        async def claim_disclosure(request: Request, agent_id: str) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:disclosure:claim")
+            if disclosures is None:
+                raise ServiceFault("disclosure_authority_unavailable")
+            return JSONResponse(
+                await shared.run(disclosures.claim, identity, await request.body(), control=False)
+            )
+
+        @app.get("/v1/agents/{agent_id}/disclosures/{disclosure_id}")
+        async def read_disclosure(
+            request: Request, agent_id: str, disclosure_id: str
+        ) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:disclosure:read")
+            if disclosures is None:
+                raise ServiceFault("disclosure_authority_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    disclosures.read, identity, approval_identifier(disclosure_id), control=False
+                )
             )
 
         @app.post("/v1/agents/{agent_id}/events")

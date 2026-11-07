@@ -18,7 +18,7 @@ import tomllib
 from tools.identity_fixture import ROOT, pinned_image
 
 
-def prepare_image() -> str:
+def prepare_image(*, image: str = "mycelial-service-compat:local") -> str:
     """Download hash-verified wheels then build with network access disabled."""
     directory = ROOT / ".runtime/service-image"
     directory.mkdir(parents=True, exist_ok=True)
@@ -69,7 +69,6 @@ def prepare_image() -> str:
             f"{hashlib.sha256(artifact.read_bytes()).hexdigest()}\n"
         )
     shutil.copyfile(ROOT / "deploy/Dockerfile.service", directory / "Dockerfile")
-    image = "mycelial-service-compat:local"
     run(
         [
             "docker",

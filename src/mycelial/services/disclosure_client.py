@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ssl
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -29,11 +30,13 @@ class DisclosureClient:
         *,
         tls: ssl.SSLContext | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
+        on_token: Callable[[str], None] | None = None,
     ) -> None:
         """Pin an operator/directory-verified endpoint independently of content assertions."""
         if canonical_uri(origin) != origin or not origin.endswith("/"):
             raise ValueError("canonical_service_origin_required")
         self.agent, self.session = authority_agent, session
+        self.on_token = on_token
         self.base = f"{origin}v1/agents/{authority_agent}/disclosures"
         self._http = IdentityHttp(tls, transport, request_deadline=10)
 
@@ -73,6 +76,7 @@ class DisclosureClient:
             "DisclosureRecord",
             status,
             None if body is None else rfc8785.dumps(body),
+            on_token=self.on_token,
         )
 
     def request(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -104,6 +108,44 @@ class DisclosureClient:
             request,
         )
         if record["claimState"] != "claimed":
+            raise ServiceFault("invalid_service_response")
+        return record
+
+    def offer(self, offer: dict[str, Any]) -> dict[str, Any]:
+        """Preflight decision references; the returned receipt grants no task or input access."""
+        import hashlib
+        from datetime import datetime
+
+        validate_record("DisclosureOffer", offer)
+        binding = offer["binding"]
+        if binding["recipientAgentId"] != str(self.agent) or len(rfc8785.dumps(offer)) > 65536:
+            raise ServiceFault("invalid_request", 400)
+        record = authenticated_request(
+            self._http,
+            self.session,
+            "POST",
+            self.base.removesuffix("disclosures") + "disclosure-offers",
+            "peer:disclosure:request",
+            "DisclosureOfferReceipt",
+            202,
+            rfc8785.dumps(offer),
+            on_token=self.on_token,
+        )
+        if (
+            record["offerSha256"] != hashlib.sha256(rfc8785.dumps(offer)).hexdigest()
+            or any(
+                record[key] != binding[key]
+                for key in (
+                    "actionId",
+                    "transferId",
+                    "senderAgentId",
+                    "recipientAgentId",
+                    "dataSha256",
+                )
+            )
+            or datetime.fromisoformat(record["expiresAt"])
+            > min(datetime.fromisoformat(binding[key]) for key in ("completeBy", "deleteBy"))
+        ):
             raise ServiceFault("invalid_service_response")
         return record
 

@@ -27,11 +27,14 @@ from mycelial.services.authority import AuthorityStore, LiveAuthority
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
 from mycelial.services.delivery import DeliveryStore
+from mycelial.services.disclosure_offers import DisclosureInbox
+from mycelial.services.disclosures import DisclosureStore
 from mycelial.services.goals import GoalStore
 from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
 from mycelial.services.membership_publisher import MembershipPublisher, load_publisher_profile
 from mycelial.services.network import NetworkStore
 from mycelial.services.network_client import NetworkClient
+from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.policy import PolicyStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -263,6 +266,7 @@ def serve(settings: ServiceSettings) -> None:
     runtime: ServiceRuntime | None = None
     network_client: NetworkClient | None = None
     network_session = None
+    peer_clients = None
     publisher = None
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
     try:
@@ -303,6 +307,12 @@ def serve(settings: ServiceSettings) -> None:
                     issuer=settings.network_issuer,
                     principal=profile.principal_id,
                 )
+        disclosure_inbox = None
+        if settings.peer_agent_profile is not None:
+            peer_clients = PeerAuthorityClients(store)
+            disclosure_inbox = DisclosureInbox(
+                store, peer_clients.clients, authority, outgoing_guard=peer_clients.assert_current
+            )
         coordinator = (
             DeliveryCoordinator(delivery, authority=authority) if delivery is not None else None
         )
@@ -318,6 +328,8 @@ def serve(settings: ServiceSettings) -> None:
                 policy=PolicyStore(store) if settings.kind == "agent" else None,
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
+                disclosure_inbox=disclosure_inbox,
+                disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
                 allocations=AllocationStore(GoalStore(store), authority)
                 if settings.kind == "agent"
                 else None,
@@ -332,6 +344,8 @@ def serve(settings: ServiceSettings) -> None:
                 policy=PolicyStore(store) if settings.kind == "agent" else None,
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
+                disclosure_inbox=disclosure_inbox,
+                disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
                 allocations=AllocationStore(GoalStore(store), authority)
                 if settings.kind == "agent"
                 else None,
@@ -349,6 +363,8 @@ def serve(settings: ServiceSettings) -> None:
             runtime.close()
         if publisher is not None:
             publisher.close()
+        if peer_clients is not None:
+            peer_clients.close()
         if network_client is not None:
             network_client.close()
         if network_session is not None:

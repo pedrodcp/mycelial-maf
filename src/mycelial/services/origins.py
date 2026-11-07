@@ -1,0 +1,326 @@
+"""Register original content under its owner and retain exact, revocable provenance.
+
+These are installed ingestion/compatibility interfaces, not peer registration
+routes. Artifact streaming belongs to ticket 26. A peer-supplied origin reference
+can select an existing record but cannot register ownership or grant consent.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any, cast
+from uuid import UUID
+
+import rfc8785
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.services.contracts import validate_record
+from mycelial.services.database import require_schema
+from mycelial.services.policy import PolicyStore
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import ControlStore, charge
+
+ORIGIN_BYTES = 2048
+INLINE_CONTENT_BYTES = 1048576
+ORIGIN_METADATA_BYTES = 16384
+
+
+@dataclass(frozen=True)
+class RegisteredContent:
+    """Expose immutable retained bytes and independent metadata copies, never a permission."""
+
+    artifact_id: UUID
+    data: bytes = field(repr=False)
+    _metadata: bytes = field(repr=False)
+    revision: int
+    control_retention_allowed: bool
+
+    @property
+    def origin_ref(self) -> dict[str, Any]:
+        """Return the exact original identity without exposing mutable retained state."""
+        return cast(dict[str, Any], json.loads(self._metadata)["originRef"])
+
+    @property
+    def retention(self) -> dict[str, Any]:
+        """Return owner-private lineage/retention as a fresh copy."""
+        return cast(dict[str, Any], json.loads(self._metadata)["retention"])
+
+
+class OriginStore:
+    """Keep owner-provisioned original identity separate from peer disclosure assertions."""
+
+    def __init__(self, store: ControlStore) -> None:
+        """Bind original ownership to one provisioned local agent/owner."""
+        self.store = store
+        self.policy = PolicyStore(store)
+
+    def lock(self, connection: Connection) -> None:
+        """Serialize registration/consent with policy changes and disclosure claims."""
+        require_schema(connection, runtime=True)
+        self.store.check_clock(connection)
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+
+    def _owner(self, connection: Connection, identity: AuthenticatedIdentity) -> None:
+        self.lock(connection)
+        self.store.authorize(
+            connection, identity.principal_id, "owner:artifact:manage", identity.receiver_id
+        )
+        self.store.assert_identity_current(connection, identity)
+
+    def load(self, connection: Connection, artifact: UUID) -> RegisteredContent:
+        """Resolve private bytes; a surviving control reference cannot authorise missing content."""
+        row = (
+            connection.execute(
+                text(
+                    "SELECT c.*,p.metadata,p.data FROM control.origin_contents c LEFT JOIN "
+                    "payload.origin_contents p USING(artifact_id) WHERE c.artifact_id=:id"
+                ),
+                {"id": artifact},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ServiceFault("not_found", 404)
+        if row["metadata"] is None or row["data"] is None:
+            raise ServiceFault("content_expired", 410)
+        metadata = rfc8785.dumps(row["metadata"])
+        data = bytes(row["data"])
+        if (
+            len(metadata) > ORIGIN_METADATA_BYTES
+            or len(data) > INLINE_CONTENT_BYTES
+            or hashlib.sha256(metadata).hexdigest() != row["metadata_sha256"]
+            or hashlib.sha256(data).hexdigest() != row["content_sha256"]
+        ):
+            raise ServiceFault("origin_unavailable")
+        body = row["metadata"]
+        validate_record("DataOriginRef", body["originRef"])
+        validate_record("RetentionBinding", body["retention"])
+        reference = body["originRef"]
+        if (
+            reference["sha256"] != row["content_sha256"]
+            or reference["authorityAgentId"] != self.store.settings.instance_id
+            or reference["originalOwnerId"] != self.store.settings.owner_id
+            or reference["artifactId"] != str(artifact)
+            or reference not in body["retention"]["originRefs"]
+        ):
+            raise ServiceFault("origin_unavailable")
+        if datetime.now(UTC) >= datetime.fromisoformat(body["retention"]["deleteBy"]):
+            raise ServiceFault("content_expired", 410)
+        return RegisteredContent(
+            artifact, data, metadata, row["revision"], row["control_retention_allowed"]
+        )
+
+    def register_original(
+        self,
+        identity: AuthenticatedIdentity,
+        artifact: UUID,
+        data: bytes,
+        *,
+        classification: str,
+        delete_by: datetime,
+        allow_minimal_control: bool = False,
+    ) -> RegisteredContent:
+        """Register owner-ingested original data, never a peer's portable origin assertion."""
+        return self._register_content(
+            identity,
+            artifact,
+            data,
+            classification=classification,
+            delete_by=delete_by,
+            allow_minimal_control=allow_minimal_control,
+        )
+
+    def register_derived(
+        self,
+        identity: AuthenticatedIdentity,
+        artifact: UUID,
+        data: bytes,
+        *,
+        sources: tuple[UUID, ...],
+        classification: str,
+        delete_by: datetime,
+        allow_minimal_control: bool = False,
+    ) -> RegisteredContent:
+        """Preserve every registered source authority and its earlier deletion bound."""
+        if not sources or len(sources) > 64 or len(set(sources)) != len(sources):
+            raise ServiceFault("invalid_request", 400)
+        return self._register_content(
+            identity,
+            artifact,
+            data,
+            sources=sources,
+            classification=classification,
+            delete_by=delete_by,
+            allow_minimal_control=allow_minimal_control,
+        )
+
+    def _register_content(
+        self,
+        identity: AuthenticatedIdentity,
+        artifact: UUID,
+        data: bytes,
+        *,
+        sources: tuple[UUID, ...] = (),
+        classification: str,
+        delete_by: datetime,
+        allow_minimal_control: bool = False,
+    ) -> RegisteredContent:
+        """Register exact owner data; consent defaults denied and cannot be asserted by a peer."""
+        if type(data) is not bytes or len(data) > INLINE_CONTENT_BYTES:
+            raise ServiceFault("payload_too_large", 413)
+        if (
+            type(allow_minimal_control) is not bool
+            or delete_by.tzinfo is None
+            or datetime.now(UTC) >= delete_by
+        ):
+            raise ServiceFault("invalid_request", 400)
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                self._owner(connection, identity)
+                policy, _ = self.policy.current(connection, "policy")
+                source_contents = [self.load(connection, source) for source in sources]
+                source_refs: list[dict[str, Any]] = []
+                source_delete_by: list[str] = []
+                all_origins: dict[bytes, dict[str, Any]] = {}
+                for source in source_contents:
+                    source_retention = source.retention
+                    if source_retention["classification"] != classification:
+                        # No implicit declassification or invented ordering of
+                        # application-defined classification labels is allowed.
+                        raise ServiceFault("classification_conflict", 403)
+                    delete_by = min(delete_by, datetime.fromisoformat(source_retention["deleteBy"]))
+                    source_reference = source.origin_ref
+                    source_refs.append(
+                        {
+                            "ownerAgentId": source_reference["authorityAgentId"],
+                            "artifactId": source_reference["artifactId"],
+                            "sha256": source_reference["sha256"],
+                        }
+                    )
+                    source_delete_by.append(source_retention["deleteBy"])
+                    for origin in source_retention["originRefs"]:
+                        all_origins[rfc8785.dumps(origin)] = origin
+                        if len(all_origins) > 64:
+                            raise ServiceFault("payload_too_large", 413)
+                digest = hashlib.sha256(data).hexdigest()
+                reference: dict[str, Any] = {
+                    "authorityAgentId": self.store.settings.instance_id,
+                    "artifactId": str(artifact),
+                    "sha256": digest,
+                    "originalOwnerId": self.store.settings.owner_id,
+                }
+                validate_record("DataOriginRef", reference)
+                all_origins[rfc8785.dumps(reference)] = reference
+                if len(all_origins) > 64:
+                    raise ServiceFault("payload_too_large", 413)
+                # Collection time belongs to first registration, not an identical
+                # retry; recover it before fingerprinting immutable metadata.
+                existing = connection.execute(
+                    text("SELECT metadata FROM payload.origin_contents WHERE artifact_id=:id"),
+                    {"id": artifact},
+                ).scalar_one_or_none()
+                collected = (
+                    existing["retention"]["collectedAt"]
+                    if existing is not None
+                    else datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                )
+                retention: dict[str, Any] = {
+                    "originalOwnerId": self.store.settings.owner_id,
+                    "collectedAt": collected,
+                    "deleteBy": delete_by.astimezone(UTC).isoformat().replace("+00:00", "Z"),
+                    "classification": classification,
+                    "sourceRefs": source_refs,
+                    "sourceDeleteBy": source_delete_by,
+                    "originRefs": list(all_origins.values()),
+                    "policyRef": existing["retention"]["policyRef"]
+                    if existing is not None
+                    else policy["definitionRef"],
+                }
+                validate_record("RetentionBinding", retention)
+                metadata: dict[str, Any] = {
+                    "originRef": reference,
+                    "retention": retention,
+                    "initialControlRetentionAllowed": allow_minimal_control,
+                }
+                encoded = rfc8785.dumps(metadata)
+                if len(encoded) > ORIGIN_METADATA_BYTES:
+                    raise ServiceFault("payload_too_large", 413)
+                fingerprint = hashlib.sha256(encoded).hexdigest()
+                prior = (
+                    connection.execute(
+                        text("SELECT * FROM control.origin_contents WHERE artifact_id=:id"),
+                        {"id": artifact},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if prior is not None:
+                    if prior["content_sha256"] != digest or prior["metadata_sha256"] != fingerprint:
+                        raise ServiceFault("conflict", 409)
+                    return self.load(connection, artifact)
+                charge(connection, ORIGIN_BYTES, len(data) + len(encoded))
+                connection.execute(
+                    text(
+                        "INSERT INTO control.origin_contents VALUES "
+                        "(:id,:digest,:metadata,1,:consent)"
+                    ),
+                    {
+                        "id": artifact,
+                        "digest": digest,
+                        "metadata": fingerprint,
+                        "consent": allow_minimal_control,
+                    },
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO payload.origin_contents VALUES "
+                        "(:id,CAST(:metadata AS jsonb),:data)"
+                    ),
+                    {"id": artifact, "metadata": encoded.decode(), "data": data},
+                )
+                return self.load(connection, artifact)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def read(self, identity: AuthenticatedIdentity, artifact: UUID) -> RegisteredContent:
+        """Read only this owner's retained content; no peer token has this authority."""
+        try:
+            with self.store.pools.control.begin() as connection:
+                self._owner(connection, identity)
+                return self.load(connection, artifact)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def set_consent(
+        self,
+        identity: AuthenticatedIdentity,
+        artifact: UUID,
+        *,
+        expected_revision: int,
+        allowed: bool,
+    ) -> dict[str, Any]:
+        """Require an explicit owner CAS action; revocation survives loss of raw content."""
+        if type(expected_revision) is not int or expected_revision < 1 or type(allowed) is not bool:
+            raise ServiceFault("invalid_request", 400)
+        try:
+            with self.store.pools.control.begin() as connection:
+                self._owner(connection, identity)
+                updated = connection.execute(
+                    text(
+                        "UPDATE control.origin_contents SET control_retention_allowed=:allowed,"
+                        "revision=revision+1 WHERE artifact_id=:id AND revision=:revision "
+                        "RETURNING revision"
+                    ),
+                    {"id": artifact, "allowed": allowed, "revision": expected_revision},
+                ).scalar_one_or_none()
+                if updated is None:
+                    raise ServiceFault("conflict", 409)
+                return {"artifactId": str(artifact), "revision": updated, "allowed": allowed}
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None

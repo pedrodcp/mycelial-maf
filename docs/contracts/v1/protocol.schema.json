@@ -7430,6 +7430,143 @@
         "items"
       ],
       "additionalProperties": false
+    },
+    "DisclosureOfferBinding": {
+      "type": "object",
+      "properties": {
+        "transferId": {
+          "$ref": "#/$defs/Id"
+        },
+        "actionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "senderAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "recipientAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "context": {
+          "$ref": "#/$defs/ExecutionContext"
+        },
+        "dataSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "purpose": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "deleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "completeBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "originRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DataOriginRef"
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "transferId",
+        "actionId",
+        "senderAgentId",
+        "recipientAgentId",
+        "context",
+        "dataSha256",
+        "purpose",
+        "deleteBy",
+        "completeBy",
+        "originRefs"
+      ],
+      "additionalProperties": false
+    },
+    "DisclosureDecisionRef": {
+      "type": "object",
+      "properties": {
+        "originRef": {
+          "$ref": "#/$defs/DataOriginRef"
+        },
+        "disclosureId": {
+          "$ref": "#/$defs/Id"
+        },
+        "requestSha256": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "originRef",
+        "disclosureId",
+        "requestSha256"
+      ],
+      "additionalProperties": false
+    },
+    "DisclosureOffer": {
+      "type": "object",
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/DisclosureOfferBinding"
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DisclosureDecisionRef"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "binding",
+        "decisions"
+      ],
+      "additionalProperties": false
+    },
+    "DisclosureOfferReceipt": {
+      "type": "object",
+      "properties": {
+        "actionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "transferId": {
+          "$ref": "#/$defs/Id"
+        },
+        "senderAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "recipientAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "dataSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "receiptId": {
+          "$ref": "#/$defs/Id"
+        },
+        "offerSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "expiresAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "actionId",
+        "transferId",
+        "senderAgentId",
+        "recipientAgentId",
+        "dataSha256",
+        "receiptId",
+        "offerSha256",
+        "expiresAt"
+      ],
+      "additionalProperties": false
     }
   }
 }

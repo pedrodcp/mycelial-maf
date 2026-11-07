@@ -143,6 +143,10 @@ class ServiceSettings(BaseModel):
     network_agent_profile: str | None = None
     network_ca_file: str | None = None
     membership_publisher_profile: str | None = None
+    peer_agent_profile: str | None = None
+    peer_issuer: str | None = None
+    peer_authorities: dict[str, str] = {}
+    peer_ca_file: str | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -161,6 +165,21 @@ class ServiceSettings(BaseModel):
             raise ValueError("configured_network_issuer_required")
         if self.membership_publisher_profile is not None and self.kind != "network":
             raise ValueError("network_publisher_required")
+        if self.peer_agent_profile is not None and (
+            self.kind != "agent" or self.peer_issuer not in {t.issuer for t in self.trusts}
+        ):
+            raise ValueError("agent_peer_identity_required")
+        if len(self.peer_authorities) > 64 or (
+            self.peer_authorities and self.peer_agent_profile is None
+        ):
+            raise ValueError("bounded_peer_authorities_required")
+        for agent, origin in self.peer_authorities.items():
+            if (
+                UUID(agent).version != 4
+                or canonical_uri(origin) != origin
+                or urlsplit(origin).path != "/"
+            ):
+                raise ValueError("canonical_peer_authority_required")
         UUID(self.instance_id)
         UUID(self.network_id)
         if self.owner_id is not None:

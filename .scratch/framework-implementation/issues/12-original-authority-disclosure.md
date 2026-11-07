@@ -40,3 +40,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
 
 - 2026-11-07: Claimed after merged ticket10. The user confirmed public HTTP/SDK/CLI and real compatibility boundaries for11–13, local validation/no Actions, and green-validation squash merges. Independent work uses a managed checkout while11 qualification finishes.
+
+- 2026-11-07: User selected separate explicit owner consent for minimal control retention. Store it in the owner-authorized origin registry, default denied, and check it alongside current sharing policy; peer requests cannot grant it.

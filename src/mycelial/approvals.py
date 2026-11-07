@@ -16,7 +16,14 @@ def validate_binding(value: dict[str, Any]) -> dict[str, Any]:
     validate_record("ApprovalBinding", binding)
     context = binding["context"]
     local = context.get("taskRef", context.get("goalRef"))
-    if local is not None and local["agentId"] != binding["agentId"]:
+    # An original data authority can approve disclosure for another agent's
+    # exact context. This grants data permission only; execution approvals must
+    # still refer to their own local context and never adopt remote authority.
+    if (
+        local is not None
+        and local["agentId"] != binding["agentId"]
+        and binding["operationKind"] != "share.input"
+    ):
         raise ServiceFault("invalid_request", 400)
     if context["kind"] == "task" and datetime.fromisoformat(
         binding["authorityEndsAt"]
