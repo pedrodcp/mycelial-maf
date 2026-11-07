@@ -381,7 +381,12 @@ def write_config(path: Path, settings: ServiceSettings) -> None:
     lines = [
         f"{key} = {json.dumps(value)}"
         for key, value in data.items()
-        if key not in {"database", "trusts"} and value is not None
+        if key not in {"database", "trusts", "peer_authorities"} and value is not None
+    ]
+    lines += ["", "[peer_authorities]"]
+    lines += [
+        f"{json.dumps(key)} = {json.dumps(value)}"
+        for key, value in settings.peer_authorities.items()
     ]
     lines += ["", "[database]"]
     lines += [f"{key} = {json.dumps(value)}" for key, value in data["database"].items()]
@@ -420,24 +425,30 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
         if trust.ca_file:
             write_private(directory / f"issuer-{index}.crt", Path(trust.ca_file).read_bytes())
             data["trusts"][index]["ca_file"] = f"/service/issuer-{index}.crt"
-    if settings.network_agent_profile is not None:
-        from mycelial.services.agent_configuration import load_agent_profile
+    from mycelial.services.agent_configuration import load_agent_profile
 
-        profile = load_agent_profile(Path(settings.network_agent_profile))
-        write_private(
-            directory / "network-client.key", Path(profile.assertion_key_file).read_bytes()
-        )
-        write_private(directory / "network-proof.key", Path(profile.proof_key_file).read_bytes())
-        bound = profile.model_dump(mode="json", by_alias=True)
-        bound["assertionKeyFile"], bound["proofKeyFile"] = (
-            "/service/network-client.key",
-            "/service/network-proof.key",
-        )
-        write_private(directory / "network-profile.json", json.dumps(bound))
-        data["network_agent_profile"] = "/service/network-profile.json"
-    if settings.network_ca_file is not None:
-        write_private(directory / "network-ca.crt", Path(settings.network_ca_file).read_bytes())
-        data["network_ca_file"] = "/service/network-ca.crt"
+    for prefix, profile_path, ca_file in (
+        ("network", settings.network_agent_profile, settings.network_ca_file),
+        ("peer", settings.peer_agent_profile, settings.peer_ca_file),
+    ):
+        if profile_path is not None:
+            profile = load_agent_profile(Path(profile_path))
+            write_private(
+                directory / f"{prefix}-client.key", Path(profile.assertion_key_file).read_bytes()
+            )
+            write_private(
+                directory / f"{prefix}-proof.key", Path(profile.proof_key_file).read_bytes()
+            )
+            bound = profile.model_dump(mode="json", by_alias=True)
+            bound["assertionKeyFile"], bound["proofKeyFile"] = (
+                f"/service/{prefix}-client.key",
+                f"/service/{prefix}-proof.key",
+            )
+            write_private(directory / f"{prefix}-profile.json", json.dumps(bound))
+            data[f"{prefix}_agent_profile"] = f"/service/{prefix}-profile.json"
+        if ca_file is not None:
+            write_private(directory / f"{prefix}-ca.crt", Path(ca_file).read_bytes())
+            data[f"{prefix}_ca_file"] = f"/service/{prefix}-ca.crt"
     configuration = ServiceSettings.model_validate(data)
     write_config(directory / "service.toml", configuration)
     name = f"mycelial-service-{uuid4().hex}"
