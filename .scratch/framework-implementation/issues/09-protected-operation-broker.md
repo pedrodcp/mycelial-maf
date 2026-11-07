@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 08
 Milestone: M2
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementing the installed broker and real side-effect compatibility harness.
+Updated: 2026-11-07
 
 **What to build:** A registered protected operation passes through the runtime broker, which records its exact intent before external I/O and exposes uncertain effects honestly.
 
@@ -37,3 +37,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-07: Claimed after ticket 08 merged in [PR #9](https://github.com/pedrodcp/mycelial-maf/pull/9) as `b736431c14ee9c38cde028bf11252117d9ed44d0`. The implementation uses the specified installed compatibility seam: approved manifests, broker submission/inspection and an isolated HTTPS side-effect ledger with real PostgreSQL. No worker action API is exposed before the authenticated worker/session boundary in ticket 14. Missing context authority fails closed. Local validation and independent review replace hosted Actions; results go in the PR description.
