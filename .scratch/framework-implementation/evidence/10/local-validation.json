@@ -1,0 +1,28 @@
+{
+  "sourceCommit": "fd8eeaa49f21906987e377de8909de927b8b1a76",
+  "platform": "macOS",
+  "python": "3.14.7",
+  "uv": "0.13.7",
+  "commands": [
+    "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf --offline",
+    "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python tools/check.py",
+    "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv build --no-build-isolation --offline"
+  ],
+  "quality": {
+    "passed": 141,
+    "skipped": 120,
+    "seconds": 82.56,
+    "skipScope": "Real Linux-only cases are run separately in the local VM.",
+    "ruffFiles": 102,
+    "mypyFiles": 102,
+    "imports": "pass",
+    "contractsOpenApiSpecification": "pass",
+    "logSha256": "3f28993abef097a27f71dc5071ed6e9dc07d9f28c094b4d8da7c5429f9ad1598"
+  },
+  "build": {
+    "mycelial_maf-0.1.0.dev0-py3-none-any.whl": "fa78c1f8d1cc9c05024f38fbc907c1a4f34f93372ff2a129eafd294a158725a2",
+    "mycelial_maf-0.1.0.dev0.tar.gz": "71f7ed17e8abd2992a577839373593deeb6d94feefd5ca6da5716a62b7f14762"
+  },
+  "packageInspection": "Wheel/source contain contracts, reference limits and v0007; no .runtime, .venv, .pem or .key entries.",
+  "hostedActions": "Not run; all commits and squash subject use [skip ci]."
+}

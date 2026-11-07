@@ -1,0 +1,29 @@
+{
+  "sourceCommit": "fd8eeaa49f21906987e377de8909de927b8b1a76",
+  "os": {
+    "PRETTY_NAME": "Ubuntu 24.04.5 LTS",
+    "VERSION_ID": "24.04",
+    "ID": "ubuntu"
+  },
+  "architecture": "aarch64",
+  "kernel": "6.8.0-149-generic",
+  "cpus": 4,
+  "allocatedMemoryGiB": 6,
+  "allocatedDiskGiB": 32,
+  "containerEngine": {
+    "version": "29.9.3",
+    "cgroupVersion": "2",
+    "cgroupDriver": "systemd",
+    "rootless": false
+  },
+  "runtimeWheelSha256": "fa78c1f8d1cc9c05024f38fbc907c1a4f34f93372ff2a129eafd294a158725a2",
+  "imagesLockSha256": "88b380175cfbaf1edaac7bdb2a2b8be9e47226b3b5706101674d34bf44ac8927",
+  "toolchain": {
+    "python": "3.14.7",
+    "uv": "0.13.7",
+    "java": "Temurin21.0.13+9",
+    "uvSha256": "08f16fd463926786b702b497473511deae4b3e17a2fa6d22180950d6059a120d",
+    "javaSha256": "e3522e707fc7dbe2a72c30746b1e7068301a0213ecd213d4491f35a14eb55578"
+  },
+  "scope": "Local component qualification; not reference workload, soak, production rootless or release qualification."
+}

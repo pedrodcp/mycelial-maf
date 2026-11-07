@@ -1,0 +1,39 @@
+{
+  "sourceCommit": "fd8eeaa49f21906987e377de8909de927b8b1a76",
+  "scope": "Ticket 10 contribution only; not whole acceptance or release qualification.",
+  "integrationModule": "tests/integration/test_approvals_postgres.py",
+  "acceptanceToCases": {
+    "A08": [
+      "test_grant_cannot_override_policy_denial_or_changed_content",
+      "test_approval_wait_never_refreshes_context_deadline",
+      "test_foreign_context_cannot_probe_unavailable_private_action",
+      "test_effective_approval_lifetime_binds_claim_and_queued_io"
+    ],
+    "A18": [
+      "test_grant_cannot_override_policy_denial_or_changed_content",
+      "test_owner_scope_and_audience_cannot_promote_another_role",
+      "test_queued_grant_rechecks_stored_owner_scope_after_lock"
+    ],
+    "A30": [
+      "test_owner_grant_is_separate_and_exact_broker_resume_consumes_once",
+      "test_grant_cannot_override_policy_denial_or_changed_content",
+      "test_policy_withdrawal_after_consumption_blocks_queued_io"
+    ],
+    "A66": [
+      "test_concurrent_resume_consumes_one_grant_and_sends_once",
+      "test_consumption_and_claim_roll_back_together_on_storage_fault",
+      "test_consumed_approval_expiry_before_io_stays_spent",
+      "test_lost_response_and_new_broker_never_refund_consumed_authority",
+      "test_proposal_quota_fault_rolls_back_approval_and_action_together",
+      "test_policy_withdrawal_after_consumption_blocks_queued_io"
+    ],
+    "A80": [
+      "test_owner_cas_duplicate_commands_and_revocation_cannot_dispatch",
+      "test_owner_cli_uses_real_mfa_and_never_launches_work",
+      "test_revocation_keeps_reserved_safety_capacity_under_pressure",
+      "test_queued_grant_rechecks_stored_owner_scope_after_lock"
+    ]
+  },
+  "publicSdkCase": "tests/test_approvals.py::test_owner_sdk_binds_exact_approval_and_rejects_coerced_revision",
+  "regressionScope": "All existing broker/policy/authority/delivery/service/directory/identity component cases rerun separately."
+}
