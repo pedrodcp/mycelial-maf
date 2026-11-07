@@ -432,7 +432,8 @@ class PolicyStore:
         ):
             raise ServiceFault("policy_changed", 403)
         if snapshot.decision.effect != "allow":
-            # A required approval cannot execute until ticket 10 atomically binds it.
+            # Only an exact broker claim/consumption path can satisfy an approval;
+            # this general guard cannot turn a policy decision into a grant.
             raise ServiceFault("policy_denied", 403)
 
     def limits(

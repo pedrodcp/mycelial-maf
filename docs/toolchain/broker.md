@@ -76,9 +76,9 @@ original authority start and peer from its installed session registry. Capabilit
 role, current running state, enabled identity and current stored trust are
 mandatory. Decision-only workers cannot perform protected actions. Policy uses
 trusted installed facts; identity/recipient/contract/deadline facts are derived
-from runtime state. A matching allow is required: missing policy/facts, deny,
-require-approval, unavailable checks or unavailable membership never authorise a
-send. Ticket 10 owns exact approval consumption and is not bypassed here.
+from runtime state. A matching allow or the exact single-use consumption path in
+[ticket 10](approvals.md) is required: missing policy/facts, deny, an unsatisfied
+approval, unavailable checks or unavailable membership never authorise a send.
 
 The sequence is:
 
@@ -114,7 +114,7 @@ gap between a last local check and a remote effect is not a distributed transact
 
 ## Persistence and operator upgrade
 
-Stop affected services, explicitly migrate to forward-only `0006_broker`, apply
+Stop affected services, explicitly migrate to current forward-only `0007_approvals`, apply
 `grant_runtime` with the operator/migrator role, verify readiness, then reopen.
 Runtime cannot perform DDL or grant itself privileges. Upgrade the network and
 agents together because their required schema revision changes. Use forward
@@ -156,5 +156,5 @@ MYCELIAL_BROKER_INTEGRATION=1 MYCELIAL_SERVICE_IMAGE=mycelial-service-compat:loc
 The ticket answer and PR record exact-source results. MacOS skips are not Linux
 evidence. Hosted Actions remain unused while quota is exhausted; source/evidence
 and squash-merge commits use `[skip ci]`. This slice contributes A06/A53/A66/A67;
-worker isolation, grants, recovery reconciliation, workload/soak and whole release
+worker isolation, recovery reconciliation, workload/soak and whole release
 gates remain in their owning tickets.

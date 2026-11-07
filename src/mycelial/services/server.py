@@ -21,6 +21,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 from uvicorn.server import ServerState
 
 from mycelial.services.agent_configuration import load_agent_profile
+from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import AuthorityStore, LiveAuthority
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
@@ -313,6 +314,7 @@ def serve(settings: ServiceSettings) -> None:
                 delivery=delivery,
                 authority=authority_store,
                 policy=PolicyStore(store) if settings.kind == "agent" else None,
+                approvals=ApprovalStore(store) if settings.kind == "agent" else None,
             ),
             create_app(
                 runtime,
@@ -322,6 +324,7 @@ def serve(settings: ServiceSettings) -> None:
                 delivery=delivery,
                 authority=authority_store,
                 policy=PolicyStore(store) if settings.kind == "agent" else None,
+                approvals=ApprovalStore(store) if settings.kind == "agent" else None,
             ),
         )
         asyncio.run(

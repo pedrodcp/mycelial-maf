@@ -94,7 +94,7 @@ reference, then run explicitly:
 mycelial database migrate --migrator migrator.toml
 ```
 
-Runtime startup never migrates. Alembic migration head `0006_broker` is packaged with
+Runtime startup never migrates. Alembic migration head `0007_approvals` is packaged with
 the distribution. Migration takes a transaction-scoped per-database advisory lock;
 downgrade is unavailable. Bootstrap uses the migrator engine and reviewed
 principal records through the public operator API:

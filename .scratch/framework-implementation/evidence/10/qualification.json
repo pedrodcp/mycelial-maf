@@ -1,0 +1,101 @@
+{
+  "sourceCommit": "fd8eeaa49f21906987e377de8909de927b8b1a76",
+  "uniqueIntegrationPasses": 120,
+  "artifacts": {
+    "approvals-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 124.34,
+      "sha256": "d44dd77b978a6a4b8229dcfecdadbd3a2544e66320233f0682c7521170f43006"
+    },
+    "broker-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 105.18,
+      "sha256": "ef80a3b933a301c563c49c7e8ed6a28869815f968a628590063243d4c3c8093e"
+    },
+    "policy-results.xml": {
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 14,
+      "seconds": 82.343,
+      "sha256": "2cd5478dd4f04179db2fb28567f7b09d58c05d83206e08cedb1c43768734bf99"
+    },
+    "authority-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 224.274,
+      "sha256": "9ba37d3a3775bde64121ddc80a4788994ab28990d49e9449f554c6c4a60b43e9"
+    },
+    "delivery-results.xml": {
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 11,
+      "seconds": 137.119,
+      "sha256": "076b07f5fbeae762d18c5afdaca566705e5efc45c2621d573efa1ac1b51377f0"
+    },
+    "services-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 380.043,
+      "sha256": "d3057983c99cc65a1fe1532934a6c1ade8f5ab160c10c7c05e911202faef46ec"
+    },
+    "identity-results.xml": {
+      "tests": 120,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 89,
+      "passed": 31,
+      "seconds": 146.203,
+      "sha256": "f45ab5ebd711cd8190bc013c78d4834fa800df3827dbec3428049e38b8bb5c62"
+    },
+    "local-host-manifest.json": {
+      "sha256": "b30fa637150ce95817223b8ffa2c870fde148ee963f47ac06ea6f6925fe970ec"
+    },
+    "service-image-manifest.json": {
+      "sha256": "611ef91f2265d2b7bac8eda4623749a8d03cfcd6afb64939569d4102e5d026f0"
+    },
+    "identity-provider-manifest.json": {
+      "sha256": "194d8ea262d1913d0f3053f2b7e811edea43dcbc6ff0d242d4f0190df4187c22"
+    },
+    "dependency-audit.json": {
+      "sha256": "079fbe8444e09dfb990c154cc12af27ad242ac15ec37badd2e52986e9b9d4981"
+    },
+    "approval-red-results.xml": {
+      "sha256": "170ddb1a892727591f70aab4b88174f30995a5aa26c2efef26a12be3e904f590"
+    }
+  },
+  "uniqueLinuxPassesIncludingPublicUnitTests": 126,
+  "beforeFix": {
+    "sourceCommit": "b9b5b339a5cc6084561b23bff415bf5fd97352d9",
+    "tests": 5,
+    "failures": 4,
+    "passed": 1,
+    "notes": "Real inherited/local approvalSeconds regression at claim and I/O; native MFA CLI passed."
+  },
+  "localArchive": {
+    "path": ".runtime/qualification/evidence-10-fd8eeaa.zip",
+    "sha256": "de690d0b852ee72837e24a64e09cb4bebc8086bcabb9a1b646f87cd221d2df7e",
+    "archiveOnlyMembers": [
+      "approval-red-results.xml",
+      "identity-provider-manifest.json"
+    ],
+    "notes": "Original failing regression output retained verbatim locally; unchanged public provider manifest is already committed with ticket 08."
+  }
+}

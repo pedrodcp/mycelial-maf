@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-07. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–08 landed in `develop`; ticket 09 is implemented, independently reviewed and locally qualified for merge. Tickets 10–40 remain unstarted.
+Status: tickets 01–10 complete; ticket 10 integrates through PR #11 into `develop`. Tickets 11–40 remain unstarted. Stop after ticket 10 per user request.
 
 ## Source and working rules
 
@@ -315,3 +315,19 @@ the frozen dependency audit is clean. [PR #10](https://github.com/pedrodcp/mycel
 and [safe evidence](evidence/09/qualification.json) retain commands, profiles and
 results without hosted Actions. This is component qualification, not worker,
 workload, soak, rootless deployment or whole release qualification.
+
+- 2026-11-07: Ticket 09 merged through [PR #10](https://github.com/pedrodcp/mycelial-maf/pull/10) as `bdf35d1` after 140 local tests, 99 unique actual Linux integration passes, a clean dependency audit and zero residual findings on both review axes. Ticket 10 is claimed on `codex/10-single-use-approvals`.
+
+
+## Ticket 10 qualification and stopping point
+
+[Single-use approvals](issues/10-single-use-approvals.md), source `fd8eeaa`, pass
+141 local tests and all 120 unique real Linux integration cases (126 Linux passes
+including six public tests). Both [review axes](reviews/10-code-review.md) report
+zero residual findings after effective approval-lifetime enforcement was fixed.
+The frozen dependency audit, builds and package checks are clean.
+[PR #11](https://github.com/pedrodcp/mycelial-maf/pull/11),
+[PR evidence](10-pr.md) and [safe qualification](evidence/10/qualification.json)
+record exact commands, source, environment and results without hosted Actions.
+The user requested stopping after this issue is merged into `develop`; no ticket
+11 or later was claimed. Later production and release gates remain pending.

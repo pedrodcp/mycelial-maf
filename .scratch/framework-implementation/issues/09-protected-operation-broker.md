@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 08
 Milestone: M2
-Execution: Implemented, independently reviewed and fully locally qualified; ready to merge.
+Execution: Merged in PR #10 after independent review and complete local/Linux qualification.
 Updated: 2026-11-07
 
 **What to build:** A registered protected operation passes through the runtime broker, which records its exact intent before external I/O and exposes uncertain effects honestly.
@@ -81,3 +81,5 @@ commands, source, profile and current results; no hosted Actions were used.
 This is the explicit installed compatibility slice of A06/A53/A66/A67. Production
 worker/session authentication, exact approvals, admission, recovery, streaming and
 whole acceptance/workload/soak/release gates remain in their owning tickets.
+
+- 2026-11-07: [PR #10](https://github.com/pedrodcp/mycelial-maf/pull/10) merged as `bdf35d10e01112c172faee40a0cbc51ceb84dae9`. Local results and safe evidence are saved; no hosted Actions were used. Ticket 10 is unblocked and claimed.
