@@ -1,0 +1,22 @@
+{
+  "sourceCommit": "34d1df8fd5fa152a84a65bbed103a7c226435ef5",
+  "platform": "macOS ARM64",
+  "python": "3.14.7",
+  "uv": "0.13.7",
+  "fullChecks": {
+    "passed": 142,
+    "skipped": 135,
+    "seconds": 78.15,
+    "format": true,
+    "ruff": true,
+    "strictMypy": true,
+    "imports": true,
+    "contractsAndSpec": true
+  },
+  "frozenBuild": true,
+  "wheelSha256": "1eeeaccb6e62f10f6963404a4c0cf9d6e698b264e26f9a123ace49e3d18df249",
+  "notes": [
+    "Initial restricted sandbox blocked loopback sockets; unchanged tests pass outside sandbox.",
+    "No Actions used; no workload/soak/release qualification claimed."
+  ]
+}
