@@ -638,7 +638,6 @@ class WorkStore:
                         self._close(connection, row, "declined", "policy_denied")
                         return
             try:
-                permission = self._permission(identity, message, row["disclosure_receipt_id"])
                 root = self.roots.get(UUID(message["payload"]["rootGoalRef"]["agentId"]))
                 if root is None:
                     raise ServiceFault("temporarily_unavailable")
@@ -656,6 +655,10 @@ class WorkStore:
                     or claimed["claimedByAgentId"] != self.store.settings.instance_id
                 ):
                     raise ServiceFault("forbidden", 403)
+                # Claim accounting before the final online disclosure check.
+                # A slow root lookup cannot age an earlier source permission
+                # beyond its five-second fence before acceptance commits.
+                permission = self._permission(identity, message, row["disclosure_receipt_id"])
             except ServiceFault as error:
                 if error.status in {400, 403, 404, 409, 410}:
                     with self.store.pools.ordinary.begin() as connection:

@@ -190,6 +190,7 @@ class WorkEnvironment:
     source_policy: dict[str, Any]
     root_settings: ServiceSettings
     acceptance_seconds: int = 15
+    candidate_limit: int = 3
 
 
 @pytest.fixture
@@ -407,7 +408,11 @@ def work_environment(
     long_goal: dict[str, Any] | None = None
     restore_limits: dict[str, str] | None = None
     long_limit_revision: int | None = None
-    acceptance_seconds: int = getattr(request, "param", 15)
+    configuration = getattr(request, "param", 15)
+    acceptance_seconds: int = (
+        configuration["acceptance"] if isinstance(configuration, dict) else configuration
+    )
+    candidate_limit: int = configuration["candidates"] if isinstance(configuration, dict) else 3
     try:
         if acceptance_seconds != 15:
             from mycelial.limits import reference_limits
@@ -437,6 +442,7 @@ def work_environment(
                 acceptanceSeconds=acceptance_seconds,
                 inputDeliverySeconds=acceptance_seconds + 30,
                 completionSeconds=acceptance_seconds + 120,
+                candidateProviderLimit=candidate_limit,
             )
             e.policies.register("limits", limits, command_id=uuid4())
             activation = e.policies.change(
@@ -481,6 +487,7 @@ def work_environment(
             source_policy,
             root_settings,
             acceptance_seconds,
+            candidate_limit,
         )
     finally:
         if long_goal is not None:
@@ -902,28 +909,53 @@ def test_changed_content_contract_and_application_schema_have_safe_denials(
 
 
 @pytest.mark.parametrize("work_environment", [60], indirect=True)
+@pytest.mark.parametrize("effect", ["allow", "require_approval"])
+@pytest.mark.parametrize("with_parent", [False, True])
 def test_requester_separates_own_work_permission_and_restores_same_acceptance(
     work_environment: WorkEnvironment,
+    effect: str,
+    with_parent: bool,
 ) -> None:
     from mycelial.services.requester import WorkPeer, WorkRequester, WorkSearchScope
     from mycelial.services.settings import ServiceFault
 
     e = work_environment
     base, goals, owner, identity, _, goal = e.disclosure.case
-    content = e.disclosure.origins.register_original(
-        owner,
-        uuid4(),
-        rfc8785.dumps(
-            {
-                "decisionMetadata": {"format": "json", "size": 10},
-                "inputDelivery": {"mode": "deferred", "inputRequired": True},
-                "constraints": {},
-            }
-        ),
-        classification="internal",
-        delete_by=datetime.now(UTC) + timedelta(minutes=10),
-        allow_minimal_control=True,
+    private_content = rfc8785.dumps(
+        {
+            "decisionMetadata": {"format": "json", "size": 10},
+            "inputDelivery": {"mode": "deferred", "inputRequired": True},
+            "constraints": {},
+        }
     )
+    parent = None
+    if with_parent:
+        parent = e.disclosure.origins.register_original(
+            owner,
+            uuid4(),
+            b'{"seed":1}',
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=10),
+            allow_minimal_control=False,
+        )
+        content = e.disclosure.origins.register_derived(
+            owner,
+            uuid4(),
+            private_content,
+            sources=(parent.artifact_id,),
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=10),
+            allow_minimal_control=True,
+        )
+    else:
+        content = e.disclosure.origins.register_original(
+            owner,
+            uuid4(),
+            private_content,
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=10),
+            allow_minimal_control=True,
+        )
     opaque = object()
     now = datetime.now(UTC)
     scope = WorkSearchScope(
@@ -967,7 +999,7 @@ def test_requester_separates_own_work_permission_and_restores_same_acceptance(
             "ruleId": "request-echo",
             "operations": ["work.request"],
             "when": {"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
-            "effect": "allow",
+            "effect": effect,
             "reasonCode": "owner_policy",
         }
     )
@@ -975,7 +1007,46 @@ def test_requester_separates_own_work_permission_and_restores_same_acceptance(
     e.disclosure.policies.change(
         "policy", definition_reference(policy), e.source_policy["revision"], command_id=uuid4()
     )
-    requester.start(opaque, content.artifact_id, "echo")
+    if parent is not None:
+        # Every original must permit minimal bookkeeping before retaining a
+        # request intent, proposing work approval or spending a root unit.
+        with pytest.raises(ServiceFault, match="forbidden"):
+            requester.start(opaque, content.artifact_id, "echo")
+        assert goals.read(owner, scope.goal_id)["workBudget"]["requestsUsed"] == 0
+        assert not any(
+            item["binding"]["operationKind"] == "work.request"
+            and item["binding"]["context"]["operationId"] == str(scope.operation_id)
+            for item in e.disclosure.approvals.approvals()["items"]
+        )
+        e.disclosure.origins.set_consent(
+            owner, parent.artifact_id, expected_revision=1, allowed=True
+        )
+    prepared = requester.start(opaque, content.artifact_id, "echo")
+    approval_id = None
+    if effect == "require_approval":
+        assert prepared["state"] == "approval_required"
+        proposal = next(
+            item
+            for item in e.disclosure.approvals.approvals()["items"]
+            if item["binding"]["operationKind"] == "work.request"
+            and item["binding"]["context"]["operationId"] == str(scope.operation_id)
+        )
+        assert proposal["binding"]["dataSha256"] == hashlib.sha256(content.data).hexdigest()
+        assert proposal["binding"]["authorityEndsAt"] == timestamp(scope.accept_by)
+        request_id = UUID(proposal["binding"]["context"]["requestId"])
+        with pytest.raises(ServiceFault, match="not_found"):
+            e.client.request(request_id)
+        approval_id = UUID(proposal["approvalId"])
+        e.disclosure.approvals.change(
+            approval_id,
+            proposal["revision"],
+            command="grant",
+            command_id=uuid4(),
+            expires_at=proposal["binding"]["authorityEndsAt"],
+        )
+        # An owner grant changes authority, not delivery or acceptance.
+        with pytest.raises(ServiceFault, match="not_found"):
+            e.client.request(request_id)
     until = time.monotonic() + 12
     while True:
         result = requester.advance(opaque)
@@ -985,6 +1056,8 @@ def test_requester_separates_own_work_permission_and_restores_same_acceptance(
     assert result["state"] == "accepted", result
     assert result["candidateCount"] == 1
     assert result["requestCount"] == 1 and result["attemptsUsed"] == 1
+    if approval_id is not None:
+        assert e.disclosure.approvals.read(approval_id)["state"] == "consumed"
     resumed = restore().advance(opaque)
     assert resumed["taskRef"] == result["taskRef"]
     assert resumed["requestCount"] == 1 and resumed["completeBy"] == timestamp(scope.complete_by)
@@ -1121,3 +1194,159 @@ def test_concurrent_admission_counts_input_waits_against_pending_capacity(
     task = e.client.task(UUID(accepted["taskRef"]["taskId"]))
     assert task["waitReasons"] == ["input_missing"]
     assert task["executionObservation"]["state"] == "not_started"
+
+
+@pytest.mark.parametrize(
+    "work_environment",
+    [
+        {"acceptance": 60, "candidates": 1},
+        {"acceptance": 60, "candidates": 3},
+    ],
+    indirect=True,
+)
+def test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound(
+    work_environment: WorkEnvironment,
+) -> None:
+    from mycelial.services.requester import WorkPeer, WorkRequester, WorkSearchScope
+    from mycelial.services.settings import ServiceFault
+
+    e = work_environment
+    base, goals, owner, identity, _, goal = e.disclosure.case
+    body: dict[str, Any] = dict(e.contract.publication()["body"])
+    body["providerAgentId"] = base.fixture.agent_id
+    local_contract = CapabilityDefinition.from_body(rfc8785.dumps(body))
+    manifest = base.fixture.directory / ("fallback-contract-" + uuid4().hex + ".json")
+    write_private(
+        manifest,
+        json.dumps(
+            {
+                "version": 1,
+                "capabilities": [
+                    {
+                        "publication": local_contract.publication(),
+                        "availability": "available",
+                        "suspended": False,
+                    }
+                ],
+            }
+        ),
+    )
+    settings = e.root_settings.model_copy(update={"work_contract_profile": str(manifest)})
+    base.fixture.docker("stop", "--time", "1", base.service_container)
+    base.service_container = start_service(
+        base.fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"]
+    )
+    base.agent.publish_capability(local_contract)
+    advertised = base.agent.directory(
+        filters=DirectoryFilters(agent_id=UUID(settings.instance_id))
+    )["entries"][0]
+    base.agent.publish_endpoint(
+        UUID(settings.instance_id),
+        settings.public_origin,
+        [local_contract.publication()["contractRef"]],
+        advertised["revision"],
+        reported_at=timestamp(datetime.now(UTC)),
+        command_id=uuid4(),
+    )
+    policy = e.disclosure.policies.read(e.source_policy["definitionRef"])["body"]
+    policy.update(name="fallback-work-" + uuid4().hex)
+    policy["rules"].append(
+        {
+            "ruleId": "request-echo",
+            "operations": ["work.request"],
+            "when": {"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
+            "effect": "allow",
+            "reasonCode": "owner_policy",
+        }
+    )
+    e.disclosure.policies.register("policy", policy, command_id=uuid4())
+    e.disclosure.policies.change(
+        "policy", definition_reference(policy), e.source_policy["revision"], command_id=uuid4()
+    )
+    content = e.disclosure.origins.register_original(
+        owner,
+        uuid4(),
+        rfc8785.dumps(
+            {
+                "decisionMetadata": {"format": "json", "size": 10},
+                "inputDelivery": {"mode": "deferred", "inputRequired": True},
+                "constraints": {},
+            }
+        ),
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=10),
+        allow_minimal_control=True,
+    )
+    opaque = object()
+    now = datetime.now(UTC)
+    scope = WorkSearchScope(
+        uuid4(),
+        identity,
+        UUID(goal["goalRef"]["goalId"]),
+        uuid4(),
+        frozenset({content.artifact_id}),
+        now,
+        now + timedelta(seconds=60),
+        now + timedelta(seconds=90),
+        now + timedelta(seconds=180),
+    )
+
+    def context(connection: Any, supplied: object) -> WorkSearchScope:
+        if supplied is not opaque:
+            raise ServiceFault("context_unavailable", 403)
+        return scope
+
+    local = WorkClient(
+        settings.public_origin,
+        UUID(settings.instance_id),
+        UUID(settings.instance_id),
+        e.requester,
+        tls=base.fixture.tls,
+    )
+    peers = {
+        UUID(settings.instance_id): WorkPeer(local, e.source),
+        UUID(e.settings.instance_id): WorkPeer(e.client, e.preflight),
+    }
+
+    def restore() -> WorkRequester:
+        return WorkRequester(
+            base.authority.store,
+            network=base.agent,
+            peers=peers,
+            units={UUID(settings.instance_id): e.units},
+            originals={UUID(settings.instance_id): e.source},
+            authority=base.gate,
+            context_authority=context,
+            compatibility_only=True,
+        )
+
+    try:
+        requester = restore()
+        requester.start(opaque, content.artifact_id, "echo")
+        until = time.monotonic() + 25
+        while True:
+            result = requester.advance(opaque)
+            if result["state"] in {"accepted", "unfulfilled"} or time.monotonic() >= until:
+                break
+            time.sleep(0.2)
+        # The first configured exact provider is this local agent. Its sending
+        # rule permits work.request, while its independent work.accept rule denies.
+        # The other owner's provider may accept only if this operation has capacity.
+        if e.candidate_limit == 1:
+            assert result["state"] == "unfulfilled" and result["reason"] == "candidate_limit", (
+                result
+            )
+            assert result["candidateCount"] == result["requestCount"] == 1
+        else:
+            assert result["state"] == "accepted", result
+            assert result["taskRef"]["agentId"] == e.settings.instance_id
+            assert result["candidateCount"] == result["requestCount"] == 2
+        resumed = restore().advance(opaque)
+        assert resumed == result
+        assert restore().start(opaque, content.artifact_id, "echo") == result
+        assert (
+            goals.read(owner, scope.goal_id)["workBudget"]["requestsUsed"] == result["requestCount"]
+        )
+        assert result["completeBy"] == timestamp(scope.complete_by)
+    finally:
+        local.close()

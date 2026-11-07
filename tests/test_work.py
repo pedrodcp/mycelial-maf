@@ -110,6 +110,44 @@ def test_work_receipt_is_not_acceptance_and_requires_both_message_and_kind_scope
         receipt["bodySha256"] = "b" * 64
         with pytest.raises(ServiceFault, match="invalid_service_response"):
             client.deliver(envelope, disclosure_receipt=disclosure_receipt)
+        decision["providerAgentId"] = str(provider)
+        accepted_terms = {
+            key: request[key]
+            for key in (
+                "requestId",
+                "operationId",
+                "rootGoalRef",
+                "capabilityRef",
+                "requestUnitRef",
+                "acceptBy",
+                "inputDueBy",
+                "completeBy",
+            )
+        }
+        accepted_terms.update(
+            requestSha256=hashlib.sha256(rfc8785.dumps(request)).hexdigest(),
+            inputMode="deferred",
+            inputRequired=True,
+        )
+        decision.update(
+            decision="accepted",
+            decidedAt=decision["updatedAt"],
+            taskRef={"agentId": str(uuid4()), "taskId": str(uuid4())},
+            acceptedTerms=accepted_terms,
+        )
+        with pytest.raises(ServiceFault, match="invalid_service_response"):
+            client.request(UUID(request["requestId"]))
+        decision["taskRef"]["agentId"] = str(provider)
+        accepted_terms["requestId"] = str(uuid4())
+        with pytest.raises(ServiceFault, match="invalid_service_response"):
+            client.request(UUID(request["requestId"]))
+        accepted_terms["requestId"] = request["requestId"]
+        accepted_terms["capabilityRef"] = {
+            **request["capabilityRef"],
+            "providerAgentId": str(uuid4()),
+        }
+        with pytest.raises(ServiceFault, match="invalid_service_response"):
+            client.request(UUID(request["requestId"]))
     finally:
         client.close()
         session.close()

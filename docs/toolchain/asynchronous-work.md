@@ -40,3 +40,26 @@ back up state, run the explicit operator migration and grants, then restart matc
 services. Worker launch, scheduling and trusted stop evidence remain later tickets.
 These admitted tasks execute nothing and report `not_started`; compatibility checks
 do not qualify worker isolation or the workload/release gates.
+
+`WorkRequester` is an installed compatibility interface for a root goal. Its
+operator-supplied adapter authenticates an opaque session and supplies the stable
+operation identity, permitted artifact IDs and original absolute bounds. The
+requester reads the actual durable goal and current owner policy at every guard.
+No peer, worker frame or HTTP body can install this adapter. Production worker
+and planner integration remains in tickets 14 and 21; delegation is ticket 19.
+
+The requester discovers exact definitions through the authenticated directory and
+uses a finite configured peer map. Received advertisements cannot select arbitrary
+endpoints. Registered content must be the canonical protected application bundle.
+The sender's `work.request` rule and exact approval are independent of `share.input`
+and each original authority's decisions. Every original must first allow minimal
+control retention, before any local work intent, approval proposal or root-unit
+charge. An approval grant changes authority; it does not itself send a request.
+
+Before handing off bytes, the requester consumes its exact work approval with a
+durable, non-reclaimable claim, then composes the separate disclosure claim and
+fresh per-read guards. A crash between claims remains uncertain. Reconstructing
+the requester reads the same durable operation, request and possible acceptance;
+it cannot restore a spent grant or replay the send. A provider's independent
+acceptance is reconciled through its public request status. Missing responses
+remain uncertain and do not justify replacement work.

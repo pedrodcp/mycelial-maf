@@ -99,6 +99,16 @@ class WorkClient:
             or type(result["revision"]) is not int
         ):
             raise ServiceFault("invalid_service_response")
+        if result["decision"] == "accepted":
+            terms = result["acceptedTerms"]
+            if (
+                result["taskRef"]["agentId"] != str(self.provider)
+                or terms["requestId"] != str(request_id)
+                or terms["capabilityRef"]["providerAgentId"] != str(self.provider)
+                or terms["requestUnitRef"]["authorityAgentId"] != terms["rootGoalRef"]["agentId"]
+                or terms["requestUnitRef"]["goalId"] != terms["rootGoalRef"]["goalId"]
+            ):
+                raise ServiceFault("invalid_service_response")
         return result
 
     def task(self, task_id: UUID) -> dict[str, Any]:

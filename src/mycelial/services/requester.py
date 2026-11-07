@@ -7,6 +7,7 @@ Worker/planner adapters and execution repetition belong to their later tickets.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,6 +22,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance
 from mycelial.services.allocation_client import AllocationClient
+from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority
 from mycelial.services.contracts import validate_record
 from mycelial.services.disclosure_broker import (
@@ -33,10 +35,10 @@ from mycelial.services.disclosure_broker import (
 from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.goals import GoalStore
 from mycelial.services.network_client import NetworkClient
-from mycelial.services.origins import OriginStore
+from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.peer_access import require_peer
-from mycelial.services.policy import PolicyStore
+from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
 from mycelial.services.wire import decode_body
@@ -105,6 +107,7 @@ class WorkRequester:
             OriginStore(store),
             PolicyStore(store),
         )
+        self.approvals = ApprovalStore(store)
 
     def _scope(
         self, connection: Connection, session: object, *, dispatch: bool = False
@@ -251,14 +254,14 @@ class WorkRequester:
         scope: WorkSearchScope,
         search: dict[str, Any],
         attempt: dict[str, Any],
-    ) -> None:
+    ) -> PolicySnapshot:
         source = self.origins.load(connection, search["artifact_id"])
         message, record = attempt["message"], attempt["record"]
         if (
             message is None
             or digest(message) != record["messageSha256"]
             or not source.control_retention_allowed
-            or digest(disclosure_content(message)) != digest(decode_body(source.data))
+            or digest(disclosure_content(message)) != hashlib.sha256(source.data).hexdigest()
         ):
             raise ServiceFault("context_unavailable", 403)
         ref = message["payload"]["capabilityRef"]
@@ -280,7 +283,48 @@ class WorkRequester:
             or snapshot.revision != record["policyRevision"]
         ):
             raise ServiceFault("policy_changed", 403)
-        self.policy.assert_current(connection, snapshot)
+        if snapshot.decision.effect == "require_approval":
+            identifier = record.get("approvalId")
+            if identifier is not None:
+                if "claimId" in record:
+                    self.approvals.assert_consumed(
+                        connection,
+                        UUID(identifier),
+                        self._binding(attempt),
+                        UUID(record["claimId"]),
+                        approval_seconds=self._limits(connection, scope)["approvalSeconds"],
+                    )
+                elif self.approvals.inspect(connection, UUID(identifier))["state"] not in {
+                    "pending",
+                    "granted",
+                }:
+                    raise ServiceFault("approval_unavailable", 403)
+        else:
+            self.policy.assert_current(connection, snapshot)
+        return snapshot
+
+    def _limits(self, connection: Connection, scope: WorkSearchScope) -> dict[str, Any]:
+        goal = self.goals.load(connection, scope.goal_id)
+        return self.policy.limits(connection, [goal["inherited_limits"]])
+
+    def _binding(self, attempt: dict[str, Any]) -> dict[str, Any]:
+        message = attempt["message"]
+        request = message["payload"]
+        ref = request["capabilityRef"]
+        return {
+            "ownerId": self.store.settings.owner_id,
+            "agentId": self.store.settings.instance_id,
+            "actionId": str(attempt["action_id"]),
+            "context": request_context(request),
+            "recipientRef": (
+                f"work:{attempt['provider_id']}:{ref['name']}:{ref['version']}:{ref['sha256']}"
+            ),
+            "operationKind": "work.request",
+            "parametersSha256": digest(request),
+            "dataSha256": digest(disclosure_content(message)),
+            "policyRef": attempt["record"]["policyRef"],
+            "authorityEndsAt": request["acceptBy"],
+        }
 
     @staticmethod
     def _purpose(message: dict[str, Any]) -> str:
@@ -289,6 +333,38 @@ class WorkRequester:
             if message["payload"]["inputDelivery"]["mode"] == "inline"
             else "work.request.metadata"
         )
+
+    def _original_control(
+        self, scope: WorkSearchScope, message: dict[str, Any], source: RegisteredContent
+    ) -> None:
+        """Resolve every owner's minimal-retention consent before local intent or accounting.
+
+        Requests carry only bounded control bindings to their configured original
+        authorities. A source creates a decision only after its owner's separate
+        consent. Pending sharing approval permits retaining bookkeeping, never
+        protected delivery. The inner disclosure broker later obtains these same
+        idempotent decisions and rechecks all live claims before releasing bytes.
+        """
+        binding = {
+            "actionId": message["messageId"],
+            "transferId": message["messageId"],
+            "senderAgentId": message["senderAgentId"],
+            "recipientAgentId": message["recipientAgentId"],
+            "context": request_context(message["payload"]),
+            "dataSha256": hashlib.sha256(source.data).hexdigest(),
+            "purpose": self._purpose(message),
+            "deleteBy": source.retention["deleteBy"],
+            "completeBy": timestamp(
+                min(scope.accept_by, datetime.fromisoformat(source.retention["deleteBy"]))
+            ),
+        }
+        for origin in source.retention["originRefs"]:
+            client = self.originals.get(UUID(origin["authorityAgentId"]))
+            if client is None:
+                raise ServiceFault("disclosure_authority_unavailable")
+            decision = client.request({**binding, "originRef": origin})
+            if decision["state"] not in {"approved", "pending"}:
+                raise ServiceFault("disclosure_unavailable", 403)
 
     def start(self, session: object, artifact: UUID, name: str) -> dict[str, Any]:
         """Discover an exact contract before spending; a fresh request ID cannot reset lineage."""
@@ -370,6 +446,7 @@ class WorkRequester:
                     "messageSha256": digest(message),
                     "policyActivationId": active["activationId"],
                     "policyRevision": active["revision"],
+                    "policyRef": active["definitionRef"],
                 }
                 attempt: dict[str, Any] = {
                     "action_id": action,
@@ -400,6 +477,14 @@ class WorkRequester:
                         "completeBy": timestamp(scope.complete_by),
                     },
                 }
+                self._guard(connection, scope, search, attempt)
+            # Do not hold a local mutation lock across original-authority I/O.
+            # No local intent/proposal/unit may precede ALL original consents.
+            self._original_control(scope, message, source)
+            with self.store.pools.ordinary.begin() as connection:
+                scope = self._scope(connection, session, dispatch=True)
+                if self._load(connection, scope) is not None:
+                    raise ServiceFault("conflict", 409)
                 self._guard(connection, scope, search, attempt)
                 charge(
                     connection,
@@ -488,11 +573,31 @@ class WorkRequester:
                             ),
                             {"action": action, "message": rfc8785.dumps(message).decode()},
                         )
+                        snapshot = self._guard(connection, scope, search, current)
+                        if snapshot.decision.effect == "require_approval":
+                            identifier = uuid4()
+                            current["record"]["approvalId"] = str(identifier)
+                            self.approvals.propose(
+                                connection, identifier, self._binding(current), snapshot
+                            )
                         self._save(connection, current, attempt=True)
                     attempt = current
             peer = self.peers[attempt["provider_id"]]
             if attempt["record"]["state"] == "prepared":
-                self._send(session, search, attempt, peer)
+                with self.store.pools.ordinary.begin() as connection:
+                    scope = self._scope(connection, session, dispatch=True)
+                    attempt = self._attempt(connection, action)
+                    self._guard(connection, scope, search, attempt)
+                    identifier = attempt["record"].get("approvalId")
+                    if "claimId" not in attempt["record"] and identifier is not None:
+                        if not self.approvals.ready(
+                            connection, UUID(identifier), self._binding(attempt)
+                        ):
+                            search["record"]["state"] = "approval_required"
+                            self._save(connection, search)
+                            return self._view(search)
+                if "claimId" not in attempt["record"]:
+                    self._send(session, search, attempt, peer)
             try:
                 decision = peer.work.request(attempt["request_id"])
             except ServiceFault:
@@ -502,6 +607,8 @@ class WorkRequester:
                 current_search = self._load(connection, scope)
                 if current_search is None:
                     raise ServiceFault("context_unavailable", 403)
+                if current_search["record"]["state"] in {"accepted", "unfulfilled"}:
+                    return self._view(current_search)
                 current = self._attempt(connection, action)
                 if decision is not None and decision["decision"] == "accepted":
                     if decision["acceptedTerms"] != current["record"]["terms"] or decision[
@@ -585,11 +692,20 @@ class WorkRequester:
         receipt = UUID(accepted["receiptId"])
         with self.store.pools.ordinary.begin() as connection:
             scope = self._scope(connection, session, dispatch=True)
-            self._guard(connection, scope, search, attempt)
             current = self._attempt(connection, action)
+            self._guard(connection, scope, search, current)
             if "claimId" in current["record"]:
                 return
             check_disk(connection, dispatch=True)
-            current["record"].update(state="uncertain", claimId=str(uuid4()))
+            claim = uuid4()
+            if "approvalId" in current["record"]:
+                self.approvals.consume(
+                    connection,
+                    UUID(current["record"]["approvalId"]),
+                    self._binding(current),
+                    claim,
+                    approval_seconds=self._limits(connection, scope)["approvalSeconds"],
+                )
+            current["record"].update(state="uncertain", claimId=str(claim))
             self._save(connection, current, attempt=True)
         broker.dispatch(session, action)
