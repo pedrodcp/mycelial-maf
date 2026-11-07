@@ -65,11 +65,29 @@ def environment(broker_environment: BrokerEnvironment) -> Iterator[Environment]:
         if name == HUMAN_CLIENT:
             # Network enrollment is complete. This fixture now gives the native
             # client only its owner audience/scope family for real owner MFA/CLI.
-            client["defaultClientScopes"] = ["owner:records:read"]
+            defaults = fixture.operator_request(
+                "GET", f"/clients/{client['id']}/default-client-scopes"
+            )
+            for default in defaults:
+                fixture.operator_request(
+                    "DELETE", f"/clients/{client['id']}/default-client-scopes/{default['id']}"
+                )
+            records = next(
+                item
+                for item in fixture.operator_request("GET", "/client-scopes")
+                if item["name"] == "owner:records:read"
+            )
+            fixture.operator_request(
+                "PUT", f"/clients/{client['id']}/default-client-scopes/{records['id']}"
+            )
             for mapper in client["protocolMappers"]:
                 if mapper["protocolMapper"] == "oidc-audience-mapper":
                     mapper["config"]["included.custom.audience"] = HUMAN_AUDIENCE
-            fixture.operator_request("PUT", f"/clients/{client['id']}", client)
+                    fixture.operator_request(
+                        "PUT",
+                        f"/clients/{client['id']}/protocol-mappers/models/{mapper['id']}",
+                        mapper,
+                    )
         fixture.operator_request("PUT", f"/clients/{client['id']}/optional-client-scopes/{scope}")
     with e.authority.operator.begin() as connection:
         # Retain the legacy compatibility principal referenced by old command
@@ -685,4 +703,141 @@ def test_revocation_keeps_reserved_safety_capacity_under_pressure(environment: E
             connection.execute(
                 text("UPDATE control.storage_usage SET payload_bytes=:payload"),
                 {"payload": prior.payload_bytes + 8192},
+            )
+
+
+@pytest.mark.parametrize("granted", [False, True])
+def test_approval_wait_never_refreshes_context_deadline(
+    environment: Environment, granted: bool
+) -> None:
+    import json
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.services.settings import ServiceFault
+
+    e = environment
+    b = e.broker
+    with b.authority.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT record FROM payload.compatibility_broker_jobs")
+        ).scalar_one()
+        short = json.loads(json.dumps(previous))
+        deadline = datetime.now(UTC) + timedelta(seconds=3)
+        short["job"]["completeBy"] = deadline.isoformat().replace("+00:00", "Z")
+        short["job"]["context"]["completeBy"] = short["job"]["completeBy"]
+        connection.execute(
+            text("UPDATE payload.compatibility_broker_jobs SET record=CAST(:record AS jsonb)"),
+            {"record": json.dumps(short)},
+        )
+    before = list(b.destination.effects)
+    try:
+        proposed = propose(e, 114)
+        identifier = UUID(proposed.intent["approvalRef"])
+        if granted:
+            value = grant(e, proposed)
+            assert datetime.fromisoformat(value["expiresAt"]) <= deadline
+        time.sleep(max(0, (deadline - datetime.now(UTC)).total_seconds()) + 0.03)
+        expired = e.client.read(identifier)
+        assert expired["state"] == "expired"
+        with pytest.raises(ServiceFault, match="conflict"):
+            e.client.change(identifier, expired["revision"], command="grant", command_id=uuid4())
+        stopped = b.broker.resume_approval(b.session, UUID(proposed.intent["actionId"]))
+        assert stopped.receipt is not None
+        assert stopped.receipt["effectState"] == "confirmed_not_applied"
+        assert b.destination.effects == before
+    finally:
+        with b.authority.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE payload.compatibility_broker_jobs SET record=CAST(:record AS jsonb)"),
+                {"record": json.dumps(previous)},
+            )
+
+
+def test_foreign_context_cannot_probe_unavailable_private_action(environment: Environment) -> None:
+    import json
+
+    from mycelial.services.settings import ServiceFault
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 115)
+    identifier = UUID(proposed.intent["actionId"])
+    before = list(b.destination.effects)
+    with b.authority.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT record FROM payload.compatibility_broker_jobs")
+        ).scalar_one()
+        body = connection.execute(
+            text("SELECT body FROM payload.broker_actions WHERE action_id=:id"), {"id": identifier}
+        ).scalar_one()
+        changed = json.loads(json.dumps(previous))
+        changed["job"]["context"]["taskRef"]["taskId"] = str(uuid4())
+        connection.execute(
+            text("UPDATE payload.compatibility_broker_jobs SET record=CAST(:record AS jsonb)"),
+            {"record": json.dumps(changed)},
+        )
+        connection.execute(
+            text("UPDATE payload.broker_actions SET body='{}' WHERE action_id=:id"),
+            {"id": identifier},
+        )
+    try:
+        for operation in (b.broker.inspect, b.broker.resume_approval):
+            with pytest.raises(ServiceFault) as failure:
+                operation(b.session, identifier)
+            assert failure.value.status == 404
+        assert b.destination.effects == before
+    finally:
+        with b.authority.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE payload.compatibility_broker_jobs SET record=CAST(:record AS jsonb)"),
+                {"record": json.dumps(previous)},
+            )
+            connection.execute(
+                text(
+                    "UPDATE payload.broker_actions SET body=CAST(:body AS jsonb) "
+                    "WHERE action_id=:id"
+                ),
+                {"body": json.dumps(body), "id": identifier},
+            )
+
+
+def test_proposal_quota_fault_rolls_back_approval_and_action_together(
+    environment: Environment,
+) -> None:
+    from mycelial.services.settings import ServiceFault
+    from mycelial.services.store import CONTROL_LIMIT
+
+    e = environment
+    b = e.broker
+    before = list(b.destination.effects)
+    with b.authority.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT control_bytes FROM control.storage_usage")
+        ).scalar_one()
+        approvals = connection.execute(text("SELECT count(*) FROM control.approvals")).scalar_one()
+        actions = connection.execute(
+            text("SELECT count(*) FROM control.broker_actions")
+        ).scalar_one()
+        connection.execute(
+            text("UPDATE control.storage_usage SET control_bytes=:full"),
+            {"full": CONTROL_LIMIT - 1000},
+        )
+    try:
+        with pytest.raises(ServiceFault, match="rate_limited"):
+            propose(e, 116)
+        with b.authority.operator.begin() as connection:
+            assert (
+                connection.execute(text("SELECT count(*) FROM control.approvals")).scalar_one()
+                == approvals
+            )
+            assert (
+                connection.execute(text("SELECT count(*) FROM control.broker_actions")).scalar_one()
+                == actions
+            )
+        assert b.destination.effects == before
+    finally:
+        with b.authority.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.storage_usage SET control_bytes=:prior"), {"prior": previous}
             )
