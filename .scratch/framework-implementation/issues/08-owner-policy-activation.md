@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 07
 Milestone: M2
-Execution: Implemented, independently reviewed and locally qualified; ready to merge.
+Execution: Merged in PR #9 after independent review and local macOS/Linux qualification.
 Updated: 2026-11-07
 
 **What to build:** An owner can review and explicitly activate immutable policy/limits definitions that determine permitted runtime actions outside planner reasoning.
@@ -195,3 +195,5 @@ source and report hashes; [PR evidence](../08-pr.md) includes complete commands,
 profiles, counts and durations. Hosted Actions were not used. The VM is component
 qualification only, not reference hardware, production rootless, workload, soak
 or release qualification. Tickets 38/39 and the dependent 40 remain pending.
+
+- 2026-11-07: [PR #9](https://github.com/pedrodcp/mycelial-maf/pull/9) merged as `b736431c14ee9c38cde028bf11252117d9ed44d0`. All hosted Actions were skipped; local results are saved in the PR description and committed safe evidence. Tickets 09 and 11 are unblocked.

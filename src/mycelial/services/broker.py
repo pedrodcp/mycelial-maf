@@ -1,0 +1,514 @@
+"""Commit immutable intent and one dispatch claim before any protected HTTPS I/O.
+
+This installed compatibility boundary is unavailable by default. Ticket 14 owns
+the production worker-session adapter; no API can provide its own context or
+permission assertions. Policy, membership, identity, deadline and storage checks
+remain mandatory here even when the context adapter authorises a job.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import rfc8785
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.broker import OperationManifest, OperationRegistry
+from mycelial.broker_http import BrokerHttp, DispatchDenied, SendAuthority
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.policy import bounded_model
+from mycelial.schema_validation import validate_instance
+from mycelial.services.authority import LiveAuthority, MembershipPermit
+from mycelial.services.contracts import validate_record
+from mycelial.services.database import require_schema
+from mycelial.services.policy import PolicyStore
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import ControlStore, charge, check_disk
+from mycelial.services.wire import decode_value
+
+
+@dataclass(frozen=True)
+class BrokerContext:
+    """Project authenticated, current runtime job authority from an installed adapter.
+
+    `authority_started_at` is the original task/context start, never a retry or
+    replacement job's creation time. The adapter must authenticate the opaque
+    session and read current durable generation/context on every invocation.
+    """
+
+    job: dict[str, Any]
+    identity: AuthenticatedIdentity
+    peer_agent: UUID
+    allowed_adapters: tuple[dict[str, str], ...]
+    trusted_facts: dict[str, Any]
+    authority_started_at: datetime
+    inherited_limits: tuple[dict[str, int], ...] = ()
+    allowed_purposes: frozenset[str] = frozenset({"work"})
+
+
+@dataclass(frozen=True)
+class BrokerRecord:
+    """Expose durable intent and separately observed response/effect evidence."""
+
+    intent: dict[str, Any]
+    receipt: dict[str, Any] | None = None
+    result: Any = field(default=None, repr=False)
+
+
+ContextAuthority = Callable[[Connection, object], BrokerContext]
+
+
+def _digest(value: Any) -> str:
+    return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+class ProtectedBroker:
+    """Serialize action identities, but hold no database transaction during external I/O."""
+
+    def __init__(
+        self,
+        store: ControlStore,
+        registry: OperationRegistry,
+        http: BrokerHttp,
+        *,
+        authority: LiveAuthority | None = None,
+        context_authority: ContextAuthority | None = None,
+        secret_resolver: Callable[[str], str | None] | None = None,
+        compatibility_only: bool = False,
+    ) -> None:
+        """Require explicit installed harness authority until the worker boundary lands."""
+        self.store, self.registry, self.http = store, registry, http
+        self.authority, self.context_authority = authority, context_authority
+        self.secret_resolver = secret_resolver
+        self.compatibility_only = compatibility_only
+        self.policy = PolicyStore(store)
+        self.agent = UUID(store.settings.instance_id)
+
+    def _lock(self, connection: Connection) -> None:
+        require_schema(connection, runtime=True)
+        self.store.check_clock(connection)
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+
+    def _context(self, connection: Connection, session: object) -> BrokerContext:
+        if not self.compatibility_only or self.context_authority is None:
+            raise ServiceFault("execution_boundary_unavailable", 403)
+        context = self.context_authority(connection, session)
+        job = bounded_model(context.job)
+        validate_record("WorkerJob", job)
+        enabled = connection.execute(
+            text("SELECT enabled FROM control.principals WHERE principal_id=:id"),
+            {"id": context.identity.principal_id},
+        ).scalar_one_or_none()
+        if (
+            enabled is not True
+            or context.identity.receiver_id != self.agent
+            or job["agentId"] != str(self.agent)
+            or type(job["generation"]) is not int
+            or job["role"] != "capability"
+            or job["state"] != "running"
+            or job["context"]["kind"] != "task"
+            or job["context"]["taskRef"]["agentId"] != str(self.agent)
+            or context.authority_started_at.tzinfo is None
+            or context.authority_started_at > datetime.now(UTC)
+        ):
+            raise ServiceFault("job_authority_unavailable", 403)
+        self.store.assert_identity_current(connection, context.identity)
+        if len(context.allowed_adapters) > 64 or len(context.inherited_limits) > 8:
+            raise ServiceFault("job_authority_unavailable", 403)
+        return replace(
+            context,
+            job=job,
+            trusted_facts=bounded_model(context.trusted_facts),
+            allowed_adapters=tuple(bounded_model(ref) for ref in context.allowed_adapters),
+            inherited_limits=tuple(bounded_model(limits) for limits in context.inherited_limits),
+        )
+
+    def _guard(
+        self,
+        connection: Connection,
+        context: BrokerContext,
+        body: dict[str, Any],
+        permit: MembershipPermit | None = None,
+    ) -> datetime:
+        intent, job = body["intent"], context.job
+        if (
+            intent["jobId"] != job["jobId"]
+            or intent["generation"] != job["generation"]
+            or intent["taskRef"] != job["context"]["taskRef"]
+            or intent["operationId"] != job["context"]["operationId"]
+            or intent["adapterRef"] not in context.allowed_adapters
+            or intent["purpose"] not in context.allowed_purposes
+            or body["peerAgentId"] != str(context.peer_agent)
+        ):
+            raise ServiceFault("action_context_changed", 403)
+        limits = self.policy.limits(connection, list(context.inherited_limits))
+        deadline = min(
+            datetime.fromisoformat(intent["completeBy"]),
+            datetime.fromisoformat(job["completeBy"]),
+            datetime.fromisoformat(job["context"]["completeBy"]),
+            context.authority_started_at + timedelta(seconds=limits["completionSeconds"]),
+        )
+        if datetime.now(UTC) >= deadline:
+            raise ServiceFault("authority_expired", 403)
+        facts = {
+            **context.trusted_facts,
+            "/identity/ownerId": self.store.settings.owner_id,
+            "/identity/agentId": str(self.agent),
+            "/recipient/agentId": str(context.peer_agent),
+            "/context/completeBy": deadline.isoformat().replace("+00:00", "Z"),
+            **{f"/contract/{key}": value for key, value in job["contractRef"].items()},
+        }
+        snapshot = self.policy.decide(connection, "action.execute", facts)
+        self.policy.assert_current(connection, snapshot)
+        if permit is not None:
+            if self.authority is None or {agent for agent, _ in permit.members} != {
+                self.agent,
+                context.peer_agent,
+            }:
+                raise ServiceFault("membership_authority_unavailable", 403)
+            self.authority.assert_current(connection, permit)
+        return deadline
+
+    def _read(
+        self, connection: Connection, action_id: UUID
+    ) -> tuple[BrokerRecord, dict[str, Any], Any]:
+        row = (
+            connection.execute(
+                text(
+                    "SELECT a.*,p.body,p.result FROM control.broker_actions a LEFT JOIN "
+                    "payload.broker_actions p USING(action_id) WHERE a.action_id=:id"
+                ),
+                {"id": action_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ServiceFault("not_found", 404)
+        body = row["body"]
+        if body is None or _digest(body) != row["body_sha256"]:
+            raise ServiceFault("action_body_unavailable")
+        intent = dict(body["intent"])
+        validate_record("ActionIntent", intent)
+        if (
+            intent["actionId"] != str(action_id)
+            or intent["agentId"] != str(self.agent)
+            or UUID(intent["jobId"]) != row["job_id"]
+            or intent["generation"] != row["generation"]
+            or UUID(intent["taskRef"]["taskId"]) != row["task_id"]
+            or UUID(intent["operationId"]) != row["operation_id"]
+            or hashlib.sha256(intent["actionKey"].encode()).hexdigest() != row["action_key_sha256"]
+            or _digest(body["parameters"]) != intent["parametersSha256"]
+        ):
+            raise ServiceFault("action_body_unavailable")
+        intent["state"] = row["state"]
+        if row["claimed_at"] is not None:
+            intent["dispatchedAt"] = (
+                row["claimed_at"].astimezone(UTC).isoformat().replace("+00:00", "Z")
+            )
+            intent["updatedAt"] = intent["dispatchedAt"]
+        result = row["result"]
+        if row["result_sha256"] is not None and (
+            result is None or _digest(result) != row["result_sha256"]
+        ):
+            raise ServiceFault("action_result_unavailable")
+        if row["result_sha256"] is None:
+            result = None
+        receipt = result["receipt"] if result is not None else None
+        if receipt is not None:
+            validate_record("ActionReceipt", receipt)
+            if receipt["actionId"] != str(action_id) or receipt["agentId"] != intent["agentId"]:
+                raise ServiceFault("action_result_unavailable")
+        if receipt is not None:
+            intent["updatedAt"] = receipt["observedAt"]
+        validate_record("ActionIntent", intent)
+        return BrokerRecord(intent, receipt, result["value"] if result else None), body, row
+
+    def inspect(self, session: object, action_id: UUID) -> BrokerRecord:
+        """Read only the session's task/operation, including prior continuation jobs."""
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                context = self._context(connection, session)
+                record, _, row = self._read(connection, action_id)
+                if row["task_id"] != UUID(context.job["context"]["taskRef"]["taskId"]) or row[
+                    "operation_id"
+                ] != UUID(context.job["context"]["operationId"]):
+                    raise ServiceFault("not_found", 404)
+                return record
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def execute(
+        self,
+        session: object,
+        action_key: str,
+        adapter_ref: dict[str, str],
+        path: str,
+        parameters: Any,
+        *,
+        purpose: str = "work",
+    ) -> BrokerRecord:
+        """Record once, claim once and return ledger state on every duplicate submission."""
+        if not self.compatibility_only or self.context_authority is None:
+            raise ServiceFault("execution_boundary_unavailable", 403)
+        if type(action_key) is not str or not 1 <= len(action_key) <= 256:
+            raise ServiceFault("invalid_request", 400)
+        try:
+            request = bounded_model(
+                {
+                    "adapterRef": adapter_ref,
+                    "path": path,
+                    "parameters": parameters,
+                    "purpose": purpose,
+                }
+            )
+            validate_record("DefinitionRef", request["adapterRef"])
+            request_sha = _digest(request)
+            adapter_ref, path, normal, purpose = (
+                request["adapterRef"],
+                request["path"],
+                request["parameters"],
+                request["purpose"],
+            )
+        except ValueError, TypeError, RecursionError:
+            raise ServiceFault("invalid_request", 400) from None
+        action_key = bounded_model({"actionKey": action_key})["actionKey"]
+        key_sha = hashlib.sha256(action_key.encode()).hexdigest()
+        try:
+            # Retained evidence needs current session authority, not reinstallation
+            # of a removed adapter or another expensive schema validation job.
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                context = self._context(connection, session)
+                retained = self._retained(connection, context, key_sha, request_sha)
+                if retained is not None:
+                    return retained
+            manifest = self.registry.resolve(adapter_ref)
+            manifest.destination(path)
+            validate_instance(manifest.input_schema, normal)
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                context = self._context(connection, session)
+                retained = self._retained(connection, context, key_sha, request_sha)
+                if retained is not None:
+                    return retained
+                identifier = uuid4()
+                now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                intent = {
+                    "actionId": str(identifier),
+                    "actionKey": action_key,
+                    "agentId": str(self.agent),
+                    "jobId": context.job["jobId"],
+                    "generation": context.job["generation"],
+                    "taskRef": context.job["context"]["taskRef"],
+                    "operationId": context.job["context"]["operationId"],
+                    "adapterRef": adapter_ref,
+                    "purpose": purpose,
+                    "parametersRef": {
+                        "ownerAgentId": str(self.agent),
+                        "artifactId": str(identifier),
+                    },
+                    "parametersSha256": _digest(normal),
+                    "state": "recorded",
+                    "createdAt": now,
+                    "updatedAt": now,
+                    "completeBy": context.job["context"]["completeBy"],
+                }
+                body = {
+                    "intent": intent,
+                    "path": path,
+                    "parameters": normal,
+                    "peerAgentId": str(context.peer_agent),
+                }
+                intent["completeBy"] = (
+                    self._guard(connection, context, body).isoformat().replace("+00:00", "Z")
+                )
+                validate_record("ActionIntent", intent)
+                encoded = rfc8785.dumps(body)
+                # Reserve future result/receipt capacity before any dispatch. Later
+                # failures can record uncertainty without growing unreserved storage.
+                charge(connection, 2048, len(encoded) + 1048576 + 4096)
+                connection.execute(
+                    text(
+                        "INSERT INTO payload.broker_actions(action_id,body) "
+                        "VALUES (:id,CAST(:body AS jsonb))"
+                    ),
+                    {"id": identifier, "body": encoded.decode()},
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO control.broker_actions(action_id,job_id,task_id,operation_id,"
+                        "generation,action_key_sha256,request_sha256,body_sha256) "
+                        "VALUES (:id,:job,:task,:operation,:generation,:key,:request,:body)"
+                    ),
+                    {
+                        "id": identifier,
+                        "job": UUID(context.job["jobId"]),
+                        "generation": context.job["generation"],
+                        "task": UUID(context.job["context"]["taskRef"]["taskId"]),
+                        "operation": UUID(context.job["context"]["operationId"]),
+                        "key": key_sha,
+                        "request": request_sha,
+                        "body": hashlib.sha256(encoded).hexdigest(),
+                    },
+                )
+            return self._dispatch(session, identifier, body, manifest)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def _retained(
+        self, connection: Connection, context: BrokerContext, key_sha: str, request_sha: str
+    ) -> BrokerRecord | None:
+        row = (
+            connection.execute(
+                text(
+                    "SELECT action_id,request_sha256 FROM control.broker_actions WHERE "
+                    "task_id=:task AND operation_id=:operation AND action_key_sha256=:key"
+                ),
+                {
+                    "task": UUID(context.job["context"]["taskRef"]["taskId"]),
+                    "operation": UUID(context.job["context"]["operationId"]),
+                    "key": key_sha,
+                },
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        if row["request_sha256"] != request_sha:
+            raise ServiceFault("conflict", 409)
+        return self._read(connection, row["action_id"])[0]
+
+    def _permit(self, body: dict[str, Any]) -> MembershipPermit:
+        if self.authority is None:
+            raise ServiceFault("membership_authority_unavailable", 403)
+        return self.authority.verify(self.agent, UUID(body["peerAgentId"]))
+
+    def _dispatch(
+        self, session: object, identifier: UUID, body: dict[str, Any], manifest: OperationManifest
+    ) -> BrokerRecord:
+        claim: UUID | None = None
+        try:
+            permit = self._permit(body)
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                context = self._context(connection, session)
+                deadline = self._guard(connection, context, body, permit)
+                _, body, row = self._read(connection, identifier)
+                if row["claim_id"] is not None or row["result_sha256"] is not None:
+                    return self._read(connection, identifier)[0]
+                check_disk(connection, dispatch=True)
+                claim = uuid4()
+                connection.execute(
+                    text(
+                        "UPDATE control.broker_actions SET claim_id=:claim,"
+                        "claimed_at=clock_timestamp(),state='uncertain' "
+                        "WHERE action_id=:id AND claim_id IS NULL"
+                    ),
+                    {"claim": claim, "id": identifier},
+                )
+            # From this commit onward a crash is uncertain. No lease expiry,
+            # restart, lost response or new broker instance may reclaim this action.
+            response = self.http.send(
+                manifest,
+                body["path"],
+                rfc8785.dumps(body["parameters"]),
+                deadline,
+                lambda: self._before_send(session, identifier, claim, body, manifest),
+            )
+            outcome = "failed"
+            value = None
+            if 200 <= response.status < 300:
+                value = decode_value(response.content)
+                validate_instance(manifest.output_schema, value)
+                outcome = "succeeded"
+            # HTTP success alone does not prove a business effect. Reconciliation
+            # requires separate authoritative evidence in the recovery boundary.
+            return self._finish(identifier, claim, outcome, "unknown", value)
+        except DispatchDenied:
+            return self._finish(identifier, claim, "failed", "confirmed_not_applied", None)
+        except ServiceFault, ValueError, TypeError:
+            return self._finish(identifier, claim, "unknown", "unknown", None)
+
+    def _before_send(
+        self,
+        session: object,
+        identifier: UUID,
+        claim: UUID,
+        body: dict[str, Any],
+        manifest: OperationManifest,
+    ) -> SendAuthority:
+        secret = None
+        if manifest.secret_handle is not None:
+            if self.secret_resolver is None:
+                raise ServiceFault("credential_unavailable")
+            secret = self.secret_resolver(manifest.secret_handle)
+            if secret is None:
+                raise ServiceFault("credential_unavailable")
+        permit = self._permit(body)
+        with self.store.pools.ordinary.begin() as connection:
+            self._lock(connection)
+            context = self._context(connection, session)
+            deadline = self._guard(connection, context, body, permit)
+            _, retained, row = self._read(connection, identifier)
+            if (
+                retained != body
+                or row["claim_id"] != claim
+                or row["state"] != "uncertain"
+                or row["result_sha256"] is not None
+            ):
+                raise ServiceFault("dispatch_claim_unavailable", 403)
+            check_disk(connection, dispatch=True)
+            return SendAuthority(secret, deadline)
+
+    def _finish(
+        self, identifier: UUID, claim: UUID | None, outcome: str, effect: str, value: Any
+    ) -> BrokerRecord:
+        with self.store.pools.ordinary.begin() as connection:
+            self._lock(connection)
+            record, _, row = self._read(connection, identifier)
+            if row["claim_id"] != claim or row["result_sha256"] is not None:
+                return record
+            receipt = {
+                "receiptId": str(uuid4()),
+                "agentId": str(self.agent),
+                "actionId": str(identifier),
+                "observedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                "outcome": outcome,
+                "effectState": effect,
+                "evidenceRefs": [],
+            }
+            validate_record("ActionReceipt", receipt)
+            result = {"receipt": receipt, "value": value}
+            encoded = rfc8785.dumps(result)
+            if len(encoded) > 1048576 + 4096:
+                raise ServiceFault("action_result_unavailable")
+            connection.execute(
+                text(
+                    "UPDATE payload.broker_actions SET result=CAST(:result AS jsonb) "
+                    "WHERE action_id=:id"
+                ),
+                {"id": identifier, "result": encoded.decode()},
+            )
+            connection.execute(
+                text(
+                    "UPDATE control.broker_actions SET result_sha256=:sha,state=:state "
+                    "WHERE action_id=:id"
+                ),
+                {
+                    "id": identifier,
+                    "sha": hashlib.sha256(encoded).hexdigest(),
+                    "state": "settled"
+                    if effect != "unknown" and claim is not None
+                    else row["state"],
+                },
+            )
+            return self._read(connection, identifier)[0]
