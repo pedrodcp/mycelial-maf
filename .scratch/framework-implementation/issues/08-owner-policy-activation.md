@@ -4,20 +4,20 @@ Type: task
 Status: ready-for-agent
 Blocked by: 07
 Milestone: M2
-Execution: Implemented locally; independent review and actual Linux qualification pending.
-Updated: 2026-11-06
+Execution: Implemented, independently reviewed and locally qualified; ready to merge.
+Updated: 2026-11-07
 
 **What to build:** An owner can review and explicitly activate immutable policy/limits definitions that determine permitted runtime actions outside planner reasoning.
 
 ## Acceptance criteria
 
-- [ ] Strictly parse and normalise TOML, reject unknown/duplicate/coerced or executable constructs, and use semantic digests unaffected by cosmetic formatting.
-- [ ] Registering a definition does not activate it; exact policies, limits, methods and handler identities require owner-authorised activation/revocation with command/revision controls.
-- [ ] Missing permissions/facts and failed required checks deny; deny dominates approval/allow and require-approval dominates allow; no grant bypasses mandatory identity or membership checks.
-- [ ] Enforce the approved default limits and tighter inherited constraints; changed policy invalidates unconsumed authority without resetting usage/deadlines or erasing committed reservations.
-- [ ] Unimplemented or unavailable optional decision checks fail closed; executable custom checks are enabled only through the later approved decision-worker boundary.
-- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
-- [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
+- [x] Strictly parse and normalise TOML, reject unknown/duplicate/coerced or executable constructs, and use semantic digests unaffected by cosmetic formatting.
+- [x] Registering a definition does not activate it; exact policies, limits, methods and handler identities require owner-authorised activation/revocation with command/revision controls.
+- [x] Missing permissions/facts and failed required checks deny; deny dominates approval/allow and require-approval dominates allow; no grant bypasses mandatory identity or membership checks.
+- [x] Enforce the approved default limits and tighter inherited constraints; changed policy invalidates unconsumed authority without resetting usage/deadlines or erasing committed reservations.
+- [x] Unimplemented or unavailable optional decision checks fail closed; executable custom checks are enabled only through the later approved decision-worker boundary.
+- [x] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
+- [x] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
 ## Verification scope
 
@@ -153,3 +153,45 @@ not passing whole-suite or release evidence.
   scope. This adversarial misconfiguration must still fail authoritative role
   isolation; a missing scope alone cannot satisfy the case. Administrator bindings
   remain valid, and all original registration fields are restored exactly.
+
+
+### 2026-11-07 continuation and review corrections
+
+The user authorises publishing and merging validated PRs without further approval,
+while keeping hosted Actions unused because quota is exhausted. This supersedes
+the earlier temporary no-push/no-PR restriction recorded above. Source, evidence
+and squash-merge commits carry `[skip ci]`.
+
+The retained exact-head `e702cf8` Linux evidence was verified: 82 unique real
+integration cases passed (14 policy, 13 authority, 11 delivery, 13 service/directory,
+31 identity/native credentials). Three repeat policy suites and one authentication
+stress case also passed. These historical reports are not substituted for changed
+source qualification.
+
+Fresh independent Standards and Spec reviews identified SDK activation revision
+coercion (`0.0` became `0` under canonical JSON) and numeric-fact overflow. Public
+regressions failed before correction, then passed after `901c1c3`. The SDK rejects
+float, Boolean and string revisions before transport; oversized/nonfinite numeric
+facts deny without crashing. Both independent delta reviews now report zero
+residual findings; see [review](../reviews/08-code-review.md).
+
+Corrected source passes the full frozen local `tools/check.py`: **135 passed,
+82 explicit Linux-only skips in 60.28s**; formatting, Ruff, strict mypy (88 files),
+import boundaries and authoritative contracts/OpenAPI/specification pass. The
+initial sandboxed attempt could not bind loopback sockets; rerunning with local
+socket access passed without weakening the tests. Frozen source/wheel builds and
+archive inspection pass: packaged schema, limits and migration are present; no
+private runtime or key artifacts were included.
+
+Corrected local Ubuntu 24.04 qualification passes **22 policy cases** (8 public
+regressions plus all 14 real policy cases) and **13 live-authority cases**.
+Refreshed frozen Linux dependency audit reports no known vulnerabilities. Final
+delivery (11), service/directory (13) and identity/native-credential (31) regressions
+also pass. The latter intentionally skips 51 cases already run in other suites.
+All **82 unique real Linux integration cases** pass on the corrected source.
+
+The [safe qualification summary](../evidence/08/qualification.json) records exact
+source and report hashes; [PR evidence](../08-pr.md) includes complete commands,
+profiles, counts and durations. Hosted Actions were not used. The VM is component
+qualification only, not reference hardware, production rootless, workload, soak
+or release qualification. Tickets 38/39 and the dependent 40 remain pending.

@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-06. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–07 landed in `develop`; ticket 08 is implemented locally; independent review and actual Linux qualification are pending. Tickets 09–40 remain unstarted.
+Updated: 2026-11-07. User-approved breakdown: 40 implementation tickets.
+Status: tickets 01–07 landed in `develop`; ticket 08 is implemented, independently reviewed and locally qualified for merge. Tickets 09–40 remain unstarted.
 
 ## Source and working rules
 
@@ -302,4 +302,4 @@ acceptance/workload/release gates passed; 38/39 remain pending reference hardwar
 
 ## Ticket 08 local implementation candidate
 
-[Owner policy activation](issues/08-owner-policy-activation.md) adds strict bounded TOML, immutable private definitions, explicit owner CAS activation/revocation, typed fail-closed decisions and limits guards through HTTP/SDK/CLI. The [operations guide](../../docs/toolchain/policies.md) records mandatory security and deferred execution boundaries. Local checks pass; independent review and all actual Linux policy/regression suites remain pending. GitHub Actions quota is exhausted, and the user prohibits new pushes/PRs/workflows while that constraint holds. This does not unblock 09/11 or mark whole gates complete.
+[Owner policy activation](issues/08-owner-policy-activation.md) adds strict bounded TOML, immutable private definitions, explicit owner CAS activation/revocation, typed fail-closed decisions and limits guards through HTTP/SDK/CLI. The [operations guide](../../docs/toolchain/policies.md) records mandatory security and deferred execution boundaries. Corrected source `901c1c3` passes 135 local tests and all 82 unique actual Linux integration cases; both independent review axes have zero residual findings. Hosted Actions quota is exhausted: the user authorises publishing/merging green PRs with local results recorded in the PR and `[skip ci]` commits. See the [review](reviews/08-code-review.md), [safe evidence](evidence/08/qualification.json) and [PR evidence](08-pr.md). Whole acceptance/workload/release gates remain pending.
