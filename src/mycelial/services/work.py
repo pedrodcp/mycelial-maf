@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import ssl
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -26,7 +27,7 @@ from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
-from mycelial.services.work_contracts import WorkContracts
+from mycelial.services.work_contracts import WorkContract, WorkContracts
 from mycelial.work import (
     MESSAGE_SCOPES,
     allocation_binding,
@@ -59,6 +60,8 @@ class WorkStore:
         disclosures: DisclosureInbox,
         peers: PeerAuthorityClients,
         authority: LiveAuthority | None,
+        *,
+        fence: Callable[[Connection, int | None], int],
     ) -> None:
         """Bind installed contract metadata and finite operator-selected original authorities."""
         self.store, self.contracts, self.disclosures, self.peers = (
@@ -69,6 +72,8 @@ class WorkStore:
         )
         self.policy, self.delivery = PolicyStore(store), DeliveryStore(store)
         self.authority = authority
+        self.fence = fence
+        self._pending_after: tuple[datetime, UUID, UUID] | None = None
         self.approvals = ApprovalStore(store)
         tls = ssl.create_default_context(cafile=store.settings.peer_ca_file)
         self.roots = {
@@ -514,6 +519,8 @@ class WorkStore:
                 ).scalar_one_or_none()
                 if existing is None:
                     limits = self.policy.limits(connection)
+                    if len(rfc8785.dumps(request["decisionMetadata"])) > limits["metadataBytes"]:
+                        decline = "invalid_request"
                     now = datetime.now(UTC)
                     ends = min(
                         datetime.fromisoformat(request["acceptBy"]),
@@ -613,10 +620,29 @@ class WorkStore:
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
+    def _admission_contract(
+        self, connection: Connection, row: dict[str, Any]
+    ) -> WorkContract | None:
+        """Persist exact contract loss even when an independent approval is still pending."""
+        if (
+            len(rfc8785.dumps(row["message"]["payload"]["decisionMetadata"]))
+            > self.policy.limits(connection)["metadataBytes"]
+        ):
+            self._close(connection, row, "declined", "invalid_request")
+            return None
+        try:
+            return self.contracts.select(row["terms"]["capabilityRef"], new=True)
+        except ServiceFault as error:
+            if error.code not in {"contract_unavailable", "security_suspension"}:
+                raise
+            self._close(connection, row, "declined", "contract_unavailable")
+            return None
+
     def process(self, sender: UUID, request: UUID) -> None:
         """Claim the exact unit online, then atomically commit independent owner acceptance."""
         try:
             with self.store.pools.ordinary.begin() as connection:
+                generation = self.fence(connection, None)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 row = self._load(connection, sender, request)
                 self._advance(connection, row)
@@ -630,6 +656,8 @@ class WorkStore:
                 require_peer(
                     self.store, connection, identity, "peer:work:request", agent=str(sender)
                 )
+                if self._admission_contract(connection, row) is None:
+                    return
                 if row["approval_id"] is not None:
                     approval = self.approvals.inspect(connection, row["approval_id"])
                     if approval["state"] == "pending":
@@ -642,6 +670,7 @@ class WorkStore:
                 if root is None:
                     raise ServiceFault("temporarily_unavailable")
                 with self.store.pools.ordinary.begin() as connection:
+                    self.fence(connection, generation)
                     connection.execute(
                         text("SELECT singleton FROM control.storage_usage FOR UPDATE")
                     )
@@ -662,6 +691,7 @@ class WorkStore:
             except ServiceFault as error:
                 if error.status in {400, 403, 404, 409, 410}:
                     with self.store.pools.ordinary.begin() as connection:
+                        self.fence(connection, generation)
                         connection.execute(
                             text("SELECT singleton FROM control.storage_usage FOR UPDATE")
                         )
@@ -675,6 +705,8 @@ class WorkStore:
                             )
                 return
             with self.store.pools.ordinary.begin() as connection:
+                self.fence(connection, generation)
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 require_peer(
                     self.store, connection, identity, "peer:work:request", agent=str(sender)
                 )
@@ -685,7 +717,9 @@ class WorkStore:
                 if row["decision"]["decision"] != "pending":
                     return
                 payload = message["payload"]
-                entry = self.contracts.select(payload["capabilityRef"], new=True)
+                entry = self._admission_contract(connection, row)
+                if entry is None:
+                    return
                 snapshot = self.policy.decide(
                     connection,
                     "work.accept",
@@ -890,9 +924,10 @@ class WorkStore:
             raise ServiceFault("storage_unavailable") from None
 
     def poll(self) -> None:
-        """Sweep bounded due tasks and pending requests, preserving durable wait age."""
+        """Rotate bounded admission fairly; one unavailable request cannot block the batch."""
         try:
             with self.store.pools.ordinary.begin() as connection:
+                self.fence(connection, None)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 due = list(
                     connection.execute(
@@ -912,17 +947,42 @@ class WorkStore:
                     row = self._task_row(connection, item["requester_id"], item["task_id"])
                     self._advance_task(connection, row)
             with self.store.pools.ordinary.begin() as connection:
+                self.fence(connection, None)
+                query = (
+                    "SELECT requester_id,request_id,received_at FROM control.work_requests "
+                    "WHERE decision->>'decision'='pending' "
+                )
+                parameters = {}
+                if self._pending_after is not None:
+                    parameters = {
+                        "received": self._pending_after[0],
+                        "sender": self._pending_after[1],
+                        "request": self._pending_after[2],
+                    }
+                    query += (
+                        "AND (received_at,requester_id,request_id)>(:received,:sender,:request) "
+                    )
                 rows = list(
                     connection.execute(
-                        text(
-                            "SELECT requester_id,request_id FROM control.work_requests WHERE "
-                            "decision->>'decision'='pending' ORDER BY received_at,request_id "
-                            "LIMIT 4"
-                        )
+                        text(query + "ORDER BY received_at,requester_id,request_id LIMIT 4"),
+                        parameters,
                     ).mappings()
                 )
+                if not rows and self._pending_after is not None:
+                    self._pending_after = None
+                    return
             for pending in rows:
-                self.process(pending["requester_id"], pending["request_id"])
+                # The cursor changes only scheduling, never authority, received age,
+                # deadlines or durable reservations. Restart safely begins at oldest.
+                self._pending_after = (
+                    pending["received_at"],
+                    pending["requester_id"],
+                    pending["request_id"],
+                )
+                try:
+                    self.process(pending["requester_id"], pending["request_id"])
+                except ServiceFault:
+                    continue
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 

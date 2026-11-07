@@ -90,7 +90,7 @@ class DeliveryCoordinator:
         started = time.monotonic()
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
-                self._fence(connection)
+                self.fence(connection)
                 connection.execute(
                     text(
                         "UPDATE control.coordinator SET expires_at=clock_timestamp()+interval "
@@ -104,7 +104,10 @@ class DeliveryCoordinator:
             self._valid_until = 0
             raise ServiceFault("storage_unavailable") from None
 
-    def _fence(self, connection: Connection) -> None:
+    def fence(self, connection: Connection, expected_generation: int | None = None) -> int:
+        """Require the same live generation before and after out-of-transaction peer I/O."""
+        if expected_generation is not None and expected_generation != self.generation:
+            raise ServiceFault("coordinator_fenced")
         require_schema(connection, runtime=True)
         if time.monotonic() >= self._valid_until:
             raise ServiceFault("coordinator_fenced")
@@ -118,6 +121,7 @@ class DeliveryCoordinator:
         if accepted is None:
             self._valid_until = 0
             raise ServiceFault("coordinator_fenced")
+        return int(accepted)
 
     def process_one(
         self, handler: Callable[[dict[str, Any], Connection], list[OutgoingDelivery]]
@@ -125,7 +129,7 @@ class DeliveryCoordinator:
         """Commit inbox processing, domain SQL and immutable outbox intents together."""
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
-                self._fence(connection)
+                self.fence(connection)
                 # Every admission/processing path locks usage before disk evidence.
                 # Reversing these allows a queued exclusive monitor lock to form
                 # a cycle between otherwise compatible shared disk readers.
@@ -161,7 +165,7 @@ class DeliveryCoordinator:
                 for intent in intents:
                     self.enqueue(connection, intent)
                 # Check again after trusted handler SQL, including lease expiry.
-                self._fence(connection)
+                self.fence(connection)
                 connection.execute(
                     text("UPDATE control.inbox SET state='processed' WHERE receipt_id=:id"),
                     {"id": row["receipt_id"]},
@@ -258,7 +262,7 @@ class DeliveryCoordinator:
         if self.authority is not None:
             try:
                 with self.delivery.store.pools.ordinary.begin() as connection:
-                    self._fence(connection)
+                    self.fence(connection)
                     selected = (
                         connection.execute(
                             text(
@@ -285,7 +289,7 @@ class DeliveryCoordinator:
                 raise ServiceFault("storage_unavailable") from None
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
-                self._fence(connection)
+                self.fence(connection)
                 # Keep the global order: coordinator, usage, then disk evidence.
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 check_disk(connection, dispatch=True)
@@ -340,7 +344,7 @@ class DeliveryCoordinator:
             ):
                 raise ServiceFault("invalid_service_response")
             with self.delivery.store.pools.ordinary.begin() as connection:
-                self._fence(connection)
+                self.fence(connection)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 completed = connection.execute(
                     text(

@@ -199,8 +199,6 @@ async def _serve(
                 while not stopped.is_set():
                     try:
                         await applications[0].capacity.run(coordinator.poll, control=False)
-                        if work is not None:
-                            await applications[0].capacity.run(work.poll, control=False)
                     except ServiceFault:
                         # Storage loss invalidates the lease; the next bounded poll
                         # reconnects. No pending event is discarded or acknowledged.
@@ -211,6 +209,22 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(poll()))
+        if work is not None:
+
+            async def admit_work() -> None:
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(work.poll, control=False)
+                    except ServiceFault:
+                        # Admission independently fences the same generation. The
+                        # lease heartbeat continues while bounded peer I/O waits.
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(admit_work()))
         if authority is not None:
 
             async def reconcile() -> None:
@@ -319,17 +333,18 @@ def serve(settings: ServiceSettings) -> None:
             disclosure_inbox = DisclosureInbox(
                 store, peer_clients.clients, authority, outgoing_guard=peer_clients.assert_current
             )
-        if disclosure_inbox is not None and peer_clients is not None:
+        coordinator = (
+            DeliveryCoordinator(delivery, authority=authority) if delivery is not None else None
+        )
+        if disclosure_inbox is not None and peer_clients is not None and coordinator is not None:
             work = WorkStore(
                 store,
                 WorkContracts(settings.instance_id, settings.work_contract_profile),
                 disclosure_inbox,
                 peer_clients,
                 authority,
+                fence=coordinator.fence,
             )
-        coordinator = (
-            DeliveryCoordinator(delivery, authority=authority) if delivery is not None else None
-        )
         capacity = IngressCapacity(log_descriptor=1)
         applications = (
             create_app(

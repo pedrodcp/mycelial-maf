@@ -245,7 +245,7 @@ class WorkRequester:
         return {
             key: value
             for key, value in row["record"].items()
-            if key not in {"principalId", "actionId", "startedAt"}
+            if key not in {"principalId", "actionId", "startedAt", "triedProviders"}
         }
 
     def _guard(
@@ -265,6 +265,11 @@ class WorkRequester:
         ):
             raise ServiceFault("context_unavailable", 403)
         ref = message["payload"]["capabilityRef"]
+        if (
+            len(rfc8785.dumps(message["payload"]["decisionMetadata"]))
+            > self._limits(connection, scope)["metadataBytes"]
+        ):
+            raise ServiceFault("payload_too_large", 413)
         self.policy.require_inline_input(connection, self._purpose(message))
         snapshot = self.policy.decide(
             connection,
@@ -377,31 +382,77 @@ class WorkRequester:
                         raise ServiceFault("conflict", 409)
                 elif artifact not in scope.artifact_ids:
                     raise ServiceFault("context_unavailable", 403)
-            if prior is not None:
+            if prior is not None and prior["record"]["state"] != "seeking":
                 return self.advance(session)
-            candidates = self.network.directory(
-                filters=DirectoryFilters(name=name, availability="available")
-            )
-            selected = next(
-                (
-                    (entry, ref)
-                    for entry in candidates["entries"]
-                    if UUID(entry["agentId"]) in self.peers
-                    and entry["apiBaseUri"] == self.peers[UUID(entry["agentId"])].work.origin
-                    for ref in entry["capabilityRefs"]
-                    if ref["name"] == name
-                ),
-                None,
-            )
+            tried = set(prior["record"].get("triedProviders", [])) if prior is not None else set()
+            with self.store.pools.ordinary.begin() as connection:
+                scope = self._scope(connection, session, dispatch=True)
+                limits = self._limits(connection, scope)
+                exhausted = (
+                    prior is not None
+                    and prior["record"]["candidateCount"] >= limits["candidateProviderLimit"]
+                )
+                if prior is not None and exhausted:
+                    current = self._load(connection, scope)
+                    if (
+                        current is None
+                        or current["record"]["actionId"] != prior["record"]["actionId"]
+                    ):
+                        raise ServiceFault("conflict", 409)
+                    current["record"].update(state="unfulfilled", reason="candidate_limit")
+                    self._save(connection, current)
+                    return self._view(current)
+            selected = None
+            # Exact per-agent queries avoid silently ignoring configured providers
+            # beyond a directory page. Configuration bounds this search to 64 peers.
+            for candidate in sorted(self.peers, key=str):
+                if str(candidate) in tried:
+                    continue
+                candidates = self.network.directory(
+                    filters=DirectoryFilters(
+                        agent_id=candidate, name=name, availability="available"
+                    )
+                )
+                selected = next(
+                    (
+                        (entry, ref)
+                        for entry in candidates["entries"]
+                        if entry["apiBaseUri"] == self.peers[candidate].work.origin
+                        for ref in entry["capabilityRefs"]
+                        if ref["name"] == name
+                    ),
+                    None,
+                )
+                if selected is not None:
+                    break
             if selected is None:
-                raise ServiceFault("no_eligible_provider", 409)
+                if prior is None:
+                    raise ServiceFault("no_eligible_provider", 409)
+                with self.store.pools.ordinary.begin() as connection:
+                    scope = self._scope(connection, session)
+                    current = self._load(connection, scope)
+                    if (
+                        current is None
+                        or current["record"]["actionId"] != prior["record"]["actionId"]
+                    ):
+                        raise ServiceFault("conflict", 409)
+                    current["record"].update(state="unfulfilled", reason="no_eligible_provider")
+                    self._save(connection, current)
+                    return self._view(current)
             entry, ref = selected
             definition: dict[str, Any] = dict(self.network.capability(ref).publication()["body"])
             provider, action, request = UUID(entry["agentId"]), uuid4(), uuid4()
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session, dispatch=True)
-                prior = self._load(connection, scope)
-                if prior is not None:
+                current = self._load(connection, scope)
+                if (prior is None and current is not None) or (
+                    prior is not None
+                    and (
+                        current is None
+                        or current["record"]["state"] != "seeking"
+                        or current["record"]["actionId"] != prior["record"]["actionId"]
+                    )
+                ):
                     raise ServiceFault("conflict", 409)
                 source = self.origins.load(connection, artifact)
                 content = decode_body(source.data)
@@ -468,8 +519,9 @@ class WorkRequester:
                         "state": "pending",
                         "principalId": str(scope.identity.principal_id),
                         "actionId": str(action),
-                        "candidateCount": 1,
-                        "requestCount": 1,
+                        "candidateCount": (prior["record"]["candidateCount"] if prior else 0) + 1,
+                        "requestCount": (prior["record"]["requestCount"] if prior else 0) + 1,
+                        "triedProviders": [*sorted(tried), str(provider)],
                         "attemptsUsed": 0,
                         "startedAt": timestamp(scope.started_at),
                         "acceptBy": timestamp(scope.accept_by),
@@ -483,27 +535,43 @@ class WorkRequester:
             self._original_control(scope, message, source)
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session, dispatch=True)
-                if self._load(connection, scope) is not None:
+                current = self._load(connection, scope)
+                if (prior is None and current is not None) or (
+                    prior is not None
+                    and (
+                        current is None
+                        or current["record"]["state"] != "seeking"
+                        or current["record"]["actionId"] != prior["record"]["actionId"]
+                    )
+                ):
                     raise ServiceFault("conflict", 409)
+                if (
+                    search["record"]["candidateCount"]
+                    > self._limits(connection, scope)["candidateProviderLimit"]
+                ):
+                    raise ServiceFault("candidate_limit", 409)
                 self._guard(connection, scope, search, attempt)
                 charge(
                     connection,
                     32768,
                     len(rfc8785.dumps(message)) + len(rfc8785.dumps(definition)) + 65536,
                 )
-                connection.execute(
-                    text(
-                        "INSERT INTO control.work_searches VALUES "
-                        "(:goal,:operation,:scope,:artifact,:name,CAST(:record AS jsonb))"
-                    ),
-                    {
-                        **self._key(scope),
-                        "scope": scope.scope_id,
-                        "artifact": artifact,
-                        "name": name,
-                        "record": rfc8785.dumps(search["record"]).decode(),
-                    },
-                )
+                if prior is None:
+                    connection.execute(
+                        text(
+                            "INSERT INTO control.work_searches VALUES "
+                            "(:goal,:operation,:scope,:artifact,:name,CAST(:record AS jsonb))"
+                        ),
+                        {
+                            **self._key(scope),
+                            "scope": scope.scope_id,
+                            "artifact": artifact,
+                            "name": name,
+                            "record": rfc8785.dumps(search["record"]).decode(),
+                        },
+                    )
+                else:
+                    self._save(connection, search)
                 connection.execute(
                     text(
                         "INSERT INTO control.work_attempts VALUES "
@@ -544,6 +612,8 @@ class WorkRequester:
                     return self._view(search)
                 action = UUID(search["record"]["actionId"])
                 attempt = self._attempt(connection, action)
+            if search["record"]["state"] == "seeking":
+                return self.start(session, search["artifact_id"], search["name"])
             if attempt["record"]["state"] == "preparing":
                 root = self.units.get(UUID(self.store.settings.instance_id))
                 if root is None:
@@ -607,7 +677,12 @@ class WorkRequester:
                 current_search = self._load(connection, scope)
                 if current_search is None:
                     raise ServiceFault("context_unavailable", 403)
-                if current_search["record"]["state"] in {"accepted", "unfulfilled"}:
+                if current_search["record"]["state"] in {
+                    "accepted",
+                    "unfulfilled",
+                } or current_search["record"]["actionId"] != str(action):
+                    # A slow status reply for a previous, explicitly declined
+                    # candidate cannot reset the current attempt or its uncertainty.
                     return self._view(current_search)
                 current = self._attempt(connection, action)
                 if decision is not None and decision["decision"] == "accepted":
@@ -625,7 +700,12 @@ class WorkRequester:
                     "withdrawn",
                 }:
                     current_search["record"].update(
-                        state="unfulfilled",
+                        state=(
+                            "seeking"
+                            if decision["decision"] == "declined"
+                            and datetime.now(UTC) < scope.accept_by
+                            else "unfulfilled"
+                        ),
                         attemptsUsed=0,
                         reason=decision.get("decline", {}).get("code", decision["decision"]),
                     )

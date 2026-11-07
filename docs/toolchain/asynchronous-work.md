@@ -63,3 +63,23 @@ the requester reads the same durable operation, request and possible acceptance;
 it cannot restore a spent grant or replay the send. A provider's independent
 acceptance is reconciled through its public request status. Missing responses
 remain uncertain and do not justify replacement work.
+
+After an explicit never-accepted decline, the requester may discover a different
+eligible configured provider. The durable operation retains its tried providers,
+candidate/request counters and original deadlines across reconstruction. Current
+owner limits and root allowance still apply; exhausting candidates returns
+`unfulfilled`. A missing, pending or ambiguous decision retains the same possible
+execution and never triggers a replacement. Retrying accepted execution remains
+assigned to ticket 18.
+
+Admission uses the delivery coordinator's same live generation before and after
+remote checks. An independent heartbeat renews its ten-second lease every two
+seconds while peer I/O waits; losing or replacing that generation prevents the
+old admission from committing. Pending requests rotate through a bounded scan,
+so earlier ungranted approvals cannot hide later eligible requests. Storage and
+peer faults leave durable state for a subsequent fenced pass.
+
+Schema-valid decision metadata must also fit the owner's `metadataBytes` boundary
+(64 KiB in the reference profile). A schema allowing larger strings cannot enlarge
+that admission limit. Contract draining or suspension closes unaccepted requests
+with `contract_unavailable`, including requests still awaiting an owner grant.

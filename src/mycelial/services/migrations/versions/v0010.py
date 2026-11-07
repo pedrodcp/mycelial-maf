@@ -55,6 +55,8 @@ def upgrade() -> None:
         task_id uuid UNIQUE,
         PRIMARY KEY(requester_id,request_id)
     );
+    CREATE INDEX work_pending_admission ON control.work_requests
+        (received_at,requester_id,request_id) WHERE decision->>'decision'='pending';
     CREATE TABLE payload.work_requests (
         requester_id uuid NOT NULL,
         request_id uuid NOT NULL,
@@ -71,6 +73,8 @@ def upgrade() -> None:
         record jsonb NOT NULL,
         UNIQUE(requester_id,request_id)
     );
+    CREATE INDEX work_open_tasks ON control.work_tasks(task_id)
+        WHERE record->>'lifecycle'='open';
     CREATE TABLE payload.work_tasks (
         task_id uuid PRIMARY KEY,
         contract jsonb NOT NULL,

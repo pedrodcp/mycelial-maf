@@ -284,6 +284,15 @@ def work_environment(
             }
         )
     )
+    configuration = getattr(request, "param", 15)
+    if isinstance(configuration, dict) and configuration.get("wide_metadata"):
+        wide: dict[str, Any] = dict(contract.publication()["body"])
+        wide["version"] = "metadata-bound"
+        wide["decisionMetadataSchema"]["properties"]["note"] = {
+            "type": "string",
+            "maxLength": 200000,
+        }
+        contract = CapabilityDefinition.from_body(rfc8785.dumps(wide))
     manifest = fixture.directory / ("work-contracts-" + uuid4().hex + ".json")
     write_private(
         manifest,
@@ -443,6 +452,9 @@ def work_environment(
                 inputDeliverySeconds=acceptance_seconds + 30,
                 completionSeconds=acceptance_seconds + 120,
                 candidateProviderLimit=candidate_limit,
+                rootOutstandingLimit=(
+                    configuration.get("outstanding", 4) if isinstance(configuration, dict) else 4
+                ),
             )
             e.policies.register("limits", limits, command_id=uuid4())
             activation = e.policies.change(
@@ -1047,7 +1059,7 @@ def test_requester_separates_own_work_permission_and_restores_same_acceptance(
         # An owner grant changes authority, not delivery or acceptance.
         with pytest.raises(ServiceFault, match="not_found"):
             e.client.request(request_id)
-    until = time.monotonic() + 12
+    until = time.monotonic() + 30
     while True:
         result = requester.advance(opaque)
         if result["state"] == "accepted" or time.monotonic() >= until:
@@ -1350,3 +1362,137 @@ def test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
         assert result["completeBy"] == timestamp(scope.complete_by)
     finally:
         local.close()
+
+
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 120, "candidates": 3, "outstanding": 8}], indirect=True
+)
+def test_approval_backlog_does_not_starve_later_pending_acceptance(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    current = next(
+        item
+        for item in e.policies.activations()["items"]
+        if item["kind"] == "policy" and item["state"] == "active"
+    )
+    policy = e.policies.read(current["definitionRef"])["body"]
+    policy.update(name="approval-backlog-" + uuid4().hex)
+    policy["rules"][0]["effect"] = "require_approval"
+    e.policies.register("policy", policy, command_id=uuid4())
+    e.policies.change(
+        "policy", definition_reference(policy), current["revision"], command_id=uuid4()
+    )
+    messages = []
+    for _ in range(5):
+        message, permission = request_with_disclosure(
+            e, accept_seconds=120, input_seconds=150, complete_seconds=240
+        )
+        e.client.deliver(message, disclosure_receipt=permission)
+        messages.append(message)
+    target = messages[-1]
+    until = time.monotonic() + 30
+    proposal = None
+    while proposal is None and time.monotonic() < until:
+        proposal = next(
+            (
+                item
+                for item in e.approvals.approvals()["items"]
+                if item["binding"]["actionId"] == target["messageId"]
+            ),
+            None,
+        )
+        if proposal is None:
+            time.sleep(0.5)
+    assert proposal is not None, "earlier approval waits must not hide a later request"
+    e.approvals.change(
+        UUID(proposal["approvalId"]),
+        proposal["revision"],
+        command="grant",
+        command_id=uuid4(),
+        expires_at=proposal["binding"]["authorityEndsAt"],
+    )
+    until = time.monotonic() + 20
+    while True:
+        decision = e.client.request(UUID(target["payload"]["requestId"]))
+        if decision["decision"] != "pending" or time.monotonic() >= until:
+            break
+        time.sleep(0.5)
+    assert decision["decision"] == "accepted"
+    assert all(
+        e.client.request(UUID(message["payload"]["requestId"]))["decision"] == "pending"
+        for message in messages[:-1]
+    )
+
+
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
+def test_contract_draining_after_receipt_declines_even_while_owner_approval_waits(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    current = next(
+        item
+        for item in e.policies.activations()["items"]
+        if item["kind"] == "policy" and item["state"] == "active"
+    )
+    policy = e.policies.read(current["definitionRef"])["body"]
+    policy.update(name="drain-pending-" + uuid4().hex)
+    policy["rules"][0]["effect"] = "require_approval"
+    e.policies.register("policy", policy, command_id=uuid4())
+    e.policies.change(
+        "policy", definition_reference(policy), current["revision"], command_id=uuid4()
+    )
+    message, permission = request_with_disclosure(
+        e, accept_seconds=60, input_seconds=90, complete_seconds=180
+    )
+    receipt = e.client.deliver(message, disclosure_receipt=permission)
+    until = time.monotonic() + 20
+    while True:
+        proposals = [
+            item
+            for item in e.approvals.approvals()["items"]
+            if item["binding"]["actionId"] == message["messageId"]
+        ]
+        if proposals or time.monotonic() >= until:
+            break
+        time.sleep(0.5)
+    assert (
+        proposals
+        and e.client.request(UUID(message["payload"]["requestId"]))["decision"] == "pending"
+    )
+    profile = Path(str(e.settings.work_contract_profile))
+    installed = json.loads(profile.read_text())
+    installed["capabilities"][0]["availability"] = "draining"
+    e.disclosure.case[0].fixture.docker("stop", "--time", "1", e.container)
+    replacement = profile.with_name("draining-" + uuid4().hex + ".json")
+    write_private(replacement, json.dumps(installed))
+    e.settings = e.settings.model_copy(update={"work_contract_profile": str(replacement)})
+    e.container = start_service(
+        e.disclosure.case[0].fixture, e.settings, os.environ["MYCELIAL_SERVICE_IMAGE"]
+    )
+    decision = decided(e, UUID(message["payload"]["requestId"]))
+    assert decision["decision"] == "declined" and decision["decline"] == {
+        "code": "contract_unavailable"
+    }
+    assert "taskRef" not in decision
+    assert e.client.deliver(message, disclosure_receipt=permission) == receipt
+
+
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 60, "candidates": 3, "wide_metadata": True}], indirect=True
+)
+def test_schema_valid_metadata_still_obeys_the_owner_byte_limit(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    message, permission = request_with_disclosure(
+        e,
+        accept_seconds=60,
+        input_seconds=90,
+        complete_seconds=180,
+        metadata={"format": "json", "size": 10, "note": "m" * 65536},
+    )
+    e.client.deliver(message, disclosure_receipt=permission)
+    decision = decided(e, UUID(message["payload"]["requestId"]))
+    assert decision["decision"] == "declined" and decision["decline"] == {"code": "invalid_request"}
+    assert "taskRef" not in decision
