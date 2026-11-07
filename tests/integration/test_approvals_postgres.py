@@ -6,6 +6,7 @@ import os
 import platform
 from collections.abc import Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -421,3 +422,267 @@ def test_consumption_and_claim_roll_back_together_on_storage_fault(
             connection.exec_driver_sql("DROP FUNCTION control.reject_approval_consume()")
     b.broker.resume_approval(b.session, UUID(proposed.intent["actionId"]))
     assert b.destination.effects == before + [{"amount": 109}]
+
+
+def test_owner_cli_uses_real_mfa_and_never_launches_work(
+    environment: Environment, tmp_path: Path
+) -> None:
+    import json
+    import subprocess
+    import sys
+
+    from mycelial.identity import PrincipalIdentity, TrustedIssuerKeys
+    from mycelial.identity.human import HumanLogin, ManagementProfile
+    from mycelial.identity.storage import NativeCredentials
+    from tools.human_fixture import BrowserFlow
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 110)
+    identifier = proposed.intent["approvalRef"]
+    before = list(b.destination.effects)
+    trust = b.authority.agent_settings.trusts[0].profile()
+    principal = PrincipalIdentity(
+        UUID(HUMAN_SUBJECT),
+        trust.issuer,
+        HUMAN_SUBJECT,
+        HUMAN_CLIENT,
+        "owner_human",
+        frozenset({"openid", "owner:records:read", "owner:approval:manage"}),
+    )
+    profile = ManagementProfile(
+        trust,
+        principal,
+        f"{trust.issuer}/protocol/openid-connect/auth",
+        f"{trust.issuer}/protocol/openid-connect/token",
+        f"{trust.issuer}/protocol/openid-connect/revoke",
+        principal.allowed_scopes,
+    )
+    keys = TrustedIssuerKeys(trust, tls=b.authority.fixture.tls)
+    login = HumanLogin(
+        profile, keys, NativeCredentials(profile.binding), tls=b.authority.fixture.tls
+    )
+    browser = BrowserFlow(b.authority.fixture)
+    try:
+        attempt = login.begin("http://127.0.0.1:42817/callback")
+        callback = browser.authorize(attempt.authorization_url)
+        assert callback is not None
+        login.complete(attempt, callback)
+        public = {
+            "issuer": trust.issuer,
+            "jwks_uri": trust.jwks_uri,
+            "audiences": sorted(trust.audiences),
+            "principal_id": str(principal.principal_id),
+            "subject": principal.subject,
+            "client_id": principal.client_id,
+            "kind": principal.kind,
+            "scopes": sorted(profile.scopes),
+            "authorization_endpoint": profile.authorization_endpoint,
+            "token_endpoint": profile.token_endpoint,
+            "revocation_endpoint": profile.revocation_endpoint,
+        }
+        path = tmp_path / "owner-profile.json"
+        path.write_text(json.dumps(public))
+
+        def run(operation: str, *arguments: str) -> dict[str, Any]:
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "mycelial",
+                    "approval",
+                    operation,
+                    "--profile",
+                    str(path),
+                    "--url",
+                    b.authority.agent_settings.control_origin,
+                    "--agent-id",
+                    b.authority.agent_settings.instance_id,
+                    "--ca-file",
+                    str(b.authority.fixture.directory / "tls.crt"),
+                    "--json",
+                    *arguments,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            assert result.returncode == 0 and result.stderr == ""
+            value: dict[str, Any] = json.loads(result.stdout)
+            return value
+
+        assert run("show", "--approval-id", identifier)["state"] == "pending"
+        assert len(run("list", "--limit", "1")["items"]) == 1
+        granted = run(
+            "grant",
+            "--approval-id",
+            identifier,
+            "--expected-revision",
+            "1",
+            "--command-id",
+            str(uuid4()),
+        )
+        assert granted["state"] == "granted"
+        assert granted["grantedByPrincipalId"] == HUMAN_SUBJECT
+        revoked = run(
+            "revoke",
+            "--approval-id",
+            identifier,
+            "--expected-revision",
+            "2",
+            "--command-id",
+            str(uuid4()),
+        )
+        assert revoked["state"] == "revoked"
+        assert b.destination.effects == before
+        assert login.logout() == "revoked"
+    finally:
+        login.close()
+        browser.close()
+        keys.close()
+
+
+def test_queued_grant_rechecks_stored_owner_scope_after_lock(environment: Environment) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event, current_thread
+
+    import rfc8785
+    from sqlalchemy import event
+
+    from mycelial.identity import create_dpop_proof
+    from mycelial.services.runtime import ServiceRuntime
+    from mycelial.services.settings import ServiceFault
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 111)
+    identifier = UUID(proposed.intent["approvalRef"])
+    path = (
+        f"/v1/owner/agents/{b.authority.agent_settings.instance_id}/approvals/{identifier}/commands"
+    )
+    runtime = ServiceRuntime(b.authority.agent_settings, b.authority.authority.store)
+    token = e.tokens.fetch_token("owner:approval:manage")
+    waiting = Event()
+
+    def observe_lock(*arguments: Any) -> None:
+        if current_thread().name.startswith("queued-owner-grant") and (
+            arguments[2] == "SELECT singleton FROM control.storage_usage FOR UPDATE"
+        ):
+            waiting.set()
+
+    scopes: list[str] | None = None
+    engine = b.authority.pools.control
+    event.listen(engine, "before_cursor_execute", observe_lock)
+    try:
+        identity = runtime.authenticate(
+            f"DPoP {token.value}",
+            create_dpop_proof(
+                e.tokens.proof_key,
+                "POST",
+                b.authority.agent_settings.control_origin.rstrip("/") + path,
+                access_token=token.value,
+            ),
+            "POST",
+            path,
+            "owner:approval:manage",
+        )
+        content = rfc8785.dumps(
+            {
+                "commandId": str(uuid4()),
+                "approvalId": str(identifier),
+                "expectedRevision": 1,
+                "command": "grant",
+            }
+        )
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="queued-owner-grant") as workers:
+            with b.authority.operator.begin() as connection:
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                scopes = list(
+                    connection.execute(
+                        text("SELECT scopes FROM control.principals WHERE principal_id=:id"),
+                        {"id": UUID(AUTOMATION_SUBJECT)},
+                    ).scalar_one()
+                )
+                future = workers.submit(e.store.change, identity, identifier, content)
+                assert waiting.wait(10)
+                connection.execute(
+                    text(
+                        "UPDATE control.principals SET "
+                        "scopes=array_remove(scopes,'owner:approval:manage') WHERE principal_id=:id"
+                    ),
+                    {"id": UUID(AUTOMATION_SUBJECT)},
+                )
+            with pytest.raises(ServiceFault):
+                future.result(timeout=15)
+        assert e.client.read(identifier)["state"] == "pending"
+    finally:
+        event.remove(engine, "before_cursor_execute", observe_lock)
+        if scopes is not None:
+            with b.authority.operator.begin() as connection:
+                connection.execute(
+                    text("UPDATE control.principals SET scopes=:scopes WHERE principal_id=:id"),
+                    {"scopes": scopes, "id": UUID(AUTOMATION_SUBJECT)},
+                )
+        runtime.close()
+
+
+def test_policy_withdrawal_after_consumption_blocks_queued_io(environment: Environment) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    from tests.integration.test_broker_postgres import make_broker
+    from tools.broker_fixture import GateHttp
+
+    e = environment
+    b = e.broker
+    proposed = propose(e, 112)
+    grant(e, proposed)
+    before = list(b.destination.effects)
+    http = GateHttp(tls=b.destination.tls)
+    broker = make_broker(b, http)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            future = workers.submit(
+                broker.resume_approval, b.session, UUID(proposed.intent["actionId"])
+            )
+            try:
+                assert http.entered.wait(10)
+                assert e.client.read(UUID(proposed.intent["approvalRef"]))["state"] == "consumed"
+                activate_policy(b, "deny")
+            finally:
+                http.released.set()
+            stopped = future.result(timeout=15)
+        assert stopped.receipt is not None
+        assert stopped.receipt["effectState"] == "confirmed_not_applied"
+        assert e.client.read(UUID(proposed.intent["approvalRef"]))["state"] == "consumed"
+        assert b.destination.effects == before
+    finally:
+        http.released.set()
+        http.close()
+        activate_policy(b, "require_approval")
+
+
+def test_revocation_keeps_reserved_safety_capacity_under_pressure(environment: Environment) -> None:
+    e = environment
+    b = e.broker
+    proposed = propose(e, 113)
+    granted = grant(e, proposed)
+    with b.authority.operator.begin() as connection:
+        prior = connection.execute(
+            text("SELECT control_bytes,payload_bytes FROM control.storage_usage")
+        ).one()
+        connection.execute(text("UPDATE control.storage_usage SET payload_bytes=264241152"))
+    try:
+        revoked = e.client.change(
+            UUID(proposed.intent["approvalRef"]),
+            granted["revision"],
+            command="revoke",
+            command_id=uuid4(),
+        )
+        assert revoked["state"] == "revoked"
+    finally:
+        with b.authority.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.storage_usage SET payload_bytes=:payload"),
+                {"payload": prior.payload_bytes + 8192},
+            )
