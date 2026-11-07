@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 from mycelial.identity import ServiceTokenClient, create_dpop_proof
 from mycelial.identity._http import IdentityHttp
@@ -26,6 +27,7 @@ def authenticated_request(
     content: bytes | None,
     *,
     on_token: Callable[[str], None] | None = None,
+    disclosure_receipt: UUID | None = None,
 ) -> dict[str, Any]:
     """Sign each invocation afresh without changing its retained business identity."""
     try:
@@ -50,6 +52,11 @@ def authenticated_request(
             headers={
                 "Authorization": f"DPoP {token.value}",
                 "DPoP": proof,
+                **(
+                    {"Mycelial-Disclosure-Receipt": str(disclosure_receipt)}
+                    if disclosure_receipt is not None
+                    else {}
+                ),
                 **({"Content-Type": "application/json"} if content is not None else {}),
             },
         )

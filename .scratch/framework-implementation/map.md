@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-07. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–12 complete; ticket 12 integrates through PR #13 into `develop`. Ticket 13 follows merged 11 and 12. User authorized the next three tickets and green-validation squash merges without Actions.
+Status: tickets 01–12 complete; ticket 12 integrates through PR #13 into `develop`. Ticket 13 is claimed on `codex/13-asynchronous-work-acceptance` after merged 11 and 12. User authorized the next three tickets and green-validation squash merges without Actions.
 
 ## Source and working rules
 

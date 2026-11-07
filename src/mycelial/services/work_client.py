@@ -1,0 +1,105 @@
+"""Deliver exact peer work messages and inspect business decisions separately."""
+
+from __future__ import annotations
+
+import hashlib
+import ssl
+from typing import Any
+from uuid import UUID
+
+import httpx2
+import rfc8785
+
+from mycelial.identity import ServiceTokenClient
+from mycelial.identity._http import IdentityHttp
+from mycelial.identity._wire import canonical_uri
+from mycelial.services.contracts import validate_record
+from mycelial.services.settings import ServiceFault
+from mycelial.services.transport import authenticated_request
+from mycelial.services.wire import decode_body
+from mycelial.work import MESSAGE_SCOPES
+
+
+class WorkClient:
+    """Treat a durable receipt as delivery evidence, never task acceptance or execution."""
+
+    def __init__(
+        self,
+        origin: str,
+        provider: UUID,
+        requester: UUID,
+        session: ServiceTokenClient,
+        *,
+        tls: ssl.SSLContext | None = None,
+        transport: httpx2.AsyncBaseTransport | None = None,
+    ) -> None:
+        """Bind operator-selected HTTPS and exact local/remote identities, not response paths."""
+        if canonical_uri(origin) != origin or not origin.endswith("/"):
+            raise ValueError("canonical_service_origin_required")
+        self.provider, self.requester, self.session = provider, requester, session
+        self.base = f"{origin}v1/agents/{provider}"
+        self._http = IdentityHttp(tls, transport, request_deadline=10)
+
+    def deliver(
+        self,
+        message: dict[str, Any],
+        *,
+        disclosure_receipt: UUID | None = None,
+    ) -> dict[str, Any]:
+        """Record delivery using fresh DPoP with both generic and message-kind permissions."""
+        try:
+            encoded = rfc8785.dumps(message)
+            body = decode_body(encoded)
+        except ValueError, TypeError, RecursionError:
+            raise ServiceFault("invalid_request", 400) from None
+        validate_record("ProtocolMessage", body)
+        if (
+            body["senderAgentId"] != str(self.requester)
+            or body["recipientAgentId"] != str(self.provider)
+            or (body["kind"] in {"work.request", "task.input"} and disclosure_receipt is None)
+            or (disclosure_receipt is not None and not isinstance(disclosure_receipt, UUID))
+        ):
+            raise ServiceFault("invalid_request", 400)
+        receipt = authenticated_request(
+            self._http,
+            self.session,
+            "POST",
+            self.base + "/messages",
+            "peer:message:deliver " + MESSAGE_SCOPES[body["kind"]],
+            "ApiReceipt",
+            202,
+            encoded,
+            disclosure_receipt=disclosure_receipt,
+        )
+        if (
+            receipt["commandId"] != body["messageId"]
+            or receipt["bodySha256"] != hashlib.sha256(encoded).hexdigest()
+            or receipt["statusPath"] != f"/v1/agents/{self.provider}/receipts/{body['messageId']}"
+        ):
+            raise ServiceFault("invalid_service_response")
+        return receipt
+
+    def request(self, request_id: UUID) -> dict[str, Any]:
+        """Read an addressed provider's durable decision; pending exposes no task reference."""
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "GET",
+            self.base + f"/requests/{request_id}",
+            "peer:task:read",
+            "RequestDecision",
+            200,
+            None,
+        )
+        if (
+            result["requestId"] != str(request_id)
+            or result["requesterAgentId"] != str(self.requester)
+            or result["providerAgentId"] != str(self.provider)
+            or type(result["revision"]) is not int
+        ):
+            raise ServiceFault("invalid_service_response")
+        return result
+
+    def close(self) -> None:
+        """Close this transport without taking ownership of caller identity credentials."""
+        self._http.close()

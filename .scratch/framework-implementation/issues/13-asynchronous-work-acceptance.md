@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 11, 12
 Milestone: M2
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/13-asynchronous-work-acceptance` after merged tickets 11 and 12.
+Updated: 2026-11-07
 
 **What to build:** A requester discovers an exact contract, receives an explicit acceptance or decline, and inspects an accepted task awaiting authorised input or execution capacity.
 
@@ -38,3 +38,11 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-07: Ticket 12 merged as PR #13 (`f2f3302`); ticket 11 merged as PR #12.
+  User confirmed public HTTP/SDK/CLI and real PostgreSQL/Keycloak compatibility
+  test seams, local validation without Actions, and green-validation squash merges.
+- 2026-11-07: User approved an optional default-denied `allowInlineInput` owner
+  policy flag, checked by the sender and every original authority in addition
+  to sharing rules. Later input remains independently authorized. Worker execution
+  remains ticket 14; this ticket never starts a capability worker.
