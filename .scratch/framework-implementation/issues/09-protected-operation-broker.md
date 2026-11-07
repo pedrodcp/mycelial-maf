@@ -4,19 +4,19 @@ Type: task
 Status: ready-for-agent
 Blocked by: 08
 Milestone: M2
-Execution: Implemented and independently reviewed; 22 new Linux broker cases pass, final regression suites running.
+Execution: Implemented, independently reviewed and fully locally qualified; ready to merge.
 Updated: 2026-11-07
 
 **What to build:** A registered protected operation passes through the runtime broker, which records its exact intent before external I/O and exposes uncertain effects honestly.
 
 ## Acceptance criteria
 
-- [ ] Operation manifests fix destination origin/port/path families, method, schemas, secret handles and retry-safety classification; only the broker resolves credentials.
-- [ ] Enforce TLS, bounded requests/timeouts, disabled redirects/environment proxies and DNS/connection-address validation including IPv6/mapped IPv4; deny forbidden destinations unless exactly approved.
-- [ ] Persist canonical intent and one dispatch claim before I/O, and recheck applicable context, authority, membership, policy, deadlines and limits immediately before sending.
-- [ ] Use an isolated side-effect test ledger to prove repeated submission does not redispatch and lost/failed responses retain unknown effect state rather than assert non-execution.
-- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
-- [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
+- [x] Operation manifests fix destination origin/port/path families, method, schemas, secret handles and retry-safety classification; only the broker resolves credentials.
+- [x] Enforce TLS, bounded requests/timeouts, disabled redirects/environment proxies and DNS/connection-address validation including IPv6/mapped IPv4; deny forbidden destinations unless exactly approved.
+- [x] Persist canonical intent and one dispatch claim before I/O, and recheck applicable context, authority, membership, policy, deadlines and limits immediately before sending.
+- [x] Use an isolated side-effect test ledger to prove repeated submission does not redispatch and lost/failed responses retain unknown effect state rather than assert non-execution.
+- [x] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
+- [x] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
 ## Verification scope
 
@@ -71,9 +71,11 @@ and failed responses, exact repeat/conflict, overlapping submissions, replacemen
 job/new broker, substituted/missing restored bodies, policy/approval/generation/
 deadline/principal/membership withdrawal after claim, tighter limits using original
 context start, timezone, malformed JSON, after-effect crash, quota rollback and
-the default-closed boundary. Policy regression adds 14 passes in 72.33s. Remaining
-authority, delivery, service/directory and identity regressions are running; merge
-qualification is pending their results. [PR evidence](../09-pr.md) records exact
+the default-closed boundary. Policy regression adds 14 passes in 72.33s. Authority (13; 227.16s), delivery (11; 135.82s), service/directory
+(13; 396.24s) and identity/native credentials (31; 128.10s) regressions also pass.
+All **99 unique real Linux integration cases** pass; the identity-only run skips
+68 cases already qualified in other suites. The [safe qualification summary](../evidence/09/qualification.json)
+records exact source and artifact hashes. This implementation is merge-qualified. [PR evidence](../09-pr.md) records exact
 commands, source, profile and current results; no hosted Actions were used.
 
 This is the explicit installed compatibility slice of A06/A53/A66/A67. Production

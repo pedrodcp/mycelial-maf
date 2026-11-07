@@ -1,0 +1,73 @@
+{
+  "sourceCommit": "e3f8d3837180e0e33fe73a8a5163499bed0db779",
+  "uniqueIntegrationPasses": 99,
+  "artifacts": {
+    "broker-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 102.1,
+      "sha256": "87b12ad382f9b69eda84cff484187177f99f9cba6047e807a95134dec7414945"
+    },
+    "policy-results.xml": {
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 14,
+      "seconds": 72.334,
+      "sha256": "eda5773db1b25d180f114b9bb7ec27c10a6924c1c079b1a9cd071d7ee4b3c58c"
+    },
+    "authority-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 227.163,
+      "sha256": "43cade1b6aeab9277b98fd6ba33e92aacc0a1c87f47f67843ac7d4852e5ceb38"
+    },
+    "delivery-results.xml": {
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 11,
+      "seconds": 135.823,
+      "sha256": "9846567d1cc2f7ef3be4e2cad12939cab29bb5f9395236c0bae0a066db11782d"
+    },
+    "services-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 396.236,
+      "sha256": "38c07abee16384b93e62da6af07d66e04d919d3f7cebc245433f5c214687e076"
+    },
+    "identity-results.xml": {
+      "tests": 99,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 68,
+      "passed": 31,
+      "seconds": 128.1,
+      "sha256": "5bae7ee9d656ee9711779bf0cae5a9d112ed28f7fe09214c8106f4035770fa5c"
+    },
+    "local-host-manifest.json": {
+      "sha256": "6519ac0b273787e352a94d497e8c94eaa8cef67b1ecefae4caa8b571cba65a23"
+    },
+    "service-image-manifest.json": {
+      "sha256": "7823ad1f5602a3b3f730ae8c01847ee6a7a404d3b751e208a053ab63d08f0c56"
+    },
+    "identity-provider-manifest.json": {
+      "sha256": "194d8ea262d1913d0f3053f2b7e811edea43dcbc6ff0d242d4f0190df4187c22"
+    },
+    "dependency-audit.json": {
+      "sha256": "079fbe8444e09dfb990c154cc12af27ad242ac15ec37badd2e52986e9b9d4981"
+    }
+  },
+  "uniqueLinuxPassesIncludingBrokerUnitTests": 104
+}
