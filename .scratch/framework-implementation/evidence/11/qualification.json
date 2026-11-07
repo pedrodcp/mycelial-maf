@@ -1,0 +1,107 @@
+{
+  "sourceCommit": "34d1df8fd5fa152a84a65bbed103a7c226435ef5",
+  "sourceTreeSha256": "e777fd06feb01d9c0d15ae4c4520f1d1cc75b8846827ee62ca3d3b6bf0bbee86",
+  "uniqueIntegrationPasses": 135,
+  "artifacts": {
+    "goals-results.xml": {
+      "tests": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 16,
+      "seconds": 284.24,
+      "sha256": "9d800c8a375ed99b1930c6fd80402181b0b51af0268e64674ce3bc062a8508a0"
+    },
+    "approvals-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 115.93,
+      "sha256": "dceb26ac8bf21744cc22746ad2c360dd57663eca756cd56166f31de950e058b2"
+    },
+    "broker-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 107.502,
+      "sha256": "5a14dc4c59b3158873da60ddf26ce3d0e5babb607d9e7186157a70ee98202b5f"
+    },
+    "policy-results.xml": {
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 14,
+      "seconds": 74.263,
+      "sha256": "59398b3f80b2fbf15211f93537893342a3682b627fa061a66c6603f4dc62737c"
+    },
+    "authority-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 219.144,
+      "sha256": "a650b8ca2b44a09c4dcc6427d9bf70b2f46de501086dde81fa4ba447460c33c3"
+    },
+    "delivery-results.xml": {
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 11,
+      "seconds": 135.16,
+      "sha256": "dddcc067563868c2bd3f6dd87a4ebd80d4d8e7f97b4650cddcd5af46759536ad"
+    },
+    "services-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 370.312,
+      "sha256": "c3ebb6059d054f7fa680fce4b4c08263d170b3b0f94e136b94f350de6668f461"
+    },
+    "identity-results.xml": {
+      "tests": 135,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 104,
+      "passed": 31,
+      "seconds": 159.179,
+      "sha256": "6d5d65a502d4d10e031b2930543fb44958d30b95072e3619c45c4171b6bfcf88"
+    },
+    "source-manifest.json": {
+      "sha256": "0370104a25e257d349094df742259247d2c71a7524e3be54cf5a23e987e19c95"
+    },
+    "service-image-manifest.json": {
+      "sha256": "075d8561590ffc2bb886b93784567960c703dc2816eaa265a24073d88b258dc6"
+    },
+    "identity-provider-manifest.json": {
+      "sha256": "194d8ea262d1913d0f3053f2b7e811edea43dcbc6ff0d242d4f0190df4187c22"
+    },
+    "dependency-audit.json": {
+      "sha256": "079fbe8444e09dfb990c154cc12af27ad242ac15ec37badd2e52986e9b9d4981"
+    },
+    "local-host-manifest.json": {
+      "sha256": "d0d97045f7d39414ce14d2251908d3b4099cd78b9b74d9bb59c833d274b82d9e"
+    },
+    "native-inventory.log": {
+      "sha256": "a0b6d8c76a2aa5ab7b1ef2b91496744461bd5130918427d231a1520fc4c1a88a"
+    },
+    "goals-review-red.xml": {
+      "sha256": "206e93e48e905a99fc8e90db47ef33694737802a62b726591281863d453fb126"
+    }
+  },
+  "uniqueLinuxPassesIncludingPublicUnitTests": 142,
+  "beforeFix": {
+    "sourceCommit": "8f48f5503c182e7dd792c5c08c0d3c9b612ee199",
+    "tests": 1,
+    "failures": 1,
+    "notes": "Real suspend/resume regression: old issued unit incorrectly remained claimable."
+  }
+}
