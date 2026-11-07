@@ -43,9 +43,12 @@ again. The receipt itself grants no task, execution, input access or new send.
 installed worker/session adapters land in ticket 14 and artifact streaming in
 26. The installed adapter authenticates an opaque session and reads actual current
 context on every guard; absent that adapter the broker is closed. The target is a
-fixed installed recipient transport. It reserves storage, retains exact intent,
-obtains all online claims, consumes its own approval with a non-reclaimable action
-claim, and guards each bounded inline read. Already-sent bytes cannot be recalled.
+fixed installed recipient transport. It establishes all original retention permissions,
+reserves storage and retains exact intent before byte dispatch, obtains all online
+claims, consumes its own approval with a non-reclaimable action
+claim, and guards each bounded inline read. The entire original-authority, membership
+and local guard must finish within five seconds before releasing bytes; slow
+later authorities cannot make earlier checks stale. Already-sent bytes cannot be recalled.
 A failed or uncertain dispatch never retries under the same claim; any permitted
 retry needs a new action and fresh decisions/approvals. A receipt does not claim
 remote durable processing or task success.

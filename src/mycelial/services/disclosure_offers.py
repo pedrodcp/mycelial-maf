@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -35,6 +36,7 @@ class DisclosureAdmission:
     sender_id: UUID
     expires_at: datetime
     membership: MembershipPermit
+    checked_at: float
     offer: DisclosureOffer = field(repr=False)
 
 
@@ -115,7 +117,7 @@ class DisclosureInbox:
         return receipt
 
     def submit(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
-        """Persist exact intent before online claims; repeated submission cannot refresh age."""
+        """Claim original retention authority before retaining a receipt; never refresh age."""
         offer, digest = self._offer(content)
         binding = offer.binding
         if binding["recipientAgentId"] != self.store.settings.instance_id:
@@ -145,13 +147,36 @@ class DisclosureInbox:
                         raise ServiceFault("conflict", 409)
                     row = self._load(connection, existing["receipt_id"])
                 else:
-                    ends = min(
-                        datetime.fromisoformat(binding[key]) for key in ("completeBy", "deleteBy")
+                    row = None
+            # A partial set of claims conveys no receipt or permission. Repeating
+            # the exact request safely resumes only idempotent original claims.
+            checked_at = time.monotonic()
+            ends = self.recipient.claim(offer)
+            permit = self._membership(sender)
+            with self.store.pools.ordinary.begin() as connection:
+                require_peer(
+                    self.store, connection, identity, "peer:disclosure:request", agent=str(sender)
+                )
+                self._current(connection, permit)
+                if time.monotonic() - checked_at >= 5:
+                    raise ServiceFault("authority_expired", 403)
+                existing = (
+                    connection.execute(
+                        text(
+                            "SELECT receipt_id,offer_sha256 FROM control.disclosure_offers "
+                            "WHERE sender_id=:sender AND action_id=:action"
+                        ),
+                        {"sender": sender, "action": UUID(binding["actionId"])},
                     )
-                    if binding["context"]["kind"] == "task":
-                        ends = min(ends, datetime.fromisoformat(binding["context"]["completeBy"]))
-                    if datetime.now(UTC) >= ends:
-                        raise ServiceFault("authority_expired", 403)
+                    .mappings()
+                    .one_or_none()
+                )
+                if existing is not None:
+                    if existing["offer_sha256"] != digest:
+                        raise ServiceFault("conflict", 409)
+                    row = self._load(connection, existing["receipt_id"])
+                    ends = min(ends, row["expires_at"])
+                else:
                     row = {
                         "receipt_id": uuid4(),
                         "sender_id": sender,
@@ -175,17 +200,6 @@ class DisclosureInbox:
                         ),
                         {"id": row["receipt_id"], "offer": rfc8785.dumps(row["offer"]).decode()},
                     )
-            # A partial set of claims conveys no receipt or permission. Repeating
-            # the exact request safely resumes only idempotent original claims.
-            ends = self.recipient.claim(offer)
-            permit = self._membership(sender)
-            with self.store.pools.ordinary.begin() as connection:
-                require_peer(
-                    self.store, connection, identity, "peer:disclosure:request", agent=str(sender)
-                )
-                self._current(connection, permit)
-                row = self._load(connection, row["receipt_id"])
-                ends = min(ends, row["expires_at"])
                 if datetime.now(UTC) >= ends:
                     raise ServiceFault("authority_expired", 403)
                 connection.execute(
@@ -212,10 +226,11 @@ class DisclosureInbox:
                 if row["offer"]["binding"]["dataSha256"] != digest:
                     raise ServiceFault("disclosure_binding_changed", 403)
                 offer, _ = self._offer(rfc8785.dumps(row["offer"]))
+            checked_at = time.monotonic()
             ends = min(row["expires_at"], self.recipient.verify(offer))
             membership = self._membership(sender)
             result = DisclosureAdmission(
-                receipt, row["offer_sha256"], sender, ends, membership, offer
+                receipt, row["offer_sha256"], sender, ends, membership, checked_at, offer
             )
             with self.store.pools.ordinary.begin() as connection:
                 self.assert_current(connection, identity, result)
@@ -233,7 +248,8 @@ class DisclosureInbox:
         self._current(connection, permit.membership)
         row = self._load(connection, permit.receipt_id)
         if (
-            row["sender_id"] != sender
+            time.monotonic() - permit.checked_at >= 5
+            or row["sender_id"] != sender
             or row["offer_sha256"] != permit.offer_sha256
             or datetime.now(UTC) >= min(row["expires_at"], permit.expires_at)
         ):

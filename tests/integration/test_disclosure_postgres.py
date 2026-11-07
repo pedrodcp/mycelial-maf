@@ -535,12 +535,15 @@ def test_authenticated_preflight_claims_all_sources_and_binds_later_delivery(
 
     e = disclosure_environment
     activate_sharing(e)
-    content = registered(e)
+    content = registered(e, consent=False)
     request = disclosure_request(e, content)
     request.update(
         senderAgentId=e.case[0].fixture.second_agent_id, recipientAgentId=e.case[0].fixture.agent_id
     )
-    decision = e.recipient.request(request)
+    decision = {
+        "disclosureId": str(uuid4()),
+        "requestSha256": hashlib.sha256(rfc8785.dumps(request)).hexdigest(),
+    }
     offer: dict[str, Any] = {
         "binding": {key: value for key, value in request.items() if key != "originRef"},
         "decisions": [
@@ -552,6 +555,16 @@ def test_authenticated_preflight_claims_all_sources_and_binds_later_delivery(
         ],
     }
     offer["binding"]["originRefs"] = [content.origin_ref]
+    # Unknown decisions and default-denied owner consent must not permanently
+    # reserve this action or retain an unauthorized offer. A later authorized
+    # exact decision can be offered under the original action identity.
+    with pytest.raises(ServiceFault, match="not_found"):
+        e.recipient.offer(offer)
+    e.origins.set_consent(e.case[2], content.artifact_id, expected_revision=1, allowed=True)
+    decision = e.recipient.request(request)
+    offer["decisions"][0].update(
+        disclosureId=decision["disclosureId"], requestSha256=decision["requestSha256"]
+    )
     receipt = e.recipient.offer(offer)
     assert receipt["dataSha256"] == request["dataSha256"]
     assert receipt["offerSha256"] == hashlib.sha256(rfc8785.dumps(offer)).hexdigest()
@@ -563,6 +576,6 @@ def test_authenticated_preflight_claims_all_sources_and_binds_later_delivery(
     changed = {**offer, "binding": {**offer["binding"], "purpose": "other"}}
     with pytest.raises(ServiceFault, match="conflict"):
         e.recipient.offer(changed)
-    e.origins.set_consent(e.case[2], content.artifact_id, expected_revision=1, allowed=False)
+    e.origins.set_consent(e.case[2], content.artifact_id, expected_revision=2, allowed=False)
     with pytest.raises(ServiceFault, match="forbidden"):
         e.recipient.offer(offer)

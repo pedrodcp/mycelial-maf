@@ -208,7 +208,7 @@ def test_every_source_and_sender_need_separate_exact_approval(
 
     e = disclosure_environment
     activate_sharing(e, "require_approval")
-    first, second = registered(e), registered(e)
+    first, second = registered(e, consent=False), registered(e)
     content = e.origins.register_derived(
         e.case[2],
         uuid4(),
@@ -225,6 +225,9 @@ def test_every_source_and_sender_need_separate_exact_approval(
 
     sender, session, recipient = broker(e, content, deliver)
     action = uuid4()
+    with pytest.raises(ServiceFault, match="forbidden"):
+        sender.prepare(session, action, uuid4(), content.artifact_id, purpose="work")
+    e.origins.set_consent(e.case[2], first.artifact_id, expected_revision=1, allowed=True)
     offer = sender.prepare(session, action, uuid4(), content.artifact_id, purpose="work")
     assert len(offer.decisions) == 3
     unknown = DisclosureRecipient(UUID(e.case[0].fixture.second_agent_id), {})
@@ -260,3 +263,82 @@ def test_every_source_and_sender_need_separate_exact_approval(
     assert all(e.approvals.read(UUID(a["approvalId"]))["state"] == "consumed" for a in approvals)
     with pytest.raises(ServiceFault, match="conflict"):
         sender.prepare(session, action, uuid4(), content.artifact_id, purpose="work")
+
+
+def test_slow_later_authority_cannot_hide_an_earlier_origin_revocation(
+    disclosure_environment: DisclosureEnvironment,
+) -> None:
+    import asyncio
+
+    import httpx2
+
+    from mycelial.services.disclosure_broker import DisclosureBroker
+    from mycelial.services.disclosure_client import DisclosureClient
+
+    e = disclosure_environment
+    activate_sharing(e)
+    first, second = registered(e), registered(e)
+    content = e.origins.register_derived(
+        e.case[2],
+        uuid4(),
+        b'{"total":8}',
+        sources=(first.artifact_id, second.artifact_id),
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=10),
+        allow_minimal_control=True,
+    )
+    observed: list[bytes] = []
+
+    def deliver(offer: DisclosureOffer, stream: DisclosureStream) -> None:
+        observed.append(stream.read())
+
+    sender, session, recipient = broker(e, content, deliver)
+    action = uuid4()
+    offer = sender.prepare(session, action, uuid4(), content.artifact_id, purpose="work")
+    recipient.claim(offer)
+
+    class SlowAuthority(httpx2.AsyncBaseTransport):
+        reads = 0
+
+        async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+            self.reads += 1
+            # Dispatch, target entry and the target's first read each check all
+            # three originals. Revoke the first while the final check of the
+            # second is delayed; the last two originals remain valid.
+            if self.reads == 8:
+                e.origins.set_consent(
+                    e.case[2], first.artifact_id, expected_revision=1, allowed=False
+                )
+                await asyncio.sleep(6)
+            async with httpx2.AsyncClient(verify=e.case[0].fixture.tls, trust_env=False) as http:
+                response = await http.request(
+                    request.method,
+                    str(request.url),
+                    headers=request.headers,
+                    content=request.content,
+                )
+                return httpx2.Response(
+                    response.status_code, headers=response.headers, content=response.content
+                )
+
+    slow = DisclosureClient(
+        e.case[0].agent_settings.public_origin,
+        UUID(e.case[0].agent_settings.instance_id),
+        e.sessions[0],
+        tls=e.case[0].fixture.tls,
+        transport=SlowAuthority(),
+    )
+    guarded = DisclosureBroker(
+        sender.store,
+        {slow.agent: slow},
+        target=sender.target,
+        authority=sender.authority,
+        context_authority=sender.context_authority,
+        compatibility_only=True,
+    )
+    try:
+        result = guarded.dispatch(session, action)
+        assert observed == []
+        assert result.outcome == "not_sent"
+    finally:
+        slow.close()

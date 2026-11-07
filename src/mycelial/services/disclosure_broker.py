@@ -49,6 +49,19 @@ def _timestamp(value: datetime) -> str:
 
 
 @dataclass(frozen=True)
+class OriginalAuthorityPermit:
+    """Expire the entire online guard, including later membership and local checks."""
+
+    expires_at: datetime
+    started: float
+
+    def assert_current(self) -> None:
+        """Never release bytes using an early original check older than five seconds."""
+        if time.monotonic() - self.started >= 5 or datetime.now(UTC) >= self.expires_at:
+            raise ServiceFault("authority_expired", 403)
+
+
+@dataclass(frozen=True)
 class DisclosureScope:
     """Project fresh authority from an installed adapter's actual durable context.
 
@@ -443,7 +456,12 @@ class DisclosureBroker:
     def prepare(
         self, session: object, action: UUID, transfer: UUID, artifact: UUID, *, purpose: str
     ) -> DisclosureOffer:
-        """Retain exact intent before lookup; repeats never refresh dispatch authority."""
+        """Resolve original retention authority before retaining exact local send intent.
+
+        Original-authority requests are themselves idempotent by exact action and
+        origin. No protected byte is dispatched until a separate durable local
+        claim, so a crash during these lookups needs no speculative local tombstone.
+        """
         try:
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
@@ -484,77 +502,51 @@ class DisclosureBroker:
                 if prior is not None:
                     if prior["body_sha256"] != _digest(body):
                         raise ServiceFault("conflict", 409)
-                    row = prior
-                    self._guard(connection, row, scope, phase="prepare")
-                    if row["state"] != "preparing":
-                        return self._offer(row)
-                else:
-                    current, _ = self.policy.current(connection, "policy")
-                    snapshot = self.policy.decide(
-                        connection,
-                        "share.input",
-                        {
-                            "/data/classification": source.retention["classification"],
-                            "/identity/ownerId": self.store.settings.owner_id,
-                            "/identity/agentId": self.store.settings.instance_id,
-                            "/recipient/agentId": str(scope.recipient_agent_id),
-                            "/context/completeBy": _timestamp(ends),
-                        },
-                    )
-                    if snapshot.decision.effect == "deny":
-                        raise ServiceFault("policy_denied", 403)
-                    row = {
-                        "action_id": action,
-                        "scope_id": scope.scope_id,
-                        "principal_id": scope.identity.principal_id,
-                        "artifact_id": artifact,
-                        "transfer_id": transfer,
-                        "recipient_id": scope.recipient_agent_id,
-                        "body_sha256": _digest(body),
-                        "policy_activation_id": snapshot.activation_id,
-                        "policy_revision": snapshot.revision,
-                        "policy_ref": current["definitionRef"],
-                        "approval_id": uuid4()
-                        if snapshot.decision.effect == "require_approval"
-                        else None,
-                        "claim_id": None,
-                        "state": "preparing",
-                        "outcome": None,
-                        "revision": 1,
-                        "body": body,
-                        "decisions": None,
-                    }
-                    self._guard(connection, row, scope, phase="prepare")
-                    if row["approval_id"] is not None:
-                        self.approvals.propose(
-                            connection, row["approval_id"], self._binding(row), snapshot
-                        )
-                    charge(
-                        connection,
-                        SEND_CONTROL_BYTES,
-                        len(rfc8785.dumps(body)) + DECISION_RESERVE_BYTES,
-                    )
-                    connection.execute(
-                        text(
-                            "INSERT INTO control.disclosure_sends VALUES (:action_id,:scope_id,"
-                            ":principal_id,:artifact_id,"
-                            ":transfer_id,:recipient_id,:body_sha256,:policy_activation_id,"
-                            ":policy_revision,CAST(:policy_ref AS jsonb),"
-                            ":approval_id,:claim_id,:state,:outcome,:revision)"
-                        ),
-                        {**row, "policy_ref": rfc8785.dumps(row["policy_ref"]).decode()},
-                    )
-                    connection.execute(
-                        text(
-                            "INSERT INTO payload.disclosure_sends VALUES (:id,CAST(:body AS "
-                            "jsonb),NULL)"
-                        ),
-                        {"id": action, "body": rfc8785.dumps(body).decode()},
-                    )
+                    self._guard(connection, prior, scope, phase="prepare")
+                    return self._offer(prior)
+                current, _ = self.policy.current(connection, "policy")
+                snapshot = self.policy.decide(
+                    connection,
+                    "share.input",
+                    {
+                        "/data/classification": source.retention["classification"],
+                        "/identity/ownerId": self.store.settings.owner_id,
+                        "/identity/agentId": self.store.settings.instance_id,
+                        "/recipient/agentId": str(scope.recipient_agent_id),
+                        "/context/completeBy": _timestamp(ends),
+                    },
+                )
+                if snapshot.decision.effect == "deny":
+                    raise ServiceFault("policy_denied", 403)
+                row = {
+                    "action_id": action,
+                    "scope_id": scope.scope_id,
+                    "principal_id": scope.identity.principal_id,
+                    "artifact_id": artifact,
+                    "transfer_id": transfer,
+                    "recipient_id": scope.recipient_agent_id,
+                    "body_sha256": _digest(body),
+                    "policy_activation_id": snapshot.activation_id,
+                    "policy_revision": snapshot.revision,
+                    "policy_ref": current["definitionRef"],
+                    "approval_id": uuid4()
+                    if snapshot.decision.effect == "require_approval"
+                    else None,
+                    "claim_id": None,
+                    "state": "prepared",
+                    "outcome": None,
+                    "revision": 1,
+                    "body": body,
+                    "decisions": None,
+                }
+                self._guard(connection, row, scope, phase="prepare")
             decisions = []
             for origin in body["originRefs"]:
-                request = _request(body, origin)
-                record = self.authorities.client(origin["authorityAgentId"]).request(request)
+                record = self.authorities.client(origin["authorityAgentId"]).request(
+                    _request(body, origin)
+                )
+                if record["state"] not in {"approved", "pending"}:
+                    raise ServiceFault("disclosure_unavailable", 403)
                 decisions.append(
                     {
                         "originRef": origin,
@@ -562,47 +554,65 @@ class DisclosureBroker:
                         "requestSha256": record["requestSha256"],
                     }
                 )
-                if record["state"] not in {"approved", "pending"}:
-                    raise ServiceFault("disclosure_unavailable", 403)
             encoded = rfc8785.dumps(decisions)
             if len(encoded) > DECISION_RESERVE_BYTES:
                 raise ServiceFault("payload_too_large", 413)
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
-                row = self._load(connection, action, scope)
                 self._guard(connection, row, scope, phase="prepare")
-                if row["state"] == "preparing":
-                    connection.execute(
-                        text(
-                            "UPDATE payload.disclosure_sends SET decisions=CAST(:refs AS jsonb) "
-                            "WHERE action_id=:id"
-                        ),
-                        {"id": action, "refs": encoded.decode()},
+                existing = connection.execute(
+                    text("SELECT action_id FROM control.disclosure_sends WHERE action_id=:id"),
+                    {"id": action},
+                ).scalar_one_or_none()
+                if existing is not None:
+                    prior = self._load(connection, action, scope)
+                    if prior["body_sha256"] != row["body_sha256"]:
+                        raise ServiceFault("conflict", 409)
+                    return self._offer(prior)
+                if row["approval_id"] is not None:
+                    self.approvals.propose(
+                        connection, row["approval_id"], self._binding(row), snapshot
                     )
-                    connection.execute(
-                        text(
-                            "UPDATE control.disclosure_sends SET state='prepared',"
-                            "revision=revision+1 WHERE action_id=:id"
-                        ),
-                        {"id": action},
-                    )
-                    row.update(state="prepared", decisions=decisions)
+                charge(
+                    connection,
+                    SEND_CONTROL_BYTES,
+                    len(rfc8785.dumps(body)) + DECISION_RESERVE_BYTES,
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO control.disclosure_sends VALUES (:action_id,:scope_id,"
+                        ":principal_id,:artifact_id,:transfer_id,:recipient_id,:body_sha256,"
+                        ":policy_activation_id,:policy_revision,CAST(:policy_ref AS jsonb),"
+                        ":approval_id,:claim_id,:state,:outcome,:revision)"
+                    ),
+                    {**row, "policy_ref": rfc8785.dumps(row["policy_ref"]).decode()},
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO payload.disclosure_sends VALUES "
+                        "(:id,CAST(:body AS jsonb),CAST(:refs AS jsonb))"
+                    ),
+                    {"id": action, "body": rfc8785.dumps(body).decode(), "refs": encoded.decode()},
+                )
+                row["decisions"] = decisions
                 return self._offer(row)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
-    def _online(self, offer: DisclosureOffer) -> datetime:
+    def _online(self, offer: DisclosureOffer) -> OriginalAuthorityPermit:
+        started = time.monotonic()
         _check_origins(offer)
         ends = datetime.fromisoformat(offer.binding["completeBy"])
         for decision in offer.decisions:
+            OriginalAuthorityPermit(ends, started).assert_current()
             record = self.authorities.client(decision["originRef"]["authorityAgentId"]).read(
                 UUID(decision["disclosureId"])
             )
             _check_decision(offer, decision, record, claimed=True)
             ends = min(ends, datetime.fromisoformat(record["expiresAt"]))
-        if datetime.now(UTC) >= ends:
-            raise ServiceFault("authority_expired", 403)
-        return ends
+        permit = OriginalAuthorityPermit(ends, started)
+        permit.assert_current()
+        return permit
 
     def _membership(self) -> MembershipPermit:
         if self.authority is None or self.target is None:
@@ -629,7 +639,8 @@ class DisclosureBroker:
                 if row["claim_id"] is not None:
                     return self._record(row)
                 ends, content = self._guard(connection, row, scope, phase="claim")
-                ends = min(ends, online_ends)
+                ends = min(ends, online_ends.expires_at)
+                online_ends.assert_current()
                 if datetime.now(UTC) >= ends:
                     raise ServiceFault("authority_expired", 403)
                 if self.authority is None:
@@ -672,7 +683,8 @@ class DisclosureBroker:
                     if self.authority is None:
                         raise ServiceFault("disclosure_authority_unavailable")
                     self.authority.assert_current(connection, fresh)
-                    if datetime.now(UTC) >= min(ends, remote_ends, local_ends):
+                    remote_ends.assert_current()
+                    if datetime.now(UTC) >= min(ends, remote_ends.expires_at, local_ends):
                         raise ServiceFault("authority_expired", 403)
 
             stream = DisclosureStream(content.data, content.retention, guard)
