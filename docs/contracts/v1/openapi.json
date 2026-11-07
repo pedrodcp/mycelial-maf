@@ -2830,6 +2830,61 @@
           }
         ]
       }
+    },
+    "/v1/agents/{agentId}/disclosure-offers": {
+      "post": {
+        "operationId": "offerDisclosure",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:disclosure:request",
+        "responses": {
+          "202": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DisclosureOfferReceipt"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisclosureOffer"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2962,6 +3017,18 @@
       },
       "ApiError": {
         "$ref": "./protocol.schema.json#/$defs/ApiError"
+      },
+      "DisclosureOfferBinding": {
+        "$ref": "./protocol.schema.json#/$defs/DisclosureOfferBinding"
+      },
+      "DisclosureDecisionRef": {
+        "$ref": "./protocol.schema.json#/$defs/DisclosureDecisionRef"
+      },
+      "DisclosureOffer": {
+        "$ref": "./protocol.schema.json#/$defs/DisclosureOffer"
+      },
+      "DisclosureOfferReceipt": {
+        "$ref": "./protocol.schema.json#/$defs/DisclosureOfferReceipt"
       }
     },
     "securitySchemes": {

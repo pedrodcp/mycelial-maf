@@ -166,6 +166,9 @@ class ServiceRuntime:
         if self.settings.kind != "agent" or scope not in {
             "peer:budget:allocate",
             "peer:budget:claim",
+            "peer:disclosure:request",
+            "peer:disclosure:claim",
+            "peer:disclosure:read",
         }:
             raise ServiceFault("forbidden", 403)
         return self._authenticate(

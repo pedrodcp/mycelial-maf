@@ -1,0 +1,22 @@
+{
+  "sourceCommit": "c90f2b412095946498b7ce91cf5eacf43323682d",
+  "platform": "macOS ARM64",
+  "python": "3.14.7",
+  "uv": "0.13.7",
+  "fullChecks": {
+    "passed": 144,
+    "skipped": 147,
+    "seconds": 78.51,
+    "format": true,
+    "ruff": true,
+    "strictMypy": true,
+    "imports": true,
+    "contractsAndSpec": true
+  },
+  "frozenBuild": true,
+  "wheelSha256": "6887c4be6a3dd430abd6962708f46350219bea60df4da22b513142c27384c050",
+  "notes": [
+    "147 explicitly opted-out Linux integration cases are qualified separately in the existing approved local Lima VM.",
+    "No GitHub Actions used. Component compatibility does not establish worker, physical artifact streaming, workload or release gates."
+  ]
+}

@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-07. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–11 complete; ticket 11 integrates through PR #12 into `develop`. Ticket 12 is claimed in a separate managed checkout; ticket 13 follows 11 and 12. User authorized the next three tickets and green-validation squash merges without Actions.
+Status: tickets 01–12 complete; ticket 12 integrates through PR #13 into `develop`. Ticket 13 follows merged 11 and 12. User authorized the next three tickets and green-validation squash merges without Actions.
 
 ## Source and working rules
 
@@ -333,3 +333,5 @@ The user requested stopping after this issue is merged into `develop`; no ticket
 11 or later was claimed. Later production and release gates remain pending.
 
 - 2026-11-07 — [11 — Manage root-goal budgets and request allocations](issues/11-root-goal-allocations.md): PR #12, reviewed implementation `34d1df8`, zero residual Standards/Spec findings. Full local142 passed135 explicit skips; all135 distinct real Linux integration cases pass; matching Mac/Linux wheel hashes and dependency audit pass. [Evidence and commands](11-pr.md). No Actions used; local component evidence does not establish release qualification. Continue12–13 under user authorization.
+
+- 2026-11-07: [12](issues/12-original-authority-disclosure.md) implemented and independently reviewed at `c90f2b4`; 147 distinct real Linux integration cases pass. [PR #13](https://github.com/pedrodcp/mycelial-maf/pull/13) records local evidence and authorized integration.

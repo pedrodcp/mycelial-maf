@@ -478,5 +478,15 @@
     "requestSchema": null,
     "responseSchema": "DiagnosticsRecord",
     "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/disclosure-offers",
+    "operationId": "offerDisclosure",
+    "audience": "peer",
+    "scope": "peer:disclosure:request",
+    "requestSchema": "DisclosureOffer",
+    "responseSchema": "DisclosureOfferReceipt",
+    "status": 202
   }
 ]

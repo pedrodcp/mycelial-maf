@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="147.854" timestamp="2026-11-07T18:28:26.828995+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_disclosure_postgres" name="test_authenticated_preflight_claims_all_sources_and_binds_later_delivery" time="62.471"><failure message="mycelial.services.settings.ServiceFault: conflict">tests/integration/test_disclosure_postgres.py:568: in test_authenticated_preflight_claims_all_sources_and_binds_later_delivery
+    receipt = e.recipient.offer(offer)
+              ^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_client.py:123: in offer
+    record = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:70: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: conflict</failure></testcase><testcase classname="tests.integration.test_disclosure_broker_postgres" name="test_slow_later_authority_cannot_hide_an_earlier_origin_revocation" time="84.248"><failure message="assert [b'{&quot;total&quot;:8}'] == []&#10;  &#10;  Left contains one more item: b'{&quot;total&quot;:8}'&#10;  Use -v to get more diff">tests/integration/test_disclosure_broker_postgres.py:338: in test_slow_later_authority_cannot_hide_an_earlier_origin_revocation
+    assert observed == []
+E   assert [b'{"total":8}'] == []
+E     
+E     Left contains one more item: b'{"total":8}'
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

@@ -265,6 +265,14 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT,UPDATE ON control.approvals TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.goals,control.request_allocations TO {role}",
         f"GRANT SELECT,INSERT ON payload.goal_inputs TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.origin_contents TO {role}",
+        f"GRANT SELECT,INSERT ON payload.origin_contents TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.disclosure_decisions TO {role}",
+        f"GRANT SELECT,INSERT ON payload.disclosure_decisions TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.disclosure_offers TO {role}",
+        f"GRANT SELECT,INSERT ON payload.disclosure_offers TO {role}",
+        "GRANT SELECT,INSERT,UPDATE ON control.disclosure_sends,"
+        f"payload.disclosure_sends TO {role}",
         "GRANT SELECT,INSERT,UPDATE ON control.activation_slots,"
         f"control.definition_activations TO {role}",
     )

@@ -1,0 +1,26 @@
+{
+  "sourceCommit": "c90f2b412095946498b7ce91cf5eacf43323682d",
+  "scope": "Ticket 12 contribution only. Whole integrated acceptance and release qualification remain pending. Actual message/task/input admission is ticket13; workers14; artifact streams26; retention GC25.",
+  "A09": [
+    "test_public_original_authority_decision_and_recipient_claim_are_exact",
+    "test_every_source_and_sender_need_separate_exact_approval"
+  ],
+  "A19": [
+    "test_owner_registers_exact_content_and_control_retention_consent_is_separate",
+    "test_derived_content_preserves_all_origins_and_earliest_source_deletion",
+    "test_authenticated_preflight_claims_all_sources_and_binds_later_delivery"
+  ],
+  "A41": [
+    "test_authenticated_preflight_claims_all_sources_and_binds_later_delivery",
+    "test_sender_cannot_supply_consent_or_change_original_authority_identity"
+  ],
+  "A73": [
+    "test_public_original_authority_decision_and_recipient_claim_are_exact",
+    "test_owner_approval_is_consumed_by_one_exact_origin_claim",
+    "test_policy_change_and_expiry_never_refresh_retained_disclosure",
+    "test_online_claims_do_not_create_another_dispatch_after_lost_reply",
+    "test_partial_disclosure_stops_after_revocation_and_cannot_restart",
+    "test_concurrent_dispatch_and_service_restart_retain_one_claim",
+    "test_slow_later_authority_cannot_hide_an_earlier_origin_revocation"
+  ]
+}

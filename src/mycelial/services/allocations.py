@@ -20,6 +20,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
 from mycelial.services.goals import GoalStore, timestamp
+from mycelial.services.peer_access import require_peer
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
 from mycelial.services.wire import decode_body
@@ -38,26 +39,7 @@ class AllocationStore:
     def _peer(
         self, connection: Connection, identity: AuthenticatedIdentity, scope: str, agent: str
     ) -> None:
-        self.goals.lock(connection)
-        self.store.assert_identity_current(connection, identity)
-        row = (
-            connection.execute(
-                text("SELECT * FROM control.principals WHERE principal_id=:id"),
-                {"id": identity.principal_id},
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if (
-            row is None
-            or not row["enabled"]
-            or row["kind"] != "agent"
-            or scope not in row["scopes"]
-            or str(row["agent_id"]) != agent
-            or str(row["network_id"]) != self.store.settings.network_id
-            or str(identity.receiver_id) != self.store.settings.instance_id
-        ):
-            raise ServiceFault("forbidden", 403)
+        require_peer(self.store, connection, identity, scope, agent=agent)
 
     def _members(self, binding: dict[str, Any]) -> tuple[MembershipPermit, MembershipPermit]:
         if self.authority is None:

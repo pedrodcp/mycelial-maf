@@ -181,6 +181,18 @@ class ApprovalStore:
             },
         )
 
+    def inspect(self, connection: Connection, identifier: UUID) -> dict[str, Any]:
+        """Read current approval state for an installed authority within its transaction.
+
+        This is not a transport entry point. The owning adapter supplies its own
+        stored approval reference after establishing caller/context authority.
+        A returned record is not permission to dispatch or consume it.
+        """
+        self._lock(connection)
+        row = self._load(connection, identifier)
+        self._advance(connection, row)
+        return dict(row["record"])
+
     def read(self, identity: AuthenticatedIdentity, identifier: UUID) -> dict[str, Any]:
         """Review only this owner's exact immutable binding and current lifecycle."""
         try:

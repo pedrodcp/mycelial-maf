@@ -1,0 +1,23 @@
+{
+  "sourceCommit": "c90f2b412095946498b7ce91cf5eacf43323682d",
+  "os": {
+    "PRETTY_NAME": "Ubuntu 24.04.5 LTS",
+    "VERSION_ID": "24.04",
+    "ID": "ubuntu"
+  },
+  "architecture": "aarch64",
+  "kernel": "6.8.0-149-generic",
+  "cpus": 4,
+  "allocatedMemoryGiB": 6,
+  "allocatedDiskGiB": 32,
+  "containerEngine": {
+    "version": "29.9.3",
+    "cgroupVersion": "2",
+    "cgroupDriver": "systemd",
+    "rootless": false
+  },
+  "runtimeWheelSha256": "6887c4be6a3dd430abd6962708f46350219bea60df4da22b513142c27384c050",
+  "python": "3.14.7",
+  "uv": "uv 0.13.7 (aarch64-unknown-linux-gnu)",
+  "scope": "Local component qualification, not workload/soak/rootless production/release qualification."
+}
