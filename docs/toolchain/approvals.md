@@ -63,7 +63,9 @@ separate installed broker resume → fresh job/policy/membership/binding checks
 
 Pending proposals expire at their original context authority end. A grant expires
 at the earliest of that end, the current approved `approvalSeconds` (default 60)
-and an explicitly shorter requested expiry. Task completion and tightened limits
+and an explicitly shorter requested expiry. Claim and pre-I/O checks also clamp
+from the original grant instant using current local/inherited `approvalSeconds`;
+tightening cannot preserve a previously longer lifetime. Task completion and tightened limits
 still use the original accepted start. No transaction waits for the owner or
 performs remote I/O. Policy replacement/revocation invalidates unconsumed grants;
 reads lazily record expiry or policy withdrawal. Owner revocation is an explicit

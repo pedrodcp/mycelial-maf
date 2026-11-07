@@ -314,7 +314,13 @@ class ApprovalStore:
         return True
 
     def consume(
-        self, connection: Connection, identifier: UUID, binding: dict[str, Any], claim: UUID
+        self,
+        connection: Connection,
+        identifier: UUID,
+        binding: dict[str, Any],
+        claim: UUID,
+        *,
+        approval_seconds: int,
     ) -> datetime:
         """Consume exactly once in the same transaction as the durable action/dispatch claim."""
         self._lock(connection)
@@ -324,7 +330,7 @@ class ApprovalStore:
             record["state"] != "granted"
             or record["binding"] != binding
             or not self._current_epoch(connection, row)
-            or datetime.now(UTC) >= datetime.fromisoformat(record["expiresAt"])
+            or datetime.now(UTC) >= self._effective_expiry(record, approval_seconds)
         ):
             raise ServiceFault("approval_unavailable", 403)
         now = _timestamp(datetime.now(UTC))
@@ -337,10 +343,16 @@ class ApprovalStore:
         )
         row["consumed_claim_id"] = claim
         self._save(connection, row)
-        return datetime.fromisoformat(record["expiresAt"])
+        return self._effective_expiry(record, approval_seconds)
 
     def assert_consumed(
-        self, connection: Connection, identifier: UUID, binding: dict[str, Any], claim: UUID
+        self,
+        connection: Connection,
+        identifier: UUID,
+        binding: dict[str, Any],
+        claim: UUID,
+        *,
+        approval_seconds: int,
     ) -> datetime:
         """Recheck spent exact authority before I/O without making it available again."""
         self._lock(connection)
@@ -351,8 +363,16 @@ class ApprovalStore:
             or row["consumed_claim_id"] != claim
             or record["binding"] != binding
             or not self._current_epoch(connection, row)
-            or datetime.now(UTC) >= datetime.fromisoformat(record["expiresAt"])
+            or datetime.now(UTC) >= self._effective_expiry(record, approval_seconds)
         ):
             raise ServiceFault("approval_unavailable", 403)
 
-        return datetime.fromisoformat(record["expiresAt"])
+        return self._effective_expiry(record, approval_seconds)
+
+    @staticmethod
+    def _effective_expiry(record: dict[str, Any], approval_seconds: int) -> datetime:
+        """Tighten from the original grant instant; changed limits never refresh age."""
+        return min(
+            datetime.fromisoformat(record["expiresAt"]),
+            datetime.fromisoformat(record["grantedAt"]) + timedelta(seconds=approval_seconds),
+        )

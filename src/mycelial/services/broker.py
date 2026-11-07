@@ -140,7 +140,7 @@ class ProtectedBroker:
         *,
         phase: Literal["propose", "claim", "dispatch"] = "dispatch",
         claim: UUID | None = None,
-    ) -> tuple[datetime, PolicySnapshot]:
+    ) -> tuple[datetime, PolicySnapshot, int]:
         intent, job = body["intent"], context.job
         if (
             intent["jobId"] != job["jobId"]
@@ -185,6 +185,7 @@ class ProtectedBroker:
                     UUID(approval_ref),
                     self._approval_binding(connection, context, body),
                     claim,
+                    approval_seconds=limits["approvalSeconds"],
                 )
                 deadline = min(deadline, expiry)
         else:
@@ -196,7 +197,7 @@ class ProtectedBroker:
             }:
                 raise ServiceFault("membership_authority_unavailable", 403)
             self.authority.assert_current(connection, permit)
-        return deadline, snapshot
+        return deadline, snapshot, limits["approvalSeconds"]
 
     def _read(
         self, connection: Connection, action_id: UUID
@@ -345,7 +346,7 @@ class ProtectedBroker:
                     "parameters": normal,
                     "peerAgentId": str(context.peer_agent),
                 }
-                deadline, snapshot = self._guard(connection, context, body, phase="propose")
+                deadline, snapshot, _ = self._guard(connection, context, body, phase="propose")
                 intent["completeBy"] = deadline.isoformat().replace("+00:00", "Z")
                 approval = uuid4() if snapshot.decision.effect == "require_approval" else None
                 if approval is not None:
@@ -496,7 +497,9 @@ class ProtectedBroker:
                 record, body, row = self._read(connection, identifier)
                 if row["claim_id"] is not None or row["result_sha256"] is not None:
                     return record
-                deadline, _ = self._guard(connection, context, body, permit, phase="claim")
+                deadline, _, approval_seconds = self._guard(
+                    connection, context, body, permit, phase="claim"
+                )
                 binding = None
                 approval = body["intent"].get("approvalRef")
                 if approval is not None:
@@ -514,7 +517,13 @@ class ProtectedBroker:
                     {"claim": claim, "id": identifier},
                 )
                 if binding is not None:
-                    expiry = self.approvals.consume(connection, UUID(approval), binding, claim)
+                    expiry = self.approvals.consume(
+                        connection,
+                        UUID(approval),
+                        binding,
+                        claim,
+                        approval_seconds=approval_seconds,
+                    )
                     deadline = min(deadline, expiry)
             committed = True
             # From this commit onward a crash is uncertain. No lease expiry,
@@ -561,7 +570,7 @@ class ProtectedBroker:
         with self.store.pools.ordinary.begin() as connection:
             self._lock(connection)
             context = self._context(connection, session)
-            deadline, _ = self._guard(connection, context, body, permit, claim=claim)
+            deadline, _, _ = self._guard(connection, context, body, permit, claim=claim)
             _, retained, row = self._read(connection, identifier)
             if (
                 retained != body
