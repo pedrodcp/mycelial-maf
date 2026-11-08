@@ -507,7 +507,9 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
             assert http.post(uri, content=event(), headers=headers).status_code == 401
             assert http.post(uri, content=event()).status_code == 401
             peer = f"{settings.public_origin}v1/agents/{settings.instance_id}/messages"
-            assert http.post(peer, content=event()).status_code == 404
+            # Work admission now owns this route; authenticate before revealing
+            # protocol/body validity or any private work state.
+            assert http.post(peer, content=event()).status_code == 401
         # Eight incomplete large ordinary event uploads cannot occupy management
         # sockets, body reservations, executors, identity pools or DB connections.
         import socket

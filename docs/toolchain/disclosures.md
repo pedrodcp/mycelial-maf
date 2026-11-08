@@ -35,9 +35,15 @@ preflight remains closed. Local client, assertion-key and proof revocation fence
 outgoing calls and admission as well as incoming authentication.
 
 An idempotent receipt confirms online claims; later message/input admission must
-bind the `Mycelial-Disclosure-Receipt` header to the exact canonical envelope hash,
-sender, recipient, context and fixed authority bounds and check all authorities
-again. The receipt itself grants no task, execution, input access or new send.
+bind the `Mycelial-Disclosure-Receipt` header to the exact canonical protected
+application content, message transfer ID, sender, recipient, context, purpose and
+fixed authority bounds and check all authorities again. For initial work, content
+is the fixed `{decisionMetadata, inputDelivery, constraints}` bundle (an absent
+constraints field is the empty object); later input hashes its exact delivery.
+The request allocation independently pins the complete work intent, and the
+transport receipt hashes the complete protocol envelope. Initial inline input
+also requires the sender and every original owner's current `allowInlineInput`
+exception; omission is false. The receipt itself grants no task, execution, input access or new send.
 
 `DisclosureBroker` remains an explicit protected compatibility interface until
 installed worker/session adapters land in ticket 14 and artifact streaming in

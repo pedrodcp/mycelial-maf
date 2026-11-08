@@ -422,6 +422,13 @@ class PolicyStore:
             evaluate_policy(policy, operation, trusted_facts, self.registry),
         )
 
+    def require_inline_input(self, connection: Connection, purpose: str) -> None:
+        """Require the owner's current initial-input exception as well as sharing rules."""
+        if purpose == "work.request.inline":
+            _, policy = self.current(connection, "policy")
+            if policy.get("allowInlineInput", False) is not True:
+                raise ServiceFault("inline_input_denied", 403)
+
     def assert_current(self, connection: Connection, snapshot: PolicySnapshot) -> None:
         """Reject unconsumed policy evidence after any activation/revocation revision."""
         record, _ = self.current(connection, "policy")

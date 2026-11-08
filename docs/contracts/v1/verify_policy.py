@@ -70,8 +70,10 @@ def policy_record_errors(name: str, record: dict[str, Any]) -> list[str]:
     elif name in ('ApprovalBinding', 'ApprovalRecord'):
         binding = record if name == 'ApprovalBinding' else record['binding']
         context = binding['context']
-        local_ref = context.get('taskRef') or (context.get('goalRef') if context['kind'] == 'goal' else None)
-        if local_ref and local_ref['agentId'] != binding['agentId']:
+        local_ref = context.get('taskRef') or context.get('goalRef') or context.get('rootGoalRef')
+        remote_allowed = binding['operationKind'] == 'share.input' or (
+            binding['operationKind'] == 'work.accept' and context['kind'] == 'request')
+        if local_ref and local_ref['agentId'] != binding['agentId'] and not remote_allowed:
             errors.append('approval_context_agent_mismatch')
         if context['kind'] == 'task':
             if timestamp(binding['authorityEndsAt']) > timestamp(context['completeBy']):

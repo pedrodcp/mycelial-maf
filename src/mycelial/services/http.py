@@ -34,6 +34,7 @@ from mycelial.services.policy import PolicyStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import capability_path_parts, definition_path_parts, error_body
+from mycelial.services.work import WorkStore
 
 
 class RateGate:
@@ -352,6 +353,7 @@ def create_app(
     allocations: AllocationStore | None = None,
     disclosures: DisclosureStore | None = None,
     disclosure_inbox: DisclosureInbox | None = None,
+    work: WorkStore | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -576,6 +578,42 @@ def create_app(
                 raise ServiceFault("allocation_authority_unavailable")
             return JSONResponse(
                 await shared.run(allocations.claim, identity, await request.body(), control=False)
+            )
+
+        @app.post("/v1/agents/{agent_id}/messages")
+        async def receive_work_message(request: Request, agent_id: str) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:message:deliver")
+            if work is None:
+                raise ServiceFault("work_authority_unavailable")
+            header = request.headers.get("mycelial-disclosure-receipt")
+            receipt = approval_identifier(header) if header is not None else None
+            return JSONResponse(
+                await shared.run(
+                    work.receive, identity, await request.body(), receipt, control=False
+                ),
+                status_code=202,
+            )
+
+        @app.get("/v1/agents/{agent_id}/requests/{request_id}")
+        async def read_work_request(
+            request: Request, agent_id: str, request_id: str
+        ) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:task:read")
+            if work is None:
+                raise ServiceFault("work_authority_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    work.request, identity, approval_identifier(request_id), control=False
+                )
+            )
+
+        @app.get("/v1/agents/{agent_id}/tasks/{task_id}")
+        async def read_peer_task(request: Request, agent_id: str, task_id: str) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:task:read")
+            if work is None:
+                raise ServiceFault("work_authority_unavailable")
+            return JSONResponse(
+                await shared.run(work.task, identity, approval_identifier(task_id), control=False)
             )
 
         @app.post("/v1/agents/{agent_id}/disclosure-offers")

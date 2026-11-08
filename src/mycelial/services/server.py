@@ -39,6 +39,8 @@ from mycelial.services.policy import PolicyStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
+from mycelial.services.work import WorkStore
+from mycelial.services.work_contracts import WorkContracts
 
 
 class DeadlineH11Protocol(H11Protocol):
@@ -171,6 +173,7 @@ async def _serve(
     coordinator: DeliveryCoordinator | None = None,
     authority: LiveAuthority | None = None,
     publisher: MembershipPublisher | None = None,
+    work: WorkStore | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -206,6 +209,22 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(poll()))
+        if work is not None:
+
+            async def admit_work() -> None:
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(work.poll, control=False)
+                    except ServiceFault:
+                        # Admission independently fences the same generation. The
+                        # lease heartbeat continues while bounded peer I/O waits.
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(admit_work()))
         if authority is not None:
 
             async def reconcile() -> None:
@@ -267,6 +286,7 @@ def serve(settings: ServiceSettings) -> None:
     network_client: NetworkClient | None = None
     network_session = None
     peer_clients = None
+    work = None
     publisher = None
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
     try:
@@ -316,6 +336,15 @@ def serve(settings: ServiceSettings) -> None:
         coordinator = (
             DeliveryCoordinator(delivery, authority=authority) if delivery is not None else None
         )
+        if disclosure_inbox is not None and peer_clients is not None and coordinator is not None:
+            work = WorkStore(
+                store,
+                WorkContracts(settings.instance_id, settings.work_contract_profile),
+                disclosure_inbox,
+                peer_clients,
+                authority,
+                fence=coordinator.fence,
+            )
         capacity = IngressCapacity(log_descriptor=1)
         applications = (
             create_app(
@@ -329,6 +358,7 @@ def serve(settings: ServiceSettings) -> None:
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
+                work=work,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
                 allocations=AllocationStore(GoalStore(store), authority)
                 if settings.kind == "agent"
@@ -345,6 +375,7 @@ def serve(settings: ServiceSettings) -> None:
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
+                work=work,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
                 allocations=AllocationStore(GoalStore(store), authority)
                 if settings.kind == "agent"
@@ -353,7 +384,13 @@ def serve(settings: ServiceSettings) -> None:
         )
         asyncio.run(
             _serve(
-                settings, applications, settings.tls_context(), coordinator, authority, publisher
+                settings,
+                applications,
+                settings.tls_context(),
+                coordinator,
+                authority,
+                publisher,
+                work,
             )
         )
     finally:
@@ -363,6 +400,8 @@ def serve(settings: ServiceSettings) -> None:
             runtime.close()
         if publisher is not None:
             publisher.close()
+        if work is not None:
+            work.close()
         if peer_clients is not None:
             peer_clients.close()
         if network_client is not None:

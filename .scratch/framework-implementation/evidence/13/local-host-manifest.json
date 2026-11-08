@@ -1,0 +1,27 @@
+{
+  "sourceCommit": "faa48417a2132a2a827717b50f3baf3f180f8008",
+  "os": {
+    "PRETTY_NAME": "Ubuntu 24.04.5 LTS",
+    "VERSION_ID": "24.04",
+    "ID": "ubuntu"
+  },
+  "architecture": "aarch64",
+  "kernel": "6.8.0-149-generic",
+  "cpus": 4,
+  "allocatedMemoryGiB": 6,
+  "allocatedDiskGiB": 32,
+  "containerEngine": {
+    "version": "29.9.3",
+    "cgroupVersion": "2",
+    "cgroupDriver": "systemd",
+    "rootless": false
+  },
+  "runtimeWheelSha256": "111dbdcf926068a0228d25971623355e171be62023a7448bad0357009f37fcb9",
+  "python": "3.14.7",
+  "uv": "uv 0.13.7 (aarch64-unknown-linux-gnu)",
+  "hostKeepAwake": {
+    "command": "caffeinate -is limactl shell mycelial-qualification ...",
+    "scope": "Temporary host assertion wraps the entire ten-cohort run; no production freshness/deadline relaxation."
+  },
+  "scope": "Local component compatibility, not workload/soak/rootless production/release qualification."
+}

@@ -449,6 +449,60 @@
         "readyAt": "2026-11-05T12:00:00Z",
         "observedAt": "2026-11-05T12:02:00Z"
       }
+    },
+    {
+      "name": "original owner disclosure for foreign goal",
+      "schema": "ApprovalBinding",
+      "data": {
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000999",
+        "actionId": "00000000-0000-4000-8000-000000000306",
+        "context": {
+          "kind": "goal",
+          "goalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000302",
+            "goalId": "00000000-0000-4000-8000-000000000303"
+          }
+        },
+        "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+        "operationKind": "share.input",
+        "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "policyRef": {
+          "name": "explicit-disclosure",
+          "version": "1",
+          "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+        },
+        "authorityEndsAt": "2026-11-05T12:10:00Z"
+      }
+    },
+    {
+      "name": "provider acceptance of foreign request",
+      "schema": "ApprovalBinding",
+      "data": {
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000999",
+        "actionId": "00000000-0000-4000-8000-000000000306",
+        "context": {
+          "kind": "request",
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000302",
+            "goalId": "00000000-0000-4000-8000-000000000303"
+          },
+          "requestId": "00000000-0000-4000-8000-000000000330",
+          "operationId": "00000000-0000-4000-8000-000000000331"
+        },
+        "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+        "operationKind": "work.accept",
+        "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "policyRef": {
+          "name": "explicit-disclosure",
+          "version": "1",
+          "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+        },
+        "authorityEndsAt": "2026-11-05T12:10:00Z"
+      }
     }
   ],
   "invalid": [
@@ -631,7 +685,7 @@
           }
         },
         "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
-        "operationKind": "share.input",
+        "operationKind": "action.execute",
         "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "policyRef": {
@@ -1294,6 +1348,35 @@
         "targetRevisionRemaining": 5
       },
       "expectedError": "renewal_root_owner_mismatch"
+    },
+    {
+      "name": "foreign request grants no execution approval",
+      "schema": "ApprovalBinding",
+      "data": {
+        "ownerId": "00000000-0000-4000-8000-000000000301",
+        "agentId": "00000000-0000-4000-8000-000000000999",
+        "actionId": "00000000-0000-4000-8000-000000000306",
+        "context": {
+          "kind": "request",
+          "rootGoalRef": {
+            "agentId": "00000000-0000-4000-8000-000000000302",
+            "goalId": "00000000-0000-4000-8000-000000000303"
+          },
+          "requestId": "00000000-0000-4000-8000-000000000330",
+          "operationId": "00000000-0000-4000-8000-000000000331"
+        },
+        "recipientRef": "agent:00000000-0000-4000-8000-000000000307",
+        "operationKind": "action.execute",
+        "parametersSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "dataSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "policyRef": {
+          "name": "explicit-disclosure",
+          "version": "1",
+          "sha256": "d52ae6767bdc22bf51f93731121b86958445fb7f897b0ac8cb464c1cd13dbc80"
+        },
+        "authorityEndsAt": "2026-11-05T12:10:00Z"
+      },
+      "expectedError": "approval_context_agent_mismatch"
     }
   ],
   "policyDecisions": [

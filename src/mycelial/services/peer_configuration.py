@@ -39,12 +39,13 @@ class PeerAuthorityClients:
         self._trust: dict[str, VerifiedTrust] = {}
         self.clients = {
             UUID(agent): DisclosureClient(
-                origin, UUID(agent), self.session, tls=tls, on_token=self._token
+                origin, UUID(agent), self.session, tls=tls, on_token=self.check_token
             )
             for agent, origin in settings.peer_authorities.items()
         }
 
-    def _token(self, token: str) -> None:
+    def check_token(self, token: str) -> None:
+        """Recheck the exact outgoing profile and token public trust tuple before I/O."""
         trust = issued_token_trust(
             token, self.issuer, self.session.client_id, self.session.proof_key.thumbprint()
         )
@@ -90,6 +91,16 @@ class PeerAuthorityClients:
                 trust.proof_thumbprint,
                 assertion=self.session.assertion_key.thumbprint(),
             )
+
+    def require_scope(self, connection: Connection, scope: str) -> None:
+        """Fence a concrete outgoing operation against the local current maximum grant."""
+        self.assert_current(connection)
+        allowed = connection.execute(
+            text("SELECT :scope=ANY(scopes) FROM control.principals WHERE principal_id=:id"),
+            {"scope": scope, "id": self.profile.principal_id},
+        ).scalar_one_or_none()
+        if allowed is not True:
+            raise ServiceFault("peer_identity_unavailable", 403)
 
     def close(self) -> None:
         """Close owned finite transports and credentials after service shutdown."""

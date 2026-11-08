@@ -306,7 +306,7 @@ def disclosure_environment(allocation_case: AllocationCase) -> Iterator[Disclosu
             session.close()
 
 
-def activate_sharing(e: DisclosureEnvironment, effect: str = "allow") -> None:
+def activate_sharing(e: DisclosureEnvironment, effect: str = "allow") -> dict[str, Any]:
     from pathlib import Path
 
     base = e.case[0]
@@ -335,7 +335,9 @@ def activate_sharing(e: DisclosureEnvironment, effect: str = "allow") -> None:
         revision = connection.execute(
             text("SELECT revision FROM control.activation_slots WHERE slot='policy'")
         ).scalar_one_or_none()
-    e.policies.change("policy", definition_reference(body), revision or 0, command_id=uuid4())
+    return e.policies.change(
+        "policy", definition_reference(body), revision or 0, command_id=uuid4()
+    )
 
 
 def registered(e: DisclosureEnvironment, *, consent: bool = True) -> RegisteredContent:

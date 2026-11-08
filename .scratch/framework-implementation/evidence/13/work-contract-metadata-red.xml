@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="107.401" timestamp="2026-11-07T22:03:06.206718+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_work_postgres" name="test_contract_draining_after_receipt_declines_even_while_owner_approval_waits[60]" time="83.766"><failure message="AssertionError: assert ('pending' == 'declined'&#10;  &#10;  - declined&#10;  + pending)">tests/integration/test_work_postgres.py:1474: in test_contract_draining_after_receipt_declines_even_while_owner_approval_waits
+    assert decision["decision"] == "declined" and decision["decline"] == {
+E   AssertionError: assert ('pending' == 'declined'
+E     
+E     - declined
+E     + pending)</failure></testcase><testcase classname="tests.integration.test_work_postgres" name="test_schema_valid_metadata_still_obeys_the_owner_byte_limit[work_environment0]" time="22.656"><failure message="AssertionError: assert ('accepted' == 'declined'&#10;  &#10;  - declined&#10;  + accepted)">tests/integration/test_work_postgres.py:1497: in test_schema_valid_metadata_still_obeys_the_owner_byte_limit
+    assert decision["decision"] == "declined" and decision["decline"] == {"code": "invalid_request"}
+E   AssertionError: assert ('accepted' == 'declined'
+E     
+E     - declined
+E     + accepted)</failure></testcase></testsuite></testsuites>

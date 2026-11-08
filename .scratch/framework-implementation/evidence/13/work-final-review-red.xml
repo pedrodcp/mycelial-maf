@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="92.727" timestamp="2026-11-07T22:10:01.335249+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_work_postgres" name="test_requester_rejects_malformed_delivery_before_intent_or_request_charge[60]" time="63.312"><failure message="assert 1 == 0">tests/integration/test_work_postgres.py:1591: in test_requester_rejects_malformed_delivery_before_intent_or_request_charge
+    assert goals.read(owner, scope.goal_id)["workBudget"]["requestsUsed"] == 0
+E   assert 1 == 0</failure></testcase><testcase classname="tests.integration.test_work_postgres" name="test_inline_task_copy_cannot_cross_payload_quota_during_acceptance[work_environment0]" time="28.320"><failure message="AssertionError: assert ('accepted' == 'pending'&#10;  &#10;  - pending&#10;  + accepted)">tests/integration/test_work_postgres.py:1671: in test_inline_task_copy_cannot_cross_payload_quota_during_acceptance
+    assert decision["decision"] == "pending" and "taskRef" not in decision
+E   AssertionError: assert ('accepted' == 'pending'
+E     
+E     - pending
+E     + accepted)</failure></testcase></testsuite></testsuites>

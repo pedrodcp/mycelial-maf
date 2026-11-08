@@ -144,6 +144,7 @@ class ServiceSettings(BaseModel):
     network_ca_file: str | None = None
     membership_publisher_profile: str | None = None
     peer_agent_profile: str | None = None
+    work_contract_profile: str | None = None
     peer_issuer: str | None = None
     peer_authorities: dict[str, str] = {}
     peer_ca_file: str | None = None
@@ -165,6 +166,10 @@ class ServiceSettings(BaseModel):
             raise ValueError("configured_network_issuer_required")
         if self.membership_publisher_profile is not None and self.kind != "network":
             raise ValueError("network_publisher_required")
+        if self.work_contract_profile is not None and (
+            self.kind != "agent" or self.peer_agent_profile is None
+        ):
+            raise ValueError("work_peer_identity_required")
         if self.peer_agent_profile is not None and (
             self.kind != "agent" or self.peer_issuer not in {t.issuer for t in self.trusts}
         ):

@@ -1,0 +1,22 @@
+{
+  "sourceCommit": "faa48417a2132a2a827717b50f3baf3f180f8008",
+  "platform": "macOS ARM64",
+  "python": "3.14.7",
+  "uv": "0.13.7",
+  "fullChecks": {
+    "passed": 147,
+    "skipped": 167,
+    "seconds": 71.404,
+    "format": true,
+    "ruff": true,
+    "strictMypy": true,
+    "imports": true,
+    "contractsAndSpec": true
+  },
+  "frozenBuild": true,
+  "wheelSha256": "111dbdcf926068a0228d25971623355e171be62023a7448bad0357009f37fcb9",
+  "notes": [
+    "167 explicit Linux-only cases require separate real local compatibility qualification.",
+    "No GitHub Actions used. Local component evidence does not qualify workers, workload, rootless production or release."
+  ]
+}

@@ -1,0 +1,185 @@
+{
+  "sourceCommit": "faa48417a2132a2a827717b50f3baf3f180f8008",
+  "sourceTreeSha256": "03e86e2dc8af4ecfa72a3fdc0d4c5cf3c4b338f37ce7ab6b37c7095632411348",
+  "scope": "Ticket13 local PostgreSQL/Keycloak component compatibility; not rootless production, worker, workload or release qualification.",
+  "artifacts": {
+    "work-results.xml": {
+      "tests": 23,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 23,
+      "seconds": 640.941,
+      "sha256": "1ec8fb47316f2ca8b59cc1f5b433187f68d6fc63bd0a7cba6885da689af3cb01"
+    },
+    "disclosures-results.xml": {
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 14,
+      "seconds": 237.121,
+      "sha256": "51d57ba3ef7e53c1200743d6567c9b6c142528cd2855bc996fdc67bbef906bff"
+    },
+    "goals-results.xml": {
+      "tests": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 16,
+      "seconds": 128.951,
+      "sha256": "4b441e8ffb728c7c8b69b1704178ab5dcb0a70be37a10dfeca35eaace0d1a0c3"
+    },
+    "approvals-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 92.229,
+      "sha256": "345437fe8746dd65c0433829675c02ff91b0c12047131daf46c488f63ce3f513"
+    },
+    "broker-results.xml": {
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 78.588,
+      "sha256": "8fffcc307712f4b3bef71bbe9c0f6a63367e57d2a2ff94551a65800737063b19"
+    },
+    "policy-results.xml": {
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 14,
+      "seconds": 55.332,
+      "sha256": "f8920deb6c640248edcb15fb78979f02812b599cf89420c3be44fb39cd174343"
+    },
+    "authority-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 220.029,
+      "sha256": "b43fa0c961641af43753cbf3b64eb98b00481e7b46bec6d36bc7c8a2618f5833"
+    },
+    "delivery-results.xml": {
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 11,
+      "seconds": 127.138,
+      "sha256": "ba0277e6e22135a13df39b50eabb43c583ecb559e02c0b1ef8946b151fd70373"
+    },
+    "services-results.xml": {
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 318.423,
+      "sha256": "258094ae12f5cd0d451664baab3b5948b0a545dea7b9cabfa23f34e98c1da11b"
+    },
+    "identity-results.xml": {
+      "tests": 167,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 136,
+      "passed": 31,
+      "seconds": 145.904,
+      "sha256": "905c07736d248a35d0038970b20c88a0081b27a39cb58c0a13c844c42ac70617"
+    },
+    "source-manifest.json": {
+      "sha256": "87fbfc27581b47b680c4f63d4c2a0dfb359750d569f05b539b299e2bdfecce2b"
+    },
+    "service-image-manifest.json": {
+      "sha256": "c3b1d506ad37a6f997cac39cd075128a44eaa8160f083b6dd1b961f3b9a0730a"
+    },
+    "identity-provider-manifest.json": {
+      "sha256": "194d8ea262d1913d0f3053f2b7e811edea43dcbc6ff0d242d4f0190df4187c22"
+    },
+    "dependency-audit.json": {
+      "sha256": "079fbe8444e09dfb990c154cc12af27ad242ac15ec37badd2e52986e9b9d4981"
+    },
+    "local-host-manifest.json": {
+      "sha256": "266c6950d12b40dfcf3035a4523a85947aeeb77cd91d0cedd763e169a64613d2"
+    },
+    "native-inventory.json": {
+      "sha256": "a0b6d8c76a2aa5ab7b1ef2b91496744461bd5130918427d231a1520fc4c1a88a"
+    },
+    "local-validation.json": {
+      "sha256": "5073df8a547e85763053bc10d31a83e073a1d29000d5eaa783748d4a2fa0fe1f"
+    },
+    "mac-local-results.xml": {
+      "sha256": "2ec2f9caaf7cdd45d632f5d692ad39cea25d3b39ca06862adf28b56631701f80"
+    },
+    "run-linux.sh": {
+      "sha256": "c52d9ee4968ef28d6fd68ab2341c38c419aceb8251a8638ae041066a66fd1c04"
+    },
+    "work-fairness-fallback-red.xml": {
+      "sha256": "76ef01fe2b941b9061a351b4b17493c13d1eedf55bd17ed6e6616c7bfea9f333"
+    },
+    "work-contract-metadata-red.xml": {
+      "sha256": "1adaa14d113bb772619fb06841d553166538c3ebe712291fe5b3406bad2859a2"
+    },
+    "work-final-review-red.xml": {
+      "sha256": "f9344ef140c5bd5fe533335fc937802974366546d95afd5572b7216507c3861c"
+    },
+    "work-final-review-green.xml": {
+      "sha256": "327c46846d12c0f935fe4a09f5ecf2fa18e15ca89b7ad9e7ac591ee85093f0c5"
+    },
+    "policy-initial-failure.xml": {
+      "sha256": "ff85fdd4ac044ce9466e438fe0afa84ba6d4d788b6cfdf55edacf949839ed365"
+    },
+    "policy-auth-repetitions-debug.xml": {
+      "sha256": "f0b432393450d0ee54dec351801dd44c2a077a9f3da8081f84c368af02c08f3d"
+    },
+    "policy-sequence-debug.xml": {
+      "sha256": "8ee44e7d7ca25732de3780ae2a5c82f49a535c6aab4855c6ed1f94e96837a70e"
+    },
+    "policy-auth-debug-image-manifest.json": {
+      "sha256": "c442db4b01a2564948f30343209692da5ab050dc02013faf60da06c7fde435fc"
+    },
+    "pre-delivery-test-update-source-manifest.json": {
+      "sha256": "1ee812430e023ed56b8e9e34e49f9ce5a248f133ed7d8561a3048e1ab5dd4b77"
+    },
+    "delivery-legacy-route-expectation-red.xml": {
+      "sha256": "70cfedd36d0767e948661c79fc28d0aff32a2cb467edda7f56dd5d4e7b649398"
+    }
+  },
+  "uniqueIntegrationPasses": 167,
+  "uniqueLinuxPassesIncludingPublicUnitTests": 179,
+  "testOnlyQualificationUpdate": {
+    "previousSourceCommit": "feb497529219e591d16b696448e9a3bee7d1c34f",
+    "changedFiles": [
+      "tests/integration/test_delivery_postgres.py"
+    ],
+    "reason": "Legacy test expected absent route404; ticket13 now requires authentication401.",
+    "repeatedAffectedCohort": "delivery",
+    "notes": "Runtime and every other cohort input are byte-identical; retained prior manifests verify this. Services and identity ran after this test-only adjustment."
+  },
+  "availabilityObservation": {
+    "initialPolicyRun": {
+      "passes": 13,
+      "failures": 1,
+      "error": "unexpected HTTP401"
+    },
+    "separateDebugRepetitions": 40,
+    "separateDebugSequencePasses": 53,
+    "rootCause": "unconfirmed; not claimed fixed",
+    "notes": "Debug results are separate and excluded from normal qualification pass counts. Final normal policy cohort must pass14. Verification and retries were not weakened.",
+    "followup": ".scratch/framework-implementation/follow-ups/local-qualification-401.md"
+  },
+  "beforeFix": {
+    "regressions": 7,
+    "notes": [
+      "Explicit declines stopped bounded provider search; first four ungranted approvals hid a later request.",
+      "Draining a contract while approval waited left the request pending; schema-valid oversized metadata was accepted.",
+      "Malformed delivery spent one root unit; a 128KiB retained inline copy was accepted with only96KiB quota remaining."
+    ]
+  }
+}

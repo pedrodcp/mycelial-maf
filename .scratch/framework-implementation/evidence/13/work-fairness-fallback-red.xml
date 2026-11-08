@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="3" time="183.449" timestamp="2026-11-07T21:55:03.667372+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_work_postgres" name="test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment0]" time="77.202"><failure message="AssertionError: {'state': 'unfulfilled', 'acceptBy': '2026-11-07T21:57:07.441359Z', 'completeBy': '2026-11-07T21:59:07.441359Z', 'inputDueBy': '2026-11-07T21:57:37.441359Z', ...}&#10;assert ('unfulfilled' == 'unfulfilled'&#10;  &#10;    unfulfilled and 'policy_denied' == 'candidate_limit'&#10;  &#10;  - candidate_limit&#10;  + policy_denied)">tests/integration/test_work_postgres.py:1339: in test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
+    assert result["state"] == "unfulfilled" and result["reason"] == "candidate_limit", (
+E   AssertionError: {'state': 'unfulfilled', 'acceptBy': '2026-11-07T21:57:07.441359Z', 'completeBy': '2026-11-07T21:59:07.441359Z', 'inputDueBy': '2026-11-07T21:57:37.441359Z', ...}
+E   assert ('unfulfilled' == 'unfulfilled'
+E     
+E       unfulfilled and 'policy_denied' == 'candidate_limit'
+E     
+E     - candidate_limit
+E     + policy_denied)</failure></testcase><testcase classname="tests.integration.test_work_postgres" name="test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment1]" time="29.353"><failure message="AssertionError: {'state': 'unfulfilled', 'acceptBy': '2026-11-07T21:57:36.284646Z', 'completeBy': '2026-11-07T21:59:36.284646Z', 'inputDueBy': '2026-11-07T21:58:06.284646Z', ...}&#10;assert 'unfulfilled' == 'accepted'&#10;  &#10;  - accepted&#10;  + unfulfilled">tests/integration/test_work_postgres.py:1344: in test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
+    assert result["state"] == "accepted", result
+E   AssertionError: {'state': 'unfulfilled', 'acceptBy': '2026-11-07T21:57:36.284646Z', 'completeBy': '2026-11-07T21:59:36.284646Z', 'inputDueBy': '2026-11-07T21:58:06.284646Z', ...}
+E   assert 'unfulfilled' == 'accepted'
+E     
+E     - accepted
+E     + unfulfilled</failure></testcase><testcase classname="tests.integration.test_work_postgres" name="test_approval_backlog_does_not_starve_later_pending_acceptance[work_environment0]" time="75.908"><failure message="AssertionError: earlier approval waits must not hide a later request&#10;assert None is not None">tests/integration/test_work_postgres.py:1398: in test_approval_backlog_does_not_starve_later_pending_acceptance
+    assert proposal is not None, "earlier approval waits must not hide a later request"
+E   AssertionError: earlier approval waits must not hide a later request
+E   assert None is not None</failure></testcase></testsuite></testsuites>
