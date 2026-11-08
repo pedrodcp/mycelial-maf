@@ -1,0 +1,51 @@
+{
+  "sourceCommit": "faa48417a2132a2a827717b50f3baf3f180f8008",
+  "scope": "Ticket13 contribution only. Public request/task admission, metadata/input disclosure, bounded protected requester search and real PostgreSQL/Keycloak compatibility. Worker execution, result retrieval, physical artifact transfer, cancellation/supervisor/report transport, delegation, retries, planner and both-profile release/workload qualification remain pending with their owning tickets.",
+  "A01": [
+    "test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input",
+    "test_requester_separates_own_work_permission_and_restores_same_acceptance"
+  ],
+  "A03": [
+    "test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound"
+  ],
+  "A36": [
+    "test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input",
+    "test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task",
+    "test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work"
+  ],
+  "A40": [
+    "test_changed_content_contract_and_application_schema_have_safe_denials",
+    "test_contract_draining_after_receipt_declines_even_while_owner_approval_waits"
+  ],
+  "A41": [
+    "test_initial_inline_input_requires_explicit_original_owner_exception",
+    "test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work",
+    "test_requester_separates_own_work_permission_and_restores_same_acceptance"
+  ],
+  "A42": [
+    "test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input",
+    "test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work"
+  ],
+  "A43": [
+    "test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work",
+    "test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound",
+    "test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task"
+  ],
+  "A44": [
+    "test_concurrent_admission_counts_input_waits_against_pending_capacity",
+    "test_receiving_owner_approval_reserves_pending_until_exact_single_grant",
+    "test_approval_backlog_does_not_starve_later_pending_acceptance"
+  ],
+  "A49": [
+    "test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound",
+    "test_concurrent_admission_counts_input_waits_against_pending_capacity",
+    "test_changed_content_contract_and_application_schema_have_safe_denials"
+  ],
+  "A80": [
+    "test_work_receipt_is_not_acceptance_and_requires_both_message_and_kind_scopes",
+    "test_verified_token_needs_kind_scope_even_when_registry_grant_is_broader",
+    "test_requester_rejects_malformed_delivery_before_intent_or_request_charge",
+    "test_schema_valid_metadata_still_obeys_the_owner_byte_limit",
+    "test_inline_task_copy_cannot_cross_payload_quota_during_acceptance"
+  ]
+}

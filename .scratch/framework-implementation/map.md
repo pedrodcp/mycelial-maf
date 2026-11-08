@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-07. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–12 complete; ticket 12 integrates through PR #13 into `develop`. Ticket 13 is claimed on `codex/13-asynchronous-work-acceptance` after merged 11 and 12. User authorized the next three tickets and green-validation squash merges without Actions.
+Updated: 2026-11-08. User-approved breakdown: 40 implementation tickets.
+Status: tickets 01–13 complete. Ticket 13 is locally qualified and independently reviewed for its feature PR into `develop`. User authorized green-validation squash merges; no GitHub Actions were used.
 
 ## Source and working rules
 
@@ -335,3 +335,17 @@ The user requested stopping after this issue is merged into `develop`; no ticket
 - 2026-11-07 — [11 — Manage root-goal budgets and request allocations](issues/11-root-goal-allocations.md): PR #12, reviewed implementation `34d1df8`, zero residual Standards/Spec findings. Full local142 passed135 explicit skips; all135 distinct real Linux integration cases pass; matching Mac/Linux wheel hashes and dependency audit pass. [Evidence and commands](11-pr.md). No Actions used; local component evidence does not establish release qualification. Continue12–13 under user authorization.
 
 - 2026-11-07: [12](issues/12-original-authority-disclosure.md) implemented and independently reviewed at `c90f2b4`; 147 distinct real Linux integration cases pass. [PR #13](https://github.com/pedrodcp/mycelial-maf/pull/13) records local evidence and authorized integration.
+
+
+## Ticket 13 qualification
+
+[Bounded asynchronous work](issues/13-asynchronous-work-acceptance.md), source
+`faa4841`, passes 147 local tests and 167 distinct real Linux integration cases
+(179 Linux passes including selected SDK checks). Both independent review axes
+report zero residual findings; frozen builds/wheels and the dependency audit pass.
+[Exact PR evidence](13-pr.md), [review](reviews/13-code-review.md),
+[qualification](evidence/13/qualification.json) and
+[acceptance mapping](evidence/13/acceptance-mapping.json) retain the commands and
+implemented boundaries. The earlier local authentication observation remains
+[unconfirmed and tracked](follow-ups/local-qualification-401.md). No Actions used.
+Worker, planner, reporting and whole deployment/release/workload gates remain pending.
