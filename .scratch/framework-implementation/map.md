@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-08. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–13 complete. Ticket 13 is locally qualified and independently reviewed for its feature PR into `develop`. User authorized green-validation squash merges; no GitHub Actions were used.
+Status: tickets 01–13 complete. Ticket 13 is locally qualified and independently reviewed for [PR #14](https://github.com/pedrodcp/mycelial-maf/pull/14) into `develop`. User authorized green-validation squash merges; no GitHub Actions were used.
 
 ## Source and working rules
 

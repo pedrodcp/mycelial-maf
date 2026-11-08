@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 11, 12
 Milestone: M2
-Execution: Complete; locally qualified and independently reviewed for integration into `develop`.
+Execution: Complete; locally qualified and independently reviewed for PR #14 into `develop`.
 Updated: 2026-11-08
 
 **What to build:** A requester discovers an exact contract, receives an explicit acceptance or decline, and inspects an accepted task awaiting authorised input or execution capacity.
@@ -86,3 +86,5 @@ execution repetition, delegation, supervisor stopping/report transport, physical
 artifacts and release/workload/rootless qualification remain with their owning
 tickets. Existing root observations remain a protected compatibility seam; claims
 with unknown acceptance retain conservative outstanding reservations.
+
+- 2026-11-08: Published [PR #14](https://github.com/pedrodcp/mycelial-maf/pull/14) with exact local validation commands/results and the retained availability observation; user authorized green-validation squash integration.
