@@ -41,3 +41,27 @@ def test_owner_priority_then_current_readiness_then_stable_task_id() -> None:
     same = ReadyWaiting(base_priority=3).observe(True, START + timedelta(seconds=1), "first")
     items = [(UUID(int=3), early), (UUID(int=2), high), (UUID(int=1), same)]
     assert [task.int for task, _ in sorted(items, key=scheduling_order)] == [1, 2, 3]
+
+
+def test_full_queue_rotations_earn_only_observed_scheduler_uptime() -> None:
+    waiting = ReadyWaiting(base_priority=0).observe(True, START, "runtime", active_microseconds=0)
+    # A bounded scan revisits this task only every eight seconds. The scheduler
+    # continued observing ready waiting during those rotations.
+    waiting = waiting.observe(
+        True, START + timedelta(seconds=64), "runtime", active_microseconds=64_000_000
+    )
+    assert waiting.snapshot({}, START)["effectivePriority"] == 1
+    # No scheduler observations during the next hour: no extra credit.
+    waiting = waiting.observe(
+        True, START + timedelta(hours=1), "runtime", active_microseconds=64_000_000
+    )
+    assert waiting.eligible_microseconds == 64_000_000
+
+
+def test_owner_ageing_settings_bound_the_increase() -> None:
+    waiting = ReadyWaiting(base_priority=0, priority_ceiling=2, priority_age_seconds=10)
+    waiting = waiting.observe(True, START, "runtime", active_microseconds=0)
+    waiting = waiting.observe(
+        True, START + timedelta(seconds=30), "runtime", active_microseconds=30_000_000
+    )
+    assert waiting.snapshot({}, START)["effectivePriority"] == 2

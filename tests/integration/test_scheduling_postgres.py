@@ -117,10 +117,14 @@ def test_admission_start_race_preserves_return_places_and_unknown_execution(
     with worker_harness(e, settings) as workers:
 
         def prepare(identifier: UUID) -> Any:
-            try:
-                return workers.prepare(identifier)
-            except ServiceFault as error:
-                return error.code
+            for attempt in range(3):
+                try:
+                    return workers.prepare(identifier)
+                except ServiceFault as error:
+                    if error.code != "rate_limited" or attempt == 2:
+                        return error.code
+                    time.sleep(1)
+            raise AssertionError("bounded prepare loop did not terminate")
 
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(prepare, tasks[:2]))
@@ -192,7 +196,7 @@ def test_scheduler_uses_owner_priority_skips_missing_input_and_rechecks_activati
     fixture = e.disclosure.case[0].fixture
     settings, registration = install_worker(e, "echo")
     blocked = task(e, ready=False)
-    limits(e, priorityDefault=0)
+    limits(e, priorityDefault=0, priorityCeiling=2, priorityAgeSeconds=1)
     low = task(e, spoof_priority=True)
     limits(e, priorityDefault=3)
     high = task(e)
@@ -204,6 +208,10 @@ def test_scheduler_uses_owner_priority_skips_missing_input_and_rechecks_activati
         assert not workers.scheduler.read(identity, blocked)["ready"]
         assert workers.scheduler.read(identity, low)["basePriority"] == 0
         assert workers.scheduler.read(identity, high)["basePriority"] == 3
+        for _ in range(4):
+            time.sleep(1)
+            assert workers.scheduler.candidates() == [high, low]
+        assert workers.scheduler.read(identity, low)["effectivePriority"] == 2
         workers.execute(high)
         assert workers.owner_read(identity, high)["lifecycle"] == "completed"
         assert workers.scheduler.read(identity)["runningUsed"] == 0

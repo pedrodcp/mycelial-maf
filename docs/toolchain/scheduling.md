@@ -9,8 +9,9 @@ extends an accepted deadline.
 
 Use the existing definition registration/activation API to change a validated
 `LimitsProfile`. `priorityDefault` supplies the base priority for newly accepted
-tasks; `runningTaskLimit` and `pendingTaskLimit` are desired capacity. Requesters
-cannot set priority. Accepted tasks retain their base priority, contract and
+tasks; `priorityCeiling` and `priorityAgeSeconds` pin their bounded ageing rules;
+`runningTaskLimit` and `pendingTaskLimit` are desired capacity. Requesters
+cannot set priority. Accepted tasks retain their base priority/ageing rules, contract and
 original deadlines when defaults change. The current physical executor has two
 capability slots; a larger desired limit alone does not provision more executors.
 
@@ -40,9 +41,11 @@ then their current `readyAt`, then stable task UUID. Each selected task undergoe
 independent current checks before the durable launch transaction.
 
 Effective priority is `min(3, basePriority + floor(eligibleReadySeconds / 60))`.
-Fractional observed waiting time is retained. Only consecutive successful ready
-observations within five seconds under the same runtime/coordinator generation
-earn credit. Blockage, longer unobserved gaps and downtime earn none. Restart
+Fractional observed waiting time is retained. A runtime keeps a monotonic observed-uptime counter across successful scheduler
+ticks at most five seconds apart. Ready observations under the same runtime and
+coordinator generation earn only the difference in that counter, even if a full
+queue takes several bounded scans to revisit. Failed ticks, longer gaps and
+downtime add no uptime. A not-ready observation earns no interval credit. Restart
 preserves earned credit and FIFO time; a genuine not-ready observation clears
 current FIFO time while preserving credit. A recovered task establishes a new
 FIFO interval when it becomes ready again.

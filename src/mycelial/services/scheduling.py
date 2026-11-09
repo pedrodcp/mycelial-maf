@@ -7,14 +7,16 @@ jobs remain reserved and are never candidates for another launch.
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
-from mycelial.scheduling import ReadyWaiting, scheduling_order
+from mycelial.scheduling import MAX_OBSERVATION_GAP, ReadyWaiting, scheduling_order
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.settings import ServiceFault
@@ -32,15 +34,20 @@ class WorkScheduler:
         self.workers = workers
         self.work, self.store = workers.work, workers.store
         self.after: UUID | None = None
+        self.active_microseconds = 0
+        self.last_tick: float | None = None
 
     @staticmethod
     def _waiting(row: Any) -> ReadyWaiting:
         return ReadyWaiting(
-            row["base_priority"],
-            row["eligible_microseconds"],
-            row["ready_at"],
-            row["observed_at"],
-            row["observer"],
+            base_priority=row["base_priority"],
+            eligible_microseconds=row["eligible_microseconds"],
+            ready_at=row["ready_at"],
+            observed_at=row["observed_at"],
+            observer=row["observer"],
+            active_microseconds=row["active_microseconds"],
+            priority_ceiling=row["priority_ceiling"],
+            priority_age_seconds=row["priority_age_seconds"],
         )
 
     def observe(self, connection: Connection, task: dict[str, Any], ready: bool) -> None:
@@ -49,10 +56,16 @@ class WorkScheduler:
         limits = self.work.policy.limits(connection)
         connection.execute(
             text(
-                "INSERT INTO control.task_scheduling(task_id,base_priority) "
-                "VALUES (:task,:priority) ON CONFLICT DO NOTHING"
+                "INSERT INTO control.task_scheduling(task_id,base_priority,priority_ceiling,"
+                "priority_age_seconds) VALUES (:task,:priority,:ceiling,:age) "
+                "ON CONFLICT DO NOTHING"
             ),
-            {"task": task["task_id"], "priority": limits["priorityDefault"]},
+            {
+                "task": task["task_id"],
+                "priority": limits["priorityDefault"],
+                "ceiling": limits["priorityCeiling"],
+                "age": limits["priorityAgeSeconds"],
+            },
         )
         row = (
             connection.execute(
@@ -69,11 +82,18 @@ class WorkScheduler:
             and view["lifecycle"] == "open"
             and view["progress"] not in {"running", "recovering"}
         )
-        waiting = self._waiting(row).observe(ready, now, f"{self.workers.holder}:{generation}")
+        waiting = self._waiting(row).observe(
+            ready,
+            now,
+            f"{self.workers.holder}:{generation}",
+            active_microseconds=self.active_microseconds,
+        )
         connection.execute(
             text(
                 "UPDATE control.task_scheduling SET eligible_microseconds=:earned,"
-                "ready_at=:ready,observed_at=:observed,observer=:observer WHERE task_id=:task"
+                "ready_at=:ready,observed_at=:observed,observer=:observer,"
+                "active_microseconds=:active "
+                "WHERE task_id=:task"
             ),
             {
                 "task": task["task_id"],
@@ -81,6 +101,7 @@ class WorkScheduler:
                 "ready": waiting.ready_at,
                 "observed": now,
                 "observer": waiting.observer,
+                "active": self.active_microseconds,
             },
         )
         if view["lifecycle"] != "open" or view["progress"] in {"running", "recovering"}:
@@ -141,6 +162,24 @@ class WorkScheduler:
         Scan at most four tasks per tick. Selection is a separate indexed bounded
         query over all observed ready work; authority is rechecked at each start.
         """
+        previous_active = self.active_microseconds
+        now = time.monotonic()
+        if self.last_tick is not None:
+            elapsed = now - self.last_tick
+            if 0 <= elapsed <= MAX_OBSERVATION_GAP.total_seconds():
+                self.active_microseconds += int(elapsed * 1000000)
+        self.last_tick = now
+        try:
+            return self._scan()
+        except ServiceFault, SQLAlchemyError:
+            # Failed ticks cannot make an unobserved outage earn credit. A
+            # partial scan may conservatively lose time, never invent it.
+            self.active_microseconds = previous_active
+            self.last_tick = None
+            raise
+
+    def _scan(self) -> list[UUID]:
+        """Observe a finite batch and select from all previously observed ready work."""
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
             tasks = (
@@ -173,7 +212,8 @@ class WorkScheduler:
                         "WHERE s.ready_at IS NOT NULL AND record->>'lifecycle'='open' "
                         "AND NOT EXISTS (SELECT 1 FROM control.worker_jobs j "
                         "WHERE j.task_id=t.task_id) "
-                        "ORDER BY LEAST(3,base_priority+eligible_microseconds/60000000) DESC,"
+                        "ORDER BY LEAST(priority_ceiling,"
+                        "base_priority+eligible_microseconds/1000000/priority_age_seconds) DESC,"
                         "ready_at,task_id LIMIT 4"
                     )
                 )
@@ -186,6 +226,14 @@ class WorkScheduler:
                     ((row["task_id"], self._waiting(row)) for row in rows), key=scheduling_order
                 )
             ]
+
+    def _new_waiting(self, connection: Connection) -> ReadyWaiting:
+        limits = self.work.policy.limits(connection)
+        return ReadyWaiting(
+            base_priority=limits["priorityDefault"],
+            priority_ceiling=limits["priorityCeiling"],
+            priority_age_seconds=limits["priorityAgeSeconds"],
+        )
 
     def read(self, identity: AuthenticatedIdentity, task_id: UUID | None = None) -> dict[str, Any]:
         """Use reserved owner read capacity; reads never accrue waiting time or grant authority."""
@@ -206,16 +254,10 @@ class WorkScheduler:
                     .mappings()
                     .one_or_none()
                 )
-                waiting = (
-                    self._waiting(row)
-                    if row is not None
-                    else ReadyWaiting(self.work.policy.limits(connection)["priorityDefault"])
-                )
+                waiting = self._waiting(row) if row is not None else self._new_waiting(connection)
                 if task["record"]["lifecycle"] != "open" or task["record"]["progress"] != "ready":
-                    waiting = ReadyWaiting(
-                        waiting.base_priority,
-                        waiting.eligible_microseconds,
-                        observed_at=waiting.observed_at,
+                    waiting = waiting.observe(
+                        False, waiting.observed_at or now, waiting.observer or ""
                     )
                 result = waiting.snapshot(task["record"]["taskRef"], now)
                 validate_record("SchedulingSnapshot", result)

@@ -21,26 +21,45 @@ class ReadyWaiting:
     ready_at: datetime | None = None
     observed_at: datetime | None = None
     observer: str | None = None
+    active_microseconds: int | None = None
+    priority_ceiling: int = 3
+    priority_age_seconds: int = 60
 
-    def observe(self, ready: bool, now: datetime, observer: str) -> ReadyWaiting:
+    def observe(
+        self, ready: bool, now: datetime, observer: str, *, active_microseconds: int | None = None
+    ) -> ReadyWaiting:
         """Freeze blocked/unobserved time; a new runtime preserves credit and FIFO order."""
         earned = self.eligible_microseconds
         if ready and self.ready_at is not None and self.observed_at is not None:
             elapsed = now - self.observed_at
-            if self.observer == observer and timedelta(0) <= elapsed <= MAX_OBSERVATION_GAP:
+            if (
+                self.observer == observer
+                and active_microseconds is None
+                and timedelta(0) <= elapsed <= MAX_OBSERVATION_GAP
+            ):
                 earned += elapsed // timedelta(microseconds=1)
+            elif (
+                self.observer == observer
+                and active_microseconds is not None
+                and self.active_microseconds is not None
+                and elapsed >= timedelta(0)
+            ):
+                earned += max(0, active_microseconds - self.active_microseconds)
         return replace(
             self,
             eligible_microseconds=earned,
             ready_at=(self.ready_at or now) if ready else None,
             observed_at=now,
             observer=observer,
+            active_microseconds=active_microseconds,
         )
 
-    def priority(self, ceiling: int = 3, age_seconds: int = 60) -> int:
+    def priority(self) -> int:
         """Bound effective priority by local owner settings, never requester input."""
         return min(
-            ceiling, self.base_priority + self.eligible_microseconds // (age_seconds * 1000000)
+            self.priority_ceiling,
+            self.base_priority
+            + self.eligible_microseconds // (self.priority_age_seconds * 1000000),
         )
 
     def snapshot(self, task_ref: dict[str, str], now: datetime) -> dict[str, Any]:

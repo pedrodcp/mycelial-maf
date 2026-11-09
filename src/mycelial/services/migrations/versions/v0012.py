@@ -20,10 +20,15 @@ def upgrade() -> None:
         task_id uuid PRIMARY KEY REFERENCES control.work_tasks(task_id),
         base_priority integer NOT NULL CHECK(base_priority BETWEEN 0 AND 3),
         eligible_microseconds bigint NOT NULL DEFAULT 0 CHECK(eligible_microseconds>=0),
+        active_microseconds bigint,
+        priority_ceiling integer NOT NULL CHECK(priority_ceiling BETWEEN base_priority AND 3),
+        priority_age_seconds bigint NOT NULL CHECK(priority_age_seconds>0),
         ready_at timestamptz, observed_at timestamptz, observer varchar(128)
     );
     CREATE INDEX task_ready_order ON control.task_scheduling
-        ((LEAST(3,base_priority+eligible_microseconds/60000000)) DESC,ready_at,task_id)
+        ((LEAST(priority_ceiling,
+                base_priority+eligible_microseconds/1000000/priority_age_seconds)) DESC,
+         ready_at,task_id)
         WHERE ready_at IS NOT NULL;
     """)
 

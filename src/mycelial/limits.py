@@ -35,8 +35,6 @@ LOCAL_FIELDS = frozenset(
         "serviceCallsPerSecond",
         "serviceBurst",
         "controlOperationReserve",
-        "priorityCeiling",
-        "priorityAgeSeconds",
     }
 )
 
@@ -89,7 +87,11 @@ def effective_limits(
         for name, value in parent.items():
             if name not in result or type(value) is not int:
                 raise ServiceFault("invalid_request", 400)
-            if name in LOCAL_FIELDS or name == "priorityDefault":
+            if name in LOCAL_FIELDS or name in {
+                "priorityDefault",
+                "priorityCeiling",
+                "priorityAgeSeconds",
+            }:
                 continue
             result[name] = (
                 max(result[name], value)
