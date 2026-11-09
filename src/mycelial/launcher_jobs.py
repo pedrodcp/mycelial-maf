@@ -44,14 +44,21 @@ class LauncherJob:
         self.launch_lock = threading.Lock()
         self.stop_lock = threading.Lock()
         self.finished = threading.Event()
+        self.stopping = threading.Event()
+        self.authority_lock = threading.Lock()
         self.pending_action = False
+        self.action_sequence: int | None = None
+        self.action_claimed = False
         self.result_seen = False
         self.outcome: dict[str, Any] = {"execution": "unknown", "reason": "launcher_stop_unknown"}
         self.identifier: str | None = None
         self.process: subprocess.Popen[bytes] | None = None
         self.deadline = datetime.fromisoformat(job["completeBy"])
+        self.launch_deadline = time.monotonic() + 5
         self.initial = self._frame("input", value)
-        self.identifier = engine.create(handler, "mycelial-job-" + directory.name, directory)
+        self.identifier = engine.create(
+            handler, "mycelial-job-" + directory.name, directory, deadline=self.launch_deadline
+        )
 
     def _frame(self, kind: str, value: Any) -> bytes:
         payload = stage(value, self.directory)
@@ -97,7 +104,10 @@ class LauncherJob:
         with self.launch_lock:
             if self.finished.is_set():
                 return
-            self.engine.command("start", self.identifier, timeout=2)
+            remaining = self.launch_deadline - time.monotonic()
+            if remaining <= 0:
+                raise ServiceFault("worker_launch_expired")
+            self.engine.command("start", self.identifier, timeout=min(2, remaining))
             self.process = self.engine.attach(self.identifier)
             process = self.process
         if process.stdin is None or process.stdout is None or process.stderr is None:
@@ -151,6 +161,8 @@ class LauncherJob:
                                     raise ServiceFault("rate_limited", 429)
                                 tokens -= 1
                                 self.pending_action = True
+                                self.action_sequence = frame["sequence"]
+                                self.action_claimed = False
                             else:
                                 raise ServiceFault("invalid_worker_frame", 400)
                             self.events.put_nowait(frame)
@@ -184,8 +196,10 @@ class LauncherJob:
         """Accept only one runtime reply to an outstanding action on this bound session."""
         with self.lock:
             if (
-                self.finished.is_set()
+                self.stopping.is_set()
+                or self.finished.is_set()
                 or not self.pending_action
+                or not self.action_claimed
                 or datetime.now(UTC) >= self.deadline
                 or self.process is None
                 or self.process.stdin is None
@@ -195,10 +209,28 @@ class LauncherJob:
             self.process.stdin.write(self._frame("action_response", value))
             self.process.stdin.flush()
 
+    def authorize_action(self, sequence: int) -> None:
+        """Admit each action once before stopping; admitted effects may remain in flight."""
+        with self.authority_lock:
+            if (
+                self.stopping.is_set()
+                or self.finished.is_set()
+                or not self.pending_action
+                or self.action_claimed
+                or type(sequence) is not int
+                or sequence != self.action_sequence
+                or datetime.now(UTC) >= self.deadline
+            ):
+                raise ServiceFault("job_authority_unavailable", 403)
+            self.action_claimed = True
+
     def poll(self) -> dict[str, Any]:
         """Return one bounded event; terminal state only follows observed engine stopping."""
         try:
-            return {"event": self.events.get(timeout=0.1)}
+            event = self.events.get(timeout=0.1)
+            if event["kind"] == "action_request" and self.stopping.is_set():
+                return {"outcome": self.outcome} if self.finished.is_set() else {"waiting": True}
+            return {"event": event}
         except queue.Empty:
             if self.finished.is_set():
                 return {"outcome": self.outcome}
@@ -208,6 +240,8 @@ class LauncherJob:
         """Use independent engine control, never wait for a worker-held channel lock."""
         # Concurrent stop calls are safe at the engine. Avoid the relay lock: a
         # hostile child refusing stdin must not block deadline enforcement.
+        with self.authority_lock:
+            self.stopping.set()
         with self.stop_lock, self.launch_lock:
             if self.finished.is_set():
                 return self.outcome

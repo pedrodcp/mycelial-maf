@@ -140,6 +140,11 @@ def environment(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, 
         },
     }
     registration["handlerRef"] = definition_reference(registration)
+    decision = copy.deepcopy(registration)
+    decision["handlerRef"]["name"] = "restricted-decision"
+    decision["role"] = "policy_check"
+    decision.pop("capabilityRef")
+    decision["handlerRef"] = definition_reference(decision)
     path = directory / "catalog.json"
     path.write_text(
         json.dumps(
@@ -150,7 +155,12 @@ def environment(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, 
                         "registration": registration,
                         "python": "/usr/local/bin/python",
                         "script": "/fixture.py",
-                    }
+                    },
+                    {
+                        "registration": decision,
+                        "python": "/usr/local/bin/python",
+                        "script": "/fixture.py",
+                    },
                 ],
             }
         )
@@ -183,6 +193,7 @@ def environment(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, 
             engine=engine,
             catalog=catalog,
             handler=next(iter(catalog.handlers.values())),
+            decision=catalog.handlers[decision["handlerRef"]["sha256"]],
             client=client("agent"),
             other=client("other"),
             unregistered=client("unregistered"),
@@ -289,9 +300,38 @@ def test_certificate_and_session_cannot_be_substituted(environment: dict[str, An
 def test_host_network_credentials_and_cross_job_files_are_denied(
     environment: dict[str, Any],
 ) -> None:
-    outcome = RestrictedProcess(environment["client"]).run(
-        environment["handler"], job(environment), {"mode": "hostile"}
+    host_secret = environment["directory"] / "host-secret"
+    host_secret.write_text("synthetic-host-private-data")
+    host_secret.chmod(0o600)
+    other = environment["client"].call(
+        "launch",
+        {
+            "job": job(environment),
+            "input": {"mode": "slow", "private": "other-job-private-data" * 70000},
+        },
     )
+    other_job = environment["launcher"].session(environment["agent"], other["session"])
+    artifact = next(path for path in other_job.directory.iterdir() if not path.name.startswith("."))
+    previous = os.environ.get("MYCELIAL_TEST_SECRET")
+    os.environ["MYCELIAL_TEST_SECRET"] = os.urandom(24).hex()
+    try:
+        outcome = RestrictedProcess(environment["client"]).run(
+            environment["handler"],
+            job(environment),
+            {
+                "mode": "hostile",
+                "host_path": str(host_secret),
+                "credential_path": str(environment["directory"] / "agent.key"),
+                "other_artifact": artifact.name,
+                "other_host_path": str(artifact),
+            },
+        )
+    finally:
+        environment["client"].call("stop", other)
+        if previous is None:
+            os.environ.pop("MYCELIAL_TEST_SECRET", None)
+        else:
+            os.environ["MYCELIAL_TEST_SECRET"] = previous
     assert outcome.execution == "completed"
     assert outcome.output == {
         "uid": 65532,
@@ -301,6 +341,7 @@ def test_host_network_credentials_and_cross_job_files_are_denied(
         "readonly": True,
         "noexec": True,
         "secret": None,
+        "credential": False,
         "other_job": False,
     }
 
@@ -348,8 +389,75 @@ def test_deadline_stops_worker_after_runtime_disconnect(environment: dict[str, A
     launched = environment["client"].call(
         "launch", {"job": job(environment, seconds=2), "input": {"mode": "slow"}}
     )
-    time.sleep(2.5)
-    outcome = environment["client"].call("poll", launched)["outcome"]
+    deadline = time.monotonic() + 10
+    response = environment["client"].call("poll", launched)
+    while "outcome" not in response and time.monotonic() < deadline:
+        time.sleep(0.2)
+        response = environment["client"].call("poll", launched)
+    outcome = response["outcome"]
     assert outcome["execution"] == "failed"
     assert outcome["reason"] == "deadline_elapsed"
     assert "worker_instance" in outcome
+
+
+def test_stopping_fences_queued_actions_before_runtime_dispatch(
+    environment: dict[str, Any],
+) -> None:
+    calls: list[Any] = []
+    guards = 0
+
+    def guard() -> None:
+        nonlocal guards
+        guards += 1
+        if guards == 2:
+            time.sleep(0.5)
+
+    try:
+        RestrictedProcess(environment["client"]).run(
+            environment["handler"],
+            job(environment),
+            {"mode": "action_then_invalid"},
+            guard=guard,
+            action=lambda proposal: calls.append(proposal),
+        )
+    except ServiceFault:
+        pass
+    assert calls == []
+
+
+def test_decision_role_cannot_obtain_action_scope(environment: dict[str, Any]) -> None:
+    specification = job(environment)
+    specification["role"] = "policy_check"
+    specification.pop("contractRef")
+    specification["handlerRef"] = environment["decision"].registration["handlerRef"]
+    calls: list[Any] = []
+    outcome = RestrictedProcess(environment["client"]).run(
+        environment["decision"],
+        specification,
+        {"mode": "action"},
+        action=lambda proposal: calls.append(proposal),
+    )
+    assert outcome.execution == "failed"
+    assert calls == []
+
+
+def test_launcher_restart_blocks_uncertain_launch_and_never_repeats_job(
+    environment: dict[str, Any],
+) -> None:
+    specification = job(environment)
+    launched = environment["client"].call(
+        "launch", {"job": specification, "input": {"mode": "slow"}}
+    )
+    try:
+        restarted = Launcher(
+            environment["catalog"], environment["engine"], environment["directory"] / "state"
+        )
+        with pytest.raises(ServiceFault, match="reconciliation"):
+            restarted.ready()
+    finally:
+        environment["client"].call("stop", launched)
+    restarted = Launcher(
+        environment["catalog"], environment["engine"], environment["directory"] / "state"
+    )
+    with pytest.raises(ServiceFault, match="already_dispatched"):
+        restarted.launch(environment["agent"], {"job": specification, "input": {}})

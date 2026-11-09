@@ -175,6 +175,7 @@ class RestrictedProcess:
                 elif frame["kind"] == "action_request" and action is not None:
                     if guard is not None:
                         guard()
+                    self.client.call("action", {"session": token, "sequence": frame["sequence"]})
                     reply = action(frame["payload"])
                     self.client.call("reply", {"session": token, "value": reply})
                 else:
@@ -352,9 +353,13 @@ class LauncherRequest(BaseHTTPRequestHandler):
             return {"ready": True}
         if self.path == "/v1/launch":
             return launcher.launch(agent, body)
-        if self.path not in {"/v1/poll", "/v1/reply", "/v1/stop"}:
+        if self.path not in {"/v1/poll", "/v1/reply", "/v1/stop", "/v1/action"}:
             raise ServiceFault("not_found", 404)
-        expected = {"session", "value"} if self.path == "/v1/reply" else {"session"}
+        expected = {"session"}
+        if self.path == "/v1/reply":
+            expected.add("value")
+        elif self.path == "/v1/action":
+            expected.add("sequence")
         if set(body) != expected or not isinstance(body.get("session"), str):
             raise ServiceFault("invalid_request", 400)
         job = launcher.session(agent, body["session"])
@@ -362,6 +367,9 @@ class LauncherRequest(BaseHTTPRequestHandler):
             return job.poll()
         if self.path == "/v1/stop":
             return job.stop()
+        if self.path == "/v1/action":
+            job.authorize_action(body["sequence"])
+            return {"admitted": True}
         job.reply(body["value"])
         return {"accepted": True}
 

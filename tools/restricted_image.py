@@ -40,6 +40,7 @@ def prepare_image(socket: Path) -> str:
         directory = Path(name)
         shutil.copyfile(wheel, directory / wheel.name)
         shutil.copyfile(ROOT / "tools/restricted_fixture_handler.py", directory / "fixture.py")
+        (directory / "fixture.py").chmod(0o444)
         (directory / "Dockerfile").write_text(
             f"FROM {pinned_base}\nUSER 0:0\nCOPY {wheel.name} /wheel.whl\n"
             f"RUN mv /wheel.whl /{wheel.name} && python -m pip install "

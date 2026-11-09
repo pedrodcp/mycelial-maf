@@ -70,7 +70,8 @@ files, mount flags/sizes, privilege state, network interfaces and a denied
 namespace syscall. Each worker repeats the check before importing handler code.
 
 The mTLS job channel has `/v1/launch`, `/poll`, `/reply`, `/stop` and `/ready`
-operations. Certificate fingerprints select the agent; launch checks the exact
+operations, plus one-use `/action` admission before broker dispatch.
+Certificate fingerprints select the agent; launch checks the exact
 job/generation/role/handler/profile/contract. An opaque channel token stays in the
 runtime. Worker-supplied IDs never select another session or broker context.
 The worker retains the 1 MiB length-prefixed frame/strict sequence protocol.

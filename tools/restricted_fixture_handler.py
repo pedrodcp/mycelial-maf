@@ -48,13 +48,15 @@ def main() -> None:
         channel.result(
             {
                 "uid": os.getuid(),
-                "host": Path(channel.input.get("host_path", "/host-secret")).exists(),
+                "host": Path(channel.input["host_path"]).exists(),
                 "network": network,
                 "socket": Path("/var/run/docker.sock").exists(),
                 "readonly": readonly,
                 "noexec": noexec,
                 "secret": os.environ.get("MYCELIAL_TEST_SECRET"),
-                "other_job": Path("/input/other-job").exists(),
+                "credential": Path(channel.input["credential_path"]).exists(),
+                "other_job": (Path("/input") / channel.input["other_artifact"]).exists()
+                or Path(channel.input["other_host_path"]).exists(),
             }
         )
     elif mode in {"wrong_generation", "wrong_job", "replayed_sequence"}:
@@ -87,6 +89,13 @@ def main() -> None:
                     "sha256": "0" * 64,
                 },
             )
+        )
+        sys.stdout.buffer.flush()
+        time.sleep(10)
+    elif mode == "action_then_invalid":
+        sys.stdout.buffer.write(
+            channel.stream.encode("action_request", {"operation": "reviewed"})
+            + channel.stream.encode("result", {"mode": "inline", "value": {}})
         )
         sys.stdout.buffer.flush()
         time.sleep(10)

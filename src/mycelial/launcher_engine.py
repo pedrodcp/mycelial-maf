@@ -118,11 +118,25 @@ class RootlessEngine:
             self.command("rm", "--force", identifier)
 
     def create(
-        self, handler: InstalledContainer, name: str, directory: Path, *, probe: bool = False
+        self,
+        handler: InstalledContainer,
+        name: str,
+        directory: Path,
+        *,
+        probe: bool = False,
+        deadline: float | None = None,
     ) -> str:
         """Use fresh private namespaces, no network, and only this job's readonly input."""
+        deadline = time.monotonic() + 5 if deadline is None else deadline
+
+        def remaining() -> float:
+            value = deadline - time.monotonic()
+            if value <= 0:
+                raise ServiceFault("worker_launch_expired")
+            return value
+
         image = handler.registration["imageDigest"]
-        metadata = json.loads(self.command("image", "inspect", image))[0]
+        metadata = json.loads(self.command("image", "inspect", image, timeout=remaining()))[0]
         environment = metadata["Config"].get("Env") or []
         allowed = {
             "PATH",
@@ -180,22 +194,23 @@ class RootlessEngine:
                 "-m",
                 "mycelial._restricted_entrypoint",
                 "--probe" if probe else handler.script,
+                timeout=remaining(),
             )
             .decode()
             .strip()
         )
         if re.fullmatch(r"[0-9a-f]{64}", identifier) is None:
             raise ServiceFault("launcher_engine_unavailable")
-        self.verify(identifier)
+        self.verify(identifier, timeout=remaining())
         return identifier
 
-    def inspect(self, identifier: str) -> dict[str, Any]:
+    def inspect(self, identifier: str, *, timeout: float = 10) -> dict[str, Any]:
         """Use only engine-issued or internally generated identities."""
-        return dict(json.loads(self.command("inspect", identifier))[0])
+        return dict(json.loads(self.command("inspect", identifier, timeout=timeout))[0])
 
-    def verify(self, identifier: str) -> None:
+    def verify(self, identifier: str, *, timeout: float = 10) -> None:
         """Reject engine substitution, extra mounts, namespaces or privilege settings."""
-        record = self.inspect(identifier)
+        record = self.inspect(identifier, timeout=timeout)
         host, config = record["HostConfig"], record["Config"]
         mounts = record["Mounts"]
         if not (
@@ -262,14 +277,24 @@ class RootlessEngine:
 
     def stop(self, identifier: str) -> bool:
         """Observe stopped state after bounded cooperative/forced stopping; errors stay unknown."""
+        started = time.monotonic()
+
+        def remaining(end: float, maximum: float) -> float:
+            value = min(maximum, end - time.monotonic())
+            if value <= 0:
+                raise ServiceFault("launcher_engine_unavailable")
+            return value
+
         try:
-            if self.inspect(identifier)["State"]["Running"]:
-                self.command("stop", "--time=5", identifier, timeout=6)
-            state = self.inspect(identifier)["State"]
+            if self.inspect(identifier, timeout=remaining(started + 5, 1))["State"]["Running"]:
+                self.command("stop", "--time=4", identifier, timeout=remaining(started + 5, 5))
+            state = self.inspect(identifier, timeout=remaining(started + 10, 1))["State"]
             return not state["Running"] and state["Status"] in {"exited", "created", "dead"}
         except ServiceFault:
             try:
-                self.command("kill", identifier, timeout=2)
-                return not self.inspect(identifier)["State"]["Running"]
+                self.command("kill", identifier, timeout=remaining(started + 10, 2))
+                return not self.inspect(identifier, timeout=remaining(started + 10, 5))["State"][
+                    "Running"
+                ]
             except ServiceFault:
                 return False
