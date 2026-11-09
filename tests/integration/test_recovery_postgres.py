@@ -108,6 +108,28 @@ def test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoi
         checkpoint = recovery.checkpoint(session, 2, profile)
         assert isinstance(handler.process, InstalledProcess)
         stopped = workers.runner.run(handler.process, job, value)
+        # Fail the database result commit after real process exit. No result or
+        # completion acknowledgement may survive the rolled-back transaction.
+        from sqlalchemy.exc import SQLAlchemyError
+
+        with e.operator.begin() as connection:
+            connection.exec_driver_sql("""
+                CREATE FUNCTION payload.reject_recovery_result() RETURNS trigger
+                LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected_result_commit_loss'; END $$;
+                CREATE TRIGGER reject_recovery_result BEFORE INSERT ON payload.worker_results
+                FOR EACH ROW EXECUTE FUNCTION payload.reject_recovery_result();
+            """)
+        try:
+            with pytest.raises(SQLAlchemyError):
+                workers.finish(session, stopped, "passed")
+            with pytest.raises(ServiceFault, match="not_found"):
+                workers.owner_read(owner(e), identifier, result=True)
+        finally:
+            with e.operator.begin() as connection:
+                connection.exec_driver_sql("""
+                    DROP TRIGGER reject_recovery_result ON payload.worker_results;
+                    DROP FUNCTION payload.reject_recovery_result();
+                """)
         replacement = WorkerStore(workers.work, WorkerCatalog(settings.worker_catalog))
         try:
             replacement.interrupted()
