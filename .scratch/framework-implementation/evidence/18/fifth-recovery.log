@@ -1,0 +1,22 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/recovery
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 6 items
+
+tests/integration/test_recovery_postgres.py ..F...                       [100%]
+
+=================================== FAILURES ===================================
+___ test_retry_preserves_operation_usage_across_request_ids_and_restart[60] ____
+tests/integration/test_recovery_postgres.py:349: in test_retry_preserves_operation_usage_across_request_ids_and_restart
+    assert result["state"] == "accepted", result
+E   AssertionError: {'state': 'uncertain', 'retryOf': '8be800eb-0b3a-4b08-abb9-ad70922ad4e7', 'acceptBy': '2026-11-09T15:59:21.981627Z', 'completeBy': '2026-11-09T16:02:01.981627Z', ...}
+E   assert 'uncertain' == 'accepted'
+E     
+E     - accepted
+E     + uncertain
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/recovery/build/recovery-results.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[60]
+=================== 1 failed, 5 passed in 359.83s (0:05:59) ====================
