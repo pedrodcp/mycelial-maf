@@ -1,0 +1,69 @@
+{
+  "date": "2026-11-09",
+  "kind": "local_component_compatibility_only",
+  "base": "cc4e6abc085afd963138b8bc6e1a48d0d0d6572f",
+  "runtime": "f6355bb",
+  "finalTestCommit": "64c20a0",
+  "platforms": {
+    "macos": {
+      "passed": 179,
+      "explicitOptInSkips": 216,
+      "report": "macos-quality-results.xml",
+      "sourcePhase": "f6355bb; later launcher fixture mode separately passed"
+    },
+    "linux": {
+      "passed": 179,
+      "explicitOptInSkips": 216,
+      "report": "linux-quality-results.xml",
+      "sourcePhase": "f6355bb runtime / fbebd3f tests"
+    }
+  },
+  "distinctRealLinuxCasesWithPassingLatestOutcomes": 15,
+  "caseEvidence": "component-latest-outcomes.json",
+  "latestCommandExitCodes": "latest-command-exit-codes.json",
+  "allLatestSelectedCommandExitCodesZero": true,
+  "fullRecoveryMatrixRerunAfterFinalTestOnlyChanges": false,
+  "explanation": "Latest recovery outcomes combine unchanged checkpoint/restart/external cases with the passing three-mode retry rerun and final isolated repeat-safe rerun. The five-pass/one-uncertain-status matrix and all earlier failures remain retained.",
+  "configuration": {
+    "vm": "existing Ubuntu ARM64 Lima compatibility VM",
+    "cpus": 4,
+    "memoryGiB": 6,
+    "python": "3.14.7",
+    "serviceImage": "mycelial-recovery-compat:local",
+    "baseImages": "docs/toolchain/images.lock.json",
+    "restrictedImage": "restricted-image-manifest.json",
+    "nativeInstalledSource": "macos-runtime-manifest.json",
+    "linuxInstalledSource": "linux-runtime-manifest.json"
+  },
+  "diskMaintenance": {
+    "guardUnchanged": true,
+    "unusedBuildCacheReclaimedGB": 6.545,
+    "postCleanupFilesystemPercent": 59,
+    "preserved": [
+      "images",
+      "containers",
+      "database volumes"
+    ],
+    "command": "docker builder prune --force --keep-storage 8GB"
+  },
+  "unconfirmedObservation": {
+    "case": "ordinary echo version-1 repeat-safe status remained uncertain after a 20-second poll",
+    "cause": "unconfirmed",
+    "followUp": "../../follow-ups/18-admission-status-uncertainty.md"
+  },
+  "notQualified": [
+    "full two-provider execution retry",
+    "production automatic recovery/checkpoint drivers",
+    "generic production external-ledger query adapter",
+    "full rootless deployment topology",
+    "delegation/planning callers",
+    "retention cleanup",
+    "workloads",
+    "soak",
+    "release"
+  ],
+  "hostedActionsUsed": false,
+  "paidInfrastructureUsed": false,
+  "dependenciesChanged": false,
+  "newDependencyAuditRun": false
+}

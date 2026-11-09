@@ -24,3 +24,5 @@ pass. Full outage/availability qualification and a two-provider execution retry
 remain later gates. If the uncertainty recurs, capture bounded public transport
 status codes and stable request identities; never dump tokens, credentials or
 unredacted container logs.
+
+Outcome: the bounded three-mode rerun passed all three cases, and the final distinct-version repeat-safe case passed separately. The initial uncertainty did not recur in those runs; its original cause remains unconfirmed. Reports: `evidence/18/retry-results.xml` and `retry-isolated-results.xml`.

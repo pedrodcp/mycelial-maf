@@ -1,0 +1,92 @@
+[
+  {
+    "case": "test_checkpoint_continues_same_attempt_only_after_trusted_stop[60]",
+    "report": "fifth-recovery-results.xml",
+    "sourcePhase": "fbebd3f tests, f6355bb runtime",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint[60]",
+    "report": "fifth-recovery-results.xml",
+    "sourcePhase": "fbebd3f tests, f6355bb runtime",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1]",
+    "report": "retry-results.xml",
+    "sourcePhase": "poll45 test-only precursor to 64c20a0; f6355bb runtime",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2]",
+    "report": "retry-results.xml",
+    "sourcePhase": "poll45 test-only precursor to 64c20a0; f6355bb runtime",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60]",
+    "report": "fifth-recovery-results.xml",
+    "sourcePhase": "fbebd3f tests, f6355bb runtime",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment0]",
+    "report": "retry-isolated-results.xml",
+    "sourcePhase": "64c20a0 tests; f6355bb runtime",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_deadline_stops_worker_after_runtime_disconnect",
+    "report": "rootless-results.xml",
+    "sourcePhase": "f6355bb",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_close_before_launch_permanently_fences_stable_job",
+    "report": "rootless-results.xml",
+    "sourcePhase": "f6355bb",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_checkpoint_frame_preserves_input_and_exposes_validated_state",
+    "report": "rootless-results.xml",
+    "sourcePhase": "f6355bb",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_activated_worker_completes_and_owner_result_survives_restart[echo-60]",
+    "report": "workers-results.xml",
+    "sourcePhase": "f6355bb",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_runtime_loss_retains_interrupted_work_without_relaunch[60]",
+    "report": "workers-results.xml",
+    "sourcePhase": "f6355bb",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_worker_action_uses_durable_broker_with_current_session[60]",
+    "report": "workers-results.xml",
+    "sourcePhase": "f6355bb",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_admission_start_race_preserves_return_places_and_unknown_execution[60]",
+    "report": "scheduling-results.xml",
+    "sourcePhase": "f6355bb",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_scheduler_uses_owner_priority_skips_missing_input_and_rechecks_activation[60]",
+    "report": "scheduling-results.xml",
+    "sourcePhase": "f6355bb",
+    "outcome": "passed"
+  },
+  {
+    "case": "test_busy_workers_leave_owner_control_available_and_capacity_reductions_drain[60]",
+    "report": "scheduling-results.xml",
+    "sourcePhase": "f6355bb",
+    "outcome": "passed"
+  }
+]

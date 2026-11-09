@@ -1,0 +1,31 @@
+{
+  "scope": "Ticket 18 component slices only; whole acceptance and release qualification remain pending.",
+  "A04": [
+    "test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint",
+    "test_runtime_loss_retains_interrupted_work_without_relaunch"
+  ],
+  "A06": [
+    "test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays",
+    "test_retry_preserves_operation_usage_across_request_ids_and_restart"
+  ],
+  "A13": [
+    "test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint (missing payload and injected database result-commit failure)",
+    "existing fail-closed current-authority checks remain in worker start/broker boundaries; full outage qualification is deferred"
+  ],
+  "A55": [
+    "test_checkpoint_continues_same_attempt_only_after_trusted_stop",
+    "test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint",
+    "test_checkpoint_input_keeps_application_input_separate_from_resume_state",
+    "test_checkpoint_frame_preserves_input_and_exposes_validated_state"
+  ],
+  "A67": [
+    "test_retry_preserves_operation_usage_across_request_ids_and_restart (repeat_safe/conditional/no_automatic_repeat)",
+    "test_conditional_check_cannot_transfer_to_provider_with_same_reference",
+    "test_another_provider_requires_independent_repeat_safe_contract"
+  ],
+  "limits": [
+    "No production automatic recovery/checkpoint driver or peer-supplied evidence endpoint",
+    "Cross-provider selection safety is tested directly; a full two-provider execution retry is not qualified",
+    "Complete Linux topology, planner/delegation, retention, workload, soak and release gates remain pending"
+  ]
+}

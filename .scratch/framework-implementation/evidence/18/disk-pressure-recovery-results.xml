@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="6" failures="0" skipped="0" tests="6" time="62.612" timestamp="2026-11-09T15:41:55.163080+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_postgres" name="test_checkpoint_continues_same_attempt_only_after_trusted_stop[60]" time="61.222"><error message="failed on setup with &quot;RuntimeError: fixture_postgres_disk_pressure_80&quot;">tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:322: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</error></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint[60]" time="0.001"><error message="failed on setup with &quot;RuntimeError: fixture_postgres_disk_pressure_80&quot;">tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:322: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</error></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_retry_preserves_operation_usage_across_request_ids_and_restart[60]" time="0.000"><error message="failed on setup with &quot;RuntimeError: fixture_postgres_disk_pressure_80&quot;">tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:322: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</error></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1]" time="0.000"><error message="failed on setup with &quot;RuntimeError: fixture_postgres_disk_pressure_80&quot;">tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:322: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</error></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2]" time="0.000"><error message="failed on setup with &quot;RuntimeError: fixture_postgres_disk_pressure_80&quot;">tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:322: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</error></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60]" time="0.001"><error message="failed on setup with &quot;RuntimeError: fixture_postgres_disk_pressure_80&quot;">tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:322: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</error></testcase></testsuite></testsuites>

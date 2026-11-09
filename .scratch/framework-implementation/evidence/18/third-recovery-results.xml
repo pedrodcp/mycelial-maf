@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="2" failures="2" skipped="0" tests="6" time="332.094" timestamp="2026-11-09T15:32:11.644551+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_postgres" name="test_checkpoint_continues_same_attempt_only_after_trusted_stop[60]" time="124.475" /><testcase classname="tests.integration.test_recovery_postgres" name="test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint[60]" time="63.657"><failure message="mycelial.identity.models.IdentityDenied: service_token_exchange_denied_400_invalid_scope_unspecified">tests/integration/test_recovery_postgres.py:181: in test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint
+    peer.recovery(identifier)
+.venv/lib/python3.14/site-packages/mycelial/services/worker_client.py:98: in recovery
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:42: in authenticated_request
+    token = session.fetch_token(scope)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/identity/client.py:202: in fetch_token
+    raise IdentityDenied(
+E   mycelial.identity.models.IdentityDenied: service_token_exchange_denied_400_invalid_scope_unspecified</failure></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_retry_preserves_operation_usage_across_request_ids_and_restart[60]" time="81.471" /><testcase classname="tests.integration.test_recovery_postgres" name="test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1]" time="13.561"><error message="failed on setup with &quot;mycelial.services.settings.ServiceFault: conflict&quot;">tests/integration/test_work_postgres.py:404: in work_environment
+    network.publish_capability(contract)
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:277: in publish_capability
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:125: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:77: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: conflict</error></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2]" time="15.663"><error message="failed on setup with &quot;mycelial.services.settings.ServiceFault: conflict&quot;">tests/integration/test_work_postgres.py:404: in work_environment
+    network.publish_capability(contract)
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:277: in publish_capability
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:125: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:77: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: conflict</error></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60]" time="31.868"><failure message="mycelial.services.settings.ServiceFault: temporarily_unavailable">tests/integration/test_recovery_postgres.py:414: in test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays
+    identifier = task(e)
+                 ^^^^^^^
+tests/integration/test_scheduling_postgres.py:86: in task
+    e.client.deliver(message, disclosure_receipt=permission)
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:64: in deliver
+    receipt = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:77: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</failure></testcase></testsuite></testsuites>

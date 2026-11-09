@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="3" time="242.045" timestamp="2026-11-09T15:26:19.987175+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_postgres" name="test_checkpoint_continues_same_attempt_only_after_trusted_stop[60]" time="99.163" /><testcase classname="tests.integration.test_recovery_postgres" name="test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint[60]" time="43.644"><failure message="AssertionError: Regex pattern did not match.&#10;  Expected regex: 'checkpoint_unavailable'&#10;  Actual message: 'coordinator_fenced'">tests/integration/test_recovery_postgres.py:154: in test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint
+    with pytest.raises(ServiceFault, match="checkpoint_unavailable"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'checkpoint_unavailable'
+E     Actual message: 'coordinator_fenced'</failure></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_retry_preserves_operation_usage_across_request_ids_and_restart[60]" time="98.184"><failure message="AssertionError: {'state': 'unfulfilled', 'reason': 'expired', 'retryOf': 'c8fc0c84-8f26-41e4-a983-7cb6bf59b858', 'acceptBy': '2026-11-09T15:29:59.235979Z', ...}&#10;assert 'unfulfilled' == 'accepted'&#10;  &#10;  - accepted&#10;  + unfulfilled">tests/integration/test_recovery_postgres.py:280: in test_retry_preserves_operation_usage_across_request_ids_and_restart
+    assert result["state"] == "accepted", result
+E   AssertionError: {'state': 'unfulfilled', 'reason': 'expired', 'retryOf': 'c8fc0c84-8f26-41e4-a983-7cb6bf59b858', 'acceptBy': '2026-11-09T15:29:59.235979Z', ...}
+E   assert 'unfulfilled' == 'accepted'
+E     
+E     - accepted
+E     + unfulfilled</failure></testcase></testsuite></testsuites>
