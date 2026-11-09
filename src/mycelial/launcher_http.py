@@ -1,0 +1,429 @@
+"""Expose a private mTLS launcher endpoint, never a general container-engine API."""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import io
+import json
+import re
+import socket
+import ssl
+import threading
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import UUID
+
+import rfc8785
+from pydantic import BaseModel, ConfigDict
+
+from mycelial.launcher import InstalledContainer, LauncherCatalog
+from mycelial.launcher_engine import RootlessEngine
+from mycelial.launcher_jobs import Launcher
+from mycelial.services.settings import ServiceFault, _read_file
+from mycelial.services.wire import decode_value
+from mycelial.trusted_process import ProcessOutcome
+from mycelial.worker_channel import OUTPUT_BYTES
+
+
+class LauncherConnection(BaseModel):
+    """Keep per-agent client credentials outside jobs and require verified server TLS."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    origin: str
+    ca_file: str
+    certificate: str
+    private_key: str
+
+    def context(self) -> ssl.SSLContext:
+        """Load integrity-protected public trust and a private local identity key."""
+        parsed = urlsplit(self.origin)
+        if (
+            parsed.scheme != "https"
+            or not parsed.hostname
+            or parsed.path not in {"", "/"}
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+        ):
+            raise ServiceFault("invalid_launcher_configuration")
+        _read_file(Path(self.private_key), 16384, private=True)
+        for name in (self.ca_file, self.certificate):
+            _read_file(Path(name), 65536, private=False, integrity=True)
+        context = ssl.create_default_context(cafile=self.ca_file)
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        context.load_cert_chain(self.certificate, self.private_key)
+        return context
+
+
+class LauncherClient:
+    """Use short-lived bounded control calls; never retry launch after ambiguous transport loss."""
+
+    def __init__(self, settings: LauncherConnection) -> None:
+        """Bind one immutable TLS identity and origin."""
+        self.context = settings.context()
+        self.origin = urlsplit(settings.origin)
+
+    def call(self, operation: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Read a fixed-size response without redirects, proxy inheritance or credential logging."""
+        content = rfc8785.dumps(body)
+        if len(content) > OUTPUT_BYTES:
+            raise ServiceFault("payload_too_large", 413)
+        connection = http.client.HTTPSConnection(
+            str(self.origin.hostname), self.origin.port or 443, context=self.context, timeout=25
+        )
+        try:
+            connection.request(
+                "POST",
+                "/v1/" + operation,
+                body=content,
+                headers={"Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+            value = decode_value(response.read(OUTPUT_BYTES + 1), max_bytes=OUTPUT_BYTES)
+            if not isinstance(value, dict):
+                raise ServiceFault("launcher_unavailable")
+            if response.status != 200:
+                code = value.get("code")
+                allowed = {
+                    "busy",
+                    "job_already_dispatched",
+                    "job_authority_unavailable",
+                    "invalid_request",
+                    "installed_handler_unavailable",
+                }
+                raise ServiceFault(
+                    code if code in allowed else "launcher_unavailable", response.status
+                )
+            return value
+        except OSError, http.client.HTTPException, ValueError:
+            raise ServiceFault("launcher_unavailable") from None
+        finally:
+            connection.close()
+
+    def ready(self) -> None:
+        """Require effective rootless confinement on the remote host."""
+        if self.call("ready", {}) != {"ready": True}:
+            raise ServiceFault("launcher_unavailable")
+
+
+class RestrictedProcess:
+    """Adapt the launcher to the same runtime-owned job/action interface as trusted workers."""
+
+    def __init__(self, client: LauncherClient) -> None:
+        """Retain credentials only in the runtime transport, not job frames."""
+        self.client = client
+
+    def run(
+        self,
+        handler: InstalledContainer,
+        job: dict[str, Any],
+        value: Any,
+        *,
+        guard: Callable[[], None] | None = None,
+        action: Callable[[dict[str, Any]], Any] | None = None,
+    ) -> ProcessOutcome:
+        """Re-authorise every broker action; failed observation keeps reservations unknown."""
+        from datetime import UTC, datetime
+
+        if handler.registration["handlerRef"] != job["handlerRef"]:
+            raise ServiceFault("installed_handler_unavailable", 403)
+        if guard is not None:
+            guard()
+        launched = self.client.call("launch", {"job": job, "input": value})
+        token = launched.get("session")
+        if not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
+            raise ServiceFault("launcher_unavailable")
+        result: Any = None
+        seen = False
+        sequence = 0
+        try:
+            while datetime.now(UTC) < datetime.fromisoformat(job["completeBy"]):
+                if guard is not None:
+                    guard()
+                response = self.client.call("poll", {"session": token})
+                if "outcome" in response:
+                    outcome = response["outcome"]
+                    instance = outcome.get("worker_instance")
+                    if not isinstance(instance, str) or not instance.startswith(
+                        "rootless-container:"
+                    ):
+                        raise ServiceFault("launcher_stop_unknown")
+                    return ProcessOutcome(
+                        "completed" if outcome["execution"] == "completed" and seen else "failed",
+                        result,
+                        outcome.get("reason"),
+                        instance,
+                    )
+                if "event" not in response:
+                    continue
+                frame = response["event"]
+                if (
+                    frame["jobId"] != job["jobId"]
+                    or frame["generation"] != job["generation"]
+                    or frame["sequence"] != sequence
+                    or seen
+                ):
+                    raise ServiceFault("invalid_worker_frame", 400)
+                sequence += 1
+                if frame["kind"] == "result":
+                    seen, result = True, frame["payload"]
+                elif frame["kind"] == "action_request" and action is not None:
+                    if guard is not None:
+                        guard()
+                    reply = action(frame["payload"])
+                    self.client.call("reply", {"session": token, "value": reply})
+                else:
+                    raise ServiceFault("invalid_worker_frame", 400)
+            stopped = self.client.call("stop", {"session": token})
+            return ProcessOutcome(
+                "failed", reason="deadline_elapsed", worker_instance=stopped.get("worker_instance")
+            )
+        finally:
+            # This control path has its own admission budget outside launch.
+            stopped = self.client.call("stop", {"session": token})
+            if "worker_instance" not in stopped:
+                raise ServiceFault("launcher_stop_unknown")
+
+
+class LauncherServer(ThreadingHTTPServer):
+    """Bound TLS handshakes/HTTP threads and isolate launch admission from stopping."""
+
+    daemon_threads = True
+    request_queue_size = 32
+
+    def __init__(
+        self,
+        address: tuple[str, int],
+        launcher: Launcher,
+        context: ssl.SSLContext,
+        agents: dict[str, str],
+    ) -> None:
+        """Map exact client-certificate fingerprints to operator-provisioned agents."""
+        for fingerprint, agent in agents.items():
+            if re.fullmatch(r"[0-9a-f]{64}", fingerprint) is None or str(UUID(agent)) != agent:
+                raise ServiceFault("invalid_launcher_configuration")
+        self.launcher, self.context, self.agents = launcher, context, agents
+        self.requests = threading.BoundedSemaphore(96)
+        self.ordinary = threading.BoundedSemaphore(80)
+        self.ingress_lock = threading.Lock()
+        self.ingress_bytes = 0
+        super().__init__(address, LauncherRequest)
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        """Refuse excess raw connections before allocating threads or parsing TLS."""
+        if not self.requests.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        """Perform bounded mutual TLS in a worker, preserving accept-loop/control availability."""
+        try:
+            request.settimeout(2)
+            secured = self.context.wrap_socket(request, server_side=True)
+
+            super().process_request_thread(secured, client_address)
+        except OSError:
+            self.shutdown_request(request)
+        finally:
+            self.requests.release()
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Suppress ordinary backend tracebacks containing untrusted requests or local paths."""
+
+
+class LauncherInput(io.BufferedReader):
+    """Cap aggregate request-line/header bytes before standard-library HTTP parsing."""
+
+    header_bytes = 0
+
+    def readline(self, size: int | None = -1) -> bytes:
+        """Reject a slow or fragmented collection of individually legal oversized headers."""
+        remaining = 65536 - self.header_bytes
+        line = super().readline(
+            min(size if size is not None and size >= 0 else 65537, remaining + 1)
+        )
+        self.header_bytes += len(line)
+        if self.header_bytes > 65536:
+            raise http.client.LineTooLong("launcher headers")
+        return line
+
+
+class LauncherRequest(BaseHTTPRequestHandler):
+    """Expose five finite operations after certificate authentication and strict parsing."""
+
+    server: LauncherServer
+
+    def setup(self) -> None:
+        """Wrap the raw socket reader before any HTTP request bytes are consumed."""
+        super().setup()
+        self.rfile.close()
+        self.rfile = LauncherInput(self.connection.makefile("rb", buffering=0))
+
+    def expire(self) -> None:
+        """Interrupt socket I/O even while buffered file objects still reference the socket."""
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def handle(self) -> None:
+        """Bound the entire header phase, including clients sending a slow trickle."""
+        self.header_deadline = threading.Timer(3, self.expire)
+        self.header_deadline.daemon = True
+        self.header_deadline.start()
+        try:
+            super().handle()
+        finally:
+            self.header_deadline.cancel()
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        """Do not log session tokens, peer content or TLS identities."""
+
+    def do_POST(self) -> None:
+        """Reject ambiguous framing, unknown fields and cross-agent session substitution."""
+        acquired = False
+        reserved = 0
+        try:
+            self.header_deadline.cancel()
+            if not isinstance(self.connection, ssl.SSLSocket):
+                raise ServiceFault("job_authority_unavailable", 403)
+            certificate = self.connection.getpeercert(binary_form=True)
+            agent = self.server.agents.get(hashlib.sha256(certificate or b"").hexdigest())
+            if agent is None:
+                raise ServiceFault("job_authority_unavailable", 403)
+            if self.path != "/v1/stop":
+                acquired = self.server.ordinary.acquire(blocking=False)
+                if not acquired:
+                    raise ServiceFault("busy", 429)
+            lengths = self.headers.get_all("Content-Length", [])
+            if (
+                len(lengths) != 1
+                or re.fullmatch(r"[0-9]{1,8}", lengths[0]) is None
+                or self.headers.get("Transfer-Encoding") is not None
+                or self.headers.get("Content-Type") != "application/json"
+            ):
+                raise ServiceFault("invalid_request", 400)
+            length = int(lengths[0])
+            if not 1 <= length <= OUTPUT_BYTES:
+                raise ServiceFault("payload_too_large", 413)
+            with self.server.ingress_lock:
+                if self.server.ingress_bytes + length > 2 * OUTPUT_BYTES:
+                    raise ServiceFault("busy", 429)
+                self.server.ingress_bytes += length
+                reserved = length
+            # A socket timeout alone resets for every read. The wall timer bounds
+            # slow trickle bodies as well as individual reads.
+            deadline = threading.Timer(3, self.expire)
+            deadline.daemon = True
+            deadline.start()
+            try:
+                content = self.rfile.read(length)
+            finally:
+                deadline.cancel()
+            if len(content) != length:
+                raise ServiceFault("invalid_request", 400)
+            body = decode_value(content, max_bytes=OUTPUT_BYTES)
+            if not isinstance(body, dict):
+                raise ServiceFault("invalid_request", 400)
+            result = self.dispatch(agent, body)
+            self.respond(200, result)
+        except ServiceFault as error:
+            self.respond(error.status, {"code": error.code})
+        except OSError, ValueError, TypeError, KeyError:
+            self.respond(400, {"code": "invalid_request"})
+        finally:
+            with self.server.ingress_lock:
+                self.server.ingress_bytes -= reserved
+            if acquired:
+                self.server.ordinary.release()
+            self.close_connection = True
+
+    def dispatch(self, agent: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Select bound session authority before using any received operation data."""
+        launcher = self.server.launcher
+        if self.path == "/v1/ready" and not body:
+            launcher.ready()
+            return {"ready": True}
+        if self.path == "/v1/launch":
+            return launcher.launch(agent, body)
+        if self.path not in {"/v1/poll", "/v1/reply", "/v1/stop"}:
+            raise ServiceFault("not_found", 404)
+        expected = {"session", "value"} if self.path == "/v1/reply" else {"session"}
+        if set(body) != expected or not isinstance(body.get("session"), str):
+            raise ServiceFault("invalid_request", 400)
+        job = launcher.session(agent, body["session"])
+        if self.path == "/v1/poll":
+            return job.poll()
+        if self.path == "/v1/stop":
+            return job.stop()
+        job.reply(body["value"])
+        return {"accepted": True}
+
+    def respond(self, status: int, body: dict[str, Any]) -> None:
+        """Bound JSON and close every response; never reflect raw engine exceptions."""
+        content = rfc8785.dumps(body)
+        if len(content) > OUTPUT_BYTES:
+            status, content = 413, b'{"code":"payload_too_large"}'
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(content)
+        except OSError:
+            pass
+
+
+def main() -> None:
+    """Run an operator-configured host user service using a private JSON configuration."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", required=True, type=Path)
+    arguments = parser.parse_args()
+    config = json.loads(_read_file(arguments.config, 1048576, private=True))
+    if set(config) != {
+        "listen_host",
+        "listen_port",
+        "ca_file",
+        "certificate",
+        "private_key",
+        "agents",
+        "catalog",
+        "engine_socket",
+        "seccomp",
+        "seccomp_sha256",
+        "state_directory",
+    }:
+        raise ServiceFault("invalid_launcher_configuration")
+    if not config["agents"] or len(config["agents"]) > 64:
+        raise ServiceFault("invalid_launcher_configuration")
+    _read_file(Path(config["private_key"]), 16384, private=True)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_3
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.load_verify_locations(cafile=config["ca_file"])
+    context.load_cert_chain(config["certificate"], config["private_key"])
+    launcher = Launcher(
+        LauncherCatalog(Path(config["catalog"])),
+        RootlessEngine(
+            Path(config["engine_socket"]), Path(config["seccomp"]), config["seccomp_sha256"]
+        ),
+        Path(config["state_directory"]),
+    )
+    launcher.ready()
+    with LauncherServer(
+        (config["listen_host"], config["listen_port"]), launcher, context, config["agents"]
+    ) as server:
+        server.serve_forever(poll_interval=0.1)
+
+
+if __name__ == "__main__":
+    main()

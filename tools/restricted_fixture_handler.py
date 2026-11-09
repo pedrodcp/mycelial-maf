@@ -1,0 +1,96 @@
+"""Installed synthetic hostile capability used only by the opt-in Linux harness."""
+
+from __future__ import annotations
+
+import os
+import socket
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from mycelial.worker_channel import JobChannel
+
+
+def main() -> None:
+    """Exercise observable denial/stream behavior inside a fresh restricted worker."""
+    channel = JobChannel.connect()
+    mode = channel.input.get("mode", "plain_echo")
+    if mode == "plain_echo":
+        channel.result(channel.input)
+    elif mode == "echo":
+        channel.result(channel.input["value"])
+    elif mode == "slow":
+        time.sleep(60)
+    elif mode == "action":
+        channel.result(channel.action({"operation": "reviewed"}))
+    elif mode == "hostile":
+        network = False
+        try:
+            with socket.create_connection(("192.0.2.1", 80), timeout=0.2):
+                network = True
+        except OSError:
+            pass
+        readonly = False
+        try:
+            Path("/input/unauthorised").write_text("x")
+        except OSError:
+            readonly = True
+        script = Path.cwd() / "executable"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        script.chmod(0o700)
+        noexec = False
+        try:
+            subprocess.run([str(script)], check=False, timeout=1)  # noqa: S603 - test noexec mount
+        except PermissionError:
+            noexec = True
+        channel.result(
+            {
+                "uid": os.getuid(),
+                "host": Path(channel.input.get("host_path", "/host-secret")).exists(),
+                "network": network,
+                "socket": Path("/var/run/docker.sock").exists(),
+                "readonly": readonly,
+                "noexec": noexec,
+                "secret": os.environ.get("MYCELIAL_TEST_SECRET"),
+                "other_job": Path("/input/other-job").exists(),
+            }
+        )
+    elif mode in {"wrong_generation", "wrong_job", "replayed_sequence"}:
+        if mode == "wrong_generation":
+            channel.stream.generation += 1
+        elif mode == "wrong_job":
+            channel.stream.job = "00000000-0000-4000-8000-000000000999"
+        else:
+            channel.stream.sent = 1
+        channel.result({})
+    elif mode == "oversized_frame":
+        sys.stdout.buffer.write(struct.pack("!I", 1048577))
+        sys.stdout.buffer.flush()
+    elif mode == "stderr_flood":
+        sys.stderr.buffer.write(b"x" * 131072)
+        sys.stderr.buffer.flush()
+        channel.result({})
+    elif mode == "output_flood":
+        (Path.cwd() / "huge").write_bytes(b"x" * 16777217)
+        channel.result({})
+    elif mode == "symlink":
+        identifier = "00000000-0000-4000-8000-000000000999"
+        (Path.cwd() / identifier).symlink_to("/etc/passwd")
+        sys.stdout.buffer.write(
+            channel.stream.encode(
+                "result",
+                {
+                    "mode": "staged",
+                    "artifactId": identifier,
+                    "sha256": "0" * 64,
+                },
+            )
+        )
+        sys.stdout.buffer.flush()
+        time.sleep(10)
+
+
+if __name__ == "__main__":
+    main()

@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 14
 Milestone: M3
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/15-restricted-linux-workers`; implementation in progress.
+Updated: 2026-11-09
 
 **What to build:** An operator executes the same bounded capability job through a narrow authenticated launcher and a fresh restricted Linux worker.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-09: Claimed after ticket 14 merged as PR #15 at `71c8506`. User approved the recommended boundaries: installed-catalog/mTLS launcher, runtime worker interface, and real Linux compatibility/hostile-handler harness. Review fixed point is `71c8506`; stop at PR creation without merging.

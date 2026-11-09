@@ -1,0 +1,340 @@
+"""Supervise bounded job channels independently of agent runtime availability."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import queue
+import secrets
+import selectors
+import struct
+import subprocess
+import threading
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import rfc8785
+
+from mycelial.launcher import InstalledContainer, LauncherCatalog
+from mycelial.launcher_engine import RootlessEngine
+from mycelial.services.settings import ServiceFault
+from mycelial.services.wire import decode_value
+from mycelial.worker_channel import FRAME_BYTES, OUTPUT_BYTES, FrameStream, stage
+
+
+class LauncherJob:
+    """Bind relayed I/O to a certificate-selected agent and exact immutable job."""
+
+    def __init__(
+        self,
+        engine: RootlessEngine,
+        handler: InstalledContainer,
+        job: dict[str, Any],
+        directory: Path,
+        value: Any,
+    ) -> None:
+        """Create one stable engine identity; never retry an uncertain create/start."""
+        self.engine, self.handler, self.job, self.directory = engine, handler, job, directory
+        self.stream = FrameStream(job["jobId"], job["generation"])
+        self.token = secrets.token_urlsafe(32)
+        self.events: queue.Queue[dict[str, Any]] = queue.Queue(32)
+        self.lock = threading.RLock()
+        self.launch_lock = threading.Lock()
+        self.stop_lock = threading.Lock()
+        self.finished = threading.Event()
+        self.pending_action = False
+        self.result_seen = False
+        self.outcome: dict[str, Any] = {"execution": "unknown", "reason": "launcher_stop_unknown"}
+        self.identifier: str | None = None
+        self.process: subprocess.Popen[bytes] | None = None
+        self.deadline = datetime.fromisoformat(job["completeBy"])
+        self.initial = self._frame("input", value)
+        self.identifier = engine.create(handler, "mycelial-job-" + directory.name, directory)
+
+    def _frame(self, kind: str, value: Any) -> bytes:
+        payload = stage(value, self.directory)
+        if payload["mode"] == "staged":
+            (self.directory / payload["artifactId"]).chmod(0o444)
+        return self.stream.encode(kind, payload)
+
+    def start(self) -> None:
+        """Start a daemon supervisor; a separate timer can stop even blocked pipe writes."""
+        remaining = (self.deadline - datetime.now(UTC)).total_seconds()
+        if remaining <= 0:
+            self.stop("deadline_elapsed")
+            return
+        watchdog = threading.Timer(remaining, self.stop, args=("deadline_elapsed",))
+        watchdog.daemon = True
+        watchdog.start()
+
+        def supervise() -> None:
+            try:
+                self._relay()
+            except ServiceFault, OSError, ValueError, TypeError, KeyError, queue.Full:
+                self.stop("worker_channel_failed")
+            finally:
+                watchdog.cancel()
+                if self.process is not None:
+                    try:
+                        self.process.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        self.process.kill()
+                        self.process.wait(timeout=1)
+                    for stream in (self.process.stdin, self.process.stdout, self.process.stderr):
+                        if stream is not None:
+                            try:
+                                stream.close()
+                            except BrokenPipeError:
+                                pass
+
+        threading.Thread(target=supervise, daemon=True).start()
+
+    def _relay(self) -> None:
+        if self.identifier is None:
+            raise ServiceFault("launcher_stop_unknown")
+        with self.launch_lock:
+            if self.finished.is_set():
+                return
+            self.engine.command("start", self.identifier, timeout=2)
+            self.process = self.engine.attach(self.identifier)
+            process = self.process
+        if process.stdin is None or process.stdout is None or process.stderr is None:
+            raise ServiceFault("launcher_engine_unavailable")
+        process.stdin.write(self.initial)
+        process.stdin.flush()
+        self.initial = b""
+        buffer, logs = bytearray(), 0
+        tokens, updated = 40.0, time.monotonic()
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ, "output")
+            selector.register(process.stderr, selectors.EVENT_READ, "log")
+            while not self.finished.is_set():
+                for key, _ in selector.select(0.1):
+                    data = os.read(key.fd, 65536)
+                    if not data:
+                        selector.unregister(key.fileobj)
+                        continue
+                    if key.data == "log":
+                        logs += len(data)
+                        if logs > 65536:
+                            raise ServiceFault("worker_log_limit")
+                        continue
+                    buffer.extend(data)
+                    while len(buffer) >= 4:
+                        length = struct.unpack("!I", buffer[:4])[0]
+                        if not 1 <= length <= FRAME_BYTES:
+                            raise ServiceFault("invalid_worker_frame", 400)
+                        if len(buffer) < length + 4:
+                            break
+                        with self.lock:
+                            frame = self.stream.decode(bytes(buffer[4 : 4 + length]))
+                            del buffer[: 4 + length]
+                            if self.result_seen or self.pending_action:
+                                raise ServiceFault("invalid_worker_frame", 400)
+                            if frame["kind"] == "result":
+                                self.result_seen = True
+                                frame["payload"] = self._result(frame["payload"])
+                                process.stdin.write(
+                                    self.stream.encode("stop", {"reason": "result_received"})
+                                )
+                                process.stdin.flush()
+                            elif (
+                                frame["kind"] == "action_request"
+                                and self.job["role"] == "capability"
+                            ):
+                                now = time.monotonic()
+                                tokens = min(40.0, tokens + 20 * (now - updated))
+                                updated = now
+                                if tokens < 1 or not isinstance(frame["payload"], dict):
+                                    raise ServiceFault("rate_limited", 429)
+                                tokens -= 1
+                                self.pending_action = True
+                            else:
+                                raise ServiceFault("invalid_worker_frame", 400)
+                            self.events.put_nowait(frame)
+                if process.poll() is not None and not selector.get_map():
+                    good = process.returncode == 0 and self.result_seen and not buffer
+                    self.stop(None if good else "worker_failed")
+                    return
+
+    def _result(self, payload: Any) -> Any:
+        if not isinstance(payload, dict):
+            raise ServiceFault("invalid_worker_frame", 400)
+        if set(payload) == {"mode", "value"} and payload["mode"] == "inline":
+            return payload["value"]
+        if (
+            set(payload) != {"mode", "artifactId", "sha256"}
+            or payload["mode"] != "staged"
+            or not isinstance(payload["artifactId"], str)
+            or not isinstance(payload["sha256"], str)
+            or self.identifier is None
+        ):
+            raise ServiceFault("invalid_worker_frame", 400)
+        content = self.engine.output(self.identifier, payload["artifactId"], self.handler.python)
+        if hashlib.sha256(content).hexdigest() != payload["sha256"]:
+            raise ServiceFault("invalid_worker_frame", 400)
+        self.stream.output_bytes += len(content)
+        if self.stream.output_bytes > OUTPUT_BYTES:
+            raise ServiceFault("payload_too_large", 413)
+        return decode_value(content, max_bytes=OUTPUT_BYTES)
+
+    def reply(self, value: Any) -> None:
+        """Accept only one runtime reply to an outstanding action on this bound session."""
+        with self.lock:
+            if (
+                self.finished.is_set()
+                or not self.pending_action
+                or datetime.now(UTC) >= self.deadline
+                or self.process is None
+                or self.process.stdin is None
+            ):
+                raise ServiceFault("job_authority_unavailable", 403)
+            self.pending_action = False
+            self.process.stdin.write(self._frame("action_response", value))
+            self.process.stdin.flush()
+
+    def poll(self) -> dict[str, Any]:
+        """Return one bounded event; terminal state only follows observed engine stopping."""
+        try:
+            return {"event": self.events.get(timeout=0.1)}
+        except queue.Empty:
+            if self.finished.is_set():
+                return {"outcome": self.outcome}
+            return {"waiting": True}
+
+    def stop(self, reason: str | None = "runtime_closed") -> dict[str, Any]:
+        """Use independent engine control, never wait for a worker-held channel lock."""
+        # Concurrent stop calls are safe at the engine. Avoid the relay lock: a
+        # hostile child refusing stdin must not block deadline enforcement.
+        with self.stop_lock, self.launch_lock:
+            if self.finished.is_set():
+                return self.outcome
+            stopped = self.identifier is not None and self.engine.stop(self.identifier)
+            if stopped:
+                self.outcome = {
+                    "execution": "completed" if reason is None else "failed",
+                    "reason": reason,
+                    "worker_instance": "rootless-container:" + str(self.identifier),
+                }
+                with (self.directory / ".stopped").open("xb") as evidence:
+                    evidence.write(rfc8785.dumps(self.outcome))
+                    evidence.flush()
+                    os.fsync(evidence.fileno())
+            self.finished.set()
+            if self.process is not None:
+                self.process.terminate()
+            return self.outcome
+
+
+class Launcher:
+    """Bound admission and preserve stable job identities across launcher restarts."""
+
+    def __init__(self, catalog: LauncherCatalog, engine: RootlessEngine, directory: Path) -> None:
+        """Require a private operator state directory separate from runtime/worker storage."""
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        metadata = directory.stat()
+        if directory.is_symlink() or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+            raise ServiceFault("unsafe_launcher_state")
+        self.catalog, self.engine, self.directory = catalog, engine, directory
+        self.jobs: dict[str, LauncherJob] = {}
+        self.lock = threading.Lock()
+        self.readiness_lock = threading.Lock()
+        self.unreconciled = any(
+            entry.is_dir()
+            and not entry.name.startswith("probe-")
+            and not (entry / ".stopped").is_file()
+            for entry in directory.iterdir()
+        )
+        self.creating = 0
+        self.admission = threading.BoundedSemaphore(32)
+        self.verified_at = 0.0
+
+    def ready(self) -> None:
+        """Cache actual probes briefly; every worker repeats verification before handler import."""
+        with self.readiness_lock:
+            if self.unreconciled:
+                raise ServiceFault("launcher_reconciliation_required")
+            if time.monotonic() - self.verified_at < 30:
+                return
+            for index, handler in enumerate(self.catalog.handlers.values()):
+                directory = self.directory / f"probe-{index}"
+                directory.mkdir(mode=0o755, exist_ok=True)
+                self.engine.ready(handler, directory)
+            self.verified_at = time.monotonic()
+
+    def launch(self, agent: str, body: dict[str, Any]) -> dict[str, str]:
+        """Authorise identity/catalog before allocating a bounded durable launch intent."""
+        if set(body) != {"job", "input"} or not isinstance(body["job"], dict):
+            raise ServiceFault("invalid_request", 400)
+        job = body["job"]
+        handler = self.catalog.select(job)
+        remaining = (datetime.fromisoformat(job["completeBy"]) - datetime.now(UTC)).total_seconds()
+        if (
+            job["agentId"] != agent
+            or not 0 < remaining <= 86400
+            or job["state"] not in {"starting", "running"}
+        ):
+            raise ServiceFault("job_authority_unavailable", 403)
+        if job["inputRefs"]:
+            # Ticket 26 owns remote artifact transport. This boundary receives
+            # the runtime's already-authorised input bytes, never remote paths.
+            raise ServiceFault("invalid_request", 400)
+        if not self.admission.acquire(blocking=False):
+            raise ServiceFault("busy", 429)
+        try:
+            self.ready()
+            key = hashlib.sha256((agent + job["jobId"]).encode()).hexdigest()
+            with self.lock:
+                active = sum(
+                    not item.finished.is_set()
+                    or "worker_instance" not in item.outcome
+                    or not item.events.empty()
+                    for item in self.jobs.values()
+                )
+                if active + self.creating >= 64 or len(list(self.directory.iterdir())) >= 4096:
+                    raise ServiceFault("busy", 429)
+                disk = os.statvfs(self.directory)
+                if (
+                    disk.f_bavail * disk.f_frsize
+                    < (active + self.creating + 1) * OUTPUT_BYTES + 4194304
+                ):
+                    raise ServiceFault("storage_pressure")
+                directory = self.directory / key
+                try:
+                    directory.mkdir(mode=0o700)
+                except FileExistsError:
+                    raise ServiceFault("job_already_dispatched", 409) from None
+                # mkdir is the exclusive intent. fsync the parent before any
+                # engine interaction so restart cannot silently repeat a launch.
+                descriptor = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(descriptor)
+                finally:
+                    os.close(descriptor)
+                self.creating += 1
+            try:
+                launched = LauncherJob(self.engine, handler, job, directory, body["input"])
+            except BaseException:
+                # Any ambiguous engine create consumes capacity until operator
+                # reconciliation; the exclusive intent survives process failure.
+                self.unreconciled = True
+                raise
+            finally:
+                with self.lock:
+                    self.creating -= 1
+            with self.lock:
+                self.jobs[launched.token] = launched
+            launched.start()
+            return {"session": launched.token}
+        finally:
+            self.admission.release()
+
+    def session(self, agent: str, token: str) -> LauncherJob:
+        """Require the certificate and opaque session together; job IDs grant no authority."""
+        with self.lock:
+            job = self.jobs.get(token)
+        if job is None or job.job["agentId"] != agent:
+            raise ServiceFault("job_authority_unavailable", 403)
+        return job

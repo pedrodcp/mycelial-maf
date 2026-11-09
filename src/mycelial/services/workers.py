@@ -21,6 +21,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.broker import OperationRegistry
 from mycelial.broker_http import BrokerHttp
 from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.launcher import InstalledContainer
+from mycelial.launcher_http import LauncherClient, RestrictedProcess
 from mycelial.schema_validation import validate_instance
 from mycelial.services.broker import BrokerContext, ProtectedBroker
 from mycelial.services.contracts import validate_record
@@ -46,7 +48,9 @@ class WorkerSession:
 class WorkerStore:
     """Persist launch intent before process creation and retain observed outcomes."""
 
-    def __init__(self, work: WorkStore, catalog: WorkerCatalog) -> None:
+    def __init__(
+        self, work: WorkStore, catalog: WorkerCatalog, *, launcher: LauncherClient | None = None
+    ) -> None:
         """Bind one runtime incarnation to a finite installed catalog; default broker denies."""
         self.work, self.store, self.catalog = work, work.store, catalog
         self.holder = uuid4()
@@ -59,6 +63,7 @@ class WorkerStore:
             worker_sessions=True,
         )
         self.runner = TrustedProcess()
+        self.restricted = RestrictedProcess(launcher) if launcher is not None else None
 
     def _task(self, connection: Connection, task_id: UUID) -> tuple[dict[str, Any], dict[str, Any]]:
         sender = connection.execute(
@@ -408,13 +413,24 @@ class WorkerStore:
                     state="running", observedAt=timestamp(datetime.now(UTC))
                 )
                 self.work._save_task(connection, task)
-            outcome = self.runner.run(
-                handler.process,
-                job,
-                value,
-                guard=lambda: self.guard(session),
-                action=lambda proposal: self.action(session, proposal),
-            )
+            if isinstance(handler.process, InstalledContainer):
+                if self.restricted is None:
+                    raise ServiceFault("restricted_profile_unavailable")
+                outcome = self.restricted.run(
+                    handler.process,
+                    job,
+                    value,
+                    guard=lambda: self.guard(session),
+                    action=lambda proposal: self.action(session, proposal),
+                )
+            else:
+                outcome = self.runner.run(
+                    handler.process,
+                    job,
+                    value,
+                    guard=lambda: self.guard(session),
+                    action=lambda proposal: self.action(session, proposal),
+                )
             schema = "absent"
             if outcome.execution == "completed":
                 try:
@@ -563,8 +579,6 @@ class WorkerStore:
 
     def poll(self) -> None:
         """Use a bounded compatibility executor; fair multi-worker scheduling is ticket 16."""
-        if self.store.settings.profile != "trusted_process":
-            raise ServiceFault("restricted_profile_unavailable")
         self.interrupted()
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
