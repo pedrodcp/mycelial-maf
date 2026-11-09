@@ -1,0 +1,18 @@
+usage: mycelial task cancel [-h] --profile PROFILE --url URL
+                            --agent-id AGENT_ID --task-id TASK_ID
+                            [--ca-file CA_FILE] [--json] [--ephemeral]
+                            --expected-revision EXPECTED_REVISION
+                            --command-id COMMAND_ID [--reason REASON]
+
+options:
+  -h, --help            show this help message and exit
+  --profile PROFILE
+  --url URL
+  --agent-id AGENT_ID
+  --task-id TASK_ID
+  --ca-file CA_FILE
+  --json
+  --ephemeral
+  --expected-revision EXPECTED_REVISION
+  --command-id COMMAND_ID
+  --reason REASON

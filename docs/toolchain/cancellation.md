@@ -58,7 +58,9 @@ remote cessation. Ticket 19 must integrate propagation to its recorded children.
 Goal-plan cancellation propagation, checkpoint/external reconciliation, retention,
 full deployment, workloads and release qualification keep their owning gates.
 
-No migration or dependency change is required. Deploy matching API/SDK builds and
-contract bundles. Exact local commands, configuration, outcomes and skipped checks
+No migration or dependency change is required. Deploy the matching launcher before
+API/SDK builds and contract bundles. Rollback requires a cancellation-aware runtime:
+older builds can ignore requested stops on still-open tasks. Preserve launch
+intents/tombstones, action ledgers and all uncertain reservations. Exact local commands, configuration, outcomes and skipped checks
 belong in the feature PR and ticket evidence; component results do not qualify a
 release.

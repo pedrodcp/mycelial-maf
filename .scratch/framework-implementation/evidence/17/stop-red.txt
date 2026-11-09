@@ -1,0 +1,20 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: <repository>
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 20 items / 19 deselected / 1 selected
+
+tests/test_workers.py F                                                  [100%]
+
+=================================== FAILURES ===================================
+________________ test_requested_stop_has_trusted_exit_evidence _________________
+tests/test_workers.py:253: in test_requested_stop_has_trusted_exit_evidence
+    assert result.execution == "stopped"
+E   AssertionError: assert 'failed' == 'stopped'
+E
+E     - stopped
+E     + failed
+=========================== short test summary info ============================
+FAILED tests/test_workers.py::test_requested_stop_has_trusted_exit_evidence
+======================= 1 failed, 19 deselected in 2.36s =======================

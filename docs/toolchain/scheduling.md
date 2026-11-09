@@ -98,4 +98,6 @@ compatible with the forward schema. Do not delete jobs or reservations to retry.
 
 The ticket's evidence is recorded in the local tracker and PR body. Component
 checks do not qualify the full rootless deployment, large workload, distributed
-cancellation/continuation, decision execution, or private-preview release gates.
+continuation, decision execution, or private-preview release gates.
+[Cancellation and expiry](cancellation.md) add stop intent and stopping evidence
+without releasing unknown running/return reservations.

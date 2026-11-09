@@ -1,0 +1,11 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: <linux-repository>
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 6 items / 4 deselected / 2 selected
+
+tests/integration/test_cancellation_postgres.py ..                       [100%]
+
+- generated xml file: <linux-repository>/build/corrected-results.xml -
+================= 2 passed, 4 deselected in 156.14s (0:02:36) ==================

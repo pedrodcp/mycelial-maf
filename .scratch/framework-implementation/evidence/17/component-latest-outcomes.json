@@ -1,0 +1,92 @@
+[
+  {
+    "case": "tests.integration.test_cancellation_postgres::test_owner_pending_cancel_is_revision_bound_and_never_reopens[60]",
+    "latestReport": "corrected-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_cancellation_postgres::test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop[60]",
+    "latestReport": "cancellation-second-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "pre-final-review snapshot; affected cases repeated in corrected report"
+  },
+  {
+    "case": "tests.integration.test_cancellation_postgres::test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity[60]",
+    "latestReport": "corrected-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_cancellation_postgres::test_running_cancel_and_late_completion_cannot_override_stop[60]",
+    "latestReport": "cancellation-second-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "pre-final-review snapshot; affected cases repeated in corrected report"
+  },
+  {
+    "case": "tests.integration.test_cancellation_postgres::test_input_and_capacity_waits_expire_under_original_deadline[False-60]",
+    "latestReport": "cancellation-second-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "pre-final-review snapshot; affected cases repeated in corrected report"
+  },
+  {
+    "case": "tests.integration.test_cancellation_postgres::test_input_and_capacity_waits_expire_under_original_deadline[True-60]",
+    "latestReport": "cancellation-second-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "pre-final-review snapshot; affected cases repeated in corrected report"
+  },
+  {
+    "case": "tests.integration.test_restricted_workers::test_deadline_stops_worker_after_runtime_disconnect",
+    "latestReport": "stops-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_restricted_workers::test_stopping_fences_queued_actions_before_runtime_dispatch",
+    "latestReport": "stops-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_restricted_workers::test_requested_stop_preserves_launcher_evidence",
+    "latestReport": "stops-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_restricted_workers::test_stop_reaches_launcher_while_broker_action_is_blocked",
+    "latestReport": "stops-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_restricted_workers::test_close_before_launch_permanently_fences_stable_job",
+    "latestReport": "stops-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_workers_postgres::test_activated_worker_completes_and_owner_result_survives_restart[echo-60]",
+    "latestReport": "workers-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_workers_postgres::test_runtime_loss_retains_interrupted_work_without_relaunch[60]",
+    "latestReport": "workers-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_workers_postgres::test_worker_action_uses_durable_broker_with_current_session[60]",
+    "latestReport": "workers-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  },
+  {
+    "case": "tests.integration.test_restricted_workers_postgres::test_owner_activates_restricted_job_and_retrieves_result_after_restart[60]",
+    "latestReport": "restricted-results.xml",
+    "outcome": "passed",
+    "sourcePhase": "fd233a5"
+  }
+]
