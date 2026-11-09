@@ -1,7 +1,7 @@
 """Dispatch owner-activated trusted processes under durable, expiring job authority.
 
-The compatibility profile implements one local executor, not ticket 16's fair
-scheduler or ticket 18's continuation. An interrupted job remains recovering and
+The scheduler observes prerequisites independently of bounded local executors.
+Ticket 18 still owns continuation. An interrupted job remains recovering and
 keeps its reservations; restart never repeats an uncertain launch.
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -27,6 +28,7 @@ from mycelial.schema_validation import validate_instance
 from mycelial.services.broker import BrokerContext, ProtectedBroker
 from mycelial.services.contracts import validate_record
 from mycelial.services.peer_access import require_peer
+from mycelial.services.scheduling import WorkScheduler
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import WorkStore, timestamp
@@ -63,6 +65,11 @@ class WorkerStore:
             worker_sessions=True,
         )
         self.runner = TrustedProcess()
+        # Physical executor capacity is independent of desired durable limits.
+        # No queued capability job can borrow the control executor or DB pool.
+        self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="capability")
+        self.executions: set[Future[None]] = set()
+        self.scheduler = WorkScheduler(self)
         self.restricted = RestrictedProcess(launcher) if launcher is not None else None
 
     def _task(self, connection: Connection, task_id: UUID) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -398,6 +405,13 @@ class WorkerStore:
     def execute(self, task_id: UUID) -> None:
         """Run one prepared task; failures never turn into an automatic second attempt."""
         session, handler, job, value = self.prepare(task_id)
+        self.run_prepared(session, handler, job, value)
+
+    def run_prepared(
+        self, session: WorkerSession, handler: WorkerHandler, job: dict[str, Any], value: Any
+    ) -> None:
+        """Execute a durable launch reservation without selecting or admitting more work."""
+        task_id = UUID(job["context"]["taskRef"]["taskId"])
         try:
             self.guard(session)
             with self.store.pools.ordinary.begin() as connection:
@@ -578,28 +592,76 @@ class WorkerStore:
                 self.work._save_task(connection, task)
 
     def poll(self) -> None:
-        """Use a bounded compatibility executor; fair multi-worker scheduling is ticket 16."""
+        """Observe readiness and start in durable owner order without waiting for completion."""
         self.interrupted()
-        with self.store.pools.ordinary.begin() as connection:
-            self.work.fence(connection, None)
-            tasks = (
-                connection.execute(
-                    text(
-                        "SELECT task_id FROM control.work_tasks t WHERE input_received "
-                        "AND record->>'lifecycle'='open' AND NOT EXISTS "
-                        "(SELECT 1 FROM control.worker_jobs j "
-                        "WHERE j.task_id=t.task_id) ORDER BY task_id LIMIT 4"
-                    )
-                )
-                .scalars()
-                .all()
-            )
-        for task in tasks:
+        self.executions = {future for future in self.executions if not future.done()}
+        candidates = self.scheduler.candidates()
+        for task_id in candidates:
+            if len(self.executions) >= 2:
+                break
             try:
-                self.execute(task)
-                return
-            except ServiceFault, SQLAlchemyError:
+                prepared = self.prepare(task_id)
+            except ServiceFault:
+                # Failed rechecks freeze readiness, then selection continues to
+                # the next candidate. Priority cannot grant stale authority.
+                self.scheduler.probe(task_id)
                 continue
+            try:
+                self.executions.add(self.executor.submit(self.run_prepared, *prepared))
+            except RuntimeError:
+                # Durable launch intent is retained even on executor shutdown.
+                self.interrupted(prepared[0].job_id)
+
+    def return_pending(self, session: WorkerSession, outcome: ProcessOutcome) -> None:
+        """Return a stopped task to its reserved place without authorizing code replay.
+
+        Installed supervisor compatibility seam only; never accepts worker/peer
+        claims. Checkpoint validation and continuation belong to ticket 18. The
+        retained job fence keeps this pending task recovering until then.
+        """
+        if outcome.execution != "stopped" or not outcome.worker_instance:
+            raise ServiceFault("supervisor_stop_unknown")
+        with self.store.pools.ordinary.begin() as connection:
+            self.work.fence(connection, session.coordinator_generation)
+            self.work.policy._lock_authority(connection)
+            row = (
+                connection.execute(
+                    text("SELECT * FROM control.worker_jobs WHERE job_id=:job FOR UPDATE"),
+                    {"job": session.job_id},
+                )
+                .mappings()
+                .one()
+            )
+            if (
+                row["holder"] != self.holder
+                or not row["session_active"]
+                or row["job"]["generation"] != session.generation
+                or not secrets.compare_digest(
+                    row["session_sha256"], hashlib.sha256(session.token.encode()).hexdigest()
+                )
+            ):
+                raise ServiceFault("job_authority_unavailable", 403)
+            task, request = self._task(connection, row["task_id"])
+            now = timestamp(datetime.now(UTC))
+            self._revoke(connection, dict(row), "stopped", now, outcome.worker_instance)
+            self.work._advance_task(connection, task)
+            pending = task["record"]["lifecycle"] == "open"
+            connection.execute(
+                text(
+                    "UPDATE control.work_capacity SET pending=pending+:pending,"
+                    "running=running-1,return_reserved=return_reserved-1 WHERE singleton"
+                ),
+                {"pending": int(pending)},
+            )
+            request["reserved"] = pending
+            self.work._save(connection, request)
+            view = task["record"]
+            if pending:
+                view.update(progress="recovering", waitReasons=[])
+                view.pop("readyAt", None)
+            view["executionObservation"].update(state="stopped", observedAt=now)
+            view.update(updatedAt=now, revision=view["revision"] + 1)
+            self.work._save_task(connection, task)
 
     def owner_read(
         self, identity: AuthenticatedIdentity, task_id: UUID, *, result: bool = False
@@ -630,4 +692,5 @@ class WorkerStore:
 
     def close(self) -> None:
         """Close the owned broker transport after executor shutdown."""
+        self.executor.shutdown(wait=True, cancel_futures=True)
         self.broker.http.close()

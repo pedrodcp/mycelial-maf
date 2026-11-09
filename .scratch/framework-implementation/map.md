@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-09. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–14 integrated. Ticket 15 is implemented, independently reviewed and locally qualified; awaiting feature PR review/integration into `develop`. This run stops at PR creation without merging. No GitHub Actions were used.
+Status: tickets 01–15 integrated. Ticket 16 is implemented, independently reviewed and locally qualified; awaiting feature PR review/integration into `develop`. This run stops at PR creation without merging. No GitHub Actions were used.
 
 ## Source and working rules
 
@@ -377,3 +377,7 @@ rootless deployment, workload, soak or release qualification. No Actions were us
   restricted-worker component compatibility from rootless service/topology,
   workload and release qualification. This run creates the feature PR into
   `develop` and stops; ticket 16 waits for integration.
+
+- 2026-11-09 — GitHub confirmed [PR #16](https://github.com/pedrodcp/mycelial-maf/pull/16) merged at `2734651`, integrating [15](issues/15-restricted-linux-workers.md). Claimed [16 — Schedule work with safe capacity reservations](issues/16-capacity-and-readiness-scheduling.md) from that baseline on `codex/16-capacity-and-readiness-scheduling`, using the user-approved recommended boundaries.
+
+- 2026-11-09 — [16 — Schedule work with safe capacity reservations](issues/16-capacity-and-readiness-scheduling.md): implemented at runtime `251f4eb`, independently re-reviewed with zero remaining Standards/Spec findings, and locally qualified. Both frozen macOS/Linux quality suites pass 173 tests with 200 explicit integration skips each; 11 distinct real Linux component cases have passing latest outcomes and all final regression command exit codes are zero. [PR body](16-pr.md), [review](reviews/16-code-review.md), [qualification](evidence/16/qualification.json), [acceptance mapping](evidence/16/acceptance-mapping.json) and [operator guide](../../docs/toolchain/scheduling.md) record exact scope, commands, corrections and limits. Feature publication is the final step; do not merge or claim ticket 17 in this run. Integrated topology/workload/release qualification remains pending.

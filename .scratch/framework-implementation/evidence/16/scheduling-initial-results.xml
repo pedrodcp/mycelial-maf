@@ -1,0 +1,11 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="298.830" timestamp="2026-11-09T12:19:24.345350+00:00" hostname="local-linux"><testcase classname="tests.integration.test_scheduling_postgres" name="test_admission_start_race_preserves_return_places_and_unknown_execution[60]" time="132.263" /><testcase classname="tests.integration.test_scheduling_postgres" name="test_scheduler_uses_owner_priority_skips_missing_input_and_rechecks_activation[60]" time="91.044" /><testcase classname="tests.integration.test_scheduling_postgres" name="test_busy_workers_leave_owner_control_available_and_capacity_reductions_drain[60]" time="74.416"><failure message="mycelial.identity.models.IdentityDenied: service_token_exchange_denied_400_invalid_scope_unspecified">tests/integration/test_scheduling_postgres.py:274: in test_busy_workers_leave_owner_control_available_and_capacity_reductions_drain
+    peer.capacity()
+.venv/lib/python3.14/site-packages/mycelial/services/worker_client.py:79: in capacity
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:42: in authenticated_request
+    token = session.fetch_token(scope)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/identity/client.py:202: in fetch_token
+    raise IdentityDenied(
+E   mycelial.identity.models.IdentityDenied: service_token_exchange_denied_400_invalid_scope_unspecified</failure></testcase></testsuite></testsuites>

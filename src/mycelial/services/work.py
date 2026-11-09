@@ -882,6 +882,19 @@ class WorkStore:
                         "provenance": encoded_provenance.decode(),
                     },
                 )
+                connection.execute(
+                    text(
+                        "INSERT INTO control.task_scheduling(task_id,base_priority,"
+                        "priority_ceiling,"
+                        "priority_age_seconds) VALUES (:task,:priority,:ceiling,:age)"
+                    ),
+                    {
+                        "task": task,
+                        "priority": limits["priorityDefault"],
+                        "ceiling": limits["priorityCeiling"],
+                        "age": limits["priorityAgeSeconds"],
+                    },
+                )
                 row["task_id"] = task
                 row["decision"].update(
                     decision="accepted",

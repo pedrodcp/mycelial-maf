@@ -770,9 +770,10 @@ def test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_w
         receipt = e.client.deliver(input_message, disclosure_receipt=input_permission)
         supplied = e.client.task(task_id)
         assert supplied["lifecycle"] == "open" and supplied["progress"] == "waiting"
-        assert (
-            "input_missing" not in supplied["waitReasons"] and "capacity" in supplied["waitReasons"]
-        )
+        assert "input_missing" not in supplied["waitReasons"] and set(supplied["waitReasons"]) <= {
+            "capacity",
+            "authority_unavailable",
+        }
         assert supplied["acceptedTerms"] == task["acceptedTerms"]
         assert supplied["executionObservation"]["state"] == "not_started"
         assert e.client.deliver(input_message, disclosure_receipt=input_permission) == receipt
@@ -800,7 +801,7 @@ def test_initial_inline_input_requires_explicit_original_owner_exception(
     assert decision["decision"] == "accepted"
     task = e.client.task(UUID(decision["taskRef"]["taskId"]))
     assert task["acceptedTerms"]["inputMode"] == "inline"
-    assert task["waitReasons"] == ["capacity"]
+    assert task["waitReasons"] in (["capacity"], ["authority_unavailable"])
     assert task["executionObservation"]["state"] == "not_started"
 
 

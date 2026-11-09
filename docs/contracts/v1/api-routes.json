@@ -488,5 +488,25 @@
     "requestSchema": "DisclosureOffer",
     "responseSchema": "DisclosureOfferReceipt",
     "status": 202
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/capacity",
+    "operationId": "readOwnerCapacity",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "CapacitySnapshot",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/tasks/{taskId}/scheduling",
+    "operationId": "readTaskScheduling",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "SchedulingSnapshot",
+    "status": 200
   }
 ]

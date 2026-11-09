@@ -2885,6 +2885,105 @@
           }
         }
       }
+    },
+    "/v1/owner/agents/{agentId}/capacity": {
+      "get": {
+        "operationId": "readOwnerCapacity",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CapacitySnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/tasks/{taskId}/scheduling": {
+      "get": {
+        "operationId": "readTaskScheduling",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchedulingSnapshot"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -3029,6 +3128,12 @@
       },
       "DisclosureOfferReceipt": {
         "$ref": "./protocol.schema.json#/$defs/DisclosureOfferReceipt"
+      },
+      "CapacitySnapshot": {
+        "$ref": "./protocol.schema.json#/$defs/CapacitySnapshot"
+      },
+      "SchedulingSnapshot": {
+        "$ref": "./protocol.schema.json#/$defs/SchedulingSnapshot"
       }
     },
     "securitySchemes": {

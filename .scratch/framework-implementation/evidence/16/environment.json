@@ -1,0 +1,46 @@
+{
+  "date": "2026-11-09",
+  "macOS": {
+    "version": "26.7.1",
+    "architecture": "arm64",
+    "python": "3.14.7",
+    "uv": "0.13.7",
+    "loopbackPermission": true
+  },
+  "linux": {
+    "distribution": "Ubuntu 24.04.5 LTS",
+    "kernel": "6.8.0-149-generic",
+    "architecture": "aarch64",
+    "cpus": 4,
+    "memoryGiB": 6,
+    "python": "3.14.7",
+    "uv": "0.13.7",
+    "docker": "29.9.3",
+    "umask": "027"
+  },
+  "serviceImage": "sha256:f7fb2ed5f90509f870c4ee6660006e071a4765b7e8261678497c2b15c72e6ef8",
+  "rootlessWorkerImage": "sha256:7576cb162445ceec5431aec956c8903d25cc79ca811d31580ab636fc3535e505",
+  "workerImageReusedFromTicket": 15,
+  "fixtureImagesLock": "docs/toolchain/images.lock.json",
+  "fixtureImagesLockSha256": "88b380175cfbaf1edaac7bdb2a2b8be9e47226b3b5706101674d34bf44ac8927",
+  "configuredFixtures": {
+    "postgresql": "17.11",
+    "keycloak": "26.8.1"
+  },
+  "topology": "rootful compatibility services; separately delegated rootless worker engine",
+  "physicalCapabilitySlots": 2,
+  "referenceScheduling": {
+    "priorityDefault": 1,
+    "priorityCeiling": 3,
+    "priorityAgeSeconds": 60,
+    "pendingTaskLimit": 16,
+    "runningTaskLimit": 2
+  },
+  "customAgeingTest": {
+    "priorityDefault": 0,
+    "priorityCeiling": 2,
+    "priorityAgeSeconds": 1
+  },
+  "githubActionsDispatched": false,
+  "paidInfrastructureUsed": false
+}
