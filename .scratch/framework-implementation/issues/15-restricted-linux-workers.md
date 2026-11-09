@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 14
 Milestone: M3
-Execution: Implemented, independently reviewed and locally qualified on `codex/15-restricted-linux-workers`; awaiting feature PR review/integration. Stop this run at PR creation; do not merge.
+Execution: Integrated into `develop` as PR #16 at `2734651`; local component qualification remains distinct from release qualification.
 Updated: 2026-11-09
 
 **What to build:** An operator executes the same bounded capability job through a narrow authenticated launcher and a fresh restricted Linux worker.
@@ -46,6 +46,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
   cases, the public PostgreSQL/Keycloak owner flow, 7 existing trusted-worker and
   13 service/directory cases. Both independent review axes have zero findings.
   Publication is the final step; do not merge or claim ticket 16 in this run.
+
+- 2026-11-09: GitHub confirmed [PR #16](https://github.com/pedrodcp/mycelial-maf/pull/16) merged at `2734651802e217cc8e4c57357af3e007535be428`, completing ticket 16's integration dependency. The original implementation/evidence below is retained as historical context.
 
 ## Answer
 

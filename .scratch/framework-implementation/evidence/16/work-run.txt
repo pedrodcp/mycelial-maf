@@ -1,0 +1,11 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: CHECKOUT
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 20 items / 17 deselected / 3 selected
+
+tests/integration/test_work_postgres.py ...                              [100%]
+
+- generated xml file: CHECKOUT/build/work-results.xml -
+================= 3 passed, 17 deselected in 152.24s (0:02:32) =================

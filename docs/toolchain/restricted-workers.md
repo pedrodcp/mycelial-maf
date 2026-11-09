@@ -108,7 +108,8 @@ stable containers and reconciles them. Do not delete those intents to retry work
 
 Input staging and job metadata remain under the private state directory; monitor
 its free space and reconcile retained state through the later retention/control
-workflows. Fair scheduling (16), cancellation/report transport (17), distributed
+workflows. The [scheduler](scheduling.md) owns fair dispatch and return capacity.
+Cancellation/report transport (17), distributed
 reconciliation/checkpoints (18), decision-extension execution (20), remote artifact
 transport (26), physical cleanup (29) and integrated release qualification retain
 their own gates. The native-login CLI result path is shared with ticket 14; this

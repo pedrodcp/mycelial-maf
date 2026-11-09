@@ -1,0 +1,17 @@
+{
+  "selection": "Latest executed outcome per identical case; original reports retained unchanged in outcomes/counts.",
+  "cases": {
+    "tests.integration.test_scheduling_postgres::test_admission_start_race_preserves_return_places_and_unknown_execution[60]": {
+      "state": "passed",
+      "report": "scheduling-initial-results.xml"
+    },
+    "tests.integration.test_scheduling_postgres::test_scheduler_uses_owner_priority_skips_missing_input_and_rechecks_activation[60]": {
+      "state": "passed",
+      "report": "scheduling-initial-results.xml"
+    },
+    "tests.integration.test_scheduling_postgres::test_busy_workers_leave_owner_control_available_and_capacity_reductions_drain[60]": {
+      "state": "passed",
+      "report": "busy-results.xml"
+    }
+  }
+}

@@ -1,0 +1,53 @@
+{
+  "date": "2026-11-09",
+  "runtimeCommit": "251f4eb1cd7a5fcc93fb867a3be9edfd213b46d3",
+  "status": "Local component validation passed; not integrated deployment/workload/release qualification.",
+  "fullQuality": {
+    "macOS": {
+      "passed": 173,
+      "explicitIntegrationSkips": 200
+    },
+    "Linux": {
+      "passed": 173,
+      "explicitIntegrationSkips": 200
+    }
+  },
+  "distinctRealLinuxCases": 11,
+  "cohorts": {
+    "schedulingLatestOutcomes": 3,
+    "workers": 3,
+    "admissionAndInput": 3,
+    "sharedReservations": 1,
+    "rootlessPublicExecution": 1
+  },
+  "cohortExitCodes": {
+    "workers": 0,
+    "work": 0,
+    "goals": 0,
+    "restricted": 0
+  },
+  "qualityAndBuildExitCodes": {
+    "macOSQuality": 0,
+    "LinuxQuality": 0,
+    "macOSBuild": 0,
+    "LinuxBuild": 0
+  },
+  "review": {
+    "Standards": 0,
+    "SpecRemaining": 0,
+    "SpecFixed": 2
+  },
+  "cli": "Inspection command syntax checked; native interactive transport not separately exercised.",
+  "unconfirmedInitialObservations": [
+    "A worker module fixture enrollment temporarily unavailable; clean rerun passed.",
+    "An earlier shell aggregate returned 1 despite positive reports; explicit per-cohort capture returned 0 for all four commands."
+  ],
+  "limits": [
+    "Only the small local compatibility VM; two physical capability slots.",
+    "Rootful services with separately delegated rootless workers; full rootless topology not qualified.",
+    "Unselected opt-in cohorts, cancellation/report transport, checkpoint continuation, decision execution, large workload and release gates remain pending.",
+    "Dependencies unchanged; no new dependency audit."
+  ],
+  "githubActionsDispatched": false,
+  "paidInfrastructureUsed": false
+}

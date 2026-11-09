@@ -40,7 +40,9 @@ permanently hide later tasks. Ready candidates use descending effective priority
 then their current `readyAt`, then stable task UUID. Each selected task undergoes
 independent current checks before the durable launch transaction.
 
-Effective priority is `min(3, basePriority + floor(eligibleReadySeconds / 60))`.
+Effective priority is
+`min(priorityCeiling, basePriority + floor(eligibleReadySeconds / priorityAgeSeconds))`;
+the reference defaults are ceiling 3 and interval 60 seconds.
 Fractional observed waiting time is retained. A runtime keeps a monotonic observed-uptime counter across successful scheduler
 ticks at most five seconds apart. Ready observations under the same runtime and
 coordinator generation earn only the difference in that counter, even if a full

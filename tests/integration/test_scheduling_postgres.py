@@ -9,10 +9,12 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID, uuid4
 
+import httpx2
 import pytest
 import rfc8785
 from sqlalchemy import text
 
+from mycelial.identity import create_dpop_proof
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference
@@ -266,15 +268,12 @@ def test_busy_workers_leave_owner_control_available_and_capacity_reductions_drai
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline and client.capacity()["runningUsed"] != 2:
             time.sleep(0.2)
-        peer = WorkerClient(
-            settings.control_origin, UUID(settings.instance_id), e.requester, tls=fixture.tls
-        )
-        try:
-            with pytest.raises(ServiceFault) as denied:
-                peer.capacity()
-            assert denied.value.status in {401, 403}
-        finally:
-            peer.close()
+        uri = f"{settings.control_origin}v1/owner/agents/{settings.instance_id}/capacity"
+        token = e.requester.fetch_token("peer:task:read")
+        proof = create_dpop_proof(e.requester.proof_key, "GET", uri, access_token=token.value)
+        with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=5) as peer:
+            denied = peer.get(uri, headers={"Authorization": f"DPoP {token.value}", "DPoP": proof})
+        assert denied.status_code in {401, 403}
         before = client.capacity()
         assert before["runningUsed"] == 2
         assert before["returnReservations"] == 2
@@ -295,16 +294,31 @@ def test_busy_workers_leave_owner_control_available_and_capacity_reductions_drai
         )
         assert all(client.scheduling(identifier)["basePriority"] == 1 for identifier in identifiers)
         message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=120)
-        e.client.deliver(message, disclosure_receipt=permission)
+        for retry in range(3):
+            try:
+                e.client.deliver(message, disclosure_receipt=permission)
+                break
+            except ServiceFault as error:
+                if error.status != 429 or retry == 2:
+                    raise
+                # Retry only this identical request/unit after ordinary ingress
+                # saturation. Reserved owner controls above remain independent.
+                time.sleep(1)
         refused = decided(e, UUID(message["payload"]["requestId"]))
         assert refused["decision"] == "declined" and refused["decline"]["code"] == "busy"
         # Owner reads and policy activation above use fresh real DPoP while both
         # capability executors are busy. Wait for trusted exits to drain capacity.
         deadline = time.monotonic() + 80
-        while time.monotonic() < deadline and client.capacity()["runningUsed"]:
+        while time.monotonic() < deadline:
+            capacity = client.capacity()
+            if capacity["runningUsed"] == capacity["pendingUsed"] == 0:
+                break
             time.sleep(0.5)
         assert client.capacity()["runningUsed"] == 0
         assert client.capacity()["pendingUsed"] == 0
+        assert all(
+            client.task(identifier)["lifecycle"] == "completed" for identifier in identifiers
+        )
     finally:
         client.close()
         fixture.docker("stop", "--time", "1", e.container)

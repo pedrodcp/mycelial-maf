@@ -65,3 +65,27 @@ def test_owner_ageing_settings_bound_the_increase() -> None:
         True, START + timedelta(seconds=30), "runtime", active_microseconds=30_000_000
     )
     assert waiting.snapshot({}, START)["effectivePriority"] == 2
+
+
+def test_remote_limits_cannot_assign_the_executing_owners_ageing_rules() -> None:
+    from mycelial.limits import effective_limits, reference_limits
+
+    local = reference_limits()
+    local.update(priorityCeiling=2, priorityAgeSeconds=10)
+    result = effective_limits(
+        local,
+        [
+            {
+                "priorityDefault": 0,
+                "priorityCeiling": 0,
+                "priorityAgeSeconds": 1,
+                "runningTaskLimit": 1,
+            }
+        ],
+    )
+    assert (
+        result["priorityDefault"],
+        result["priorityCeiling"],
+        result["priorityAgeSeconds"],
+        result["runningTaskLimit"],
+    ) == (1, 2, 10, 1)

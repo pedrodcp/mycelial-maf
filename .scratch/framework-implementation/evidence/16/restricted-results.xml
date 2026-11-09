@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="107.786" timestamp="2026-11-09T13:50:44.128812+00:00" hostname="local-linux"><testcase classname="tests.integration.test_restricted_workers_postgres" name="test_owner_activates_restricted_job_and_retrieves_result_after_restart[60]" time="106.874" /></testsuite></testsuites>
