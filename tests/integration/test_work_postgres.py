@@ -203,7 +203,9 @@ def work_environment(
     requester, requester_subject = session(e, PEER_AUDIENCE, PEER_SCOPES)
     provider, provider_subject = session(e, PEER_AUDIENCE, PEER_SCOPES)
     owner, owner_subject = session(
-        e, HUMAN_AUDIENCE, ("owner:records:read", "owner:policy:manage", "owner:approval:manage")
+        e,
+        HUMAN_AUDIENCE,
+        ("owner:records:read", "owner:policy:manage", "owner:approval:manage", "owner:task:manage"),
     )
     settings, migrator = fixture.provision(
         "workprovider_" + uuid4().hex[:8],
@@ -249,7 +251,12 @@ def work_environment(
                 "issuer": fixture.issuer,
                 "subject": owner_subject,
                 "client": owner.client_id,
-                "scopes": ["owner:records:read", "owner:policy:manage", "owner:approval:manage"],
+                "scopes": [
+                    "owner:records:read",
+                    "owner:policy:manage",
+                    "owner:approval:manage",
+                    "owner:task:manage",
+                ],
                 "owner": UUID(fixture.second_owner_id),
                 "agent": UUID(fixture.second_agent_id),
                 "network": UUID(base.agent_settings.network_id),

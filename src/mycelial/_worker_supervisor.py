@@ -11,7 +11,7 @@ import threading
 import time
 from datetime import UTC, datetime
 
-from mycelial.worker_channel import OUTPUT_BYTES
+from mycelial.worker_limits import OUTPUT_BYTES
 
 
 def main() -> int:
@@ -33,9 +33,17 @@ def main() -> int:
     if process.stdin is None or process.stdout is None or process.stderr is None:
         raise RuntimeError("worker_pipes_unavailable")
 
-    def expire() -> None:
-        # Separate from relay I/O: a child refusing input or a dead runtime not
-        # draining output must never prevent enforcement of the fixed deadline.
+    def stop_child() -> bool:
+        # The supervisor owns the whole process group. Cooperative termination
+        # gets at most five seconds, then forced stopping and exit inspection.
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
         try:
             os.killpg(process.pid, signal.SIGKILL)
         except ProcessLookupError:
@@ -43,8 +51,12 @@ def main() -> int:
         try:
             process.wait(timeout=1)
         except subprocess.TimeoutExpired:
-            os._exit(124)
-        os._exit(2)
+            return False
+        return True
+
+    def expire() -> None:
+        # Independent of relay I/O: blocked input/output cannot defer stopping.
+        os._exit(2 if stop_child() else 124)
 
     watchdog = threading.Timer(remaining, expire)
     watchdog.daemon = True
@@ -87,11 +99,8 @@ def main() -> int:
         return 2
     finally:
         watchdog.cancel()
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        process.wait()
+        if not stop_child():
+            os._exit(124)
         process.stdin.close()
         process.stdout.close()
         process.stderr.close()

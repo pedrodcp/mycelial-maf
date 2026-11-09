@@ -103,8 +103,11 @@ Results and stop evidence survive runtime restart. Restart revokes old sessions,
 marks interrupted jobs `recovering`/`unknown`, and retains their reservations.
 Neither a lost reply nor restart starts another job. Replacing a local channel
 increments its durable generation and immediately invalidates the old session.
-Checkpoint continuation, distributed reconciliation, cancellation/report transport,
-artifact streaming/cleanup and restricted Linux execution remain later tickets.
+[Cancellation and expiry](cancellation.md) now expose independent stopping and
+effect observations. Push-style `task.report` remains unavailable; use authorised
+task reads. Checkpoint continuation, distributed reconciliation,
+and artifact streaming/cleanup remain later tickets. Restricted Linux execution
+uses the separate [launcher guide](restricted-workers.md).
 
 Migration `0011_workers` is forward-only. Stop services, back up, migrate with the
 operator role, apply the explicit runtime grants, then restart matching builds.

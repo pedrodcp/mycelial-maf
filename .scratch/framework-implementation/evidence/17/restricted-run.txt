@@ -1,0 +1,11 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: <linux-repository>
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 1 item
+
+tests/integration/test_restricted_workers_postgres.py .                  [100%]
+
+- generated xml file: <linux-repository>/build/restricted-results.xml -
+========================= 1 passed in 99.50s (0:01:39) =========================

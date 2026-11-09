@@ -11,7 +11,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     """Use owner credentials and an explicit new output file for private result bytes."""
     task = commands.add_parser("task", help="Inspect an owner task or retrieve its retained result")
     operations = task.add_subparsers(dest="operation", required=True)
-    for name in ("show", "result", "scheduling", "capacity"):
+    for name in ("show", "result", "scheduling", "capacity", "cancel"):
         command = operations.add_parser(name)
         command.add_argument("--profile", type=Path, required=True)
         command.add_argument("--url", required=True)
@@ -21,5 +21,9 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         command.add_argument("--ca-file", type=Path)
         command.add_argument("--json", action="store_true")
         command.add_argument("--ephemeral", action="store_true")
+        if name == "cancel":
+            command.add_argument("--expected-revision", type=int, required=True)
+            command.add_argument("--command-id", type=UUID, required=True)
+            command.add_argument("--reason", default="owner_cancelled")
         if name == "result":
             command.add_argument("--output", type=Path, required=True)

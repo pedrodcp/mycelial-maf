@@ -18,6 +18,7 @@ from mycelial.schema_validation import validate_instance
 from mycelial.services.allocation_client import AllocationClient
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority, MembershipPermit
+from mycelial.services.cancellation import TaskCancellation
 from mycelial.services.contracts import validate_record
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.disclosure_offers import DisclosureAdmission, DisclosureInbox
@@ -75,6 +76,7 @@ class WorkStore:
         self.fence = fence
         self._pending_after: tuple[datetime, UUID, UUID] | None = None
         self.approvals = ApprovalStore(store)
+        self.cancellation = TaskCancellation(self)
         tls = ssl.create_default_context(cafile=store.settings.peer_ca_file)
         self.roots = {
             UUID(agent): AllocationClient(
@@ -174,9 +176,14 @@ class WorkStore:
             self._close(connection, row, "expired", "deadline_elapsed")
 
     def _receipt(
-        self, connection: Connection, identity: AuthenticatedIdentity, content: bytes
+        self,
+        connection: Connection,
+        identity: AuthenticatedIdentity,
+        content: bytes,
+        *,
+        safety: bool = False,
     ) -> dict[str, Any]:
-        receipt = self.delivery.receive_message(connection, identity, content)
+        receipt = self.delivery.receive_message(connection, identity, content, safety=safety)
         processed = connection.execute(
             text(
                 "UPDATE control.inbox SET state='processed' WHERE receipt_id=:id AND "
@@ -279,6 +286,7 @@ class WorkStore:
         )
         for key in ("progress", "waitReasons", "readyAt"):
             view.pop(key, None)
+        view["cancellation"].update(state="requested", reason=reason, updatedAt=timestamp(now))
         if view["executionObservation"]["state"] in {
             "not_started",
             "stopped",
@@ -335,6 +343,21 @@ class WorkStore:
         # Historical receipt only: no new body, task, input or dispatch permit.
         return receipt
 
+    def _receive_cancel(
+        self, identity: AuthenticatedIdentity, message: dict[str, Any], content: bytes
+    ) -> dict[str, Any]:
+        """Accept requester stop intent without disclosure or new work authority."""
+        payload = message["payload"]
+        if payload["taskRef"]["agentId"] != self.store.settings.instance_id:
+            raise ServiceFault("not_found", 404)
+        with self.store.pools.control.begin() as connection:
+            sender = require_peer(
+                self.store, connection, identity, "peer:task:cancel", agent=message["senderAgentId"]
+            )
+            row = self._task_row(connection, sender, UUID(payload["taskRef"]["taskId"]))
+            self.cancellation.request(connection, row, payload.get("reason", "requester_cancelled"))
+            return self._receipt(connection, identity, content, safety=True)
+
     def _receive_input(
         self,
         identity: AuthenticatedIdentity,
@@ -355,7 +378,10 @@ class WorkStore:
             )
             row = self._task_row(connection, sender, task)
             self._advance_task(connection, row)
-            expired = row["record"]["lifecycle"] != "open"
+            expired = (
+                row["record"]["lifecycle"] != "open"
+                or row["record"]["cancellation"]["state"] != "none"
+            )
         if expired:
             raise ServiceFault("deadline_reached", 410)
         if payload["delivery"]["kind"] != "inline":
@@ -393,7 +419,10 @@ class WorkStore:
             self.disclosures.assert_current(connection, identity, permission)
             row = self._task_row(connection, sender, task)
             self._advance_task(connection, row)
-            if row["record"]["lifecycle"] != "open":
+            if (
+                row["record"]["lifecycle"] != "open"
+                or row["record"]["cancellation"]["state"] != "none"
+            ):
                 connection.commit()
                 raise ServiceFault("deadline_reached", 410)
             if row["input_received"]:
@@ -451,6 +480,8 @@ class WorkStore:
             known = self._known_receipt(identity, message)
             if known is not None:
                 return known
+            if message["kind"] == "task.cancel":
+                return self._receive_cancel(identity, message, content)
             if message["kind"] == "task.input":
                 return self._receive_input(identity, message, content, receipt)
         except SQLAlchemyError:
@@ -945,7 +976,7 @@ class WorkStore:
                 row = self._task_row(connection, sender, task)
                 self._advance_task(connection, row)
                 validate_record("TaskView", row["record"])
-                return dict(row["record"])
+                return self.cancellation.view(connection, row)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -959,12 +990,13 @@ class WorkStore:
                     connection.execute(
                         text(
                             "SELECT task_id,requester_id FROM control.work_tasks WHERE "
-                            "record->>'lifecycle'='open' AND ("
+                            "((record->>'lifecycle'='open' AND ("
                             "CAST(record->'acceptedTerms'->>'completeBy' AS "
                             "timestamptz)<=clock_timestamp() OR "
                             "(NOT input_received AND CAST(record->'acceptedTerms'->>'inputDueBy' "
                             "AS timestamptz)<=clock_timestamp()) OR "
-                            "input_delete_by<=clock_timestamp()) "
+                            "input_delete_by<=clock_timestamp())) OR "
+                            "record->'cancellation'->>'state'='requested') "
                             "ORDER BY task_id LIMIT 4"
                         )
                     ).mappings()
@@ -972,6 +1004,7 @@ class WorkStore:
                 for item in due:
                     row = self._task_row(connection, item["requester_id"], item["task_id"])
                     self._advance_task(connection, row)
+                    self.cancellation.settle_pending(connection, row)
             with self.store.pools.ordinary.begin() as connection:
                 self.fence(connection, None)
                 query = (

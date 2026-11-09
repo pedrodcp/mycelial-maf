@@ -452,6 +452,21 @@ def create_app(
                 await shared.run(workers.owner_read, identity, approval_identifier(task_id))
             )
 
+        @app.post("/v1/owner/agents/{agent_id}/tasks/{task_id}/commands")
+        async def cancel_owner_task(request: Request, agent_id: str, task_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id, "owner:task:manage")
+            if work is None:
+                raise ServiceFault("work_authority_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    work.cancellation.command,
+                    identity,
+                    approval_identifier(task_id),
+                    await request.body(),
+                ),
+                status_code=202,
+            )
+
         @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}/result")
         async def owner_result(request: Request, agent_id: str, task_id: str) -> Response:
             identity = await owner_identity(request, agent_id)

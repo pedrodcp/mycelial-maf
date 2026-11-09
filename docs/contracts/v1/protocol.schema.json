@@ -1263,6 +1263,13 @@
         },
         "resultValidation": {
           "$ref": "#/$defs/ResultValidation"
+        },
+        "externalEffectState": {
+          "enum": [
+            "none",
+            "unknown"
+          ],
+          "description": "Possible dispatched external effects, independent of local or child stopping. No rollback is implied."
         }
       },
       "required": [

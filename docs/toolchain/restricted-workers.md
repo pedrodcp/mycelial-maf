@@ -109,8 +109,10 @@ stable containers and reconciles them. Do not delete those intents to retry work
 Input staging and job metadata remain under the private state directory; monitor
 its free space and reconcile retained state through the later retention/control
 workflows. The [scheduler](scheduling.md) owns fair dispatch and return capacity.
-Cancellation/report transport (17), distributed
-reconciliation/checkpoints (18), decision-extension execution (20), remote artifact
+[Cancellation and expiry](cancellation.md) now use the independent watcher and
+stable-job close control. Push-style `task.report` remains unavailable; use
+authorised task reads. Distributed reconciliation/checkpoints (18),
+decision-extension execution (20), remote artifact
 transport (26), physical cleanup (29) and integrated release qualification retain
 their own gates. The native-login CLI result path is shared with ticket 14; this
 slice qualifies its underlying owner HTTP/SDK result interface.

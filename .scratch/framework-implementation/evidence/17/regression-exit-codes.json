@@ -1,0 +1,38 @@
+[
+  {
+    "cohort": "corrected",
+    "command": [
+      "bash",
+      "/tmp/mycelial-cancellation-run-linux.sh",
+      "corrected"
+    ],
+    "exitCode": 0
+  },
+  {
+    "cohort": "stops",
+    "command": [
+      "bash",
+      "/tmp/mycelial-cancellation-run-linux.sh",
+      "stops"
+    ],
+    "exitCode": 0
+  },
+  {
+    "cohort": "workers",
+    "command": [
+      "bash",
+      "/tmp/mycelial-cancellation-run-linux.sh",
+      "workers"
+    ],
+    "exitCode": 0
+  },
+  {
+    "cohort": "restricted",
+    "command": [
+      "bash",
+      "/tmp/mycelial-cancellation-run-linux.sh",
+      "restricted"
+    ],
+    "exitCode": 0
+  }
+]

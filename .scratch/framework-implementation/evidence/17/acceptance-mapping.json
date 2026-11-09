@@ -1,0 +1,43 @@
+{
+  "scope": "Ticket 17 component slices only; no whole acceptance or release gate is declared passed.",
+  "runtimeCommit": "fd233a5a9e3743b020e28b68cc33382cf3e69873",
+  "acceptance": {
+    "A07": [
+      "tests/integration/test_cancellation_postgres.py::test_owner_pending_cancel_is_revision_bound_and_never_reopens",
+      "tests/integration/test_cancellation_postgres.py::test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop",
+      "tests/integration/test_cancellation_postgres.py::test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity",
+      "tests/integration/test_workers_postgres.py::test_worker_action_uses_durable_broker_with_current_session"
+    ],
+    "A28": [
+      "tests/integration/test_cancellation_postgres.py::test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity"
+    ],
+    "A43": [
+      "tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline",
+      "tests/test_workers.py::test_expired_job_is_identified_as_never_dispatched",
+      "tests/integration/test_restricted_workers.py::test_deadline_stops_worker_after_runtime_disconnect"
+    ],
+    "A54": [
+      "tests/test_workers.py::test_requested_stop_has_trusted_exit_evidence",
+      "tests/integration/test_restricted_workers.py::test_stop_reaches_launcher_while_broker_action_is_blocked",
+      "tests/integration/test_restricted_workers.py::test_close_before_launch_permanently_fences_stable_job",
+      "tests/integration/test_restricted_workers.py::test_stopping_fences_queued_actions_before_runtime_dispatch",
+      "tests/integration/test_cancellation_postgres.py::test_running_cancel_and_late_completion_cannot_override_stop"
+    ],
+    "A57": [
+      "tests/integration/test_cancellation_postgres.py::test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity",
+      "tests/integration/test_workers_postgres.py::test_runtime_loss_retains_interrupted_work_without_relaunch"
+    ],
+    "A80": [
+      "tests/integration/test_cancellation_postgres.py::test_owner_pending_cancel_is_revision_bound_and_never_reopens",
+      "tests/integration/test_cancellation_postgres.py::test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop",
+      "tests/integration/test_restricted_workers_postgres.py::test_owner_activates_restricted_job_and_retrieves_result_after_restart"
+    ]
+  },
+  "remaining": [
+    "A28: goal/controller and executable recorded-child propagation remain in 19/23; delegation dispatch is closed here. Child uncertainty cannot be confirmed from local evidence.",
+    "18: checkpoint continuation and authoritative external/distributed reconciliation.",
+    "19: delegation dispatch must integrate stop propagation before becoming available.",
+    "CLI native-login command transport not separately exercised; syntax and shared API/SDK semantics checked.",
+    "34-40: supported topology, integrated security/fault, workload, soak and release qualification."
+  ]
+}

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="5" skipped="0" tests="5" time="259.007" timestamp="2026-11-09T14:16:56.800364+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_cancellation_postgres" name="test_owner_pending_cancel_is_revision_bound_and_never_reopens[60]" time="80.964"><failure message="mycelial.identity.models.IdentityDenied: service_token_exchange_denied_400_invalid_scope_unspecified">tests/integration/test_cancellation_postgres.py:90: in test_owner_pending_cancel_is_revision_bound_and_never_reopens
+    unauthorized.cancel(identifier, before["revision"], command_id=uuid4())
+.venv/lib/python3.14/site-packages/mycelial/services/worker_client.py:82: in cancel
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:42: in authenticated_request
+    token = session.fetch_token(scope)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/identity/client.py:202: in fetch_token
+    raise IdentityDenied(
+E   mycelial.identity.models.IdentityDenied: service_token_exchange_denied_400_invalid_scope_unspecified</failure></testcase><testcase classname="tests.integration.test_cancellation_postgres" name="test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop[60]" time="25.653"><failure message="mycelial.services.settings.ServiceFault: invalid_request">tests/integration/test_cancellation_postgres.py:129: in test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop
+    receipt = e.client.deliver(template)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:64: in deliver
+    receipt = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:77: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase><testcase classname="tests.integration.test_cancellation_postgres" name="test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity[60]" time="55.000"><failure message="mycelial.services.settings.ServiceFault: forbidden">tests/integration/test_cancellation_postgres.py:161: in test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity
+    requested = workers.work.cancellation.command(
+.venv/lib/python3.14/site-packages/mycelial/services/cancellation.py:135: in command
+    return CommandLedger(self.store, safety=True).execute(
+.venv/lib/python3.14/site-packages/mycelial/services/commands.py:105: in execute
+    registered = self.store.authorize(
+.venv/lib/python3.14/site-packages/mycelial/services/store.py:355: in authorize
+    raise ServiceFault("forbidden", 403)
+E   mycelial.services.settings.ServiceFault: forbidden</failure></testcase><testcase classname="tests.integration.test_cancellation_postgres" name="test_running_cancel_and_late_completion_cannot_override_stop[60]" time="70.022"><failure message="mycelial.services.settings.ServiceFault: forbidden">tests/integration/test_cancellation_postgres.py:211: in test_running_cancel_and_late_completion_cannot_override_stop
+    workers.work.cancellation.command(
+.venv/lib/python3.14/site-packages/mycelial/services/cancellation.py:135: in command
+    return CommandLedger(self.store, safety=True).execute(
+.venv/lib/python3.14/site-packages/mycelial/services/commands.py:105: in execute
+    registered = self.store.authorize(
+.venv/lib/python3.14/site-packages/mycelial/services/store.py:355: in authorize
+    raise ServiceFault("forbidden", 403)
+E   mycelial.services.settings.ServiceFault: forbidden</failure></testcase><testcase classname="tests.integration.test_cancellation_postgres" name="test_input_and_capacity_waits_expire_under_original_deadline[60]" time="24.988"><failure message="KeyError: 'taskRef'">tests/integration/test_cancellation_postgres.py:237: in test_input_and_capacity_waits_expire_under_original_deadline
+    identifier = UUID(accepted["taskRef"]["taskId"])
+                      ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'taskRef'</failure></testcase></testsuite></testsuites>

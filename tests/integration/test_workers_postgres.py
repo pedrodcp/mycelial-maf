@@ -433,6 +433,12 @@ def test_worker_action_uses_durable_broker_with_current_session(
         assert output["receipt"]["outcome"] == "succeeded"
         assert output["result"] == {"applied": True}
         assert worker_destination.effects == [{"amount": 1}]
+        finished = client.task(task_id)
+        cancelled = client.cancel(task_id, finished["revision"], command_id=uuid4())
+        assert cancelled["lifecycle"] == "completed"
+        assert cancelled["cancellation"]["state"] == "none"
+        assert cancelled["externalEffectState"] == "unknown"
+        assert worker_destination.effects == [{"amount": 1}]
         assert "synthetic-secret" not in json.dumps(output)
     finally:
         client.close()

@@ -134,14 +134,20 @@ def main() -> int:
                 browser_login(login)
             worker_client = WorkerClient(args.url, args.agent_id, login, tls=tls)
             try:
-                if args.operation in {"show", "scheduling", "capacity"}:
-                    view = (
-                        worker_client.task(args.task_id)
-                        if args.operation == "show"
-                        else worker_client.scheduling(args.task_id)
-                        if args.operation == "scheduling"
-                        else worker_client.capacity()
-                    )
+                if args.operation in {"show", "scheduling", "capacity", "cancel"}:
+                    if args.operation == "show":
+                        view = worker_client.task(args.task_id)
+                    elif args.operation == "scheduling":
+                        view = worker_client.scheduling(args.task_id)
+                    elif args.operation == "cancel":
+                        view = worker_client.cancel(
+                            args.task_id,
+                            args.expected_revision,
+                            command_id=args.command_id,
+                            reason=args.reason,
+                        )
+                    else:
+                        view = worker_client.capacity()
                     print(
                         json.dumps(
                             view,

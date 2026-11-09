@@ -33,7 +33,7 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import WorkStore, timestamp
 from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
-from mycelial.trusted_process import ProcessOutcome, TrustedProcess
+from mycelial.trusted_process import ProcessOutcome, TrustedProcess, WorkerNotStarted
 from mycelial.worker_channel import OUTPUT_BYTES
 
 
@@ -92,6 +92,8 @@ class WorkerStore:
     ) -> tuple[WorkerHandler, dict[str, Any]]:
         view, now = task["record"], datetime.now(UTC)
         terms = view["acceptedTerms"]
+        if view["cancellation"]["state"] != "none":
+            raise ServiceFault("task_stop_requested", 403)
         if (
             view["lifecycle"] != "open"
             or not task["input_received"]
@@ -412,6 +414,7 @@ class WorkerStore:
     ) -> None:
         """Execute a durable launch reservation without selecting or admitting more work."""
         task_id = UUID(job["context"]["taskRef"]["taskId"])
+        dispatch_attempted = False
         try:
             self.guard(session)
             with self.store.pools.ordinary.begin() as connection:
@@ -427,6 +430,7 @@ class WorkerStore:
                     state="running", observedAt=timestamp(datetime.now(UTC))
                 )
                 self.work._save_task(connection, task)
+            dispatch_attempted = True
             if isinstance(handler.process, InstalledContainer):
                 if self.restricted is None:
                     raise ServiceFault("restricted_profile_unavailable")
@@ -455,7 +459,30 @@ class WorkerStore:
                 except ServiceFault as error:
                     schema = "failed" if error.code == "invalid_request" else "pending"
             self.finish(session, outcome, schema)
-        except ServiceFault, SQLAlchemyError, OSError:
+        except WorkerNotStarted as error:
+            self.finish(
+                session,
+                ProcessOutcome(
+                    "not_started",
+                    reason=error.code,
+                    worker_instance="runtime-never-started:" + str(session.job_id),
+                ),
+                "absent",
+            )
+        except ServiceFault as error:
+            if not dispatch_attempted:
+                self.finish(
+                    session,
+                    ProcessOutcome(
+                        "not_started",
+                        reason=error.code,
+                        worker_instance="runtime-never-started:" + str(session.job_id),
+                    ),
+                    "absent",
+                )
+            else:
+                self.interrupted(session.job_id)
+        except SQLAlchemyError, OSError:
             self.interrupted(session.job_id)
 
     def finish(self, session: WorkerSession, outcome: ProcessOutcome, schema: str) -> None:
@@ -486,7 +513,12 @@ class WorkerStore:
             task, _ = self._task(connection, row["task_id"])
             self.work._advance_task(connection, task)
             now = timestamp(datetime.now(UTC))
-            if encoded is not None and datetime.now(UTC) < row["delete_by"]:
+            if (
+                encoded is not None
+                and task["record"]["lifecycle"] == "open"
+                and task["record"]["cancellation"]["state"] == "none"
+                and datetime.now(UTC) < row["delete_by"]
+            ):
                 connection.execute(
                     text("INSERT INTO payload.worker_results VALUES (:task,:content)"),
                     {"task": row["task_id"], "content": encoded},
@@ -498,13 +530,21 @@ class WorkerStore:
                     "mediaType": "application/json",
                 }
             view = task["record"]
-            view["executionObservation"].update(state=outcome.execution, observedAt=now)
+            stopping = view["cancellation"]["state"] != "none"
+            view["executionObservation"].update(
+                state=("not_started" if outcome.execution == "not_started" else "stopped")
+                if stopping
+                else outcome.execution,
+                observedAt=now,
+            )
             view["schemaValidation"] = {"state": schema}
             if schema != "absent":
                 view["schemaValidation"].update(
                     validatorAgentId=self.store.settings.instance_id, checkedAt=now
                 )
-            if view["lifecycle"] == "open":
+            if stopping:
+                self.work.cancellation.confirm(connection, task)
+            elif view["lifecycle"] == "open":
                 view["lifecycle"] = "completed" if outcome.execution == "completed" else "failed"
                 if outcome.execution != "completed":
                     view["outcomeReason"] = outcome.reason or "worker_failed"
@@ -514,7 +554,14 @@ class WorkerStore:
             self.work._save_task(connection, task)
             if outcome.worker_instance is None:
                 raise ServiceFault("supervisor_stop_unknown")
-            self._revoke(connection, dict(row), "stopped", now, outcome.worker_instance)
+            self._revoke(
+                connection,
+                dict(row),
+                "stopped",
+                now,
+                outcome.worker_instance,
+                never_started=outcome.execution == "not_started",
+            )
             connection.execute(
                 text(
                     "UPDATE control.work_capacity SET running=running-1,"
@@ -529,6 +576,8 @@ class WorkerStore:
         state: str,
         now: str,
         worker_instance: str | None = None,
+        *,
+        never_started: bool = False,
     ) -> None:
         job, session = row["job"], row["session"]
         job.update(state=state, updatedAt=now)
@@ -541,8 +590,12 @@ class WorkerStore:
                 supervisorId=str(row["holder"]),
                 generation=job["generation"],
                 observedAt=now,
-                state="stopped",
-                workerInstanceId=worker_instance,
+                state="never_started" if never_started else "stopped",
+                **(
+                    {"launchClosed": True}
+                    if never_started
+                    else {"workerInstanceId": worker_instance}
+                ),
             )
             validate_record("SupervisorStopEvidence", evidence)
             connection.execute(
@@ -589,6 +642,8 @@ class WorkerStore:
                     view.update(progress="recovering", waitReasons=[])
                 view["executionObservation"].update(state="unknown", observedAt=now)
                 view.update(revision=view["revision"] + 1, updatedAt=now)
+                if view["cancellation"]["state"] == "requested":
+                    view["cancellation"].update(state="unconfirmed", updatedAt=now)
                 self.work._save_task(connection, task)
 
     def poll(self) -> None:
@@ -676,7 +731,7 @@ class WorkerStore:
             task, _ = self._task(connection, task_id)
             self.work._advance_task(connection, task)
             if not result:
-                return task["record"]
+                return self.work.cancellation.view(connection, task)
             content = connection.execute(
                 text(
                     "SELECT r.content,j.delete_by FROM payload.worker_results r "

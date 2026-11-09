@@ -58,6 +58,41 @@ class WorkerClient:
             raise ServiceFault("invalid_service_response")
         return result
 
+    def cancel(
+        self,
+        task: UUID,
+        expected_revision: int,
+        *,
+        command_id: UUID,
+        reason: str = "owner_cancelled",
+    ) -> dict[str, Any]:
+        """Record a revision-bound request; read task() separately for later stopping evidence."""
+        import rfc8785
+
+        from mycelial.services.contracts import validate_record
+
+        body: dict[str, Any] = dict(
+            commandId=str(command_id),
+            taskId=str(task),
+            expectedRevision=expected_revision,
+            command="cancel",
+            reasonCode=reason,
+        )
+        validate_record("TaskControlCommand", body)
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "POST",
+            f"{self.base}/{task}/commands",
+            "owner:task:manage",
+            "TaskView",
+            202,
+            rfc8785.dumps(body),
+        )
+        if result["taskRef"] != {"agentId": str(self.agent), "taskId": str(task)}:
+            raise ServiceFault("invalid_service_response")
+        return result
+
     def scheduling(self, task: UUID) -> dict[str, Any]:
         """Read observed owner priority/readiness; a snapshot is never a start permit."""
         result = authenticated_request(

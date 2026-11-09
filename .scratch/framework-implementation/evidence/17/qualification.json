@@ -1,0 +1,58 @@
+{
+  "date": "2026-11-09",
+  "runtimeCommit": "fd233a5a9e3743b020e28b68cc33382cf3e69873",
+  "status": "Local component validation passed; no integrated topology/workload/release qualification.",
+  "fullQuality": {
+    "macOS": {
+      "passed": 176,
+      "explicitIntegrationSkips": 209
+    },
+    "Linux": {
+      "passed": 176,
+      "explicitIntegrationSkips": 209
+    }
+  },
+  "distinctRealLinuxCasesWithPassingLatestOutcomes": 15,
+  "cohorts": {
+    "cancellationLatest": 6,
+    "finalCorrectedOwnerAndLaunchRace": 2,
+    "restrictedStopping": 5,
+    "workerRegressions": 3,
+    "rootlessPublicOwnerFlow": 1
+  },
+  "cohortExitCodes": {
+    "corrected": 0,
+    "stops": 0,
+    "workers": 0,
+    "restricted": 0
+  },
+  "qualityAndBuildExitCodes": {
+    "macOSQuality": 0,
+    "LinuxQuality": 0,
+    "macOSBuild": 0,
+    "LinuxBuild": 0
+  },
+  "review": {
+    "StandardsRemaining": 0,
+    "SpecRemaining": 0,
+    "StandardsFixed": 1,
+    "SpecFixed": 3
+  },
+  "linuxHost": {
+    "profile": "existing Ubuntu ARM64 compatibility VM",
+    "cpus": 4,
+    "memoryGiB": 6,
+    "services": "rootful pinned PostgreSQL/Keycloak fixtures",
+    "workers": "existing delegated rootless engine",
+    "workerImageId": "sha256:7576cb162445ceec5431aec956c8903d25cc79ca811d31580ab636fc3535e505"
+  },
+  "notes": [
+    "Six distinct cancellation cases combine unchanged second-matrix cases with corrected owner/strengthened runner-race cases repeated against final source. Original failed reports are retained.",
+    "Push task.report and executable delegation remain unavailable; authorised task reads expose stopping.",
+    "Native-login CLI syntax checked; interactive transport not separately exercised.",
+    "No new migration/dependencies; no new dependency audit.",
+    "Unselected opt-in cohorts, full rootless topology, distributed recovery, workload/soak and release gates remain pending."
+  ],
+  "githubActionsDispatched": false,
+  "paidInfrastructureUsed": false
+}
