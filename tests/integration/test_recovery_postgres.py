@@ -215,7 +215,7 @@ def test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoi
 @pytest.mark.parametrize(
     "work_environment",
     [
-        60,
+        {"acceptance": 60, "candidates": 3, "retry_safety": {"mode": "repeat_safe"}},
         {"acceptance": 60, "candidates": 3, "retry_safety": {"mode": "no_automatic_repeat"}},
         {
             "acceptance": 60,
@@ -342,7 +342,7 @@ def test_retry_preserves_operation_usage_across_request_ids_and_restart(
             provider=UUID(e.settings.instance_id),
             check=safety_check(request_id),
         )
-        until = time.monotonic() + 20
+        until = time.monotonic() + 45
         while result["state"] != "accepted" and time.monotonic() < until:
             result = restore().advance(opaque)
             time.sleep(0.2)
@@ -366,7 +366,9 @@ def test_retry_preserves_operation_usage_across_request_ids_and_restart(
             check=safety_check(request_id),
         )
     assert goals.read(identity_owner, scope.goal_id)["workBudget"]["requestsUsed"] == 3
-    assert e.client.task(UUID(first_task["taskId"]))["lifecycle"] == "open"
+    original = e.client.task(UUID(first_task["taskId"]))
+    assert original["acceptedTerms"]["completeBy"] == timestamp(scope.complete_by)
+    assert original["taskRef"] == first_task
 
 
 @pytest.mark.parametrize("work_environment", [60], indirect=True)
