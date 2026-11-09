@@ -110,7 +110,7 @@ def test_owner_pending_cancel_is_revision_bound_and_never_reopens(
             client.cancel(identifier, before["revision"], command_id=uuid4())
         with pytest.raises(ServiceFault, match="not_found"):
             client.cancel(uuid4(), 0, command_id=uuid4())
-        with pytest.raises(ServiceFault, match="deadline_reached"):
+        with pytest.raises(ServiceFault, match="content_expired"):
             e.client.deliver(delivery, disclosure_receipt=permission)
         settled = wait_cancel(client, identifier)
         assert settled["lifecycle"] == "cancelled"

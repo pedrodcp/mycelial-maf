@@ -258,3 +258,16 @@ def test_requested_stop_has_trusted_exit_evidence(tmp_path: Path, reads_input: b
     assert result.execution == "stopped"
     assert result.worker_instance is not None
     assert time.monotonic() - started < 11
+
+
+@pytest.mark.acceptance("A43", "A54", "A57")
+def test_expired_job_is_identified_as_never_dispatched(tmp_path: Path) -> None:
+    from mycelial.trusted_process import WorkerNotStarted
+
+    marker = tmp_path / "executed"
+    handler = installed(tmp_path, f"from pathlib import Path\nPath({str(marker)!r}).touch()\n")
+    specification = job()
+    specification["completeBy"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    with pytest.raises(WorkerNotStarted, match="authority_expired"):
+        TrustedProcess().run(handler, specification, {})
+    assert not marker.exists()

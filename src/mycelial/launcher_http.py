@@ -131,7 +131,7 @@ class RestrictedProcess:
         from datetime import UTC, datetime
 
         if handler.registration["handlerRef"] != job["handlerRef"]:
-            raise ServiceFault("installed_handler_unavailable", 403)
+            raise WorkerNotStarted("installed_handler_unavailable", 403)
         if guard is not None:
             try:
                 guard()

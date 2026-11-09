@@ -69,17 +69,19 @@ class TrustedProcess:
         action: Callable[[dict[str, Any]], Any] | None = None,
     ) -> ProcessOutcome:
         """Run trusted code, rechecking installed runtime authority before every action."""
-        content = handler.content()
-        stream = FrameStream(job["jobId"], job["generation"])
-        remaining = (datetime.fromisoformat(job["completeBy"]) - datetime.now(UTC)).total_seconds()
-        if remaining <= 0:
-            raise ServiceFault("authority_expired", 403)
-        deadline = time.monotonic() + remaining
-        if guard is not None:
-            try:
+        try:
+            content = handler.content()
+            stream = FrameStream(job["jobId"], job["generation"])
+            remaining = (
+                datetime.fromisoformat(job["completeBy"]) - datetime.now(UTC)
+            ).total_seconds()
+            if remaining <= 0:
+                raise ServiceFault("authority_expired", 403)
+            deadline = time.monotonic() + remaining
+            if guard is not None:
                 guard()
-            except ServiceFault as error:
-                raise WorkerNotStarted(error.code, error.status) from None
+        except ServiceFault as error:
+            raise WorkerNotStarted(error.code, error.status) from None
         with tempfile.TemporaryDirectory(prefix="mycelial-job-") as directory:
             initial = stream.encode("input", stage(value, Path(directory)))
             script = Path(directory) / "handler.py"
