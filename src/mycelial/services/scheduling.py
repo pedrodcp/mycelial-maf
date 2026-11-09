@@ -1,0 +1,242 @@
+"""Observe ready work in bounded rotating batches and rank durable waiting state.
+
+The scheduler owns no authority: every start independently rechecks inputs,
+activation, policy, approvals, live membership, deadlines and capacity. Unknown
+jobs remain reserved and are never candidates for another launch.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from sqlalchemy import Connection, text
+
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.scheduling import ReadyWaiting, scheduling_order
+from mycelial.schema_validation import validate_instance
+from mycelial.services.contracts import validate_record
+from mycelial.services.settings import ServiceFault
+from mycelial.services.work import timestamp
+
+if TYPE_CHECKING:
+    from mycelial.services.workers import WorkerStore
+
+
+class WorkScheduler:
+    """Keep restart-stable owner order, independently of slow capability execution."""
+
+    def __init__(self, workers: WorkerStore) -> None:
+        """Bind only installed worker authority; callers cannot submit ranking facts."""
+        self.workers = workers
+        self.work, self.store = workers.work, workers.store
+        self.after: UUID | None = None
+
+    @staticmethod
+    def _waiting(row: Any) -> ReadyWaiting:
+        return ReadyWaiting(
+            row["base_priority"],
+            row["eligible_microseconds"],
+            row["ready_at"],
+            row["observed_at"],
+            row["observer"],
+        )
+
+    def observe(self, connection: Connection, task: dict[str, Any], ready: bool) -> None:
+        """Serialize observations with admission/start/expiry under the storage lock."""
+        generation = self.work.fence(connection, None)
+        limits = self.work.policy.limits(connection)
+        connection.execute(
+            text(
+                "INSERT INTO control.task_scheduling(task_id,base_priority) "
+                "VALUES (:task,:priority) ON CONFLICT DO NOTHING"
+            ),
+            {"task": task["task_id"], "priority": limits["priorityDefault"]},
+        )
+        row = (
+            connection.execute(
+                text("SELECT * FROM control.task_scheduling WHERE task_id=:task FOR UPDATE"),
+                {"task": task["task_id"]},
+            )
+            .mappings()
+            .one()
+        )
+        now = datetime.now(UTC)
+        view = task["record"]
+        ready = (
+            ready
+            and view["lifecycle"] == "open"
+            and view["progress"] not in {"running", "recovering"}
+        )
+        waiting = self._waiting(row).observe(ready, now, f"{self.workers.holder}:{generation}")
+        connection.execute(
+            text(
+                "UPDATE control.task_scheduling SET eligible_microseconds=:earned,"
+                "ready_at=:ready,observed_at=:observed,observer=:observer WHERE task_id=:task"
+            ),
+            {
+                "task": task["task_id"],
+                "earned": waiting.eligible_microseconds,
+                "ready": waiting.ready_at,
+                "observed": now,
+                "observer": waiting.observer,
+            },
+        )
+        if view["lifecycle"] != "open" or view["progress"] in {"running", "recovering"}:
+            return
+        progress = "ready" if ready else "waiting"
+        reasons = (
+            []
+            if ready
+            else ["input_missing" if not task["input_received"] else "authority_unavailable"]
+        )
+        ready_at = timestamp(waiting.ready_at) if waiting.ready_at is not None else None
+        if (
+            view["progress"] != progress
+            or view["waitReasons"] != reasons
+            or view.get("readyAt") != ready_at
+        ):
+            view.update(
+                progress=progress,
+                waitReasons=reasons,
+                updatedAt=timestamp(now),
+                revision=view["revision"] + 1,
+            )
+            view.pop("readyAt", None)
+            if ready_at is not None:
+                view["readyAt"] = ready_at
+            self.work._save_task(connection, task)
+
+    def probe(self, task_id: UUID) -> None:
+        """Perform expensive validation and online membership outside the storage lock."""
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                generation = self.work.fence(connection, None)
+                self.work.policy._lock_authority(connection)
+                task, request = self.workers._task(connection, task_id)
+                self.work._advance_task(connection, task)
+                handler, _ = self.workers._requirements(connection, task, request, pinned=False)
+            handler.process.content()
+            validate_instance(handler.registration["inputSchema"], task["input"])
+            permit = self.work._membership(task["requester_id"])
+            with self.store.pools.ordinary.begin() as connection:
+                self.work.fence(connection, generation)
+                self.work.policy._lock_authority(connection)
+                task, request = self.workers._task(connection, task_id)
+                self.workers._requirements(connection, task, request, pinned=False)
+                self.work._current(connection, permit)
+                self.observe(connection, task, True)
+        except ServiceFault:
+            with self.store.pools.ordinary.begin() as connection:
+                self.work.fence(connection, None)
+                self.work.policy._lock_authority(connection)
+                task, _ = self.workers._task(connection, task_id)
+                self.work._advance_task(connection, task)
+                self.observe(connection, task, False)
+
+    def candidates(self) -> list[UUID]:
+        """Rotate prerequisites so blocked early IDs cannot starve later work.
+
+        Scan at most four tasks per tick. Selection is a separate indexed bounded
+        query over all observed ready work; authority is rechecked at each start.
+        """
+        with self.store.pools.ordinary.begin() as connection:
+            self.work.fence(connection, None)
+            tasks = (
+                connection.execute(
+                    text(
+                        "SELECT t.task_id FROM control.work_tasks t "
+                        "WHERE record->>'lifecycle'='open' "
+                        "AND NOT EXISTS (SELECT 1 FROM control.worker_jobs j "
+                        "WHERE j.task_id=t.task_id) "
+                        "AND (CAST(:after AS uuid) IS NULL OR t.task_id>CAST(:after AS uuid)) "
+                        "ORDER BY t.task_id LIMIT 4"
+                    ),
+                    {"after": self.after},
+                )
+                .scalars()
+                .all()
+            )
+        if not tasks:
+            self.after = None
+        for task in tasks:
+            self.after = task
+            self.probe(task)
+        with self.store.pools.ordinary.begin() as connection:
+            self.work.fence(connection, None)
+            rows = (
+                connection.execute(
+                    text(
+                        "SELECT s.* FROM control.task_scheduling s "
+                        "JOIN control.work_tasks t USING(task_id) "
+                        "WHERE s.ready_at IS NOT NULL AND record->>'lifecycle'='open' "
+                        "AND NOT EXISTS (SELECT 1 FROM control.worker_jobs j "
+                        "WHERE j.task_id=t.task_id) "
+                        "ORDER BY LEAST(3,base_priority+eligible_microseconds/60000000) DESC,"
+                        "ready_at,task_id LIMIT 4"
+                    )
+                )
+                .mappings()
+                .all()
+            )
+            return [
+                task
+                for task, _ in sorted(
+                    ((row["task_id"], self._waiting(row)) for row in rows), key=scheduling_order
+                )
+            ]
+
+    def read(self, identity: AuthenticatedIdentity, task_id: UUID | None = None) -> dict[str, Any]:
+        """Use reserved owner read capacity; reads never accrue waiting time or grant authority."""
+        with self.store.pools.control.begin() as connection:
+            self.work.policy._lock_authority(connection)
+            self.store.authorize(
+                connection, identity.principal_id, "owner:records:read", identity.receiver_id
+            )
+            self.store.assert_identity_current(connection, identity)
+            now = datetime.now(UTC)
+            if task_id is not None:
+                task, _ = self.workers._task(connection, task_id)
+                row = (
+                    connection.execute(
+                        text("SELECT * FROM control.task_scheduling WHERE task_id=:task"),
+                        {"task": task_id},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                waiting = (
+                    self._waiting(row)
+                    if row is not None
+                    else ReadyWaiting(self.work.policy.limits(connection)["priorityDefault"])
+                )
+                if task["record"]["lifecycle"] != "open" or task["record"]["progress"] != "ready":
+                    waiting = ReadyWaiting(
+                        waiting.base_priority,
+                        waiting.eligible_microseconds,
+                        observed_at=waiting.observed_at,
+                    )
+                result = waiting.snapshot(task["record"]["taskRef"], now)
+                validate_record("SchedulingSnapshot", result)
+                return result
+            capacity = (
+                connection.execute(text("SELECT * FROM control.work_capacity")).mappings().one()
+            )
+            limits = self.work.policy.limits(connection)
+            uncertain = connection.execute(
+                text("SELECT count(*) FROM control.worker_jobs WHERE job->>'state'='lost'")
+            ).scalar_one()
+            result = dict(
+                agentId=self.store.settings.instance_id,
+                revision=capacity["revision"],
+                observedAt=timestamp(now),
+                pendingLimit=limits["pendingTaskLimit"],
+                pendingUsed=capacity["pending"],
+                returnReservations=capacity["return_reserved"],
+                runningLimit=limits["runningTaskLimit"],
+                runningUsed=capacity["running"],
+                uncertainRunning=uncertain,
+            )
+            validate_record("CapacitySnapshot", result)
+            return result

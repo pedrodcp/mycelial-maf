@@ -58,6 +58,38 @@ class WorkerClient:
             raise ServiceFault("invalid_service_response")
         return result
 
+    def scheduling(self, task: UUID) -> dict[str, Any]:
+        """Read observed owner priority/readiness; a snapshot is never a start permit."""
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "GET",
+            f"{self.base}/{task}/scheduling",
+            "owner:records:read",
+            "SchedulingSnapshot",
+            200,
+            None,
+        )
+        if result["taskRef"] != {"agentId": str(self.agent), "taskId": str(task)}:
+            raise ServiceFault("invalid_service_response")
+        return result
+
+    def capacity(self) -> dict[str, Any]:
+        """Read desired capacity and all committed reservations, including uncertainty."""
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "GET",
+            self.base.removesuffix("tasks") + "capacity",
+            "owner:records:read",
+            "CapacitySnapshot",
+            200,
+            None,
+        )
+        if result["agentId"] != str(self.agent):
+            raise ServiceFault("invalid_service_response")
+        return result
+
     def result(self, task: UUID) -> bytes:
         """Download a bounded result from the exact owner route without following redirects."""
         uri = f"{self.base}/{task}/result"

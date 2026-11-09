@@ -427,6 +427,22 @@ def create_app(
                 raise ServiceFault("rate_limited", 429)
             return identity
 
+        @app.get("/v1/owner/agents/{agent_id}/capacity")
+        async def owner_capacity(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if workers is None:
+                raise ServiceFault("execution_boundary_unavailable")
+            return JSONResponse(await shared.run(workers.scheduler.read, identity))
+
+        @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}/scheduling")
+        async def owner_scheduling(request: Request, agent_id: str, task_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if workers is None:
+                raise ServiceFault("execution_boundary_unavailable")
+            return JSONResponse(
+                await shared.run(workers.scheduler.read, identity, approval_identifier(task_id))
+            )
+
         @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}")
         async def owner_task(request: Request, agent_id: str, task_id: str) -> JSONResponse:
             identity = await owner_identity(request, agent_id)

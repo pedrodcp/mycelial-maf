@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 15
 Milestone: M3
-Execution: Not started.
-Updated: 2026-11-05
+Execution: In progress.
+Updated: 2026-11-09
 
 **What to build:** Ready tasks execute in owner-controlled order without exceeding local or shared capacity, including when running work must return to pending.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-09: Claimed after GitHub confirmed ticket 15 merged as PR #16 at `2734651`. User approved recommended boundaries and stopping at PR creation. Seams: authenticated owner API/SDK/CLI scheduling views and controls; durable scheduler/worker compatibility interface for readiness, ageing, race/restart and trusted return accounting; real Linux execution/control-capacity harness. Fixed review base: `2734651`.
