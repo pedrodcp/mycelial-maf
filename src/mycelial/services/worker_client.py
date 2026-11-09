@@ -93,6 +93,22 @@ class WorkerClient:
             raise ServiceFault("invalid_service_response")
         return result
 
+    def recovery(self, task: UUID) -> dict[str, Any]:
+        """Inspect a durable recovery decision without granting continuation authority."""
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "GET",
+            f"{self.base}/{task}/recovery",
+            "owner:records:read",
+            "RecoveryDecision",
+            200,
+            None,
+        )
+        if result["taskRef"] != {"agentId": str(self.agent), "taskId": str(task)}:
+            raise ServiceFault("invalid_service_response")
+        return result
+
     def scheduling(self, task: UUID) -> dict[str, Any]:
         """Read observed owner priority/readiness; a snapshot is never a start permit."""
         result = authenticated_request(

@@ -537,3 +537,21 @@ def test_close_before_launch_permanently_fences_stable_job(environment: dict[str
     with pytest.raises(ServiceFault, match="job_already_dispatched"):
         environment["client"].call("launch", {"job": specification, "input": {"mode": "echo"}})
     assert environment["client"].call("close", body)["launch_closed"] is True
+
+
+def test_checkpoint_frame_preserves_input_and_exposes_validated_state(
+    environment: dict[str, Any],
+) -> None:
+    record = job(environment)
+    record["checkpointRef"] = {"ownerAgentId": environment["agent"], "artifactId": str(uuid4())}
+    outcome = RestrictedProcess(environment["client"]).run(
+        environment["handler"],
+        record,
+        {"input": {"mode": "checkpoint"}, "checkpoint": {"next": 2}},
+    )
+    assert outcome.execution == "completed"
+    assert outcome.output == {
+        "input": {"mode": "checkpoint"},
+        "checkpoint": {"next": 2},
+        "resuming": True,
+    }

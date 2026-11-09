@@ -1,7 +1,7 @@
 """Dispatch owner-activated trusted processes under durable, expiring job authority.
 
 The scheduler observes prerequisites independently of bounded local executors.
-Ticket 18 still owns continuation. An interrupted job remains recovering and
+Only the installed recovery seam may continue a validated checkpoint. Lost work
 keeps its reservations; restart never repeats an uncertain launch.
 """
 
@@ -12,7 +12,7 @@ import secrets
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import rfc8785
@@ -35,6 +35,9 @@ from mycelial.services.work import WorkStore, timestamp
 from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
 from mycelial.trusted_process import ProcessOutcome, TrustedProcess, WorkerNotStarted
 from mycelial.worker_channel import OUTPUT_BYTES
+
+if TYPE_CHECKING:
+    from mycelial.services.recovery import CheckpointLaunch
 
 
 @dataclass(frozen=True, repr=False)
@@ -166,23 +169,37 @@ class WorkerStore:
             raise ServiceFault("authority_expired", 403)
         return handler, limits
 
-    def prepare(self, task_id: UUID) -> tuple[WorkerSession, WorkerHandler, dict[str, Any], Any]:
+    def prepare(
+        self, task_id: UUID, *, recovery: CheckpointLaunch | None = None
+    ) -> tuple[WorkerSession, WorkerHandler, dict[str, Any], Any]:
         """Atomically reserve capacity and close duplicate launch before any external execution."""
         with self.store.pools.ordinary.begin() as connection:
             generation = self.work.fence(connection, None)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             task, request = self._task(connection, task_id)
             handler, _ = self._requirements(connection, task, request, pinned=False)
+            value = task["input"]
+            if recovery is not None:
+                if recovery.recovery.workers is not self:
+                    raise ServiceFault("recovery_boundary_unavailable", 403)
+                _, value = recovery.validate(connection, task, handler)
         permit = self.work._membership(task["requester_id"])
         handler.process.content()
         validate_instance(handler.registration["inputSchema"], task["input"])
+        if recovery is not None:
+            recovery.validate_state(value)
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, generation)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             task, request = self._task(connection, task_id)
             handler, limits = self._requirements(connection, task, request, pinned=False)
             self.work._current(connection, permit)
-            if (
+            previous = None
+            if recovery is not None:
+                previous, current_value = recovery.validate(connection, task, handler)
+                if current_value != value:
+                    raise ServiceFault("checkpoint_incompatible", 409)
+            elif (
                 connection.execute(
                     text("SELECT job_id FROM control.worker_jobs WHERE task_id=:id"),
                     {"id": task_id},
@@ -207,6 +224,8 @@ class WorkerStore:
                 task["input_delete_by"],
                 request["received_at"] + timedelta(seconds=limits["completionSeconds"]),
             )
+            if previous is not None:
+                deadline = min(deadline, datetime.fromisoformat(previous["job"]["completeBy"]))
             terms = task["record"]["acceptedTerms"]
             context = {
                 "kind": "task",
@@ -219,8 +238,8 @@ class WorkerStore:
             job = dict(
                 jobId=str(uuid4()),
                 agentId=self.store.settings.instance_id,
-                attemptId=str(uuid4()),
-                generation=1,
+                attemptId=str(uuid4()) if previous is None else previous["job"]["attemptId"],
+                generation=1 if previous is None else previous["job"]["generation"] + 1,
                 context=context,
                 role="capability",
                 handlerRef=handler.registration["handlerRef"],
@@ -232,11 +251,16 @@ class WorkerStore:
                 updatedAt=timestamp(now),
                 completeBy=timestamp(deadline),
             )
+            if recovery is not None:
+                job["checkpointRef"] = {
+                    "ownerAgentId": self.store.settings.instance_id,
+                    "artifactId": str(recovery.checkpoint),
+                }
             session = dict(
                 sessionId=str(uuid4()),
                 agentId=job["agentId"],
                 jobId=job["jobId"],
-                generation=1,
+                generation=job["generation"],
                 context=context,
                 role="capability",
                 scopes=["job:input:read", "job:result:write", "job:action:request"],
@@ -248,11 +272,18 @@ class WorkerStore:
             validate_record("JobSessionRecord", session)
             token = secrets.token_urlsafe(32)
             charge(connection, 32768, OUTPUT_BYTES)
+            if recovery is not None and previous is not None:
+                recovery.commit(connection, task, previous)
             connection.execute(
                 text(
                     "INSERT INTO control.worker_jobs VALUES "
                     "(:job,:task,:holder,:generation,:sha,true,CAST(:record AS jsonb),"
-                    "CAST(:session AS jsonb),:result,:delete_by)"
+                    "CAST(:session AS jsonb),:result,:delete_by) "
+                    "ON CONFLICT (task_id) DO UPDATE SET job_id=excluded.job_id,"
+                    "holder=excluded.holder,coordinator_generation=excluded.coordinator_generation,"
+                    "session_sha256=excluded.session_sha256,session_active=excluded.session_active,"
+                    "job=excluded.job,session=excluded.session,result_id=excluded.result_id,"
+                    "delete_by=excluded.delete_by"
                 ),
                 {
                     "job": UUID(job["jobId"]),
@@ -285,10 +316,10 @@ class WorkerStore:
             )
             self.work._save_task(connection, task)
             return (
-                WorkerSession(UUID(job["jobId"]), token, 1, generation),
+                WorkerSession(UUID(job["jobId"]), token, job["generation"], generation),
                 handler,
                 job,
-                task["input"],
+                value,
             )
 
     def context(self, connection: Connection, opaque: object) -> BrokerContext:
@@ -671,8 +702,8 @@ class WorkerStore:
         """Return a stopped task to its reserved place without authorizing code replay.
 
         Installed supervisor compatibility seam only; never accepts worker/peer
-        claims. Checkpoint validation and continuation belong to ticket 18. The
-        retained job fence keeps this pending task recovering until then.
+        claims. The retained job fence keeps this task recovering until the installed
+        recovery boundary validates a compatible checkpoint and current authority.
         """
         if outcome.execution != "stopped" or not outcome.worker_instance:
             raise ServiceFault("supervisor_stop_unknown")

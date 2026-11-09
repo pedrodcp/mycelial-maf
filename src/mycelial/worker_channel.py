@@ -162,9 +162,12 @@ def read_frame(source: BinaryIO) -> bytes:
 class JobChannel:
     """Expose only input, result and broker actions to an installed capability script."""
 
-    def __init__(self, stream: FrameStream, value: Any) -> None:
+    def __init__(
+        self, stream: FrameStream, value: Any, *, checkpoint: Any = None, resuming: bool = False
+    ) -> None:
         """Construct from the runtime's initial input frame using connect()."""
         self.stream, self.input = stream, value
+        self.checkpoint, self.resuming = checkpoint, resuming
 
     @classmethod
     def connect(cls) -> JobChannel:
@@ -173,14 +176,17 @@ class JobChannel:
         frame = decode_body(content)
         stream = FrameStream(frame["jobId"], frame["generation"])
         frame = stream.decode(content)
-        if frame["kind"] != "input":
+        if frame["kind"] not in {"input", "checkpoint_input"}:
             raise ServiceFault("invalid_worker_frame", 400)
         directory = (
             Path("/input") if os.environ.get("MYCELIAL_RESTRICTED_CHANNEL") == "1" else Path.cwd()
         )
-        return cls(
-            stream, unstage(frame["payload"], directory, readonly=directory == Path("/input"))
-        )
+        value = unstage(frame["payload"], directory, readonly=directory == Path("/input"))
+        if frame["kind"] == "checkpoint_input":
+            if not isinstance(value, dict) or set(value) != {"input", "checkpoint"}:
+                raise ServiceFault("invalid_worker_frame", 400)
+            return cls(stream, value["input"], checkpoint=value["checkpoint"], resuming=True)
+        return cls(stream, value)
 
     def result(self, value: Any) -> None:
         """Publish one untrusted result for independent provider schema validation."""

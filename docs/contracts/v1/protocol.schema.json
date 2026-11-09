@@ -1267,9 +1267,10 @@
         "externalEffectState": {
           "enum": [
             "none",
-            "unknown"
+            "unknown",
+            "confirmed_applied"
           ],
-          "description": "Possible dispatched external effects, independent of local or child stopping. No rollback is implied."
+          "description": "External effects observed through installed authoritative adapters, independent of local or child stopping. No rollback is implied."
         }
       },
       "required": [
@@ -7329,7 +7330,8 @@
             "action_request",
             "action_response",
             "result",
-            "stop"
+            "stop",
+            "checkpoint_input"
           ]
         },
         "payload": {

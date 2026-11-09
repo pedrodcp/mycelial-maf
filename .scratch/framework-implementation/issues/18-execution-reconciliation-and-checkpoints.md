@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 17
 Milestone: M3
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementation in progress.
+Updated: 2026-11-09
 
 **What to build:** After restart or lost responses, an owner can inspect reconciled work and resume only when checkpoint compatibility, stopping evidence and current authority permit it.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-09: Claimed from integrated ticket 17 (`cc4e6ab`, PR #18). User authorised recommended boundaries: owner reads through API/SDK/CLI and installed trusted recovery/checkpoint/retry compatibility seams; no peer-supplied recovery authority. Review base `cc4e6ab`. Stop at PR creation.

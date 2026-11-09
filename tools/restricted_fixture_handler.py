@@ -19,6 +19,10 @@ def main() -> None:
     mode = channel.input.get("mode", "plain_echo")
     if mode == "plain_echo":
         channel.result(channel.input)
+    elif mode == "checkpoint":
+        channel.result(
+            {"input": channel.input, "checkpoint": channel.checkpoint, "resuming": channel.resuming}
+        )
     elif mode == "echo":
         channel.result(channel.input["value"])
     elif mode == "slow":

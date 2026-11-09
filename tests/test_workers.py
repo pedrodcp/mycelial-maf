@@ -271,3 +271,23 @@ def test_expired_job_is_identified_as_never_dispatched(tmp_path: Path) -> None:
     with pytest.raises(WorkerNotStarted, match="authority_expired"):
         TrustedProcess().run(handler, specification, {})
     assert not marker.exists()
+
+
+def test_checkpoint_input_keeps_application_input_separate_from_resume_state(
+    tmp_path: Path,
+) -> None:
+    handler = installed(
+        tmp_path,
+        "from mycelial.worker_channel import JobChannel\n"
+        "channel = JobChannel.connect()\n"
+        "assert channel.resuming\n"
+        "assert channel.checkpoint == {'next': 2}\n"
+        "channel.result(channel.input)\n",
+    )
+    record = job()
+    record["checkpointRef"] = {"ownerAgentId": str(uuid4()), "artifactId": str(uuid4())}
+    outcome = TrustedProcess().run(
+        handler, record, {"input": {"message": "original"}, "checkpoint": {"next": 2}}
+    )
+    assert outcome.execution == "completed"
+    assert outcome.output == {"message": "original"}

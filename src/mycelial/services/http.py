@@ -434,6 +434,19 @@ def create_app(
                 raise ServiceFault("execution_boundary_unavailable")
             return JSONResponse(await shared.run(workers.scheduler.read, identity))
 
+        @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}/recovery")
+        async def owner_recovery(request: Request, agent_id: str, task_id: str) -> JSONResponse:
+            from mycelial.services.recovery import ExecutionRecovery
+
+            identity = await owner_identity(request, agent_id)
+            if workers is None:
+                raise ServiceFault("execution_boundary_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    ExecutionRecovery(workers).read, identity, approval_identifier(task_id)
+                )
+            )
+
         @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}/scheduling")
         async def owner_scheduling(request: Request, agent_id: str, task_id: str) -> JSONResponse:
             identity = await owner_identity(request, agent_id)
