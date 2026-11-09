@@ -7,6 +7,6 @@ E     Actual message: 'coordinator_fenced'</failure></testcase><testcase classna
     assert result["state"] == "accepted", result
 E   AssertionError: {'state': 'unfulfilled', 'reason': 'expired', 'retryOf': 'c8fc0c84-8f26-41e4-a983-7cb6bf59b858', 'acceptBy': '2026-11-09T15:29:59.235979Z', ...}
 E   assert 'unfulfilled' == 'accepted'
-E     
+E
 E     - accepted
 E     + unfulfilled</failure></testcase></testsuite></testsuites>

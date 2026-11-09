@@ -65,5 +65,6 @@
   "hostedActionsUsed": false,
   "paidInfrastructureUsed": false,
   "dependenciesChanged": false,
-  "newDependencyAuditRun": false
+  "newDependencyAuditRun": false,
+  "reportNormalization": "Trailing whitespace removed from three retained failure reports/logs for repository hygiene; outcomes unchanged."
 }

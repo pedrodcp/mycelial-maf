@@ -2,6 +2,6 @@
     assert result["state"] == "accepted", result
 E   AssertionError: {'state': 'uncertain', 'retryOf': '8be800eb-0b3a-4b08-abb9-ad70922ad4e7', 'acceptBy': '2026-11-09T15:59:21.981627Z', 'completeBy': '2026-11-09T16:02:01.981627Z', ...}
 E   assert 'uncertain' == 'accepted'
-E     
+E
 E     - accepted
 E     + uncertain</failure></testcase><testcase classname="tests.integration.test_recovery_postgres" name="test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1]" time="28.612" /><testcase classname="tests.integration.test_recovery_postgres" name="test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2]" time="69.053" /><testcase classname="tests.integration.test_recovery_postgres" name="test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60]" time="46.275" /></testsuite></testsuites>
