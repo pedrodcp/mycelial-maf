@@ -1,0 +1,12 @@
+{
+  "python": "3.14.7",
+  "implementation": "CPython",
+  "gilDisabled": false,
+  "operatingSystem": "Linux",
+  "kernelRelease": "6.8.0-149-generic",
+  "architecture": "aarch64",
+  "interpreterOpenSSL": "OpenSSL 3.5.9 29 Sep 2026",
+  "cryptographyOpenSSL": "OpenSSL 4.0.3 29 Sep 2026",
+  "libpqVersion": 180006,
+  "psycopgImplementation": "binary"
+}

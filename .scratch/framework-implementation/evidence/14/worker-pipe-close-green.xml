@@ -1,0 +1,2 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="0" skipped="0" tests="1" time="3.251" timestamp="2026-11-09T10:23:25.069359+00:00"><testcase classname="tests.test_workers" name="test_supervisor_deadline_stops_worker_that_never_reads_input" time="2.202" /></testsuite></testsuites>

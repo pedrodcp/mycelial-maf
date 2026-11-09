@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="95.500" timestamp="2026-11-09T09:25:24.950522+00:00"><testcase classname="tests.integration.test_workers_postgres" name="test_runtime_loss_retains_interrupted_work_without_relaunch[60]" time="94.389"><failure message="mycelial.services.settings.ServiceFault: temporarily_unavailable">tests/integration/test_workers_postgres.py:233: in test_runtime_loss_retains_interrupted_work_without_relaunch
+    if client.task(task_id)["executionObservation"]["state"] == "running":
+       ^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/worker_client.py:44: in task
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:77: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</failure></testcase></testsuite></testsuites>

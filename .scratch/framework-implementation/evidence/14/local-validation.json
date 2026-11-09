@@ -1,0 +1,23 @@
+{
+  "sourceCommit": "2b6f3ba6697a58646612af862ee97d5aad3b979e",
+  "platform": "macOS ARM64",
+  "python": "3.14.7",
+  "uv": "0.13.7",
+  "fullChecks": {
+    "passed": 166,
+    "skipped": 174,
+    "seconds": 107.324,
+    "format": true,
+    "ruff": true,
+    "strictMypy": true,
+    "imports": true,
+    "contractsAndSpec": true
+  },
+  "frozenBuild": true,
+  "wheelSha256": "f854939eb3cb7789c0dc3bcac9a3c1311e132e7dbad184ddfa4cf4000b631a2b",
+  "linuxWheelMatches": true,
+  "notes": [
+    "174 explicit Linux-only integration cases are not counted as local passes.",
+    "No GitHub Actions were used. Component checks do not establish restricted Linux sandbox, workload or release qualification."
+  ]
+}

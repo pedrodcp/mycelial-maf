@@ -1,0 +1,31 @@
+{
+  "sourceCommit": "2b6f3ba6697a58646612af862ee97d5aad3b979e",
+  "os": {
+    "PRETTY_NAME": "Ubuntu 24.04.5 LTS",
+    "VERSION_ID": "24.04",
+    "ID": "ubuntu"
+  },
+  "architecture": "aarch64",
+  "kernel": "6.8.0-149-generic",
+  "cpus": 4,
+  "allocatedMemoryGiB": 6,
+  "allocatedDiskGiB": 32,
+  "containerEngine": {
+    "version": "29.9.3",
+    "cgroupVersion": "2",
+    "cgroupDriver": "systemd",
+    "rootless": false
+  },
+  "python": "3.14.7",
+  "uv": "uv 0.13.7 (aarch64-unknown-linux-gnu)",
+  "runtimeWheelSha256": "f854939eb3cb7789c0dc3bcac9a3c1311e132e7dbad184ddfa4cf4000b631a2b",
+  "workerFixture": {
+    "memoryMiB": 768,
+    "cpus": 2,
+    "pidLimit": 128,
+    "tmpfsMiB": 64,
+    "workerAddressSpaceMiB": 256,
+    "workerFileMiB": 16
+  },
+  "scope": "Local trusted-process/PostgreSQL/Keycloak component compatibility, not rootless sandbox, workload or release qualification."
+}
