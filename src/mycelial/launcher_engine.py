@@ -275,9 +275,11 @@ class RootlessEngine:
         decode_value(result, max_bytes=OUTPUT_BYTES)
         return result
 
-    def stop(self, identifier: str) -> bool:
+    def stop(self, identifier: str, *, deadline: float | None = None) -> bool:
         """Observe stopped state after bounded cooperative/forced stopping; errors stay unknown."""
         started = time.monotonic()
+        deadline = started + 10 if deadline is None else deadline
+        cooperative_deadline = min(started + 5, deadline)
 
         def remaining(end: float, maximum: float) -> float:
             value = min(maximum, end - time.monotonic())
@@ -286,14 +288,18 @@ class RootlessEngine:
             return value
 
         try:
-            if self.inspect(identifier, timeout=remaining(started + 5, 1))["State"]["Running"]:
-                self.command("stop", "--time=4", identifier, timeout=remaining(started + 5, 5))
-            state = self.inspect(identifier, timeout=remaining(started + 10, 1))["State"]
+            if self.inspect(identifier, timeout=remaining(cooperative_deadline, 1))["State"][
+                "Running"
+            ]:
+                self.command(
+                    "stop", "--time=4", identifier, timeout=remaining(cooperative_deadline, 5)
+                )
+            state = self.inspect(identifier, timeout=remaining(deadline, 1))["State"]
             return not state["Running"] and state["Status"] in {"exited", "created", "dead"}
         except ServiceFault:
             try:
-                self.command("kill", identifier, timeout=remaining(started + 10, 2))
-                return not self.inspect(identifier, timeout=remaining(started + 10, 5))["State"][
+                self.command("kill", identifier, timeout=remaining(deadline, 2))
+                return not self.inspect(identifier, timeout=remaining(deadline, 5))["State"][
                     "Running"
                 ]
             except ServiceFault:

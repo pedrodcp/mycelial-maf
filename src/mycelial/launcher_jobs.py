@@ -240,26 +240,42 @@ class LauncherJob:
         """Use independent engine control, never wait for a worker-held channel lock."""
         # Concurrent stop calls are safe at the engine. Avoid the relay lock: a
         # hostile child refusing stdin must not block deadline enforcement.
+        deadline = time.monotonic() + 10
         with self.authority_lock:
             self.stopping.set()
-        with self.stop_lock, self.launch_lock:
-            if self.finished.is_set():
-                return self.outcome
-            stopped = self.identifier is not None and self.engine.stop(self.identifier)
-            if stopped:
-                self.outcome = {
-                    "execution": "completed" if reason is None else "failed",
-                    "reason": reason,
-                    "worker_instance": "rootless-container:" + str(self.identifier),
-                }
-                with (self.directory / ".stopped").open("xb") as evidence:
-                    evidence.write(rfc8785.dumps(self.outcome))
-                    evidence.flush()
-                    os.fsync(evidence.fileno())
-            self.finished.set()
-            if self.process is not None:
-                self.process.terminate()
+        if not self.stop_lock.acquire(timeout=max(0, deadline - time.monotonic())):
             return self.outcome
+        try:
+            if not self.launch_lock.acquire(timeout=max(0, deadline - time.monotonic())):
+                return self.outcome
+            try:
+                return self._stop(reason, deadline)
+            finally:
+                self.launch_lock.release()
+        finally:
+            self.stop_lock.release()
+
+    def _stop(self, reason: str | None, deadline: float) -> dict[str, Any]:
+        """Observe stopping while holding only bounded start/stop serialization locks."""
+        if self.finished.is_set():
+            return self.outcome
+        stopped = self.identifier is not None and self.engine.stop(
+            self.identifier, deadline=deadline
+        )
+        if stopped:
+            self.outcome = {
+                "execution": "completed" if reason is None else "failed",
+                "reason": reason,
+                "worker_instance": "rootless-container:" + str(self.identifier),
+            }
+            with (self.directory / ".stopped").open("xb") as evidence:
+                evidence.write(rfc8785.dumps(self.outcome))
+                evidence.flush()
+                os.fsync(evidence.fileno())
+        self.finished.set()
+        if self.process is not None:
+            self.process.terminate()
+        return self.outcome
 
 
 class Launcher:
