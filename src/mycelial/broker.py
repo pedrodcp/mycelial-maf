@@ -88,7 +88,7 @@ class OperationRegistry:
 
     def __init__(self, manifests: tuple[OperationManifest, ...]) -> None:
         """Install at most 64 exact definitions; never import extension code or resolve secrets."""
-        if not 1 <= len(manifests) <= 64:
+        if not 0 <= len(manifests) <= 64:
             raise ValueError("bounded_installed_operations_required")
         self._definitions: dict[tuple[str, str, str], bytes] = {}
         versions: set[tuple[str, str]] = set()

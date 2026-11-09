@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 13
 Milestone: M3
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/14-trusted-process-workers`; implementation in progress.
+Updated: 2026-11-09
 
 **What to build:** A developer runs an installed capability in a separate trusted-development process and retrieves its asynchronous progress/result through authorised public interfaces.
 
@@ -36,5 +36,7 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
 ## Comments
+
+- 2026-11-09: Claimed after ticket 13 merged at `8eb7da44a4230f3c33fca448b8ed1e9e0438760f`. Validate locally without GitHub Actions, create a feature PR into `develop`, then stop without merging as requested.
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.

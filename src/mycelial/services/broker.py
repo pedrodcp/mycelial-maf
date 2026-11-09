@@ -82,12 +82,14 @@ class ProtectedBroker:
         context_authority: ContextAuthority | None = None,
         secret_resolver: Callable[[str], str | None] | None = None,
         compatibility_only: bool = False,
+        worker_sessions: bool = False,
     ) -> None:
         """Require explicit installed harness authority until the worker boundary lands."""
         self.store, self.registry, self.http = store, registry, http
         self.authority, self.context_authority = authority, context_authority
         self.secret_resolver = secret_resolver
         self.compatibility_only = compatibility_only
+        self.worker_sessions = worker_sessions
         self.policy = PolicyStore(store)
         self.approvals = ApprovalStore(store)
         self.agent = UUID(store.settings.instance_id)
@@ -98,7 +100,7 @@ class ProtectedBroker:
         connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
 
     def _context(self, connection: Connection, session: object) -> BrokerContext:
-        if not self.compatibility_only or self.context_authority is None:
+        if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:
             raise ServiceFault("execution_boundary_unavailable", 403)
         context = self.context_authority(connection, session)
         job = bounded_model(context.job)
@@ -275,7 +277,7 @@ class ProtectedBroker:
         purpose: str = "work",
     ) -> BrokerRecord:
         """Record once, claim once and return ledger state on every duplicate submission."""
-        if not self.compatibility_only or self.context_authority is None:
+        if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:
             raise ServiceFault("execution_boundary_unavailable", 403)
         if type(action_key) is not str or not 1 <= len(action_key) <= 256:
             raise ServiceFault("invalid_request", 400)
@@ -439,7 +441,7 @@ class ProtectedBroker:
 
     def resume_approval(self, session: object, identifier: UUID) -> BrokerRecord:
         """Explicitly resume retained intent; granting approval never launches work."""
-        if not self.compatibility_only or self.context_authority is None:
+        if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:
             raise ServiceFault("execution_boundary_unavailable", 403)
         try:
             with self.store.pools.ordinary.begin() as connection:

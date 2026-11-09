@@ -12,6 +12,12 @@
 
 Follow `CONTRIBUTING.md`: create `codex/<topic>` branches from `develop`, target feature pull requests at `develop`, and use merge commits for releases from `develop` into `main`. Keep implementation work within the approved specification and resolve open design decisions before implementing dependent behaviour.
 
+## Validation while GitHub Actions is unavailable
+
+- Run validation locally, including the existing local Linux compatibility VM when required. Do not dispatch GitHub Actions for validation.
+- Include `[skip ci]` in commits and PR titles while this block remains in effect.
+- Record exact commands, configuration, results and skipped checks in the PR. Local component validation does not establish Linux sandbox, workload or release qualification.
+
 ## Agent skills
 
 ### Issue tracker

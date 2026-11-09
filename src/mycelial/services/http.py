@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -35,6 +35,7 @@ from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import capability_path_parts, definition_path_parts, error_body
 from mycelial.services.work import WorkStore
+from mycelial.services.workers import WorkerStore
 
 
 class RateGate:
@@ -354,6 +355,7 @@ def create_app(
     disclosures: DisclosureStore | None = None,
     disclosure_inbox: DisclosureInbox | None = None,
     work: WorkStore | None = None,
+    workers: WorkerStore | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -424,6 +426,25 @@ def create_app(
             if not shared.principal.allow(str(identity.principal_id)):
                 raise ServiceFault("rate_limited", 429)
             return identity
+
+        @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}")
+        async def owner_task(request: Request, agent_id: str, task_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if workers is None:
+                raise ServiceFault("execution_boundary_unavailable")
+            return JSONResponse(
+                await shared.run(workers.owner_read, identity, approval_identifier(task_id))
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}/result")
+        async def owner_result(request: Request, agent_id: str, task_id: str) -> Response:
+            identity = await owner_identity(request, agent_id)
+            if workers is None:
+                raise ServiceFault("execution_boundary_unavailable")
+            content = await shared.run(
+                lambda: workers.owner_read(identity, approval_identifier(task_id), result=True)
+            )
+            return Response(content=content, media_type="application/octet-stream")
 
         @app.post("/v1/owner/agents/{agent_id}/definitions")
         async def register_definition(request: Request, agent_id: str) -> JSONResponse:

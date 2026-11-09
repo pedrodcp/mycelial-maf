@@ -454,6 +454,14 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
             directory / "work-contracts.json", Path(settings.work_contract_profile).read_bytes()
         )
         data["work_contract_profile"] = "/service/work-contracts.json"
+    if settings.worker_catalog is not None:
+        catalog = json.loads(Path(settings.worker_catalog).read_bytes())
+        for index, entry in enumerate(catalog["handlers"]):
+            name = f"worker-{index}.py"
+            write_private(directory / name, Path(entry["script"]).read_bytes())
+            entry["script"] = f"/service/{name}"
+        write_private(directory / "workers.json", json.dumps(catalog))
+        data["worker_catalog"] = "/service/workers.json"
     configuration = ServiceSettings.model_validate(data)
     write_config(directory / "service.toml", configuration)
     name = f"mycelial-service-{uuid4().hex}"
