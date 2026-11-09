@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-08. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–13 complete. Ticket 13 is locally qualified and independently reviewed for [PR #14](https://github.com/pedrodcp/mycelial-maf/pull/14) into `develop`. User authorized green-validation squash merges; no GitHub Actions were used.
+Updated: 2026-11-09. User-approved breakdown: 40 implementation tickets.
+Status: tickets 01–13 complete. Ticket 14 is implemented, independently reviewed and locally qualified; awaiting PR review/integration into `develop`. This run stops at PR creation without merging. No GitHub Actions were used.
 
 ## Source and working rules
 
@@ -349,3 +349,20 @@ report zero residual findings; frozen builds/wheels and the dependency audit pas
 implemented boundaries. The earlier local authentication observation remains
 [unconfirmed and tracked](follow-ups/local-qualification-401.md). No Actions used.
 Worker, planner, reporting and whole deployment/release/workload gates remain pending.
+
+## Ticket 14 qualification and stopping point
+
+[Trusted-process workers](issues/14-trusted-process-workers.md), source `2b6f3ba`,
+pass 166 frozen quality tests on each macOS and Linux plus all 7 worker integration
+cases. The full 174-case integration matrix passed at `c1b0300`; after the final
+worker-only pipe cleanup, affected worker cases and full quality checks were repeated.
+Matching builds, the frozen
+dependency audit and both independent review axes pass. [Exact PR evidence](14-pr.md),
+[review](reviews/14-code-review.md), [qualification](evidence/14/qualification.json)
+and [acceptance mapping](evidence/14/acceptance-mapping.json) retain boundaries,
+commands and the resolved staging, composite-fixture OOM and cold-start lock regressions.
+
+The user's current instruction is to create the feature PR into `develop` and stop
+without merging. Ticket 15 remains unclaimed pending integration of 14. This is
+trusted-development component compatibility, not restricted Linux host isolation,
+rootless deployment, workload, soak or release qualification. No Actions were used.

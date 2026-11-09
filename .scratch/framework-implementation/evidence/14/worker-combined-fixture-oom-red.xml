@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="209.089" timestamp="2026-11-09T09:12:40.017573+00:00"><testcase classname="tests.integration.test_workers_postgres" name="test_activated_worker_completes_and_owner_result_survives_restart[echo-60]" time="110.340" /><testcase classname="tests.integration.test_workers_postgres" name="test_activated_worker_completes_and_owner_result_survives_restart[invalid_schema-60]" time="49.773" /><testcase classname="tests.integration.test_workers_postgres" name="test_activated_worker_completes_and_owner_result_survives_restart[staged-60]" time="47.968"><failure message="mycelial.services.settings.ServiceFault: temporarily_unavailable">tests/integration/test_workers_postgres.py:169: in test_activated_worker_completes_and_owner_result_survives_restart
+    task = client.task(task_id)
+           ^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/worker_client.py:44: in task
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:64: in authenticated_request
+    raise ServiceFault("temporarily_unavailable") from None
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</failure></testcase></testsuite></testsuites>

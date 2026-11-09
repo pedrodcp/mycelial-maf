@@ -25,6 +25,7 @@ class IdentityResponse:
     status: int
     headers: httpx2.Headers
     data: dict[str, Any]
+    content: bytes = b""
 
 
 class IdentityHttp:
@@ -36,14 +37,18 @@ class IdentityHttp:
         transport: httpx2.AsyncBaseTransport | None = None,
         *,
         response_limit: int = 65536,
+        binary_response: bool = False,
         request_deadline: Literal[5, 10] = 5,
     ) -> None:
         """Bound synchronous callers while async cancellation covers headers and body."""
-        if response_limit not in {65536, 1048576}:
+        if response_limit not in {65536, 1048576} and not (
+            binary_response and response_limit == 16777216
+        ):
             raise ValueError("invalid_transport_response_limit")
         if request_deadline not in {5, 10}:
             raise ValueError("invalid_transport_deadline")
         self._response_limit = response_limit
+        self._binary_response = binary_response
         self._request_deadline = request_deadline
         self._io_timeout = 10 if request_deadline == 10 else 2
         self._tls = tls or ssl.create_default_context()
@@ -144,7 +149,9 @@ class IdentityHttp:
                                 },
                                 extensions={"sni_hostname": original.host},
                             ) as response:
-                                return await _read_response(response, self._response_limit)
+                                return await _read_response(
+                                    response, self._response_limit, binary=self._binary_response
+                                )
                         except httpx2.ConnectError, httpx2.ConnectTimeout:
                             # Only failures before HTTP dispatch may try another
                             # address. Never retry uncertain POST delivery here.
@@ -154,7 +161,9 @@ class IdentityHttp:
             raise IdentityUnavailable("identity_endpoint_unavailable") from None
 
 
-async def _read_response(response: httpx2.Response, limit: int = 65536) -> IdentityResponse:
+async def _read_response(
+    response: httpx2.Response, limit: int = 65536, *, binary: bool = False
+) -> IdentityResponse:
     if (
         len(response.headers.raw) > 100
         or sum(len(k) + len(v) for k, v in response.headers.raw) > 16384
@@ -162,11 +171,15 @@ async def _read_response(response: httpx2.Response, limit: int = 65536) -> Ident
         or len(response.headers.get_list("dpop-nonce")) > 1
     ):
         raise IdentityUnavailable("identity_response_invalid")
+    if binary and response.status_code != 200:
+        limit = min(limit, 65536)
     body = bytearray()
     async for chunk in response.aiter_bytes():
         body.extend(chunk)
         if len(body) > limit:
             raise IdentityUnavailable("identity_response_limit")
+    if binary and response.status_code == 200:
+        return IdentityResponse(response.status_code, response.headers, {}, bytes(body))
     data = (
         {}
         if not body and response.status_code in {200, 204}

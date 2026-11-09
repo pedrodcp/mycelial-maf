@@ -1,0 +1,101 @@
+"""Watch one trusted process independently of runtime availability; hold no credentials."""
+
+from __future__ import annotations
+
+import os
+import selectors
+import signal
+import subprocess
+import sys
+import threading
+import time
+from datetime import UTC, datetime
+
+from mycelial.worker_channel import OUTPUT_BYTES
+
+
+def main() -> int:
+    """Relay bounded pipes, stopping the entire child group on EOF or original deadline."""
+    script, expires = sys.argv[1:]
+    remaining = (datetime.fromisoformat(expires) - datetime.now(UTC)).total_seconds()
+    if remaining <= 0:
+        return 2
+    deadline = time.monotonic() + remaining
+    process = subprocess.Popen(  # noqa: S603 - fixed interpreter, verified operator-installed script
+        [sys.executable, "-I", "-B", "-m", "mycelial._worker_entrypoint", script],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env={"PYTHONMALLOC": "malloc"},
+        close_fds=True,
+        start_new_session=True,
+    )
+    if process.stdin is None or process.stdout is None or process.stderr is None:
+        raise RuntimeError("worker_pipes_unavailable")
+
+    def expire() -> None:
+        # Separate from relay I/O: a child refusing input or a dead runtime not
+        # draining output must never prevent enforcement of the fixed deadline.
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        try:
+            process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            os._exit(124)
+        os._exit(2)
+
+    watchdog = threading.Timer(remaining, expire)
+    watchdog.daemon = True
+    try:
+        watchdog.start()
+    except RuntimeError:
+        expire()
+    signal.signal(signal.SIGTERM, lambda *_: expire())
+    output = logs = 0
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(sys.stdin.buffer, selectors.EVENT_READ, "runtime")
+            selector.register(process.stdout, selectors.EVENT_READ, "worker")
+            selector.register(process.stderr, selectors.EVENT_READ, "log")
+            while time.monotonic() < deadline:
+                for key, _ in selector.select(min(0.1, max(0, deadline - time.monotonic()))):
+                    data = os.read(key.fd, 65536)
+                    if not data:
+                        if key.data == "runtime":
+                            return 2
+                        selector.unregister(key.fileobj)
+                        continue
+                    if key.data == "worker":
+                        output += len(data)
+                        if output > OUTPUT_BYTES:
+                            return 2
+                        sys.stdout.buffer.write(data)
+                        sys.stdout.buffer.flush()
+                    elif key.data == "log":
+                        logs += len(data)
+                        if logs > 65536:
+                            return 2
+                    else:
+                        process.stdin.write(data)
+                        process.stdin.flush()
+                if process.poll() is not None and len(selector.get_map()) == 1:
+                    return int(process.returncode)
+        return 2
+    except OSError, ValueError:
+        return 2
+    finally:
+        watchdog.cancel()
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+        process.stdin.close()
+        process.stdout.close()
+        process.stderr.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

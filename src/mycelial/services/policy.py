@@ -68,7 +68,9 @@ class PolicyStore:
     def _target(self, suffix: str) -> CommandTarget:
         return CommandTarget("POST", self.base + suffix, "owner:policy:manage", self.agent, {})
 
-    def _validate(self, registration: dict[str, Any]) -> dict[str, str]:
+    def _validate(
+        self, registration: dict[str, Any], *, check_schemas: bool = True
+    ) -> dict[str, str]:
         registration = bounded_model(registration)
         validate_record("DefinitionRegistration", registration)
         kind, body = registration["kind"], registration["body"]
@@ -87,7 +89,7 @@ class PolicyStore:
         if self_ref is not None and self_ref != reference:
             raise ServiceFault("invalid_request", 400)
         schemas = [body[key] for key in ("inputSchema", "outputSchema") if key in body]
-        if schemas:
+        if schemas and check_schemas:
             validate_schemas(schemas)
         return reference
 
@@ -384,7 +386,13 @@ class PolicyStore:
         registration = self._body(connection, reference)
         if registration["kind"] != kind:
             raise ServiceFault("definition_unavailable", 403)
-        self._validate(registration)
+        # Registration validates application schemas before storing immutable
+        # content. _body rechecks its exact digest on every read. Do not launch
+        # a cold schema helper while holding the global storage lock: that can
+        # block fresh authentication proofs past their control-query deadline.
+        # Shape, owner, fingerprint and current activation/revocation checks
+        # still run here; job input/output validation remains independent.
+        self._validate(registration, check_schemas=False)
         return dict(registration["body"])
 
     def current(self, connection: Connection, kind: str) -> tuple[dict[str, Any], dict[str, Any]]:

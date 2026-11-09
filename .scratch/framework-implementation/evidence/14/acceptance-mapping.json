@@ -1,0 +1,12 @@
+{
+  "scope": "Ticket 14 contribution only: trusted-development execution, public owner HTTP/SDK progress and result retrieval, and scoped real-process/PostgreSQL broker/session/restart harness. This does not complete either-profile integrated acceptance or restricted Linux isolation. CLI commands are wired to the owner SDK; successful native-login CLI result download is not independently exercised in this slice.",
+  "A01": ["test_activated_worker_completes_and_owner_result_survives_restart"],
+  "A04": ["test_activated_worker_completes_and_owner_result_survives_restart", "test_runtime_loss_retains_interrupted_work_without_relaunch"],
+  "A14": ["test_activated_worker_completes_and_owner_result_survives_restart[invalid_schema-60]", "test_staged_output_is_checked_against_its_contract"],
+  "A25": ["test_installed_worker_is_separate_and_receives_only_job_input"],
+  "A52": ["test_activated_worker_completes_and_owner_result_survives_restart", "test_supervisor_deadline_stops_worker_that_never_reads_input", "test_invalid_frames_never_produce_success_or_dispatch", "test_malformed_staged_reference_fails_only_the_job", "test_job_staging_has_an_aggregate_storage_bound", "test_consumed_staging_is_reclaimed_between_transfers"],
+  "A53": ["test_worker_action_uses_durable_broker_with_current_session", "test_replaced_authority_denies_next_protected_action"],
+  "A62": ["test_session_replacement_and_duplicate_launch_are_fenced", "test_invalid_frames_never_produce_success_or_dispatch"],
+  "A80": ["test_owner_result_sdk_preserves_safe_error_categories", "test_activated_worker_completes_and_owner_result_survives_restart"],
+  "deferred": ["restricted Linux host isolation and supervisor transport", "fair scheduler", "peer artifact streaming and physical retention cleanup", "checkpoint continuation, distributed reconciliation and report/cancellation transport", "whole workload, soak, rootless deployment and release qualification"]
+}

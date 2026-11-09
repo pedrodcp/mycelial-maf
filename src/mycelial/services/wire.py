@@ -26,9 +26,9 @@ def _constant(value: str) -> None:
     raise ValueError
 
 
-def decode_value(value: bytes) -> Any:
+def decode_value(value: bytes, *, max_bytes: int = 1048576) -> Any:
     """Parse one standalone bounded JSON value without coercion or wrapper concatenation."""
-    if len(value) > 1048576:
+    if not 1 <= max_bytes <= 16777216 or len(value) > max_bytes:
         raise ServiceFault("payload_too_large", 413)
     try:
         result = json.loads(value, object_pairs_hook=_pairs, parse_constant=_constant)

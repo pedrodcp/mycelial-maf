@@ -17,6 +17,7 @@ from typing import Any
 from uuid import UUID
 
 import uvicorn
+from sqlalchemy.exc import SQLAlchemyError
 from uvicorn.protocols.http.h11_impl import H11Protocol
 from uvicorn.server import ServerState
 
@@ -41,6 +42,8 @@ from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
 from mycelial.services.work import WorkStore
 from mycelial.services.work_contracts import WorkContracts
+from mycelial.services.worker_catalog import WorkerCatalog
+from mycelial.services.workers import WorkerStore
 
 
 class DeadlineH11Protocol(H11Protocol):
@@ -174,6 +177,7 @@ async def _serve(
     authority: LiveAuthority | None = None,
     publisher: MembershipPublisher | None = None,
     work: WorkStore | None = None,
+    workers: WorkerStore | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -225,6 +229,20 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(admit_work()))
+        if workers is not None:
+
+            async def execute_work() -> None:
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(workers.poll, control=False)
+                    except ServiceFault, SQLAlchemyError:
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(execute_work()))
         if authority is not None:
 
             async def reconcile() -> None:
@@ -287,6 +305,7 @@ def serve(settings: ServiceSettings) -> None:
     network_session = None
     peer_clients = None
     work = None
+    workers = None
     publisher = None
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
     try:
@@ -345,6 +364,8 @@ def serve(settings: ServiceSettings) -> None:
                 authority,
                 fence=coordinator.fence,
             )
+        if work is not None:
+            workers = WorkerStore(work, WorkerCatalog(settings.worker_catalog))
         capacity = IngressCapacity(log_descriptor=1)
         applications = (
             create_app(
@@ -359,6 +380,7 @@ def serve(settings: ServiceSettings) -> None:
                 goals=GoalStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
                 work=work,
+                workers=workers,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
                 allocations=AllocationStore(GoalStore(store), authority)
                 if settings.kind == "agent"
@@ -376,6 +398,7 @@ def serve(settings: ServiceSettings) -> None:
                 goals=GoalStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
                 work=work,
+                workers=workers,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
                 allocations=AllocationStore(GoalStore(store), authority)
                 if settings.kind == "agent"
@@ -391,6 +414,7 @@ def serve(settings: ServiceSettings) -> None:
                 authority,
                 publisher,
                 work,
+                workers,
             )
         )
     finally:
@@ -400,6 +424,8 @@ def serve(settings: ServiceSettings) -> None:
             runtime.close()
         if publisher is not None:
             publisher.close()
+        if workers is not None:
+            workers.close()
         if work is not None:
             work.close()
         if peer_clients is not None:

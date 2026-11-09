@@ -454,10 +454,27 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
             directory / "work-contracts.json", Path(settings.work_contract_profile).read_bytes()
         )
         data["work_contract_profile"] = "/service/work-contracts.json"
+    if settings.worker_catalog is not None:
+        catalog = json.loads(Path(settings.worker_catalog).read_bytes())
+        for index, entry in enumerate(catalog["handlers"]):
+            name = f"worker-{index}.py"
+            write_private(directory / name, Path(entry["script"]).read_bytes())
+            entry["script"] = f"/service/{name}"
+        write_private(directory / "workers.json", json.dumps(catalog))
+        data["worker_catalog"] = "/service/workers.json"
     configuration = ServiceSettings.model_validate(data)
     write_config(directory / "service.toml", configuration)
     name = f"mycelial-service-{uuid4().hex}"
     fixture.containers.append(name)
+    memory = "256m" if settings.kind == "agent" else "512m"
+    cpus = "1" if settings.kind == "agent" else "2"
+    scratch = "16m"
+    if settings.worker_catalog is not None:
+        # This trusted-development fixture shares one cgroup across the runtime,
+        # supervisor and worker/schema helper. It is not the production layout
+        # of separately bounded agent and worker containers. Keep room for each
+        # process and staged content; the worker's own limits still apply.
+        memory, cpus, scratch = "768m", "2", "64m"
     fixture.docker(
         "run",
         "--detach",
@@ -475,13 +492,13 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
         "--security-opt",
         f"seccomp={ROOT / 'deploy/seccomp-service.json'}",
         "--memory",
-        "256m" if settings.kind == "agent" else "512m",
+        memory,
         "--cpus",
-        "1" if settings.kind == "agent" else "2",
+        cpus,
         "--pids-limit",
         "128",
         "--tmpfs",
-        "/tmp:rw,noexec,nosuid,nodev,size=16m",  # noqa: S108 - isolated container tmpfs
+        f"/tmp:rw,noexec,nosuid,nodev,size={scratch}",  # noqa: S108 - isolated container tmpfs
         "--log-driver",
         "local",
         "--log-opt",

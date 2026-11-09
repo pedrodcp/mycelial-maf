@@ -42,21 +42,35 @@ def validate_schemas(schemas: list[dict[str, Any] | bool]) -> None:
             _VALID_SCHEMAS.popitem(last=False)
 
 
-def validate_instance(schema: dict[str, Any] | bool, value: Any) -> None:
+def validate_instance(
+    schema: dict[str, Any] | bool, value: Any, *, max_bytes: int = 1048576
+) -> None:
     """Bound custom regex/schema work while validating one untrusted value."""
     if len(rfc8785.dumps(schema)) > 262144:
         raise ServiceFault("payload_too_large", 413)
-    _validate(rfc8785.dumps({"schema": schema, "instance": value}))
+    if max_bytes not in {1048576, 16777216} or len(rfc8785.dumps(value)) > max_bytes:
+        raise ServiceFault("payload_too_large", 413)
+    _validate(
+        rfc8785.dumps({"schema": schema, "instance": value}), large_instance=max_bytes > 1048576
+    )
 
 
-def _validate(content: bytes) -> None:
-    if len(content) > 1048576:
+def _validate(content: bytes, *, large_instance: bool = False) -> None:
+    if len(content) > (17040384 if large_instance else 1048576):
         raise ServiceFault("payload_too_large", 413)
     if not _SLOT.acquire(blocking=False):
         raise ServiceFault("rate_limited", 429)
     try:
-        result = subprocess.run(
-            [sys.executable, "-B", "-s", "-P", "-m", "mycelial._schema_check"],
+        result = subprocess.run(  # noqa: S603 - fixed helper and trusted size-profile flag
+            [
+                sys.executable,
+                "-B",
+                "-s",
+                "-P",
+                "-m",
+                "mycelial._schema_check",
+                *(["--large-instance"] if large_instance else []),
+            ],
             input=content,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

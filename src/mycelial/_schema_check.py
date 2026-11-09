@@ -78,8 +78,9 @@ def main() -> int:
         # cannot evade or exhaust this fixed address-space budget before parsing.
         resource.setrlimit(resource.RLIMIT_AS, (256 * 1048576, 256 * 1048576))
     try:
-        value = sys.stdin.buffer.read(1048577)
-        if len(value) > 1048576:
+        limit = 17040384 if sys.argv[1:] == ["--large-instance"] else 1048576
+        value = sys.stdin.buffer.read(limit + 1)
+        if len(value) > limit:
             return 1
         schemas = json.loads(value)
         if isinstance(schemas, dict) and set(schemas) == {"schema", "instance"}:
@@ -89,6 +90,8 @@ def main() -> int:
                 schema, registry=Registry(), format_checker=FormatChecker()
             ).validate(schemas["instance"])
             return 0
+        if limit != 1048576:
+            return 1
         if not isinstance(schemas, list) or not 1 <= len(schemas) <= 4:
             return 1
         for schema in schemas:

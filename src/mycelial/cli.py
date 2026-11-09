@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import ssl
 import sys
 from importlib.metadata import version
@@ -16,7 +17,7 @@ from mycelial.identity.configuration import load_management_profile
 from mycelial.identity.human import HumanLogin
 from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
-from mycelial.services import approval_cli, goal_cli, network_cli, policy_cli
+from mycelial.services import approval_cli, goal_cli, network_cli, policy_cli, worker_cli
 from mycelial.services.approval_client import ApprovalClient
 from mycelial.services.client import DiagnosticsClient
 from mycelial.services.database import migrate
@@ -30,6 +31,7 @@ from mycelial.services.settings import (
     load_database_settings,
     load_settings,
 )
+from mycelial.services.worker_client import WorkerClient
 
 
 def main() -> int:
@@ -94,6 +96,7 @@ def main() -> int:
     policy_cli.register(commands)
     approval_cli.register(commands)
     goal_cli.register(commands)
+    worker_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
@@ -126,7 +129,28 @@ def main() -> int:
         )
         keys = TrustedIssuerKeys(profile.issuer, tls=tls)
         login = HumanLogin(profile, keys, credentials, tls=tls)
-        if args.command == "definition":
+        if args.command == "task":
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            worker_client = WorkerClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                if args.operation == "show":
+                    print(
+                        json.dumps(
+                            worker_client.task(args.task_id),
+                            sort_keys=True,
+                            indent=None if args.json else 2,
+                        )
+                    )
+                else:
+                    content = worker_client.result(args.task_id)
+                    descriptor = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(descriptor, "wb") as output:
+                        output.write(content)
+                    print("Result saved.")
+            finally:
+                worker_client.close()
+        elif args.command == "definition":
             if isinstance(credentials, EphemeralCredentials):
                 browser_login(login)
             policy_client = PolicyClient(args.url, args.agent_id, login, tls=tls)

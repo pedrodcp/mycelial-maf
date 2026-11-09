@@ -1,0 +1,295 @@
+{
+  "sourceCommit": "2b6f3ba6697a58646612af862ee97d5aad3b979e",
+  "sourceTreeSha256": "aa6ec7d42bb98723164d2c9ecb78ca5e16b5305a8fdd445bb99dd2d645265812",
+  "scope": "Ticket 14 local trusted-process/PostgreSQL/Keycloak component compatibility, not restricted Linux sandbox, rootless deployment, workload or release qualification.",
+  "githubActionsUsed": false,
+  "junitMetadataRedaction": "Machine hostname attributes removed; test outcomes, timing and tracebacks retained.",
+  "artifacts": {
+    "acceptance-mapping.json": {
+      "sha256": "dee72b203e742b47a72363eabdc1ce7687c58e76be5a45c918e4f3dbd2adcb89"
+    },
+    "approvals-results.xml": {
+      "sha256": "b76a0e3f0d24b4e016b0ca9ba2e91897a6cb388e609261cb048b22aaebe8989c",
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 95.714
+    },
+    "authority-results.xml": {
+      "sha256": "aa8c2e320746d1be8bda2c6df40a55b05b8d7aa3ffac4a9749aba7da1db058ac",
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 214.306
+    },
+    "broker-results.xml": {
+      "sha256": "ba62fc21c5d39250bbb3f99f6ebc155edf46ca6a53c6ecc8367ea3d0dd57c426",
+      "tests": 22,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 22,
+      "seconds": 81.901
+    },
+    "delivery-results.xml": {
+      "sha256": "bef5dff6a3bcafd23f7def83386e49fe686321a4d54c98b3d041ce06144eafc6",
+      "tests": 11,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 11,
+      "seconds": 124.472
+    },
+    "dependency-audit.json": {
+      "sha256": "079fbe8444e09dfb990c154cc12af27ad242ac15ec37badd2e52986e9b9d4981"
+    },
+    "disclosures-results.xml": {
+      "sha256": "71f0d633b37abcd19459e1e2d17297208df34310acc6ba48517b6b329b8c965a",
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 14,
+      "seconds": 248.56
+    },
+    "goals-results.xml": {
+      "sha256": "0615429473f16b949c2cb9dc1aec5341d40abd3a54e4d3cc654b66f43260108b",
+      "tests": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 16,
+      "seconds": 137.099
+    },
+    "identity-provider-manifest.json": {
+      "sha256": "194d8ea262d1913d0f3053f2b7e811edea43dcbc6ff0d242d4f0190df4187c22"
+    },
+    "identity-results.xml": {
+      "sha256": "aa990fdbf045c0265db002606d8bc42ccb399a1d4ee9f926d98c0c7f1096912d",
+      "tests": 174,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 143,
+      "passed": 31,
+      "seconds": 143.696
+    },
+    "linux-quality-results.xml": {
+      "sha256": "7e6b21abddbd599346f49db887cd04ff068101a12f8b445f797d469b524648c0",
+      "tests": 340,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 174,
+      "passed": 166,
+      "seconds": 84.307
+    },
+    "local-host-manifest.json": {
+      "sha256": "978e43ba3e1cf7fd6a4530ce6f25d1253c063374af526f6b4b282149ad7462a1"
+    },
+    "local-validation.json": {
+      "sha256": "bb0030246559808a34d3dc12711b3b4ce23f446c6aff7f1104699705b76c864b"
+    },
+    "mac-results.xml": {
+      "sha256": "e76b4678de3a2791bfdbcb7971514570127410df0754485bf66a1daee11cd50c",
+      "tests": 340,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 174,
+      "passed": 166,
+      "seconds": 107.324
+    },
+    "native-inventory.json": {
+      "sha256": "a0b6d8c76a2aa5ab7b1ef2b91496744461bd5130918427d231a1520fc4c1a88a"
+    },
+    "policy-results.xml": {
+      "sha256": "5dfe3666ed728d51b37ac780d227103816d726288b987885b20198e5afa8f40e",
+      "tests": 14,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 14,
+      "seconds": 57.994
+    },
+    "process-red.xml": {
+      "sha256": "030fa0bfff85ac31beab92b55edec6dc3a477d00a824200a54a14ce45ab4bdbe",
+      "tests": 1,
+      "failures": 0,
+      "errors": 1,
+      "skipped": 0,
+      "passed": 0,
+      "seconds": 0.108
+    },
+    "process-results.xml": {
+      "sha256": "f0f52ea7fdc869d392aa8581b6a59959c7ab1cc1d83e26e77283a9c2cb869a4b",
+      "tests": 19,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 19,
+      "seconds": 39.997
+    },
+    "regression-baseline-service-image-manifest.json": {
+      "sha256": "3a210d11e9df92b3c9108efce7132d34e8d234721b782b9040a5bcf756a145a8"
+    },
+    "regression-baseline-source-manifest.json": {
+      "sha256": "378f403603b29795e52a8e2d3fc1b1874687523c00835ccb1d5769664bf51a8a"
+    },
+    "regressions.md": {
+      "sha256": "e0202cdae9045098fbf14edb554c3e7379324e61dadfe4a8d1a6390469f5e224"
+    },
+    "run-linux.sh": {
+      "sha256": "bfba4ef571d785430899b7c20c1b5d75f367f8caea31b30bc449dcc9cec57829"
+    },
+    "service-image-manifest.json": {
+      "sha256": "4910eb6dad894dc995ff5b87a3fd3c4d39680987e89a3fc0c703a79b191ad9fd"
+    },
+    "services-results.xml": {
+      "sha256": "254fd1b75e6a91863107c04de6c3fe4258431ad469ee74a3f0650959b0eba716",
+      "tests": 13,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 13,
+      "seconds": 328.936
+    },
+    "source-manifest.json": {
+      "sha256": "a57a17d2cb9ecdba30588575f25367b84b81e8ac10acb28cbbae5c30f8e2742b"
+    },
+    "work-results.xml": {
+      "sha256": "d033236175f6926f785fa6cf10062c106792fa2e1e52bf1e4a16d232c3b70f7b",
+      "tests": 23,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 23,
+      "seconds": 642.544
+    },
+    "worker-auth-debug-image-manifest.json": {
+      "sha256": "f9539af5f81b8639f038c2d8910a5607057f17cb50ec1cfbfe53a13e80482014"
+    },
+    "worker-auth-lock-red.xml": {
+      "sha256": "6b989469c74fa1e65b9a779166659f486c9a80fdb7b1e8e2aaf87a20b19a11bc",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "seconds": 95.5
+    },
+    "worker-combined-fixture-oom-red.xml": {
+      "sha256": "f658fe398b31aa92a423ba4d349dfbd134410aa3e7d0e7cb7922784cdfb5f0ce",
+      "tests": 3,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 2,
+      "seconds": 209.089
+    },
+    "worker-pipe-close-green.xml": {
+      "sha256": "fb6a2dd4c05c743bbf2948a8cec596e0cc9222c7f775916b1a297772a488a310",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "seconds": 3.251
+    },
+    "worker-pipe-close-red.xml": {
+      "sha256": "6626f266f1b1b21376316224f64fda914aab027d73fad2e54450974921d2fbf1",
+      "tests": 340,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 174,
+      "passed": 165,
+      "seconds": 79.264
+    },
+    "worker-restart-initial-red.xml": {
+      "sha256": "bbc0006289d8a97e15b67fea11b38281cd631013f254756e8a2adef741d59452",
+      "tests": 5,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 4,
+      "seconds": 279.199
+    },
+    "workers-fenced-green.xml": {
+      "sha256": "3364b78d057530aed18b513023727d539e69bde8fd281cb749f0bdffc7f1a71c",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "seconds": 194.026
+    },
+    "workers-results.xml": {
+      "sha256": "f1815b77121ebabfb31e1fcfe5cb3ca6cd8500b6d30415acaac3e4f3adf4bf06",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 7,
+      "seconds": 370.979
+    }
+  },
+  "uniqueIntegrationPasses": 174,
+  "uniqueLinuxPassesIncludingPublicUnitTests": 186,
+  "cohorts": [
+    "workers",
+    "work",
+    "disclosures",
+    "goals",
+    "approvals",
+    "broker",
+    "policy",
+    "authority",
+    "delivery",
+    "services",
+    "identity"
+  ],
+  "finalWorkerCleanupUpdate": {
+    "baselineCommit": "c1b0300",
+    "finalCommit": "2b6f3ba",
+    "changedRuntimeFiles": [
+      "src/mycelial/trusted_process.py"
+    ],
+    "repeatedCohorts": [
+      "workers"
+    ],
+    "repeatedFullChecks": [
+      "macOS",
+      "Linux"
+    ],
+    "reason": "Observe supervisor exit even when buffered input close reports BrokenPipeError. Other integration inputs and implementation paths are unchanged; baseline manifests retained."
+  },
+  "diagnosticRuns": "Focused green and historical red/probe runs are separate from final qualification counts.",
+  "limitations": [
+    "Native-login CLI task result download is wired but not independently executed in this slice.",
+    "Default service operation registry is empty; protected actions are qualified with the explicitly approved installed-registry harness.",
+    "The combined worker fixture uses 768 MiB/2 CPUs/128 PIDs/64 MiB tmpfs; worker-specific limits remain enforced. This is not the separately bounded production container layout.",
+    "Physical artifact cleanup, peer result transport, fair scheduling, checkpoint/recovery orchestration, restricted Linux supervisor transport and release gates remain later tickets."
+  ],
+  "resolvedFindings": [
+    "Malformed staged references are rejected without escaping the worker boundary.",
+    "Aggregate staging is locked and bounded, with consumed file reclamation.",
+    "The combined fixture OOM was confirmed by Docker OOMKilled=true/exit137 and corrected only for worker-enabled fixtures.",
+    "Cold immutable-definition reads no longer launch schema subprocesses while holding the authentication storage lock; registration/activation and runtime input/output validation remain enforced."
+  ],
+  "earlierTransportFailures": "Pre-diagnostic transport errors were not each individually proven to be OOM; the confirmed OOM and SQL lock failures are separately documented.",
+  "cohortSourceCommits": {
+    "workers": "2b6f3ba6697a58646612af862ee97d5aad3b979e",
+    "work": "c1b03001c86d6459400f58bdb77e9a6affd734d3",
+    "disclosures": "c1b03001c86d6459400f58bdb77e9a6affd734d3",
+    "goals": "c1b03001c86d6459400f58bdb77e9a6affd734d3",
+    "approvals": "c1b03001c86d6459400f58bdb77e9a6affd734d3",
+    "broker": "c1b03001c86d6459400f58bdb77e9a6affd734d3",
+    "policy": "c1b03001c86d6459400f58bdb77e9a6affd734d3",
+    "authority": "c1b03001c86d6459400f58bdb77e9a6affd734d3",
+    "delivery": "c1b03001c86d6459400f58bdb77e9a6affd734d3",
+    "services": "c1b03001c86d6459400f58bdb77e9a6affd734d3",
+    "identity": "c1b03001c86d6459400f58bdb77e9a6affd734d3"
+  },
+  "qualitySourceCommit": "2b6f3ba6697a58646612af862ee97d5aad3b979e"
+}
