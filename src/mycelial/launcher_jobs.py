@@ -14,6 +14,7 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import rfc8785
 
@@ -376,10 +377,62 @@ class Launcher:
                     self.creating -= 1
             with self.lock:
                 self.jobs[launched.token] = launched
-            launched.start()
+            if (directory / ".stop-requested").exists():
+                launched.stop()
+            else:
+                launched.start()
             return {"session": launched.token}
         finally:
             self.admission.release()
+
+    def close_job(self, agent: str, identifier: str) -> dict[str, Any]:
+        """Fence delayed launch by certificate-bound stable job ID, even without a session.
+
+        A creating or interrupted intent stays unknown until its exact container
+        can be inspected. An absent intent is durably closed before acknowledging
+        never-started. Neither path retries an uncertain engine command.
+        """
+        if str(UUID(identifier)) != identifier or UUID(identifier).version != 4:
+            raise ServiceFault("invalid_request", 400)
+        key = hashlib.sha256((agent + identifier).encode()).hexdigest()
+        with self.lock:
+            existing = next(
+                (
+                    job
+                    for job in self.jobs.values()
+                    if job.job["agentId"] == agent and job.job["jobId"] == identifier
+                ),
+                None,
+            )
+            directory = self.directory / key
+            if existing is None:
+                if not directory.exists():
+                    if len(list(self.directory.iterdir())) >= 4096:
+                        raise ServiceFault("busy", 429)
+                    directory.mkdir(mode=0o700)
+                    outcome: dict[str, Any] = {"execution": "not_started", "launch_closed": True}
+                    marker = directory / ".stopped"
+                elif (directory / ".stopped").is_file():
+                    retained = decode_value((directory / ".stopped").read_bytes(), max_bytes=65536)
+                    if not isinstance(retained, dict):
+                        raise ServiceFault("launcher_stop_unknown")
+                    return retained
+                else:
+                    outcome = {"execution": "unknown", "reason": "launcher_stop_unknown"}
+                    marker = directory / ".stop-requested"
+                if not marker.exists():
+                    with marker.open("xb") as output:
+                        output.write(rfc8785.dumps(outcome))
+                        output.flush()
+                        os.fsync(output.fileno())
+                    for path in (directory, self.directory):
+                        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+                        try:
+                            os.fsync(descriptor)
+                        finally:
+                            os.close(descriptor)
+                return outcome
+        return existing.stop()
 
     def session(self, agent: str, token: str) -> LauncherJob:
         """Require the certificate and opaque session together; job IDs grant no authority."""

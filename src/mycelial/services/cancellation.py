@@ -11,6 +11,7 @@ from sqlalchemy import Connection, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget
 from mycelial.services.contracts import validate_record
+from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_body
 
 if TYPE_CHECKING:
@@ -30,8 +31,6 @@ class TaskCancellation:
             text("SELECT requester_id FROM control.work_tasks WHERE task_id=:task"), {"task": task}
         ).scalar_one_or_none()
         if sender is None:
-            from mycelial.services.settings import ServiceFault
-
             raise ServiceFault("not_found", 404)
         # The relationship-scoped loader supplies the same safe missing-record error.
         return self.work._task_row(connection, sender, task)
@@ -44,7 +43,7 @@ class TaskCancellation:
             return
         if view["cancellation"]["state"] != "none":
             return
-        now = datetime.now(UTC).isoformat()
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         view["cancellation"].update(state="requested", reason=reason, updatedAt=now)
         view.update(revision=view["revision"] + 1, updatedAt=now)
         if view["lifecycle"] == "open":
@@ -62,7 +61,7 @@ class TaskCancellation:
         view = task["record"]
         if view["cancellation"]["state"] == "none":
             return
-        now = datetime.now(UTC).isoformat()
+        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
         children_stopped = view["cancellation"]["childrenStopState"] in {"none", "confirmed"}
         view["cancellation"].update(
             state="confirmed" if children_stopped else "unconfirmed", updatedAt=now
@@ -85,7 +84,7 @@ class TaskCancellation:
         if job is not None:
             if job["state"] == "lost":
                 view = task["record"]
-                now = datetime.now(UTC).isoformat()
+                now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 view["cancellation"].update(state="unconfirmed", updatedAt=now)
                 view.update(revision=view["revision"] + 1, updatedAt=now)
                 self.work._save_task(connection, task)

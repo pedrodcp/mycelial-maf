@@ -52,6 +52,10 @@ class ProcessOutcome:
     worker_instance: str | None = None
 
 
+class WorkerNotStarted(ServiceFault):
+    """Attest that this invocation failed before issuing any process/launcher command."""
+
+
 class TrustedProcess:
     """Execute one bound job with bounded streams and an independent deadline watchdog."""
 
@@ -72,7 +76,10 @@ class TrustedProcess:
             raise ServiceFault("authority_expired", 403)
         deadline = time.monotonic() + remaining
         if guard is not None:
-            guard()
+            try:
+                guard()
+            except ServiceFault as error:
+                raise WorkerNotStarted(error.code, error.status) from None
         with tempfile.TemporaryDirectory(prefix="mycelial-job-") as directory:
             initial = stream.encode("input", stage(value, Path(directory)))
             script = Path(directory) / "handler.py"

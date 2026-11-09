@@ -29,8 +29,9 @@ retains running/return reservations, and survives runtime restart without replay
 The trusted-process supervisor signals the child process group, waits at most
 five seconds, then forces stopping and inspects exit. A separate runtime authority
 watcher can stop a supervisor even when its input channel is blocked. The
-restricted launcher retains its existing five-second cooperative plus five-second
-force/inspection budget. Both supervisors enforce the original deadline while
+restricted launcher has the same independent authority watcher and retains its existing five-second cooperative plus five-second
+force/inspection budget. Its certificate-bound `close` control closes a stable job ID before delayed launch,
+even when the runtime has not received a session token. Both supervisors enforce the original deadline while
 the runtime is down. This does not turn trusted-development processes into a
 host sandbox. Restricted worker confinement still requires the supported Linux
 launcher and effective rootless engine checks.

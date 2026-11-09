@@ -33,7 +33,7 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import WorkStore, timestamp
 from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
-from mycelial.trusted_process import ProcessOutcome, TrustedProcess
+from mycelial.trusted_process import ProcessOutcome, TrustedProcess, WorkerNotStarted
 from mycelial.worker_channel import OUTPUT_BYTES
 
 
@@ -414,21 +414,9 @@ class WorkerStore:
     ) -> None:
         """Execute a durable launch reservation without selecting or admitting more work."""
         task_id = UUID(job["context"]["taskRef"]["taskId"])
+        dispatch_attempted = False
         try:
-            try:
-                self.guard(session)
-            except ServiceFault as error:
-                if error.code == "task_stop_requested":
-                    self.finish(
-                        session,
-                        ProcessOutcome(
-                            "stopped",
-                            worker_instance="runtime-never-started:" + str(session.job_id),
-                        ),
-                        "absent",
-                    )
-                    return
-                raise
+            self.guard(session)
             with self.store.pools.ordinary.begin() as connection:
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 self.context(connection, session)
@@ -442,6 +430,7 @@ class WorkerStore:
                     state="running", observedAt=timestamp(datetime.now(UTC))
                 )
                 self.work._save_task(connection, task)
+            dispatch_attempted = True
             if isinstance(handler.process, InstalledContainer):
                 if self.restricted is None:
                     raise ServiceFault("restricted_profile_unavailable")
@@ -470,7 +459,30 @@ class WorkerStore:
                 except ServiceFault as error:
                     schema = "failed" if error.code == "invalid_request" else "pending"
             self.finish(session, outcome, schema)
-        except ServiceFault, SQLAlchemyError, OSError:
+        except WorkerNotStarted as error:
+            self.finish(
+                session,
+                ProcessOutcome(
+                    "not_started",
+                    reason=error.code,
+                    worker_instance="runtime-never-started:" + str(session.job_id),
+                ),
+                "absent",
+            )
+        except ServiceFault as error:
+            if not dispatch_attempted:
+                self.finish(
+                    session,
+                    ProcessOutcome(
+                        "not_started",
+                        reason=error.code,
+                        worker_instance="runtime-never-started:" + str(session.job_id),
+                    ),
+                    "absent",
+                )
+            else:
+                self.interrupted(session.job_id)
+        except SQLAlchemyError, OSError:
             self.interrupted(session.job_id)
 
     def finish(self, session: WorkerSession, outcome: ProcessOutcome, schema: str) -> None:
@@ -520,7 +532,10 @@ class WorkerStore:
             view = task["record"]
             stopping = view["cancellation"]["state"] != "none"
             view["executionObservation"].update(
-                state="stopped" if stopping else outcome.execution, observedAt=now
+                state=("not_started" if outcome.execution == "not_started" else "stopped")
+                if stopping
+                else outcome.execution,
+                observedAt=now,
             )
             view["schemaValidation"] = {"state": schema}
             if schema != "absent":
@@ -539,7 +554,14 @@ class WorkerStore:
             self.work._save_task(connection, task)
             if outcome.worker_instance is None:
                 raise ServiceFault("supervisor_stop_unknown")
-            self._revoke(connection, dict(row), "stopped", now, outcome.worker_instance)
+            self._revoke(
+                connection,
+                dict(row),
+                "stopped",
+                now,
+                outcome.worker_instance,
+                never_started=outcome.execution == "not_started",
+            )
             connection.execute(
                 text(
                     "UPDATE control.work_capacity SET running=running-1,"
@@ -554,6 +576,8 @@ class WorkerStore:
         state: str,
         now: str,
         worker_instance: str | None = None,
+        *,
+        never_started: bool = False,
     ) -> None:
         job, session = row["job"], row["session"]
         job.update(state=state, updatedAt=now)
@@ -566,8 +590,12 @@ class WorkerStore:
                 supervisorId=str(row["holder"]),
                 generation=job["generation"],
                 observedAt=now,
-                state="stopped",
-                workerInstanceId=worker_instance,
+                state="never_started" if never_started else "stopped",
+                **(
+                    {"launchClosed": True}
+                    if never_started
+                    else {"workerInstanceId": worker_instance}
+                ),
             )
             validate_record("SupervisorStopEvidence", evidence)
             connection.execute(

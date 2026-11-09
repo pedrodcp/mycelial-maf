@@ -476,3 +476,64 @@ def test_requested_stop_preserves_launcher_evidence(environment: dict[str, Any])
     assert outcome.execution == "stopped"
     assert outcome.worker_instance is not None
     assert time.monotonic() - started < 15
+
+
+def test_stop_reaches_launcher_while_broker_action_is_blocked(environment: dict[str, Any]) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    cancelled, release = Event(), Event()
+    specification = job(environment, seconds=30)
+
+    def guard() -> None:
+        if cancelled.is_set():
+            raise ServiceFault("task_stop_requested", 403)
+
+    def action(proposal: dict[str, Any]) -> dict[str, Any]:
+        cancelled.set()
+        assert release.wait(15)
+        return {}
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        running = executor.submit(
+            RestrictedProcess(environment["client"]).run,
+            environment["handler"],
+            specification,
+            {"mode": "action"},
+            guard=guard,
+            action=action,
+        )
+        try:
+            assert cancelled.wait(10)
+            deadline = time.monotonic() + 12
+            # Observe trusted engine evidence while the actual adapter callback
+            # remains blocked. Polling cannot request stopping on the worker's behalf.
+            while time.monotonic() < deadline:
+                launched = next(
+                    (
+                        item
+                        for item in environment["launcher"].jobs.values()
+                        if item.job["jobId"] == specification["jobId"]
+                    ),
+                    None,
+                )
+                if launched is not None and launched.finished.is_set():
+                    break
+                time.sleep(0.1)
+            assert launched is not None and "worker_instance" in launched.outcome
+            assert not running.done()
+        finally:
+            release.set()
+        assert running.result(timeout=10).execution == "stopped"
+
+
+def test_close_before_launch_permanently_fences_stable_job(environment: dict[str, Any]) -> None:
+    specification = job(environment)
+    body = {"jobId": specification["jobId"]}
+    assert environment["client"].call("close", body) == {
+        "execution": "not_started",
+        "launch_closed": True,
+    }
+    with pytest.raises(ServiceFault, match="job_already_dispatched"):
+        environment["client"].call("launch", {"job": specification, "input": {"mode": "echo"}})
+    assert environment["client"].call("close", body)["launch_closed"] is True

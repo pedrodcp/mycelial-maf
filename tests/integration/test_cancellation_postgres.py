@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID, uuid4
@@ -18,7 +19,7 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.worker_client import WorkerClient
 from mycelial.services.workers import WorkerStore
-from mycelial.trusted_process import ProcessOutcome
+from mycelial.trusted_process import InstalledProcess, ProcessOutcome, TrustedProcess
 from tests.integration.test_scheduling_postgres import owner, task
 from tests.integration.test_work_postgres import (
     WorkEnvironment,
@@ -157,7 +158,7 @@ def test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity(
     e = work_environment
     fixture = e.disclosure.case[0].fixture
     settings, registration = install_worker(e, "echo")
-    first, second = task(e), task(e)
+    first, second, at_dispatch = task(e), task(e), task(e)
     e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
     identity = owner(e)
     fixture.docker("stop", "--time", "1", e.container)
@@ -188,6 +189,31 @@ def test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity(
             == capacity["uncertainRunning"]
             == 1
         )
+
+        class CancelAtDispatch(TrustedProcess):
+            """Place an actual owner command at the installed process boundary."""
+
+            def run(
+                self,
+                handler: InstalledProcess,
+                job: dict[str, Any],
+                value: Any,
+                *,
+                guard: Callable[[], None] | None = None,
+                action: Callable[[dict[str, Any]], Any] | None = None,
+            ) -> ProcessOutcome:
+                current = workers.owner_read(identity, at_dispatch)
+                workers.work.cancellation.command(
+                    identity, at_dispatch, command(at_dispatch, current["revision"])
+                )
+                return super().run(handler, job, value, guard=guard, action=action)
+
+        workers.runner = CancelAtDispatch()
+        workers.execute(at_dispatch)
+        never_started = workers.owner_read(identity, at_dispatch)
+        assert never_started["lifecycle"] == "cancelled"
+        assert never_started["executionObservation"]["state"] == "not_started"
+        assert workers.scheduler.read(identity)["runningUsed"] == 1
         restarted = WorkerStore(workers.work, WorkerCatalog(settings.worker_catalog))
         try:
             restarted.interrupted()
@@ -232,8 +258,10 @@ def test_running_cancel_and_late_completion_cannot_override_stop(
 
 
 @pytest.mark.parametrize("work_environment", [60], indirect=True)
+@pytest.mark.parametrize("ready", [False, True])
 def test_input_and_capacity_waits_expire_under_original_deadline(
     work_environment: WorkEnvironment,
+    ready: bool,
 ) -> None:
     e = work_environment
     fixture = e.disclosure.case[0].fixture
@@ -244,6 +272,9 @@ def test_input_and_capacity_waits_expire_under_original_deadline(
     accepted = decided(e, UUID(message["payload"]["requestId"]))
     identifier = UUID(accepted["taskRef"]["taskId"])
     original = e.client.task(identifier)["acceptedTerms"]["completeBy"]
+    if ready:
+        delivery, permission = input_with_disclosure(e, e.client.task(identifier))
+        e.client.deliver(delivery, disclosure_receipt=permission)
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline:
         view = e.client.task(identifier)

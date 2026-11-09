@@ -25,7 +25,7 @@ from mycelial.launcher_engine import RootlessEngine
 from mycelial.launcher_jobs import Launcher
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.wire import decode_value
-from mycelial.trusted_process import ProcessOutcome
+from mycelial.trusted_process import ProcessOutcome, WorkerNotStarted
 from mycelial.worker_channel import OUTPUT_BYTES
 
 
@@ -133,32 +133,55 @@ class RestrictedProcess:
         if handler.registration["handlerRef"] != job["handlerRef"]:
             raise ServiceFault("installed_handler_unavailable", 403)
         if guard is not None:
-            guard()
-        launched = self.client.call("launch", {"job": job, "input": value})
-        token = launched.get("session")
-        if not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
-            raise ServiceFault("launcher_unavailable")
+            try:
+                guard()
+            except ServiceFault as error:
+                raise WorkerNotStarted(error.code, error.status) from None
+        watching = threading.Event()
+        authority_error: ServiceFault | None = None
+
+        def watch_authority() -> None:
+            nonlocal authority_error
+            while not watching.wait(0.2):
+                try:
+                    if guard is not None:
+                        guard()
+                except Exception as error:
+                    authority_error = (
+                        error
+                        if isinstance(error, ServiceFault)
+                        else ServiceFault("job_authority_unavailable")
+                    )
+                    # Stable identity closes delayed launch too. This transport
+                    # never waits for the ordinary job channel or a broker reply.
+                    try:
+                        self.client.call("close", {"jobId": job["jobId"]})
+                    except ServiceFault:
+                        pass
+                    return
+
+        watcher = threading.Thread(target=watch_authority, daemon=True)
+        watcher.start()
         result: Any = None
         seen = False
-        sequence = 0
+        execution, reason = "failed", None
         try:
+            launched = self.client.call("launch", {"job": job, "input": value})
+            token = launched.get("session")
+            if not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
+                raise ServiceFault("launcher_unavailable")
+            sequence = 0
             while datetime.now(UTC) < datetime.fromisoformat(job["completeBy"]):
                 if guard is not None:
                     guard()
                 response = self.client.call("poll", {"session": token})
                 if "outcome" in response:
                     outcome = response["outcome"]
-                    instance = outcome.get("worker_instance")
-                    if not isinstance(instance, str) or not instance.startswith(
-                        "rootless-container:"
-                    ):
-                        raise ServiceFault("launcher_stop_unknown")
-                    return ProcessOutcome(
-                        "completed" if outcome["execution"] == "completed" and seen else "failed",
-                        result,
-                        outcome.get("reason"),
-                        instance,
+                    execution = (
+                        "completed" if outcome["execution"] == "completed" and seen else "failed"
                     )
+                    reason = outcome.get("reason")
+                    break
                 if "event" not in response:
                     continue
                 frame = response["event"]
@@ -180,24 +203,32 @@ class RestrictedProcess:
                     self.client.call("reply", {"session": token, "value": reply})
                 else:
                     raise ServiceFault("invalid_worker_frame", 400)
-            stopped = self.client.call("stop", {"session": token})
-            return ProcessOutcome(
-                "failed", reason="deadline_elapsed", worker_instance=stopped.get("worker_instance")
-            )
+            else:
+                reason = "deadline_elapsed"
         except ServiceFault as error:
-            # Guard/transport failure after launch still needs trusted stopping.
-            # If stop cannot be observed the finally block raises, retaining slots.
-            stopped = self.client.call("stop", {"session": token})
-            return ProcessOutcome(
-                "stopped" if error.code == "task_stop_requested" else "failed",
-                reason=error.code,
-                worker_instance=stopped.get("worker_instance"),
-            )
+            reason = error.code
         finally:
-            # This control path has its own admission budget outside launch.
-            stopped = self.client.call("stop", {"session": token})
-            if "worker_instance" not in stopped:
-                raise ServiceFault("launcher_stop_unknown")
+            # Observe stopping through a reserved control call, including an
+            # ambiguous launch reply. Lost/creating intents cannot invent exit.
+            try:
+                stopped = self.client.call("close", {"jobId": job["jobId"]})
+            finally:
+                watching.set()
+                watcher.join(timeout=0.1)
+        instance = stopped.get("worker_instance")
+        if stopped.get("execution") == "not_started" and stopped.get("launch_closed") is True:
+            return ProcessOutcome(
+                "not_started",
+                reason=reason,
+                worker_instance="launcher-never-started:" + job["jobId"],
+            )
+        if not isinstance(instance, str) or not instance.startswith("rootless-container:"):
+            raise ServiceFault("launcher_stop_unknown")
+        if authority_error is not None:
+            reason = authority_error.code
+        if reason == "task_stop_requested":
+            execution = "stopped"
+        return ProcessOutcome(execution, result, reason, instance)
 
 
 class LauncherServer(ThreadingHTTPServer):
@@ -307,7 +338,7 @@ class LauncherRequest(BaseHTTPRequestHandler):
             agent = self.server.agents.get(hashlib.sha256(certificate or b"").hexdigest())
             if agent is None:
                 raise ServiceFault("job_authority_unavailable", 403)
-            if self.path != "/v1/stop":
+            if self.path not in {"/v1/stop", "/v1/close"}:
                 acquired = self.server.ordinary.acquire(blocking=False)
                 if not acquired:
                     raise ServiceFault("busy", 429)
@@ -362,6 +393,10 @@ class LauncherRequest(BaseHTTPRequestHandler):
             return {"ready": True}
         if self.path == "/v1/launch":
             return launcher.launch(agent, body)
+        if self.path == "/v1/close":
+            if set(body) != {"jobId"} or not isinstance(body["jobId"], str):
+                raise ServiceFault("invalid_request", 400)
+            return launcher.close_job(agent, body["jobId"])
         if self.path not in {"/v1/poll", "/v1/reply", "/v1/stop", "/v1/action"}:
             raise ServiceFault("not_found", 404)
         expected = {"session"}
