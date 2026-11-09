@@ -1,0 +1,11 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: <checkout>
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 7 items
+
+tests/integration/test_workers_postgres.py .......                       [100%]
+
+- generated xml file: <checkout>/build/workers-results.xml -
+======================== 7 passed in 365.47s (0:06:05) =========================

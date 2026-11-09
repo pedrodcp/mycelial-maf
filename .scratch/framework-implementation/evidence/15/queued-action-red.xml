@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="7.154" timestamp="2026-11-09T11:09:48.502493+00:00"><testcase classname="tests.integration.test_restricted_workers" name="test_stopping_fences_queued_actions_before_runtime_dispatch" time="6.348"><failure message="AssertionError: assert [{'operation': 'reviewed'}] == []&#10;  &#10;  Left contains one more item: {'operation': 'reviewed'}&#10;  Use -v to get more diff">tests/integration/test_restricted_workers.py:414: in test_stopping_fences_queued_actions_before_runtime_dispatch
+    assert calls == []
+E   AssertionError: assert [{'operation': 'reviewed'}] == []
+E
+E     Left contains one more item: {'operation': 'reviewed'}
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

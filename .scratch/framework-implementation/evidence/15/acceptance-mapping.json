@@ -1,0 +1,22 @@
+{
+  "ticket": 15,
+  "scope": "Restricted-worker component compatibility; integrated acceptance and release gates remain pending.",
+  "acceptance": {
+    "A25": {
+      "tests": ["tests/integration/test_restricted_workers.py::test_real_rootless_confinement_is_required", "tests/integration/test_restricted_workers_postgres.py::test_owner_activates_restricted_job_and_retrieves_result_after_restart"],
+      "contribution": "Explicit restricted profile, effective rootless readiness and owner-activated asynchronous execution/result retrieval."
+    },
+    "A52": {
+      "tests": ["tests/test_launcher.py", "tests/integration/test_restricted_workers.py::test_launch_denies_unapproved_authority", "tests/integration/test_restricted_workers.py::test_host_network_credentials_and_cross_job_files_are_denied", "tests/integration/test_restricted_workers.py::test_certificate_and_session_cannot_be_substituted"],
+      "contribution": "Finite installed catalog, per-agent mTLS/session binding and real denial of host files, launcher credential, network and another live job's staged input."
+    },
+    "A62": {
+      "tests": ["tests/integration/test_restricted_workers.py::test_hostile_channels_fail_without_actions", "tests/integration/test_restricted_workers.py::test_decision_role_cannot_obtain_action_scope", "tests/integration/test_restricted_workers.py::test_stopping_fences_queued_actions_before_runtime_dispatch", "tests/integration/test_restricted_workers.py::test_action_authority_is_supplied_by_runtime_and_rechecked"],
+      "contribution": "Strict job/generation/sequence channels, decision action denial, runtime-owned broker callbacks and single-use action admission fenced before stopping."
+    },
+    "A79": {
+      "tests": ["tests/integration/test_restricted_workers.py::test_real_rootless_confinement_is_required", "tests/integration/test_restricted_workers.py::test_hostile_channels_fail_without_actions", "tests/integration/test_restricted_workers.py::test_deadline_stops_worker_after_runtime_disconnect", "tests/integration/test_restricted_workers.py::test_launcher_restart_blocks_uncertain_launch_and_never_repeats_job"],
+      "contribution": "Effective CPU/memory/PID/mount/privilege/seccomp checks, bounded streams, independent stopping and fail-closed uncertain restart. Full hostile-input, topology and capacity qualification retain their later gates."
+    }
+  }
+}

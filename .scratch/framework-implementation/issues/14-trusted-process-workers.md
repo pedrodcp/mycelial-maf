@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 13
 Milestone: M3
-Execution: Implemented and locally qualified on `codex/14-trusted-process-workers`; awaiting PR review/integration. Stop this run at PR creation; do not merge.
+Execution: Integrated through PR #15 at `71c85063f721eef47abd10340b610bc2c35c8859`.
 Updated: 2026-11-09
 
 **What to build:** A developer runs an installed capability in a separate trusted-development process and retrieves its asynchronous progress/result through authorised public interfaces.
@@ -44,6 +44,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-09: Completed implementation and local qualification at `2b6f3ba`.
   Both independent review axes have zero residual findings. This run publishes
   the feature PR into `develop` and stops without merging, as requested.
+
+- 2026-11-09: GitHub confirmed PR #15 merged at `71c85063f721eef47abd10340b610bc2c35c8859`, unblocking ticket 15.
 
 ## Answer
 
@@ -87,5 +89,4 @@ This establishes local trusted-process component compatibility. It does not
 establish restricted Linux host isolation, fair scheduling, peer artifact/result
 transport, physical retention cleanup, checkpoint/distributed reconciliation,
 rootless deployment, workload or release qualification. The native-login CLI result
-path is wired but not separately exercised here. Ticket 15 awaits integration of
-this PR; no subsequent ticket is claimed.
+path is wired but not separately exercised here. Ticket 15 was unblocked when PR #15 merged at `71c8506`.

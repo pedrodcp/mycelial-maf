@@ -1,0 +1,103 @@
+{
+  "ticket": 15,
+  "date": "2026-11-09",
+  "status": "local-component-qualification-passed",
+  "runtimeSource": "4cf6b2363d38de50f6762aeb8ce7c26ccb282ec6",
+  "reviewBase": "71c85063f721eef47abd10340b610bc2c35c8859",
+  "reviewedSourceArchiveSha256": "e7598001455deadc84a067f1e27acbd5f5caa0131b999e2f6f3c1c75b2207121",
+  "sourceArchiveCommand": "git archive --format=tar.gz --output=/tmp/mycelial-ticket15-reviewed.tar.gz 4cf6b23",
+  "host": {
+    "os": "Ubuntu 24.04.5 ARM64",
+    "kernel": "6.8.0-149-generic",
+    "cpus": 4,
+    "memoryGiB": 6,
+    "diskGiB": 32,
+    "engine": "Docker 29.9.3",
+    "rootlessCgroupDriver": "systemd",
+    "cgroupVersion": 2
+  },
+  "toolchain": {
+    "python": "3.14.7",
+    "uv": "0.13.7",
+    "lockChanged": false
+  },
+  "image": {
+    "baseImage": "sha256:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115",
+    "image": "sha256:7576cb162445ceec5431aec956c8903d25cc79ca811d31580ab636fc3535e505",
+    "wheelSha256": "3cae74612bc301b29f38b50906c861cf3ddfaa44c8f662609d3fe88cf1f837a8",
+    "handlerSha256": "fe0dd296a7101587773cabd35595e1945db7435686d119ec9dec39064e8cbc77"
+  },
+  "checks": {
+    "macos-quality": {
+      "passed": 167,
+      "skipped": 197,
+      "failures": 0,
+      "errors": 0
+    },
+    "linux-quality": {
+      "passed": 167,
+      "skipped": 197,
+      "failures": 0,
+      "errors": 0
+    },
+    "restricted": {
+      "passed": 22,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0
+    },
+    "public": {
+      "passed": 1,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0
+    },
+    "workers": {
+      "passed": 7,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0
+    },
+    "services": {
+      "passed": 13,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0
+    }
+  },
+  "distinctRealLinuxIntegrationPasses": 43,
+  "independentReview": {
+    "standardsFindings": 0,
+    "specFindings": 0
+  },
+  "queuedActionRegression": {
+    "beforeCallbacks": 1,
+    "afterCallbacks": 0,
+    "beforeReport": "queued-action-red.xml",
+    "afterReport": "restricted-results.xml"
+  },
+  "fixtureCorrections": [
+    "Strict test CA extensions; TLS verification was not weakened.",
+    "Pinned Keycloak extension source included in Linux snapshot.",
+    "AppleDouble copy metadata removed before final wheel/image/public-flow runs.",
+    "Installed synthetic script is readonly and readable by worker UID 65532."
+  ],
+  "scope": {
+    "rootlessWorkers": true,
+    "agentServices": "rootful compatibility fixtures",
+    "maximumExercisedConcurrentWorkers": 2,
+    "configuredWorkerLimit": 64,
+    "appArmorClaimed": false,
+    "systemdUnitInstalled": false
+  },
+  "skippedChecks": [
+    "197 opt-in integrations skipped by each full quality run; 43 separately passed here and 154 were not rerun in this slice.",
+    "Native-login CLI result download was not separately exercised; owner HTTP/SDK paths passed.",
+    "Full rootless-agent topology and illustrative systemd unit deployment not qualified.",
+    "64-worker capacity, workload, hostile-input release matrix and release qualification remain later gates.",
+    "Dependencies and lock unchanged; no new advisory audit."
+  ],
+  "githubActionsUsed": false,
+  "paidInfrastructureUsed": false,
+  "releaseQualified": false
+}

@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-09. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–13 complete. Ticket 14 is implemented, independently reviewed and locally qualified; awaiting PR review/integration into `develop`. This run stops at PR creation without merging. No GitHub Actions were used.
+Status: tickets 01–14 integrated. Ticket 15 is implemented, independently reviewed and locally qualified; awaiting feature PR review/integration into `develop`. This run stops at PR creation without merging. No GitHub Actions were used.
 
 ## Source and working rules
 
@@ -366,3 +366,14 @@ The user's current instruction is to create the feature PR into `develop` and st
 without merging. Ticket 15 remains unclaimed pending integration of 14. This is
 trusted-development component compatibility, not restricted Linux host isolation,
 rootless deployment, workload, soak or release qualification. No Actions were used.
+
+- 2026-11-09 — GitHub confirmed [ticket 14 / PR #15](https://github.com/pedrodcp/mycelial-maf/pull/15)
+  merged at `71c85063f721eef47abd10340b610bc2c35c8859`. Implemented
+  [15 — Execute jobs in restricted Linux workers](issues/15-restricted-linux-workers.md)
+  on `codex/15-restricted-linux-workers`. Runtime source `4cf6b23` passes both
+  macOS/Linux frozen full suites (167 tests each / 197 explicit integration skips)
+  and all 43 selected real Linux integration cases. Both review axes have zero
+  remaining findings. [Exact evidence and boundaries](15-pr.md) distinguish
+  restricted-worker component compatibility from rootless service/topology,
+  workload and release qualification. This run creates the feature PR into
+  `develop` and stops; ticket 16 waits for integration.
