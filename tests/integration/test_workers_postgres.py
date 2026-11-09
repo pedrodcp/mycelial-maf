@@ -191,18 +191,6 @@ def test_activated_worker_completes_and_owner_result_survives_restart(
         e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
         assert client.task(task_id)["lifecycle"] == "completed"
         assert json.loads(client.result(task_id)) == expected
-    except Exception:
-        print(
-            "worker-container-state",
-            fixture.docker(
-                "inspect",
-                "--format",
-                "{{.State.OOMKilled}} {{.State.ExitCode}} {{.State.Running}}",
-                e.container,
-            ),
-        )
-        print("worker-service-log", fixture.docker("logs", e.container)[-2048:])
-        raise
     finally:
         client.close()
         fixture.docker("stop", "--time", "1", e.container)
@@ -215,6 +203,9 @@ def test_runtime_loss_retains_interrupted_work_without_relaunch(
     e = work_environment
     fixture = e.disclosure.case[0].fixture
     settings, registration = install_worker(e, "slow")
+    # Activate before restarting so worker dispatch reads the immutable handler
+    # with a cold schema cache. Owner proof consumption must remain available
+    # throughout preparation; polling must not hide HTTP 503 with retries.
     e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
     fixture.docker("stop", "--time", "1", e.container)
     e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
