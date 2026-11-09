@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
+import os
+import re
+import stat
 import struct
 import sys
 from pathlib import Path
@@ -37,10 +41,28 @@ def stage(value: Any, directory: Path) -> dict[str, Any]:
     if len(content) > OUTPUT_BYTES:
         raise ServiceFault("payload_too_large", 413)
     identifier = uuid4()
-    path = directory / str(identifier)
-    with path.open("xb") as output:
-        path.chmod(0o600)
-        output.write(content)
+    # Both directions share this private directory. Serialize aggregate charging
+    # across the runtime and SDK without waiting on a worker-held file lock.
+    descriptor = os.open(directory / ".stage.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        total = 0
+        with os.scandir(directory) as entries:
+            for count, entry in enumerate(entries):
+                metadata = entry.stat(follow_symlinks=False)
+                if count >= 256 or not stat.S_ISREG(metadata.st_mode):
+                    raise ServiceFault("staging_limit_reached", 413)
+                total += metadata.st_size
+        if total + len(content) > OUTPUT_BYTES:
+            raise ServiceFault("staging_limit_reached", 413)
+        path = directory / str(identifier)
+        with path.open("xb") as output:
+            path.chmod(0o600)
+            output.write(content)
+    except BlockingIOError:
+        raise ServiceFault("rate_limited", 429) from None
+    finally:
+        os.close(descriptor)
     return {
         "mode": "staged",
         "artifactId": str(identifier),
@@ -56,14 +78,26 @@ def unstage(payload: Any, directory: Path) -> Any:
         return payload["value"]
     if set(payload) != {"mode", "artifactId", "sha256"} or payload["mode"] != "staged":
         raise ServiceFault("invalid_worker_frame", 400)
-    identifier = UUID(payload["artifactId"])
+    if (
+        not isinstance(payload["artifactId"], str)
+        or not isinstance(payload["sha256"], str)
+        or re.fullmatch(r"[0-9a-f]{64}", payload["sha256"]) is None
+    ):
+        raise ServiceFault("invalid_worker_frame", 400)
+    try:
+        identifier = UUID(payload["artifactId"])
+    except ValueError:
+        raise ServiceFault("invalid_worker_frame", 400) from None
     if identifier.version != 4 or str(identifier) != payload["artifactId"]:
         raise ServiceFault("invalid_worker_frame", 400)
     content = _read_file(directory / str(identifier), OUTPUT_BYTES, private=True, integrity=True)
     if hashlib.sha256(content).hexdigest() != payload["sha256"]:
         raise ServiceFault("invalid_worker_frame", 400)
     _require_utf8(content)
-    return decode_value(content, max_bytes=OUTPUT_BYTES)
+    value = decode_value(content, max_bytes=OUTPUT_BYTES)
+    # Staging is single-use channel transport, not durable artifact storage.
+    (directory / str(identifier)).unlink()
+    return value
 
 
 class FrameStream:

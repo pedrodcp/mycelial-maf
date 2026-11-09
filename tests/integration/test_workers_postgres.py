@@ -70,7 +70,16 @@ def install_worker(
         "invalid_schema": "42",
         "staged": "{'large': 'x' * 1200000}",
         "slow": "channel.input",
+        "malformed": "{}",
     }[output_mode]
+    if output_mode == "malformed":
+        source = (
+            "import sys\nfrom mycelial.worker_channel import JobChannel\n"
+            "channel = JobChannel.connect()\n"
+            "sys.stdout.buffer.write(channel.stream.encode('result', "
+            "{'mode': 'staged', 'artifactId': {}, 'sha256': 'x'}))\n"
+            "sys.stdout.buffer.flush()\n"
+        )
     write_private(
         script,
         source
@@ -115,7 +124,7 @@ def install_worker(
 
 
 @pytest.mark.parametrize("work_environment", [60], indirect=True)
-@pytest.mark.parametrize("output_mode", ["echo", "invalid_schema", "staged"])
+@pytest.mark.parametrize("output_mode", ["echo", "invalid_schema", "staged", "malformed"])
 def test_activated_worker_completes_and_owner_result_survives_restart(
     work_environment: WorkEnvironment,
     output_mode: str,
@@ -160,6 +169,12 @@ def test_activated_worker_completes_and_owner_result_survives_restart(
             if task["lifecycle"] != "open":
                 break
             time.sleep(0.2)
+        if output_mode == "malformed":
+            assert task["lifecycle"] == "failed"
+            assert client.task(task_id)["executionObservation"]["state"] == "failed"
+            with pytest.raises(ServiceFault, match="not_found"):
+                client.result(task_id)
+            return
         assert task["lifecycle"] == "completed"
         assert task["schemaValidation"]["state"] == (
             "failed" if output_mode == "invalid_schema" else "passed"
@@ -175,6 +190,18 @@ def test_activated_worker_completes_and_owner_result_survives_restart(
         e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
         assert client.task(task_id)["lifecycle"] == "completed"
         assert json.loads(client.result(task_id)) == expected
+    except Exception:
+        print(
+            "worker-container-state",
+            fixture.docker(
+                "inspect",
+                "--format",
+                "{{.State.OOMKilled}} {{.State.ExitCode}} {{.State.Running}}",
+                e.container,
+            ),
+        )
+        print("worker-service-log", fixture.docker("logs", e.container)[-2048:])
+        raise
     finally:
         client.close()
         fixture.docker("stop", "--time", "1", e.container)

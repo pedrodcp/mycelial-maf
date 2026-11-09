@@ -77,7 +77,7 @@ class WorkerStore:
         request: dict[str, Any],
         *,
         pinned: bool,
-    ) -> tuple[WorkerHandler, dict[str, int]]:
+    ) -> tuple[WorkerHandler, dict[str, Any]]:
         view, now = task["record"], datetime.now(UTC)
         terms = view["acceptedTerms"]
         if (
@@ -324,7 +324,7 @@ class WorkerStore:
             allowed_adapters=handler.adapters,
             trusted_facts={},
             authority_started_at=request["received_at"],
-            inherited_limits=(limits,),
+            inherited_limits=({key: value for key, value in limits.items() if type(value) is int},),
         )
 
     def replace_session(self, previous: WorkerSession) -> WorkerSession:

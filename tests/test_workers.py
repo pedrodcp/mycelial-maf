@@ -190,3 +190,42 @@ def test_owner_result_sdk_preserves_safe_error_categories(status: int, code: str
     finally:
         client.close()
         session.close()
+
+
+def test_malformed_staged_reference_fails_only_the_job(tmp_path: Path) -> None:
+    handler = installed(
+        tmp_path,
+        "import sys\nfrom mycelial.worker_channel import JobChannel\n"
+        "channel = JobChannel.connect()\n"
+        "sys.stdout.buffer.write(channel.stream.encode('result', "
+        "{'mode': 'staged', 'artifactId': {}, 'sha256': 'x'}))\n"
+        "sys.stdout.buffer.flush()\n",
+    )
+    assert TrustedProcess().run(handler, job(), {}).execution == "failed"
+
+
+def test_job_staging_has_an_aggregate_storage_bound(tmp_path: Path) -> None:
+    handler = installed(
+        tmp_path,
+        "from pathlib import Path\n"
+        "from mycelial.worker_channel import JobChannel, stage\n"
+        "channel = JobChannel.connect()\n"
+        "stage('x' * 9000000, Path.cwd())\n"
+        "stage('x' * 9000000, Path.cwd())\nchannel.result({'done': True})\n",
+    )
+    assert TrustedProcess().run(handler, job(), {}).execution == "failed"
+
+
+def test_consumed_staging_is_reclaimed_between_transfers(tmp_path: Path) -> None:
+    handler = installed(
+        tmp_path,
+        "from pathlib import Path\n"
+        "from mycelial.worker_channel import JobChannel, stage, unstage\n"
+        "channel = JobChannel.connect()\n"
+        "first = stage('x' * 9000000, Path.cwd())\nunstage(first, Path.cwd())\n"
+        "second = stage('y' * 9000000, Path.cwd())\nunstage(second, Path.cwd())\n"
+        "channel.result({'done': True})\n",
+    )
+    result = TrustedProcess().run(handler, job(), {})
+    assert result.execution == "completed"
+    assert result.output == {"done": True}
