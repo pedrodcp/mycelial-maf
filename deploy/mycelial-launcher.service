@@ -1,0 +1,25 @@
+# Install as a systemd --user unit for a dedicated unprivileged supervisor account.
+# Provision its rootless engine and delegated cgroup v2 controllers separately.
+[Unit]
+Description=Mycelial restricted worker launcher
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=simple
+ExecStart=/opt/mycelial/.venv/bin/python -I -B -m mycelial.launcher_http --config %h/.config/mycelial/launcher.json
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/state/mycelial-launcher
+PrivateTmp=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=2G
+TasksMax=512
+CPUQuota=200%
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=default.target

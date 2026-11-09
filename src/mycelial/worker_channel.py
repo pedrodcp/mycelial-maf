@@ -70,7 +70,7 @@ def stage(value: Any, directory: Path) -> dict[str, Any]:
     }
 
 
-def unstage(payload: Any, directory: Path) -> Any:
+def unstage(payload: Any, directory: Path, *, readonly: bool = False) -> Any:
     """Open only bounded regular job-local content with its exact recorded digest."""
     if not isinstance(payload, dict):
         raise ServiceFault("invalid_worker_frame", 400)
@@ -90,13 +90,16 @@ def unstage(payload: Any, directory: Path) -> Any:
         raise ServiceFault("invalid_worker_frame", 400) from None
     if identifier.version != 4 or str(identifier) != payload["artifactId"]:
         raise ServiceFault("invalid_worker_frame", 400)
-    content = _read_file(directory / str(identifier), OUTPUT_BYTES, private=True, integrity=True)
+    content = _read_file(
+        directory / str(identifier), OUTPUT_BYTES, private=not readonly, integrity=True
+    )
     if hashlib.sha256(content).hexdigest() != payload["sha256"]:
         raise ServiceFault("invalid_worker_frame", 400)
     _require_utf8(content)
     value = decode_value(content, max_bytes=OUTPUT_BYTES)
     # Staging is single-use channel transport, not durable artifact storage.
-    (directory / str(identifier)).unlink()
+    if not readonly:
+        (directory / str(identifier)).unlink()
     return value
 
 
@@ -173,12 +176,23 @@ class JobChannel:
         frame = stream.decode(content)
         if frame["kind"] != "input":
             raise ServiceFault("invalid_worker_frame", 400)
-        return cls(stream, unstage(frame["payload"], Path.cwd()))
+        directory = (
+            Path("/input") if os.environ.get("MYCELIAL_RESTRICTED_CHANNEL") == "1" else Path.cwd()
+        )
+        return cls(
+            stream, unstage(frame["payload"], directory, readonly=directory == Path("/input"))
+        )
 
     def result(self, value: Any) -> None:
         """Publish one untrusted result for independent provider schema validation."""
         sys.stdout.buffer.write(self.stream.encode("result", stage(value, Path.cwd())))
         sys.stdout.buffer.flush()
+        if os.environ.get("MYCELIAL_RESTRICTED_CHANNEL") == "1":
+            # Keep tmpfs output mounted until the launcher has copied and checked
+            # it. The stop frame acknowledges receipt; it grants no action scope.
+            reply = self.stream.decode(read_frame(sys.stdin.buffer))
+            if reply["kind"] != "stop":
+                raise ServiceFault("invalid_worker_frame", 400)
 
     def action(self, proposal: dict[str, Any]) -> Any:
         """Ask the broker; the runtime supplies authority and rechecks every operation."""
@@ -187,4 +201,7 @@ class JobChannel:
         reply = self.stream.decode(read_frame(sys.stdin.buffer))
         if reply["kind"] != "action_response":
             raise ServiceFault("invalid_worker_frame", 400)
-        return unstage(reply["payload"], Path.cwd())
+        directory = (
+            Path("/input") if os.environ.get("MYCELIAL_RESTRICTED_CHANNEL") == "1" else Path.cwd()
+        )
+        return unstage(reply["payload"], directory, readonly=directory == Path("/input"))

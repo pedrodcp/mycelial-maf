@@ -146,6 +146,7 @@ class ServiceSettings(BaseModel):
     peer_agent_profile: str | None = None
     work_contract_profile: str | None = None
     worker_catalog: str | None = None
+    launcher_connection: str | None = None
     peer_issuer: str | None = None
     peer_authorities: dict[str, str] = {}
     peer_ca_file: str | None = None
@@ -167,10 +168,14 @@ class ServiceSettings(BaseModel):
             raise ValueError("configured_network_issuer_required")
         if self.membership_publisher_profile is not None and self.kind != "network":
             raise ValueError("network_publisher_required")
-        if self.worker_catalog is not None and (
-            self.work_contract_profile is None or self.profile != "trusted_process"
+        if self.worker_catalog is not None and self.work_contract_profile is None:
+            raise ValueError("worker_contract_profile_required")
+        if self.profile == "restricted_linux" and (
+            self.kind != "agent" or self.launcher_connection is None or self.worker_catalog is None
         ):
-            raise ValueError("trusted_worker_contract_profile_required")
+            raise ValueError("restricted_launcher_configuration_required")
+        if self.launcher_connection is not None and self.profile != "restricted_linux":
+            raise ValueError("restricted_launcher_profile_required")
         if self.work_contract_profile is not None and (
             self.kind != "agent" or self.peer_agent_profile is None
         ):

@@ -457,11 +457,20 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
     if settings.worker_catalog is not None:
         catalog = json.loads(Path(settings.worker_catalog).read_bytes())
         for index, entry in enumerate(catalog["handlers"]):
-            name = f"worker-{index}.py"
-            write_private(directory / name, Path(entry["script"]).read_bytes())
-            entry["script"] = f"/service/{name}"
+            if settings.profile == "trusted_process":
+                name = f"worker-{index}.py"
+                write_private(directory / name, Path(entry["script"]).read_bytes())
+                entry["script"] = f"/service/{name}"
         write_private(directory / "workers.json", json.dumps(catalog))
         data["worker_catalog"] = "/service/workers.json"
+    if settings.launcher_connection is not None:
+        connection = json.loads(Path(settings.launcher_connection).read_bytes())
+        for key in ("ca_file", "certificate", "private_key"):
+            name = f"launcher-{key}"
+            write_private(directory / name, Path(connection[key]).read_bytes())
+            connection[key] = f"/service/{name}"
+        write_private(directory / "launcher.json", json.dumps(connection))
+        data["launcher_connection"] = "/service/launcher.json"
     configuration = ServiceSettings.model_validate(data)
     write_config(directory / "service.toml", configuration)
     name = f"mycelial-service-{uuid4().hex}"
@@ -469,7 +478,7 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
     memory = "256m" if settings.kind == "agent" else "512m"
     cpus = "1" if settings.kind == "agent" else "2"
     scratch = "16m"
-    if settings.worker_catalog is not None:
+    if settings.worker_catalog is not None and settings.profile == "trusted_process":
         # This trusted-development fixture shares one cgroup across the runtime,
         # supervisor and worker/schema helper. It is not the production layout
         # of separately bounded agent and worker containers. Keep room for each

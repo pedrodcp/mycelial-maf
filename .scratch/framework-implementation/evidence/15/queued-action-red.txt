@@ -1,0 +1,22 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: <checkout>
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 20 items / 19 deselected / 1 selected
+
+tests/integration/test_restricted_workers.py F
+
+=================================== FAILURES ===================================
+_________ test_stopping_fences_queued_actions_before_runtime_dispatch __________
+tests/integration/test_restricted_workers.py:414: in test_stopping_fences_queued_actions_before_runtime_dispatch
+    assert calls == []
+E   AssertionError: assert [{'operation': 'reviewed'}] == []
+E
+E     Left contains one more item: {'operation': 'reviewed'}
+E     Use -v to get more diff
+- generated xml file: <checkout>/build/queued-action-red.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_restricted_workers.py::test_stopping_fences_queued_actions_before_runtime_dispatch
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================= 1 failed, 19 deselected in 7.15s =======================

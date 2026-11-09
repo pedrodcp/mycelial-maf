@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mycelial.launcher import InstalledContainer
 from mycelial.policy import definition_reference
 from mycelial.services.contracts import validate_record
 from mycelial.services.settings import ServiceFault, _read_file
@@ -18,14 +19,14 @@ class WorkerHandler:
     """Separate installed executable bytes from owner activation and task authority."""
 
     registration: dict[str, Any]
-    process: InstalledProcess
+    process: InstalledProcess | InstalledContainer
     adapters: tuple[dict[str, str], ...]
 
 
 class WorkerCatalog:
     """Load fixed local files without importing handlers into the control runtime."""
 
-    def __init__(self, path: str | None) -> None:
+    def __init__(self, path: str | None, *, restricted: bool = False) -> None:
         """Default to no workers; reject ambiguous contracts and altered executable bytes."""
         self.handlers: dict[str, WorkerHandler] = {}
         if path is None:
@@ -41,7 +42,12 @@ class WorkerCatalog:
         if not isinstance(entries, list) or len(entries) > 64:
             raise ServiceFault("invalid_worker_catalog")
         for entry in entries:
-            if not isinstance(entry, dict) or set(entry) != {"registration", "script", "adapters"}:
+            expected = (
+                {"registration", "adapters"}
+                if restricted
+                else {"registration", "script", "adapters"}
+            )
+            if not isinstance(entry, dict) or set(entry) != expected:
                 raise ServiceFault("invalid_worker_catalog")
             registration = entry["registration"]
             validate_record("HandlerRegistration", registration)
@@ -49,12 +55,16 @@ class WorkerCatalog:
                 "handlerRef"
             ] != definition_reference(registration):
                 raise ServiceFault("invalid_worker_catalog")
-            script = entry["script"]
-            if not isinstance(script, str) or not Path(script).is_absolute():
-                raise ServiceFault("invalid_worker_catalog")
-            process = InstalledProcess(
-                Path(script), registration["imageDigest"].removeprefix("sha256:")
-            )
+            process: InstalledProcess | InstalledContainer
+            if restricted:
+                process = InstalledContainer(registration, "", "")
+            else:
+                script = entry["script"]
+                if not isinstance(script, str) or not Path(script).is_absolute():
+                    raise ServiceFault("invalid_worker_catalog")
+                process = InstalledProcess(
+                    Path(script), registration["imageDigest"].removeprefix("sha256:")
+                )
             process.content()
             adapters = entry["adapters"]
             if not isinstance(adapters, list) or len(adapters) > 64:

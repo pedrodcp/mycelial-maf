@@ -311,8 +311,22 @@ def serve(settings: ServiceSettings) -> None:
     try:
         store = ControlStore(pools, settings)
         ordinary_state = ControlStore(pools, settings, control=False)
+        from mycelial.launcher_http import LauncherClient, LauncherConnection
+        from mycelial.services.settings import _read_file
+
+        launcher = None
+        if settings.launcher_connection is not None:
+            launcher = LauncherClient(
+                LauncherConnection.model_validate_json(
+                    _read_file(Path(settings.launcher_connection), 65536, private=True)
+                )
+            )
         runtime = ServiceRuntime(
-            settings, store, ordinary_state=ordinary_state, admission_check=store.check_work_ready
+            settings,
+            store,
+            ordinary_state=ordinary_state,
+            admission_check=store.check_work_ready,
+            confinement_check=launcher.ready if launcher is not None else None,
         )
         runtime.startup()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
@@ -365,7 +379,13 @@ def serve(settings: ServiceSettings) -> None:
                 fence=coordinator.fence,
             )
         if work is not None:
-            workers = WorkerStore(work, WorkerCatalog(settings.worker_catalog))
+            workers = WorkerStore(
+                work,
+                WorkerCatalog(
+                    settings.worker_catalog, restricted=settings.profile == "restricted_linux"
+                ),
+                launcher=launcher,
+            )
         capacity = IngressCapacity(log_descriptor=1)
         applications = (
             create_app(
