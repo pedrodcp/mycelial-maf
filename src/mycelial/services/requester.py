@@ -2,7 +2,8 @@
 
 This protected compatibility interface has no HTTP/worker constructor. An installed
 adapter authenticates an opaque session and binds the actual stable operation.
-Worker/planner adapters and execution repetition belong to their later tickets.
+Bounded repeated requests use the explicit installed retry seam; production
+worker/planner adapters retain their owning tickets.
 """
 
 from __future__ import annotations
@@ -70,6 +71,59 @@ class WorkSearchScope:
     complete_by: datetime
 
 
+@dataclass(frozen=True)
+class RetryCheck:
+    """An installed safety adapter's exact request/contract-bound observation.
+
+    This object is accepted only at the trusted compatibility seam. It is never
+    decoded from worker/peer JSON. Conditional checks must evaluate the declared
+    contract conditions; unknown evidence is not safe-to-repeat evidence.
+    """
+
+    request_id: UUID
+    contract_sha256: str
+    check_ref: dict[str, str]
+    safe: bool
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class RetrySelection:
+    """Bind one selected provider to its exact immutable contract and retry semantics."""
+
+    provider: UUID
+    reference: dict[str, Any]
+    definition: dict[str, Any]
+
+    def validate_replacement(self, replacement: RetrySelection) -> None:
+        """Keep conditional safety local; another provider needs two safe declarations."""
+        for selected in (self, replacement):
+            validate_record("ContractRef", selected.reference)
+            validate_record("CapabilityBody", selected.definition)
+            if selected.reference["providerAgentId"] != str(selected.provider):
+                raise ServiceFault("retry_provider_mismatch", 403)
+            if digest(selected.definition) != selected.reference["sha256"]:
+                raise ServiceFault("contract_unavailable", 403)
+        if replacement.provider == self.provider and replacement.reference == self.reference:
+            return
+        if (
+            self.definition["retrySafety"]["mode"] != "repeat_safe"
+            or replacement.definition["retrySafety"]["mode"] != "repeat_safe"
+            or any(
+                self.definition[key] != replacement.definition[key]
+                for key in (
+                    "name",
+                    "version",
+                    "inputSchema",
+                    "outputSchema",
+                    "decisionMetadataSchema",
+                    "supportedConstraints",
+                )
+            )
+        ):
+            raise ServiceFault("retry_contract_changed", 409)
+
+
 class WorkRequester:
     """Keep a receipt, independent acceptance and possible execution distinct across restart."""
 
@@ -110,7 +164,12 @@ class WorkRequester:
         self.approvals = ApprovalStore(store)
 
     def _scope(
-        self, connection: Connection, session: object, *, dispatch: bool = False
+        self,
+        connection: Connection,
+        session: object,
+        *,
+        dispatch: bool = False,
+        retry_authorization: bool = False,
     ) -> WorkSearchScope:
         if not self.compatibility_only or self.context_authority is None:
             raise ServiceFault("execution_boundary_unavailable", 403)
@@ -148,8 +207,12 @@ class WorkRequester:
                 connection, "goal_type", record["goalTypeRef"], pinned=True
             )
             limits = self.policy.limits(connection, [goal["inherited_limits"]])
+            retry_record = self._load(connection, scope)
+            retrying = retry_authorization or (
+                retry_record is not None and "retryOf" in retry_record["record"]
+            )
             if (
-                datetime.now(UTC) >= scope.accept_by
+                datetime.now(UTC) >= (scope.complete_by if retrying else scope.accept_by)
                 or any(
                     bound > scope.started_at + timedelta(seconds=limits[key])
                     for bound, key in (
@@ -254,12 +317,29 @@ class WorkRequester:
         scope: WorkSearchScope,
         search: dict[str, Any],
         attempt: dict[str, Any],
+        *,
+        repeating: bool = False,
     ) -> PolicySnapshot:
         source = self.origins.load(connection, search["artifact_id"])
         message, record = attempt["message"], attempt["record"]
+        if message is None or attempt["contract"] is None:
+            raise ServiceFault("context_unavailable", 403)
+        if not repeating and datetime.now(UTC) >= datetime.fromisoformat(
+            message["payload"]["acceptBy"]
+        ):
+            raise ServiceFault("authority_expired", 403)
+        retry_check = search["record"].get("retryCheck")
+        if (
+            not repeating
+            and retry_check is not None
+            and datetime.now(UTC) >= datetime.fromisoformat(retry_check["expiresAt"])
+        ):
+            raise ServiceFault("retry_safety_expired", 403)
         if (
             message is None
             or digest(message) != record["messageSha256"]
+            or attempt["contract"] is None
+            or digest(attempt["contract"]) != message["payload"]["capabilityRef"]["sha256"]
             or not source.control_retention_allowed
             or digest(disclosure_content(message)) != hashlib.sha256(source.data).hexdigest()
         ):
@@ -360,7 +440,10 @@ class WorkRequester:
             "purpose": self._purpose(message),
             "deleteBy": source.retention["deleteBy"],
             "completeBy": timestamp(
-                min(scope.accept_by, datetime.fromisoformat(source.retention["deleteBy"]))
+                min(
+                    datetime.fromisoformat(message["payload"]["acceptBy"]),
+                    datetime.fromisoformat(source.retention["deleteBy"]),
+                )
             ),
         }
         for origin in source.retention["originRefs"]:
@@ -385,6 +468,7 @@ class WorkRequester:
             if prior is not None and prior["record"]["state"] != "seeking":
                 return self.advance(session)
             tried = set(prior["record"].get("triedProviders", [])) if prior is not None else set()
+            retry_provider = prior["record"].get("retryProvider") if prior is not None else None
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session, dispatch=True)
                 limits = self._limits(connection, scope)
@@ -392,7 +476,7 @@ class WorkRequester:
                     prior is not None
                     and prior["record"]["candidateCount"] >= limits["candidateProviderLimit"]
                 )
-                if prior is not None and exhausted:
+                if prior is not None and exhausted and retry_provider not in tried:
                     current = self._load(connection, scope)
                     if (
                         current is None
@@ -406,7 +490,9 @@ class WorkRequester:
             # Exact per-agent queries avoid silently ignoring configured providers
             # beyond a directory page. Configuration bounds this search to 64 peers.
             for candidate in sorted(self.peers, key=str):
-                if str(candidate) in tried:
+                if (retry_provider is not None and str(candidate) != retry_provider) or (
+                    retry_provider is None and str(candidate) in tried
+                ):
                     continue
                 candidates = self.network.directory(
                     filters=DirectoryFilters(
@@ -442,6 +528,8 @@ class WorkRequester:
             entry, ref = selected
             definition: dict[str, Any] = dict(self.network.capability(ref).publication()["body"])
             provider, action, request = UUID(entry["agentId"]), uuid4(), uuid4()
+            if ref["providerAgentId"] != str(provider):
+                raise ServiceFault("invalid_service_response")
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session, dispatch=True)
                 current = self._load(connection, scope)
@@ -454,6 +542,15 @@ class WorkRequester:
                     )
                 ):
                     raise ServiceFault("conflict", 409)
+                if prior is not None and "retryContract" in prior["record"]:
+                    previous_attempt = self._attempt(connection, UUID(prior["record"]["actionId"]))
+                    previous_definition = previous_attempt["contract"]
+                    previous_ref = previous_attempt["message"]["payload"]["capabilityRef"]
+                    if previous_definition is None:
+                        raise ServiceFault("contract_unavailable", 403)
+                    RetrySelection(
+                        previous_attempt["provider_id"], previous_ref, previous_definition
+                    ).validate_replacement(RetrySelection(provider, dict(ref), definition))
                 source = self.origins.load(connection, artifact)
                 content = decode_body(source.data)
                 if set(content) != {"decisionMetadata", "inputDelivery", "constraints"}:
@@ -473,11 +570,27 @@ class WorkRequester:
                     "acceptBy": timestamp(scope.accept_by),
                     "completeBy": timestamp(scope.complete_by),
                 }
+                if prior is not None and "retryOf" in prior["record"]:
+                    limits = self._limits(connection, scope)
+                    created = datetime.now(UTC)
+                    payload["acceptBy"] = timestamp(
+                        min(
+                            created + timedelta(seconds=limits["acceptanceSeconds"]),
+                            scope.complete_by,
+                        )
+                    )
                 if (
                     content["inputDelivery"]["mode"] == "deferred"
                     and content["inputDelivery"]["inputRequired"]
                 ):
                     payload["inputDueBy"] = timestamp(scope.input_due_by)
+                    if prior is not None and "retryOf" in prior["record"]:
+                        payload["inputDueBy"] = timestamp(
+                            min(
+                                created + timedelta(seconds=limits["inputDeliverySeconds"]),
+                                scope.complete_by,
+                            )
+                        )
                 else:
                     validate_instance(
                         definition["inputSchema"], content["inputDelivery"].get("input")
@@ -486,7 +599,11 @@ class WorkRequester:
                     "protocolVersion": "1",
                     "kind": "work.request",
                     "messageId": str(action),
-                    "sentAt": timestamp(scope.started_at),
+                    "sentAt": timestamp(
+                        created
+                        if prior is not None and "retryOf" in prior["record"]
+                        else scope.started_at
+                    ),
                     "networkId": self.store.settings.network_id,
                     "senderAgentId": self.store.settings.instance_id,
                     "recipientAgentId": str(provider),
@@ -535,16 +652,21 @@ class WorkRequester:
                         "state": "pending",
                         "principalId": str(scope.identity.principal_id),
                         "actionId": str(action),
-                        "candidateCount": (prior["record"]["candidateCount"] if prior else 0) + 1,
+                        "candidateCount": (prior["record"]["candidateCount"] if prior else 0)
+                        + int(str(provider) not in tried),
                         "requestCount": (prior["record"]["requestCount"] if prior else 0) + 1,
-                        "triedProviders": [*sorted(tried), str(provider)],
-                        "attemptsUsed": 0,
+                        "triedProviders": sorted(tried | {str(provider)}),
+                        "attemptsUsed": prior["record"]["attemptsUsed"] if prior else 0,
                         "startedAt": timestamp(scope.started_at),
                         "acceptBy": timestamp(scope.accept_by),
                         "inputDueBy": timestamp(scope.input_due_by),
                         "completeBy": timestamp(scope.complete_by),
                     },
                 }
+                if prior is not None:
+                    for key in ("retryContract", "retryCheck", "retryOf"):
+                        if key in prior["record"]:
+                            search["record"][key] = prior["record"][key]
                 self._guard(connection, scope, search, attempt)
             # Do not hold a local mutation lock across original-authority I/O.
             # No local intent/proposal/unit may precede ALL original consents.
@@ -615,6 +737,85 @@ class WorkRequester:
             return self.advance(session)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    def retry(
+        self,
+        session: object,
+        expected_request: UUID,
+        *,
+        provider: UUID | None = None,
+        check: RetryCheck | None = None,
+    ) -> dict[str, Any]:
+        """Authorise a distinct request/unit without resetting operation counters or time.
+
+        A repeat-safe declaration supplies safety only. Current policy, approval,
+        capacity and allocation checks still run on the fresh request. Conditional
+        safety requires an installed, exact-bound check; no-automatic-repeat stays
+        blocked. Unknown old execution and its root reservation remain untouched.
+        """
+        with self.store.pools.ordinary.begin() as connection:
+            scope = self._scope(connection, session, dispatch=True, retry_authorization=True)
+            search = self._load(connection, scope)
+            if search is None:
+                raise ServiceFault("not_found", 404)
+            attempt = self._attempt(connection, UUID(search["record"]["actionId"]))
+            if attempt["request_id"] != expected_request:
+                raise ServiceFault("conflict", 409)
+            if search["record"]["state"] != "seeking":
+                if search["record"]["state"] not in {"accepted", "uncertain", "unfulfilled"}:
+                    raise ServiceFault("retry_unavailable", 409)
+                self._guard(connection, scope, search, attempt, repeating=True)
+                definition = attempt["contract"]
+                if definition is None:
+                    raise ServiceFault("contract_unavailable", 403)
+                safety = definition["retrySafety"]["mode"]
+                evidence = None
+                if safety == "conditional":
+                    if (
+                        check is None
+                        or not check.safe
+                        or check.request_id != expected_request
+                        or check.contract_sha256
+                        != attempt["message"]["payload"]["capabilityRef"]["sha256"]
+                        or check.expires_at.tzinfo is None
+                        or datetime.now(UTC) >= check.expires_at
+                    ):
+                        raise ServiceFault("retry_safety_unavailable", 403)
+                    validate_record("DefinitionRef", check.check_ref)
+                    evidence = {
+                        "checkRef": check.check_ref,
+                        "expiresAt": timestamp(check.expires_at),
+                    }
+                elif safety != "repeat_safe":
+                    raise ServiceFault("retry_unsafe", 403)
+                limits = self._limits(connection, scope)
+                if search["record"]["attemptsUsed"] >= 1 + limits["additionalExecutionAttempts"]:
+                    raise ServiceFault("attempt_limit", 409)
+                dispatched = attempt["record"].get("dispatchedAt")
+                delay = min(
+                    limits["retryCapSeconds"],
+                    limits["retryBaseSeconds"] * 2 ** min(search["record"]["attemptsUsed"], 30),
+                )
+                if dispatched is not None and datetime.now(UTC) < datetime.fromisoformat(
+                    dispatched
+                ) + timedelta(seconds=delay):
+                    raise ServiceFault("retry_wait", 409)
+                if provider is not None and provider not in self.peers:
+                    raise ServiceFault("no_eligible_provider", 409)
+                search["record"].update(
+                    state="seeking",
+                    retryOf=str(expected_request),
+                    retryContract=attempt["message"]["payload"]["capabilityRef"],
+                )
+                search["record"].pop("taskRef", None)
+                search["record"].pop("reason", None)
+                search["record"].pop("retryCheck", None)
+                if evidence is not None:
+                    search["record"]["retryCheck"] = evidence
+                if provider is not None:
+                    search["record"]["retryProvider"] = str(provider)
+                self._save(connection, search)
+        return self.start(session, search["artifact_id"], search["name"])
 
     def advance(self, session: object) -> dict[str, Any]:
         """Reconcile the same durable request; an uncertain send never creates a fresh unit."""
@@ -706,9 +907,7 @@ class WorkRequester:
                         "taskRef"
                     ]["agentId"] != str(attempt["provider_id"]):
                         raise ServiceFault("invalid_service_response")
-                    current_search["record"].update(
-                        state="accepted", taskRef=decision["taskRef"], attemptsUsed=1
-                    )
+                    current_search["record"].update(state="accepted", taskRef=decision["taskRef"])
                     current["record"]["state"] = "accepted"
                 elif decision is not None and decision["decision"] in {
                     "declined",
@@ -719,15 +918,17 @@ class WorkRequester:
                         state=(
                             "seeking"
                             if decision["decision"] == "declined"
-                            and datetime.now(UTC) < scope.accept_by
+                            and datetime.now(UTC)
+                            < datetime.fromisoformat(current["message"]["payload"]["acceptBy"])
                             else "unfulfilled"
                         ),
-                        attemptsUsed=0,
                         reason=decision.get("decline", {}).get("code", decision["decision"]),
                     )
+                    if current["record"].pop("attemptCharged", False):
+                        current_search["record"]["attemptsUsed"] -= 1
                     current["record"]["state"] = "declined"
                 else:
-                    current_search["record"].update(state="uncertain", attemptsUsed=1)
+                    current_search["record"].update(state="uncertain")
                 self._save(connection, current, attempt=True)
                 self._save(connection, current_search)
                 return self._view(current_search)
@@ -752,8 +953,8 @@ class WorkRequester:
                 scope.identity,
                 request_context(message["payload"]),
                 attempt["provider_id"],
-                scope.started_at,
-                scope.accept_by,
+                datetime.fromisoformat(message["sentAt"]),
+                datetime.fromisoformat(message["payload"]["acceptBy"]),
                 frozenset({search["artifact_id"]}),
                 frozenset({self._purpose(message)}),
                 (inherited,),
@@ -789,9 +990,17 @@ class WorkRequester:
         with self.store.pools.ordinary.begin() as connection:
             scope = self._scope(connection, session, dispatch=True)
             current = self._attempt(connection, action)
-            self._guard(connection, scope, search, current)
+            current_search = self._load(connection, scope)
+            if current_search is None or current_search["record"]["actionId"] != str(action):
+                raise ServiceFault("conflict", 409)
+            self._guard(connection, scope, current_search, current)
             if "claimId" in current["record"]:
                 return
+            if (
+                current_search["record"]["attemptsUsed"]
+                >= 1 + self._limits(connection, scope)["additionalExecutionAttempts"]
+            ):
+                raise ServiceFault("attempt_limit", 409)
             check_disk(connection, dispatch=True)
             claim = uuid4()
             if "approvalId" in current["record"]:
@@ -802,6 +1011,13 @@ class WorkRequester:
                     claim,
                     approval_seconds=self._limits(connection, scope)["approvalSeconds"],
                 )
-            current["record"].update(state="uncertain", claimId=str(claim))
+            current["record"].update(
+                state="uncertain",
+                claimId=str(claim),
+                dispatchedAt=timestamp(datetime.now(UTC)),
+                attemptCharged=True,
+            )
+            current_search["record"]["attemptsUsed"] += 1
+            self._save(connection, current_search)
             self._save(connection, current, attempt=True)
         broker.dispatch(session, action)

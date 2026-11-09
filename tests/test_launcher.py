@@ -13,5 +13,6 @@ from mycelial.services.settings import ServiceFault
 def test_catalog_rejects_arbitrary_launch_options(tmp_path: Path) -> None:
     path = tmp_path / "catalog.json"
     path.write_text(json.dumps({"version": 1, "handlers": [{"command": "sh", "mounts": ["/"]}]}))
+    path.chmod(0o600)
     with pytest.raises(ServiceFault, match="invalid_launcher_catalog"):
         LauncherCatalog(path)

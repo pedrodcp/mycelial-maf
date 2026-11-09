@@ -2984,6 +2984,61 @@
           }
         ]
       }
+    },
+    "/v1/owner/agents/{agentId}/tasks/{taskId}/recovery": {
+      "get": {
+        "operationId": "ownerTaskRecovery",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecoveryDecision"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "summary": "Inspect the latest durable recovery decision"
+      }
     }
   },
   "components": {
@@ -3134,6 +3189,9 @@
       },
       "SchedulingSnapshot": {
         "$ref": "./protocol.schema.json#/$defs/SchedulingSnapshot"
+      },
+      "RecoveryDecision": {
+        "$ref": "./protocol.schema.json#/$defs/RecoveryDecision"
       }
     },
     "securitySchemes": {

@@ -1,0 +1,116 @@
+[
+  {
+    "name": "linux-build",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "uv",
+      "build",
+      "--no-build-isolation"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "rootless-build",
+    "command": [
+      ".venv/bin/python",
+      "-c",
+      "import os; from pathlib import Path; from tools.restricted_image import prepare_image; prepare_image(Path('/run/user') / str(os.getuid()) / 'docker.sock')"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "recovery-rootless",
+    "command": [
+      "bash",
+      "/tmp/mycelial18-run-linux.sh",
+      "recovery-rootless"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "workers",
+    "command": [
+      "bash",
+      "/tmp/mycelial18-run-linux.sh",
+      "workers"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "scheduling",
+    "command": [
+      "bash",
+      "/tmp/mycelial18-run-linux.sh",
+      "scheduling"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "linux-quality-corrected",
+    "command": [
+      ".venv/bin/python",
+      "tools/check.py"
+    ],
+    "exitCode": 0,
+    "report": "linux-quality-results.xml"
+  },
+  {
+    "name": "retry-modes-poll45",
+    "command": [
+      ".venv/bin/pytest",
+      "tests/integration/test_recovery_postgres.py",
+      "-k",
+      "retry_preserves",
+      "--tb=short",
+      "--no-showlocals",
+      "--junitxml=build/retry-final-results.xml"
+    ],
+    "exitCode": 0,
+    "report": "retry-results.xml"
+  },
+  {
+    "name": "retry-isolated",
+    "command": [
+      ".venv/bin/pytest",
+      "tests/integration/test_recovery_postgres.py",
+      "-k",
+      "retry_preserves and work_environment0",
+      "--tb=short",
+      "--no-showlocals",
+      "--junitxml=build/retry-isolated-results.xml"
+    ],
+    "exitCode": 0,
+    "report": "retry-isolated-results.xml"
+  },
+  {
+    "name": "macos-quality",
+    "command": [
+      ".venv/bin/python",
+      "tools/check.py"
+    ],
+    "exitCode": 0,
+    "report": "macos-quality-results.xml"
+  },
+  {
+    "name": "macos-build",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "uv",
+      "build",
+      "--no-build-isolation"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "recovery-cli-syntax",
+    "command": [
+      ".venv/bin/mycelial",
+      "task",
+      "recovery",
+      "--help"
+    ],
+    "exitCode": 0
+  }
+]

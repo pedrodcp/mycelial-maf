@@ -1,0 +1,494 @@
+"""Recover exact durable jobs through explicitly installed trusted compatibility seams.
+
+No HTTP or worker frame can construct supervisor/adapter evidence or a checkpoint
+profile. These are operator-installed boundaries, like the worker catalog. They
+never execute plugin code in the control process or repeat an external action.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
+
+import rfc8785
+from sqlalchemy import Connection, text
+
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.schema_validation import validate_instance, validate_schemas
+from mycelial.services.contracts import validate_record
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import charge, check_disk
+from mycelial.services.wire import decode_value
+from mycelial.services.work import timestamp
+from mycelial.trusted_process import ProcessOutcome
+
+if TYPE_CHECKING:
+    from mycelial.services.worker_catalog import WorkerHandler
+    from mycelial.services.workers import WorkerSession, WorkerStore
+
+
+def digest(value: Any) -> str:
+    """Fingerprint canonical data, never interpreter representations."""
+    return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+@dataclass(frozen=True)
+class CheckpointProfile:
+    """Pin an installed handler's recovery ABI and bounded checkpoint schema.
+
+    A participating handler reads JobChannel.checkpoint when resuming is true.
+    Application input is unchanged; the runtime separates checkpoint state in
+    a distinct bound channel frame. This profile is installed configuration.
+    """
+
+    handler_ref: dict[str, str]
+    state_schema: dict[str, Any]
+
+    def reference(self) -> dict[str, str]:
+        """Bind the validator identity to the complete immutable recovery ABI."""
+        validate_record("DefinitionRef", self.handler_ref)
+        return {
+            "name": "checkpoint-envelope-v1",
+            "version": "1",
+            "sha256": digest({"handlerRef": self.handler_ref, "stateSchema": self.state_schema}),
+        }
+
+
+class ExecutionRecovery:
+    """Reconcile before continuation; retain uncertainty and all charged usage."""
+
+    def __init__(self, workers: WorkerStore, *, compatibility_only: bool = False) -> None:
+        """Default deny; only the installed harness may supply trusted observations."""
+        self.workers, self.work, self.store = workers, workers.work, workers.store
+        self.compatibility_only = compatibility_only
+
+    def enabled(self) -> None:
+        """Reject accidental production activation without an installed adapter."""
+        if not self.compatibility_only:
+            raise ServiceFault("recovery_boundary_unavailable", 403)
+
+    def ledger(self, connection: Connection, task: UUID) -> tuple[str, list[dict[str, str]]]:
+        """Require integrity and known effects for every action, including prior jobs."""
+        rows = connection.execute(
+            text(
+                "SELECT action_id FROM control.broker_actions "
+                "WHERE task_id=:task ORDER BY action_id"
+            ),
+            {"task": task},
+        ).scalars()
+        fingerprints, refs = [], []
+        for identifier in rows:
+            record, _, row = self.workers.broker._read(connection, identifier)
+            receipt = connection.execute(
+                text(
+                    "SELECT receipt FROM control.action_reconciliations WHERE action_id=:id "
+                    "AND request_sha256=:sha"
+                ),
+                {"id": identifier, "sha": row["request_sha256"]},
+            ).scalar_one_or_none()
+            receipt = receipt or record.receipt
+            if row["claim_id"] is not None and (
+                receipt is None or receipt["effectState"] == "unknown"
+            ):
+                raise ServiceFault("external_effect_unresolved", 409)
+            # Even undispatched intents cannot be replayed by continuation. The
+            # action-key uniqueness constraint remains operation/task-wide.
+            fingerprints.append(
+                {
+                    "actionId": str(identifier),
+                    "body": row["body_sha256"],
+                    "claim": str(row["claim_id"]),
+                    "receipt": receipt,
+                }
+            )
+            if receipt is not None:
+                refs.append(
+                    {
+                        "ownerAgentId": self.store.settings.instance_id,
+                        "artifactId": receipt["receiptId"],
+                    }
+                )
+        return digest(fingerprints), refs
+
+    def checkpoint(
+        self, session: WorkerSession, state: Any, profile: CheckpointProfile
+    ) -> dict[str, Any]:
+        """Validate bounded state and bind it to the current input, handler and action ledger."""
+        self.enabled()
+        validate_schemas([profile.state_schema])
+        reference = profile.reference()
+        validate_instance(profile.state_schema, state)
+        content = rfc8785.dumps(state)
+        with self.store.pools.ordinary.begin() as connection:
+            self.work.fence(connection, session.coordinator_generation)
+            self.work.policy._lock_authority(connection)
+            context = self.workers.context(connection, session)
+            if context.job["handlerRef"] != profile.handler_ref:
+                raise ServiceFault("checkpoint_incompatible", 409)
+            task, _ = self.workers._task(
+                connection, UUID(context.job["context"]["taskRef"]["taskId"])
+            )
+            ledger, refs = self.ledger(connection, task["task_id"])
+            identifier = uuid4()
+            record = dict(
+                checkpointId=str(identifier),
+                agentId=self.store.settings.instance_id,
+                jobId=str(session.job_id),
+                taskRef=context.job["context"]["taskRef"],
+                operationId=context.job["context"]["operationId"],
+                handlerRef=profile.handler_ref,
+                stateRef={
+                    "ownerAgentId": self.store.settings.instance_id,
+                    "artifactId": str(identifier),
+                },
+                stateSha256=hashlib.sha256(content).hexdigest(),
+                createdAt=timestamp(datetime.now(UTC)),
+                validation="validated",
+                validatorRef=reference,
+                actionReceiptRefs=refs,
+            )
+            validate_record("CheckpointRecord", record)
+            check_disk(connection, dispatch=True)
+            charge(connection, 8192, len(content))
+            connection.execute(
+                text(
+                    "INSERT INTO control.worker_checkpoints "
+                    "(checkpoint_id,task_id,job_id,record,input_sha256,"
+                    "ledger_sha256,profile_sha256,delete_by) "
+                    "VALUES (:id,:task,:job,CAST(:record AS jsonb),:input,:ledger,:profile,:delete)"
+                ),
+                {
+                    "id": identifier,
+                    "task": task["task_id"],
+                    "job": session.job_id,
+                    "record": rfc8785.dumps(record).decode(),
+                    "input": digest(task["input"]),
+                    "ledger": ledger,
+                    "profile": reference["sha256"],
+                    "delete": task["input_delete_by"],
+                },
+            )
+            connection.execute(
+                text("INSERT INTO payload.worker_checkpoints VALUES (:id,:content)"),
+                {"id": identifier, "content": content},
+            )
+            return record
+
+    def reconcile_stopped(self, job_id: UUID, outcome: ProcessOutcome) -> None:
+        """Accept only installed supervisor observations for the original stable job.
+
+        Missing launcher records, caller timeouts and peer assertions must never
+        call this seam as stopped. Production adapters must bind their observation
+        to the authenticated launcher/job; this seam itself has no wire endpoint.
+        """
+        self.enabled()
+        if outcome.execution not in {"stopped", "not_started"} or not outcome.worker_instance:
+            raise ServiceFault("supervisor_stop_unknown", 409)
+        with self.store.pools.ordinary.begin() as connection:
+            self.work.fence(connection, None)
+            self.work.policy._lock_authority(connection)
+            row = (
+                connection.execute(
+                    text("SELECT * FROM control.worker_jobs WHERE job_id=:id FOR UPDATE"),
+                    {"id": job_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                raise ServiceFault("not_found", 404)
+            if row["job"]["state"] == "stopped":
+                return
+            if row["job"]["state"] != "lost" or row["session_active"]:
+                raise ServiceFault("job_not_interrupted", 409)
+            task, request = self.workers._task(connection, row["task_id"])
+            self.work._advance_task(connection, task)
+            now = timestamp(datetime.now(UTC))
+            self.workers._revoke(
+                connection,
+                dict(row),
+                "stopped",
+                now,
+                outcome.worker_instance,
+                never_started=outcome.execution == "not_started",
+            )
+            pending = (
+                task["record"]["lifecycle"] == "open"
+                and task["record"]["cancellation"]["state"] == "none"
+            )
+            connection.execute(
+                text(
+                    "UPDATE control.work_capacity SET running=running-1,"
+                    "return_reserved=return_reserved-1,pending=pending+:pending WHERE singleton"
+                ),
+                {"pending": int(pending)},
+            )
+            request["reserved"] = pending
+            self.work._save(connection, request)
+            task["record"]["executionObservation"].update(state="stopped", observedAt=now)
+            task["record"].update(revision=task["record"]["revision"] + 1, updatedAt=now)
+            self.work._save_task(connection, task)
+            self.work.cancellation.confirm(connection, task)
+            self.decision(connection, task, "wait_for_evidence", "checkpoint_required")
+
+    def reconcile_action(
+        self,
+        action_id: UUID,
+        adapter_ref: dict[str, str],
+        parameters_sha256: str,
+        receipt: dict[str, Any],
+    ) -> None:
+        """Record an installed adapter's authoritative observation, never resend the action.
+
+        The caller is a trusted compatibility adapter which queried the original
+        destination/principal scope using the original action identity. Arbitrary
+        HTTP success is insufficient. This seam is unavailable to wire callers;
+        uncertain responses cannot be upgraded to known effects by worker data.
+        Original broker responses and dispatch claims remain intact.
+        """
+        self.enabled()
+        validate_record("ActionReceipt", receipt)
+        if (
+            receipt["actionId"] != str(action_id)
+            or receipt["agentId"] != self.store.settings.instance_id
+            or receipt["effectState"] == "unknown"
+            or datetime.fromisoformat(receipt["observedAt"]) > datetime.now(UTC)
+            or not receipt["evidenceRefs"]
+        ):
+            raise ServiceFault("reconciliation_unavailable", 409)
+        with self.store.pools.ordinary.begin() as connection:
+            self.work.fence(connection, None)
+            self.work.policy._lock_authority(connection)
+            record, _, row = self.workers.broker._read(connection, action_id)
+            self.workers.broker.registry.resolve(adapter_ref)
+            if (
+                record.intent["adapterRef"] != adapter_ref
+                or record.intent["parametersSha256"] != parameters_sha256
+                or row["claim_id"] is None
+                or datetime.fromisoformat(receipt["observedAt"]) < row["claimed_at"]
+            ):
+                raise ServiceFault("reconciliation_binding_changed", 409)
+            prior = connection.execute(
+                text("SELECT receipt FROM control.action_reconciliations WHERE action_id=:id"),
+                {"id": action_id},
+            ).scalar_one_or_none()
+            if prior is not None:
+                if prior != receipt:
+                    raise ServiceFault("conflict", 409)
+                return
+            charge(connection, 4096, 0)
+            connection.execute(
+                text(
+                    "INSERT INTO control.action_reconciliations "
+                    "VALUES (:id,:sha,CAST(:receipt AS jsonb))"
+                ),
+                {
+                    "id": action_id,
+                    "sha": row["request_sha256"],
+                    "receipt": rfc8785.dumps(receipt).decode(),
+                },
+            )
+
+    def decision(
+        self, connection: Connection, task: dict[str, Any], mode: str, reason: str, **fields: Any
+    ) -> dict[str, Any]:
+        """Retain a bounded decision without changing task terms or observations."""
+        terms = task["record"]["acceptedTerms"]
+        now = datetime.now(UTC)
+        record = dict(
+            decisionId=str(uuid4()),
+            agentId=self.store.settings.instance_id,
+            taskRef=task["record"]["taskRef"],
+            operationId=terms["operationId"],
+            originalRequestId=terms["requestId"],
+            mode=mode,
+            safetyBasis="reconciled" if mode == "continue_checkpoint" else "unknown",
+            decidedAt=timestamp(now),
+            originalCompleteBy=terms["completeBy"],
+            evidenceRefs=[],
+            reason=reason,
+            **fields,
+        )
+        validate_record("RecoveryDecision", record)
+        charge(connection, 4096, 0)
+        connection.execute(
+            text(
+                "INSERT INTO control.recovery_decisions "
+                "VALUES (:id,:task,CAST(:record AS jsonb),:now)"
+            ),
+            {
+                "id": UUID(record["decisionId"]),
+                "task": task["task_id"],
+                "record": rfc8785.dumps(record).decode(),
+                "now": now,
+            },
+        )
+        return record
+
+    def continue_checkpoint(self, task: UUID, checkpoint: UUID, profile: CheckpointProfile) -> Any:
+        """Prepare one new supervised job atomically, preserving this execution attempt."""
+        self.enabled()
+        return self.workers.prepare(task, recovery=CheckpointLaunch(self, checkpoint, profile))
+
+    def read(self, identity: AuthenticatedIdentity, task_id: UUID) -> dict[str, Any]:
+        """Owner inspection needs current identity; a task identifier grants nothing."""
+        with self.store.pools.control.begin() as connection:
+            self.work.policy._lock_authority(connection)
+            self.store.authorize(
+                connection, identity.principal_id, "owner:records:read", identity.receiver_id
+            )
+            self.store.assert_identity_current(connection, identity)
+            self.workers._task(connection, task_id)
+            record = connection.execute(
+                text(
+                    "SELECT record FROM control.recovery_decisions "
+                    "WHERE task_id=:task ORDER BY created_at DESC,decision_id DESC LIMIT 1"
+                ),
+                {"task": task_id},
+            ).scalar_one_or_none()
+            if record is not None:
+                validate_record("RecoveryDecision", record)
+                return dict(record)
+            raise ServiceFault("not_found", 404)
+
+
+@dataclass(frozen=True)
+class CheckpointLaunch:
+    """Internal launch plan revalidated in the same transaction as the new job intent."""
+
+    recovery: ExecutionRecovery
+    checkpoint: UUID
+    profile: CheckpointProfile
+
+    def validate(
+        self, connection: Connection, task: dict[str, Any], handler: WorkerHandler
+    ) -> tuple[dict[str, Any], Any]:
+        """Check retained state, original identities, ledger and trusted stopping."""
+        self.recovery.enabled()
+        row = (
+            connection.execute(
+                text("SELECT * FROM control.worker_jobs WHERE task_id=:task FOR UPDATE"),
+                {"task": task["task_id"]},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None or row["job"]["state"] != "stopped" or row["session_active"]:
+            raise ServiceFault("supervisor_stop_unknown", 409)
+        old = dict(row)
+        validate_record("WorkerJob", old["job"])
+        validate_record("JobSessionRecord", old["session"])
+        evidence_ref = old["job"].get("supervisorEvidenceRef")
+        evidence = (
+            None
+            if evidence_ref is None
+            else connection.execute(
+                text("SELECT record FROM control.worker_evidence WHERE observation_id=:id"),
+                {"id": UUID(evidence_ref["artifactId"])},
+            ).scalar_one_or_none()
+        )
+        if (
+            evidence is None
+            or any(evidence[key] != old["job"][key] for key in ("jobId", "agentId", "generation"))
+            or evidence["supervisorId"] != str(old["holder"])
+            or evidence["state"] not in {"stopped", "yielded", "never_started"}
+        ):
+            raise ServiceFault("supervisor_stop_unknown", 409)
+        checkpoint = (
+            connection.execute(
+                text(
+                    "SELECT c.*,p.content FROM control.worker_checkpoints c "
+                    "LEFT JOIN payload.worker_checkpoints p USING(checkpoint_id) "
+                    "WHERE c.checkpoint_id=:id FOR UPDATE OF c"
+                ),
+                {"id": self.checkpoint},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        reference = self.profile.reference()
+        if (
+            checkpoint is None
+            or checkpoint["consumed"]
+            or checkpoint["task_id"] != task["task_id"]
+            or checkpoint["job_id"] != old["job_id"]
+            or checkpoint["content"] is None
+            or datetime.now(UTC) >= checkpoint["delete_by"]
+        ):
+            raise ServiceFault("checkpoint_unavailable", 409)
+        record = checkpoint["record"]
+        validate_record("CheckpointRecord", record)
+        content = bytes(checkpoint["content"])
+        ledger, refs = self.recovery.ledger(connection, task["task_id"])
+        if (
+            record["stateSha256"] != hashlib.sha256(content).hexdigest()
+            or record["validation"] != "validated"
+            or record["checkpointId"] != str(self.checkpoint)
+            or record["agentId"] != self.recovery.store.settings.instance_id
+            or record["stateRef"]
+            != {
+                "ownerAgentId": self.recovery.store.settings.instance_id,
+                "artifactId": str(self.checkpoint),
+            }
+            or record["jobId"] != str(old["job_id"])
+            or record["taskRef"] != task["record"]["taskRef"]
+            or record["operationId"] != old["job"]["context"]["operationId"]
+            or old["job"]["contractRef"] != task["record"]["acceptedTerms"]["capabilityRef"]
+            or old["job"]["context"]["taskRef"] != task["record"]["taskRef"]
+            or any(
+                old["job"]["context"][key] != task["record"]["acceptedTerms"][key]
+                for key in ("operationId", "rootGoalRef", "requestId", "completeBy")
+            )
+            or old["session"]["state"] != "revoked"
+            or record["handlerRef"] != old["job"]["handlerRef"]
+            or record["handlerRef"] != handler.registration["handlerRef"]
+            or record["handlerRef"] != self.profile.handler_ref
+            or record["validatorRef"] != reference
+            or checkpoint["profile_sha256"] != reference["sha256"]
+            or checkpoint["input_sha256"] != digest(task["input"])
+            or checkpoint["ledger_sha256"] != ledger
+            or record["actionReceiptRefs"] != refs
+        ):
+            raise ServiceFault("checkpoint_incompatible", 409)
+        state = decode_value(content)
+        value = {"input": task["input"], "checkpoint": state}
+        return old, value
+
+    def validate_state(self, value: Any) -> None:
+        """Run bounded schema workers without holding the coordinator/storage locks."""
+        validate_schemas([self.profile.state_schema])
+        validate_instance(self.profile.state_schema, value["checkpoint"])
+
+    def commit(self, connection: Connection, task: dict[str, Any], old: dict[str, Any]) -> None:
+        """Archive the old closed job and consume state in the new launch transaction."""
+        connection.execute(
+            text(
+                "INSERT INTO control.worker_history "
+                "VALUES (:job,:task,CAST(:record AS jsonb),CAST(:session AS jsonb))"
+            ),
+            {
+                "job": old["job_id"],
+                "task": task["task_id"],
+                "record": rfc8785.dumps(old["job"]).decode(),
+                "session": rfc8785.dumps(old["session"]).decode(),
+            },
+        )
+        connection.execute(
+            text("UPDATE control.worker_checkpoints SET consumed=true WHERE checkpoint_id=:id"),
+            {"id": self.checkpoint},
+        )
+        self.recovery.decision(
+            connection,
+            task,
+            "continue_checkpoint",
+            "validated_continuation",
+            checkpointRef={
+                "ownerAgentId": self.recovery.store.settings.instance_id,
+                "artifactId": str(self.checkpoint),
+            },
+            supervisorEvidenceRef=old["job"]["supervisorEvidenceRef"],
+            checkRef=self.profile.reference(),
+        )

@@ -1,0 +1,11 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/recovery
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 6 items / 5 deselected / 1 selected
+
+tests/integration/test_recovery_postgres.py .                            [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/recovery/build/retry-isolated-results.xml -
+================= 1 passed, 5 deselected in 123.61s (0:02:03) ==================

@@ -1,0 +1,66 @@
+[
+  {
+    "name": "linux-quality",
+    "command": [
+      ".venv/bin/python",
+      "tools/check.py"
+    ],
+    "exitCode": 1
+  },
+  {
+    "name": "linux-build",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "uv",
+      "build",
+      "--no-build-isolation"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "recovery",
+    "command": [
+      "bash",
+      "/tmp/mycelial18-run-linux.sh",
+      "recovery"
+    ],
+    "exitCode": 1
+  },
+  {
+    "name": "rootless-build",
+    "command": [
+      ".venv/bin/python",
+      "-c",
+      "import os; from pathlib import Path; from tools.restricted_image import prepare_image; prepare_image(Path('/run/user') / str(os.getuid()) / 'docker.sock')"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "recovery-rootless",
+    "command": [
+      "bash",
+      "/tmp/mycelial18-run-linux.sh",
+      "recovery-rootless"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "workers",
+    "command": [
+      "bash",
+      "/tmp/mycelial18-run-linux.sh",
+      "workers"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "scheduling",
+    "command": [
+      "bash",
+      "/tmp/mycelial18-run-linux.sh",
+      "scheduling"
+    ],
+    "exitCode": 0
+  }
+]

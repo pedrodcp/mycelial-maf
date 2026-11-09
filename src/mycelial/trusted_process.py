@@ -83,7 +83,10 @@ class TrustedProcess:
         except ServiceFault as error:
             raise WorkerNotStarted(error.code, error.status) from None
         with tempfile.TemporaryDirectory(prefix="mycelial-job-") as directory:
-            initial = stream.encode("input", stage(value, Path(directory)))
+            initial = stream.encode(
+                "checkpoint_input" if "checkpointRef" in job else "input",
+                stage(value, Path(directory)),
+            )
             script = Path(directory) / "handler.py"
             script.write_bytes(content)
             script.chmod(0o400)

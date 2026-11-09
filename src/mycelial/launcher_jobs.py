@@ -56,7 +56,7 @@ class LauncherJob:
         self.process: subprocess.Popen[bytes] | None = None
         self.deadline = datetime.fromisoformat(job["completeBy"])
         self.launch_deadline = time.monotonic() + 5
-        self.initial = self._frame("input", value)
+        self.initial = self._frame("checkpoint_input" if "checkpointRef" in job else "input", value)
         self.identifier = engine.create(
             handler, "mycelial-job-" + directory.name, directory, deadline=self.launch_deadline
         )

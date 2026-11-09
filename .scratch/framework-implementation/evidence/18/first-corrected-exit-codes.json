@@ -1,0 +1,19 @@
+[
+  {
+    "name": "linux-quality-corrected",
+    "command": [
+      ".venv/bin/python",
+      "tools/check.py"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "recovery-corrected",
+    "command": [
+      "bash",
+      "/tmp/mycelial18-run-linux.sh",
+      "recovery"
+    ],
+    "exitCode": 1
+  }
+]

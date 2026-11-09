@@ -99,19 +99,37 @@ class TaskCancellation:
     def view(self, connection: Connection, task: dict[str, Any]) -> dict[str, Any]:
         """Expose possible external effects independently of local and child stopping.
 
-        The current broker intentionally leaves effects unknown after dispatch.
-        A recorded/failed request with no dispatch claim cannot have sent an effect.
-        Ticket 18 owns authoritative external reconciliation.
+        The broker response and installed authoritative reconciliation remain
+        separate. A recorded request with no dispatch claim cannot have sent an
+        effect. No worker/peer response can supply trusted reconciliation.
         """
         result = dict(task["record"])
         possible = connection.execute(
             text(
                 "SELECT 1 FROM control.broker_actions WHERE task_id=:task "
-                "AND claim_id IS NOT NULL LIMIT 1"
+                "AND claim_id IS NOT NULL AND NOT EXISTS "
+                "(SELECT 1 FROM control.action_reconciliations r "
+                "WHERE r.action_id=broker_actions.action_id "
+                "AND r.request_sha256=broker_actions.request_sha256) LIMIT 1"
             ),
             {"task": task["task_id"]},
         ).scalar_one_or_none()
-        result["externalEffectState"] = "unknown" if possible is not None else "none"
+        known = connection.execute(
+            text(
+                "SELECT 1 FROM control.action_reconciliations r "
+                "JOIN control.broker_actions a USING(action_id) WHERE a.task_id=:task "
+                "AND r.request_sha256=a.request_sha256 "
+                "AND r.receipt->>'effectState'='confirmed_applied' LIMIT 1"
+            ),
+            {"task": task["task_id"]},
+        ).scalar_one_or_none()
+        result["externalEffectState"] = (
+            "unknown"
+            if possible is not None
+            else "confirmed_applied"
+            if known is not None
+            else "none"
+        )
         validate_record("TaskView", result)
         return result
 
