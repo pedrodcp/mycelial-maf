@@ -176,7 +176,13 @@ class TrustedProcess:
             finally:
                 # EOF tells the separate supervisor to stop its process group even
                 # when this runtime disappears before it can observe completion.
-                process.stdin.close()
+                try:
+                    process.stdin.close()
+                except BrokenPipeError:
+                    # A deadline-killed supervisor may close its input before
+                    # buffered data flushes. Still observe its exit below; a
+                    # broken input pipe is not evidence that stopping is unknown.
+                    pass
                 try:
                     process.wait(timeout=2)
                 except subprocess.TimeoutExpired:
