@@ -308,6 +308,7 @@ def work_environment(
     if isinstance(configuration, dict) and "retry_safety" in configuration:
         retry_contract: dict[str, Any] = dict(contract.publication()["body"])
         retry_contract["retrySafety"] = configuration["retry_safety"]
+        retry_contract["version"] = "recovery-" + configuration["retry_safety"]["mode"]
         contract = CapabilityDefinition.from_body(rfc8785.dumps(retry_contract))
     manifest = fixture.directory / ("work-contracts-" + uuid4().hex + ".json")
     write_private(

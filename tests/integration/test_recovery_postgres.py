@@ -173,14 +173,18 @@ def test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoi
         assert client.recovery(identifier)["mode"] == "continue_checkpoint"
         assert client.task(identifier)["lifecycle"] == "completed"
         # Peer credentials cannot read the owner recovery decision.
-        peer = WorkerClient(
-            settings.control_origin, UUID(settings.instance_id), e.client.session, tls=fixture.tls
-        )
-        try:
-            with pytest.raises(ServiceFault):
-                peer.recovery(identifier)
-        finally:
-            peer.close()
+        import httpx2
+
+        from mycelial.identity import create_dpop_proof
+
+        uri = f"{client.base}/{identifier}/recovery"
+        token = e.client.session.fetch_token("peer:task:read")
+        proof = create_dpop_proof(e.client.session.proof_key, "GET", uri, access_token=token.value)
+        with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as http:
+            response = http.get(
+                uri, headers={"Authorization": f"DPoP {token.value}", "DPoP": proof}
+            )
+        assert response.status_code in {401, 403}
     finally:
         client.close()
         fixture.docker("stop", "--time", "1", e.container)

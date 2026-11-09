@@ -87,6 +87,43 @@ class RetryCheck:
     expires_at: datetime
 
 
+@dataclass(frozen=True)
+class RetrySelection:
+    """Bind one selected provider to its exact immutable contract and retry semantics."""
+
+    provider: UUID
+    reference: dict[str, Any]
+    definition: dict[str, Any]
+
+    def validate_replacement(self, replacement: RetrySelection) -> None:
+        """Keep conditional safety local; another provider needs two safe declarations."""
+        for selected in (self, replacement):
+            validate_record("ContractRef", selected.reference)
+            validate_record("CapabilityBody", selected.definition)
+            if selected.reference["providerAgentId"] != str(selected.provider):
+                raise ServiceFault("retry_provider_mismatch", 403)
+            if digest(selected.definition) != selected.reference["sha256"]:
+                raise ServiceFault("contract_unavailable", 403)
+        if replacement.provider == self.provider and replacement.reference == self.reference:
+            return
+        if (
+            self.definition["retrySafety"]["mode"] != "repeat_safe"
+            or replacement.definition["retrySafety"]["mode"] != "repeat_safe"
+            or any(
+                self.definition[key] != replacement.definition[key]
+                for key in (
+                    "name",
+                    "version",
+                    "inputSchema",
+                    "outputSchema",
+                    "decisionMetadataSchema",
+                    "supportedConstraints",
+                )
+            )
+        ):
+            raise ServiceFault("retry_contract_changed", 409)
+
+
 class WorkRequester:
     """Keep a receipt, independent acceptance and possible execution distinct across restart."""
 
@@ -491,6 +528,8 @@ class WorkRequester:
             entry, ref = selected
             definition: dict[str, Any] = dict(self.network.capability(ref).publication()["body"])
             provider, action, request = UUID(entry["agentId"]), uuid4(), uuid4()
+            if ref["providerAgentId"] != str(provider):
+                raise ServiceFault("invalid_service_response")
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session, dispatch=True)
                 current = self._load(connection, scope)
@@ -507,27 +546,11 @@ class WorkRequester:
                     previous_attempt = self._attempt(connection, UUID(prior["record"]["actionId"]))
                     previous_definition = previous_attempt["contract"]
                     previous_ref = previous_attempt["message"]["payload"]["capabilityRef"]
-                    if (
-                        previous_definition is None
-                        or digest(previous_definition) != previous_ref["sha256"]
-                    ):
+                    if previous_definition is None:
                         raise ServiceFault("contract_unavailable", 403)
-                    if ref != prior["record"]["retryContract"] and (
-                        previous_definition["retrySafety"]["mode"] != "repeat_safe"
-                        or definition["retrySafety"]["mode"] != "repeat_safe"
-                        or any(
-                            previous_definition[key] != definition[key]
-                            for key in (
-                                "name",
-                                "version",
-                                "inputSchema",
-                                "outputSchema",
-                                "decisionMetadataSchema",
-                                "supportedConstraints",
-                            )
-                        )
-                    ):
-                        raise ServiceFault("retry_contract_changed", 409)
+                    RetrySelection(
+                        previous_attempt["provider_id"], previous_ref, previous_definition
+                    ).validate_replacement(RetrySelection(provider, dict(ref), definition))
                 source = self.origins.load(connection, artifact)
                 content = decode_body(source.data)
                 if set(content) != {"decisionMetadata", "inputDelivery", "constraints"}:
