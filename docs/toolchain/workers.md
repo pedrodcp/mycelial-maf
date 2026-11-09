@@ -110,3 +110,11 @@ Migration `0011_workers` is forward-only. Stop services, back up, migrate with t
 operator role, apply the explicit runtime grants, then restart matching builds.
 The worker result allowance is reserved before launch; physical cleanup/accounting
 reclamation belongs to the retention ticket. No GitHub Actions validation is used.
+
+The local Linux compatibility fixture puts the trusted runtime, supervisor and
+worker/schema helper in one cgroup: 768 MiB, 2 CPUs, 128 PIDs and a 64 MiB noexec
+tmpfs. The worker wrapper retains its 256 MiB address-space and 16 MiB file limits.
+This combined fixture allowance is not the separate 256 MiB agent and 256 MiB
+worker production-container layout. Ordinary service fixtures keep their existing
+limits. The previous combined 256 MiB fixture was observed to be OOM-killed while
+processing a staged result.
