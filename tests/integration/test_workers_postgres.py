@@ -39,6 +39,7 @@ from tests.integration.test_work_postgres import (
 from tests.integration.test_work_postgres import (
     work_environment as _work_environment,
 )
+from tools.broker_fixture import EffectLedger
 from tools.identity_fixture import write_private
 from tools.service_fixture import start_service
 
@@ -348,9 +349,17 @@ def test_session_replacement_and_duplicate_launch_are_fenced(
     fixture.docker("stop", "--time", "1", e.container)
 
 
+@pytest.fixture
+def worker_destination(tmp_path: Path) -> Iterator[EffectLedger]:
+    """Keep the synthetic external effect separate from runtime persistence."""
+    with EffectLedger(tmp_path) as destination:
+        yield destination
+
+
 @pytest.mark.parametrize("work_environment", [60], indirect=True)
 def test_worker_action_uses_durable_broker_with_current_session(
     work_environment: WorkEnvironment,
+    worker_destination: EffectLedger,
 ) -> None:
     from mycelial.broker import OperationManifest, OperationRegistry
     from mycelial.broker_http import BrokerHttp
@@ -360,11 +369,12 @@ def test_worker_action_uses_durable_broker_with_current_session(
     e = work_environment
     fixture = e.disclosure.case[0].fixture
     operation = OperationManifest(
-        name="health-read",
+        name="worker-ledger",
         version="1",
-        origin=e.root_settings.public_origin,
-        method="GET",
-        path_families=("/health/live",),
+        origin=worker_destination.origin,
+        method="POST",
+        path_families=("/effects/",),
+        secret_handle="ledger",  # noqa: S106 - public handle; secret stays in the broker.
         input_schema={"type": "object"},
         output_schema={"type": "object"},
         retry_safety="repeat_safe",
@@ -372,10 +382,10 @@ def test_worker_action_uses_durable_broker_with_current_session(
     )
     reference = definition_reference(operation.model_dump(mode="json"))
     proposal = {
-        "actionKey": "health",
+        "actionKey": "ledger",
         "adapterRef": reference,
-        "path": "/health/live",
-        "parameters": {},
+        "path": "/effects/add",
+        "parameters": {"amount": 1},
     }
     source = "from mycelial.worker_channel import JobChannel\nchannel = JobChannel.connect()\n"
     source += "channel.result(channel.action(" + repr(proposal) + "))\n"
@@ -415,7 +425,8 @@ def test_worker_action_uses_durable_broker_with_current_session(
         workers.broker = ProtectedBroker(
             workers.store,
             OperationRegistry((operation,)),
-            BrokerHttp(tls=fixture.tls),
+            BrokerHttp(tls=worker_destination.tls),
+            secret_resolver=lambda handle: "synthetic-secret" if handle == "ledger" else None,
             authority=workers.work.authority,
             context_authority=workers.context,
             worker_sessions=True,
@@ -429,7 +440,9 @@ def test_worker_action_uses_durable_broker_with_current_session(
         assert client.task(task_id)["lifecycle"] == "completed"
         output = json.loads(client.result(task_id))
         assert output["receipt"]["outcome"] == "succeeded"
-        assert output["result"] == {"state": "live"}
+        assert output["result"] == {"applied": True}
+        assert worker_destination.effects == [{"amount": 1}]
+        assert "synthetic-secret" not in json.dumps(output)
     finally:
         client.close()
         fixture.docker("stop", "--time", "1", e.container)

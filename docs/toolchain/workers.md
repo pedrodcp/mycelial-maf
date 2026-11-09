@@ -58,8 +58,9 @@ session secret. Each four-byte big-endian length precedes strict UTF-8 JSON, cap
 at 1 MiB. Per-direction sequence numbers start at zero. Wrong jobs/generations,
 replay, malformed/truncated frames and stray stdout fail the execution. Larger
 JSON values use digest-checked opaque references inside the private job directory;
-symlinks and caller-selected paths are rejected. Framework-managed staging has an aggregate 16 MiB allowance, serialized across
-both channel directions; consumed staged files are removed. Results are bounded at 16 MiB,
+symlinks and caller-selected paths are rejected. Framework-managed staging has an
+aggregate 16 MiB allowance, serialized across both channel directions; consumed
+staged files are removed. Results are bounded at 16 MiB,
 stderr is discarded with a 64 KiB bound, and action traffic is limited to 20/s
 with burst 40. Synchronous action processing admits only one action at a time.
 
