@@ -229,3 +229,32 @@ def test_consumed_staging_is_reclaimed_between_transfers(tmp_path: Path) -> None
     result = TrustedProcess().run(handler, job(), {})
     assert result.execution == "completed"
     assert result.output == {"done": True}
+
+
+@pytest.mark.acceptance("A07", "A54")
+@pytest.mark.parametrize("reads_input", [True, False])
+def test_requested_stop_has_trusted_exit_evidence(tmp_path: Path, reads_input: bool) -> None:
+    import time
+
+    from mycelial.services.settings import ServiceFault
+
+    handler = installed(
+        tmp_path,
+        "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        + (
+            "from mycelial.worker_channel import JobChannel\nchannel = JobChannel.connect()\n"
+            if reads_input
+            else ""
+        )
+        + "time.sleep(60)\n",
+    )
+    started = time.monotonic()
+
+    def guard() -> None:
+        if time.monotonic() - started > 1:
+            raise ServiceFault("task_stop_requested", 403)
+
+    result = TrustedProcess().run(handler, job(), "x" * 200000, guard=guard)
+    assert result.execution == "stopped"
+    assert result.worker_instance is not None
+    assert time.monotonic() - started < 11

@@ -18,9 +18,8 @@ import rfc8785
 from mycelial.services.contracts import validate_record
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.wire import decode_body, decode_value
-
-FRAME_BYTES = 1048576
-OUTPUT_BYTES = 16777216
+from mycelial.worker_limits import FRAME_BYTES as FRAME_BYTES
+from mycelial.worker_limits import OUTPUT_BYTES as OUTPUT_BYTES
 
 
 def _require_utf8(content: bytes) -> None:

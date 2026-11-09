@@ -184,6 +184,15 @@ class RestrictedProcess:
             return ProcessOutcome(
                 "failed", reason="deadline_elapsed", worker_instance=stopped.get("worker_instance")
             )
+        except ServiceFault as error:
+            # Guard/transport failure after launch still needs trusted stopping.
+            # If stop cannot be observed the finally block raises, retaining slots.
+            stopped = self.client.call("stop", {"session": token})
+            return ProcessOutcome(
+                "stopped" if error.code == "task_stop_requested" else "failed",
+                reason=error.code,
+                worker_instance=stopped.get("worker_instance"),
+            )
         finally:
             # This control path has its own admission budget outside launch.
             stopped = self.client.call("stop", {"session": token})

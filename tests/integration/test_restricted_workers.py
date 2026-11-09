@@ -461,3 +461,18 @@ def test_launcher_restart_blocks_uncertain_launch_and_never_repeats_job(
     )
     with pytest.raises(ServiceFault, match="already_dispatched"):
         restarted.launch(environment["agent"], {"job": specification, "input": {}})
+
+
+def test_requested_stop_preserves_launcher_evidence(environment: dict[str, Any]) -> None:
+    started = time.monotonic()
+
+    def guard() -> None:
+        if time.monotonic() - started > 1:
+            raise ServiceFault("task_stop_requested", 403)
+
+    outcome = RestrictedProcess(environment["client"]).run(
+        environment["handler"], job(environment, seconds=30), {"mode": "slow"}, guard=guard
+    )
+    assert outcome.execution == "stopped"
+    assert outcome.worker_instance is not None
+    assert time.monotonic() - started < 15

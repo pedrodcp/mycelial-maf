@@ -13,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -96,6 +97,33 @@ class TrustedProcess:
             )
             if process.stdin is None or process.stdout is None:
                 raise RuntimeError("worker_pipes_unavailable")
+            watching = threading.Event()
+            authority_error: ServiceFault | None = None
+
+            def watch_authority() -> None:
+                # This must remain independent of pipe writes and broker calls:
+                # a worker refusing input cannot postpone known cancellation.
+                nonlocal authority_error
+                while not watching.wait(0.2):
+                    try:
+                        if guard is not None:
+                            guard()
+                    except Exception as error:
+                        # An unavailable guard denies authority just as an explicit
+                        # revocation does; do not print backend exceptions.
+                        authority_error = (
+                            error
+                            if isinstance(error, ServiceFault)
+                            else ServiceFault("job_authority_unavailable")
+                        )
+                        try:
+                            process.terminate()
+                        except ProcessLookupError:
+                            pass
+                        return
+
+            watcher = threading.Thread(target=watch_authority, daemon=True)
+            watcher.start()
             try:
                 process.stdin.write(initial)
                 process.stdin.flush()
@@ -106,13 +134,19 @@ class TrustedProcess:
                 with selectors.DefaultSelector() as selector:
                     selector.register(process.stdout, selectors.EVENT_READ)
                     while time.monotonic() < deadline:
-                        if guard is not None:
-                            guard()
                         if not selector.select(min(0.2, max(0, deadline - time.monotonic()))):
                             continue
                         chunk = os.read(process.stdout.fileno(), 65536)
                         if not chunk:
                             code = process.wait(timeout=2)
+                            if authority_error is not None:
+                                return ProcessOutcome(
+                                    "stopped"
+                                    if authority_error.code == "task_stop_requested"
+                                    else "failed",
+                                    reason=authority_error.code,
+                                    worker_instance=f"trusted-supervisor:{process.pid}",
+                                )
                             if code == 0 and has_result and not buffer:
                                 return ProcessOutcome(
                                     "completed",
@@ -167,13 +201,24 @@ class TrustedProcess:
                     reason="deadline_elapsed",
                     worker_instance=f"trusted-supervisor:{process.pid}",
                 )
-            except ServiceFault, OSError, ValueError, TypeError, subprocess.TimeoutExpired:
+            except ServiceFault as error:
                 return ProcessOutcome(
-                    "failed",
-                    reason="worker_channel_failed",
+                    "stopped" if error.code == "task_stop_requested" else "failed",
+                    reason=error.code,
+                    worker_instance=f"trusted-supervisor:{process.pid}",
+                )
+            except OSError, ValueError, TypeError, subprocess.TimeoutExpired:
+                return ProcessOutcome(
+                    "stopped"
+                    if authority_error is not None and authority_error.code == "task_stop_requested"
+                    else "failed",
+                    reason=authority_error.code
+                    if authority_error is not None
+                    else "worker_channel_failed",
                     worker_instance=f"trusted-supervisor:{process.pid}",
                 )
             finally:
+                watching.set()
                 # EOF tells the separate supervisor to stop its process group even
                 # when this runtime disappears before it can observe completion.
                 try:
@@ -184,7 +229,7 @@ class TrustedProcess:
                     # broken input pipe is not evidence that stopping is unknown.
                     pass
                 try:
-                    process.wait(timeout=2)
+                    process.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     process.terminate()
                     try:
@@ -192,6 +237,7 @@ class TrustedProcess:
                     except subprocess.TimeoutExpired:
                         raise ServiceFault("supervisor_stop_unknown") from None
                 process.stdout.close()
+                watcher.join(timeout=0.1)
                 if (
                     process.returncode is None
                     or process.returncode < 0

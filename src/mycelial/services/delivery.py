@@ -115,7 +115,12 @@ class DeliveryStore:
             raise ServiceFault("storage_unavailable") from None
 
     def receive_message(
-        self, connection: Connection, identity: AuthenticatedIdentity, content: bytes
+        self,
+        connection: Connection,
+        identity: AuthenticatedIdentity,
+        content: bytes,
+        *,
+        safety: bool = False,
     ) -> dict[str, Any]:
         """Persist a peer envelope inside a trusted caller's authorised transaction.
 
@@ -162,6 +167,7 @@ class DeliveryStore:
             body["messageId"],
             body,
             hashlib.sha256(rfc8785.dumps(body)).hexdigest(),
+            safety=safety,
         )
 
     def _receive(
@@ -173,6 +179,8 @@ class DeliveryStore:
         external_id: str,
         body: dict[str, Any],
         digest: str,
+        *,
+        safety: bool = False,
     ) -> dict[str, Any]:
         connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
         self.store.assert_identity_current(connection, identity)
@@ -231,8 +239,9 @@ class DeliveryStore:
             "receipt": receipt,
         }
         encoded = rfc8785.dumps(body)
-        charge(connection, len(rfc8785.dumps(metadata)) + 512, len(encoded))
-        reserve_queue(connection, identity.principal_id, "inbox")
+        charge(connection, len(rfc8785.dumps(metadata)) + 512, len(encoded), safety=safety)
+        if not safety:
+            reserve_queue(connection, identity.principal_id, "inbox")
         connection.execute(
             text("INSERT INTO payload.deliveries VALUES (:id,CAST(:body AS jsonb))"),
             {"id": receipt_id, "body": encoded.decode()},
@@ -240,8 +249,9 @@ class DeliveryStore:
         connection.execute(
             text(
                 "INSERT INTO control.inbox(receipt_id,principal_id,channel,source_id,external_id,"
-                "body_sha256,receipt,sequence) VALUES (:id,:principal,:channel,:source,:external,"
-                ":digest,CAST(:receipt AS jsonb),:sequence)"
+                "body_sha256,receipt,sequence,state) "
+                "VALUES (:id,:principal,:channel,:source,:external,"
+                ":digest,CAST(:receipt AS jsonb),:sequence,:state)"
             ),
             {
                 **key,
@@ -249,6 +259,7 @@ class DeliveryStore:
                 "digest": digest,
                 "receipt": rfc8785.dumps(receipt).decode(),
                 "sequence": sequence,
+                "state": "processed" if safety else "pending",
             },
         )
         connection.execute(text("SELECT pg_notify('mycelial_delivery','')"))

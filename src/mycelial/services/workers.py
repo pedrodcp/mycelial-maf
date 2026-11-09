@@ -92,6 +92,8 @@ class WorkerStore:
     ) -> tuple[WorkerHandler, dict[str, Any]]:
         view, now = task["record"], datetime.now(UTC)
         terms = view["acceptedTerms"]
+        if view["cancellation"]["state"] != "none":
+            raise ServiceFault("task_stop_requested", 403)
         if (
             view["lifecycle"] != "open"
             or not task["input_received"]
@@ -413,7 +415,20 @@ class WorkerStore:
         """Execute a durable launch reservation without selecting or admitting more work."""
         task_id = UUID(job["context"]["taskRef"]["taskId"])
         try:
-            self.guard(session)
+            try:
+                self.guard(session)
+            except ServiceFault as error:
+                if error.code == "task_stop_requested":
+                    self.finish(
+                        session,
+                        ProcessOutcome(
+                            "stopped",
+                            worker_instance="runtime-never-started:" + str(session.job_id),
+                        ),
+                        "absent",
+                    )
+                    return
+                raise
             with self.store.pools.ordinary.begin() as connection:
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 self.context(connection, session)
@@ -486,7 +501,12 @@ class WorkerStore:
             task, _ = self._task(connection, row["task_id"])
             self.work._advance_task(connection, task)
             now = timestamp(datetime.now(UTC))
-            if encoded is not None and datetime.now(UTC) < row["delete_by"]:
+            if (
+                encoded is not None
+                and task["record"]["lifecycle"] == "open"
+                and task["record"]["cancellation"]["state"] == "none"
+                and datetime.now(UTC) < row["delete_by"]
+            ):
                 connection.execute(
                     text("INSERT INTO payload.worker_results VALUES (:task,:content)"),
                     {"task": row["task_id"], "content": encoded},
@@ -498,13 +518,18 @@ class WorkerStore:
                     "mediaType": "application/json",
                 }
             view = task["record"]
-            view["executionObservation"].update(state=outcome.execution, observedAt=now)
+            stopping = view["cancellation"]["state"] != "none"
+            view["executionObservation"].update(
+                state="stopped" if stopping else outcome.execution, observedAt=now
+            )
             view["schemaValidation"] = {"state": schema}
             if schema != "absent":
                 view["schemaValidation"].update(
                     validatorAgentId=self.store.settings.instance_id, checkedAt=now
                 )
-            if view["lifecycle"] == "open":
+            if stopping:
+                self.work.cancellation.confirm(connection, task)
+            elif view["lifecycle"] == "open":
                 view["lifecycle"] = "completed" if outcome.execution == "completed" else "failed"
                 if outcome.execution != "completed":
                     view["outcomeReason"] = outcome.reason or "worker_failed"
@@ -589,6 +614,8 @@ class WorkerStore:
                     view.update(progress="recovering", waitReasons=[])
                 view["executionObservation"].update(state="unknown", observedAt=now)
                 view.update(revision=view["revision"] + 1, updatedAt=now)
+                if view["cancellation"]["state"] == "requested":
+                    view["cancellation"].update(state="unconfirmed", updatedAt=now)
                 self.work._save_task(connection, task)
 
     def poll(self) -> None:
@@ -676,7 +703,7 @@ class WorkerStore:
             task, _ = self._task(connection, task_id)
             self.work._advance_task(connection, task)
             if not result:
-                return task["record"]
+                return self.work.cancellation.view(connection, task)
             content = connection.execute(
                 text(
                     "SELECT r.content,j.delete_by FROM payload.worker_results r "

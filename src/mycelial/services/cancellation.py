@@ -1,0 +1,147 @@
+"""Record stop intent before observing cessation; never infer rollback or remote stopping."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
+
+from sqlalchemy import Connection, text
+
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.services.commands import CommandLedger, CommandTarget
+from mycelial.services.contracts import validate_record
+from mycelial.services.wire import decode_body
+
+if TYPE_CHECKING:
+    from mycelial.services.work import WorkStore
+
+
+class TaskCancellation:
+    """Serialize stop intent with starts, broker claims, input and terminal outcomes."""
+
+    def __init__(self, work: WorkStore) -> None:
+        """Bind the installed work store; received JSON supplies no authority."""
+        self.work, self.store = work, work.store
+
+    def load(self, connection: Connection, task: UUID) -> dict[str, Any]:
+        """Find a provider-owned task after the caller has established owner authority."""
+        sender = connection.execute(
+            text("SELECT requester_id FROM control.work_tasks WHERE task_id=:task"), {"task": task}
+        ).scalar_one_or_none()
+        if sender is None:
+            from mycelial.services.settings import ServiceFault
+
+            raise ServiceFault("not_found", 404)
+        # The relationship-scoped loader supplies the same safe missing-record error.
+        return self.work._task_row(connection, sender, task)
+
+    def request(self, connection: Connection, task: dict[str, Any], reason: str) -> None:
+        """Persist only intent; a 202 response cannot attest that execution stopped."""
+        self.work._advance_task(connection, task)
+        view = task["record"]
+        if view["lifecycle"] in {"completed", "failed", "cancelled"}:
+            return
+        if view["cancellation"]["state"] != "none":
+            return
+        now = datetime.now(UTC).isoformat()
+        view["cancellation"].update(state="requested", reason=reason, updatedAt=now)
+        view.update(revision=view["revision"] + 1, updatedAt=now)
+        if view["lifecycle"] == "open":
+            view.update(progress="recovering", waitReasons=[])
+            view.pop("readyAt", None)
+        self.work._save_task(connection, task)
+
+    def confirm(self, connection: Connection, task: dict[str, Any]) -> None:
+        """Settle only observed local stopping, retaining separately recorded child uncertainty.
+
+        Delegation dispatch is closed until ticket 19. Its eventual recorded-child
+        propagation must precede setting childrenStopState to confirmed; local
+        evidence can never supply that fact.
+        """
+        view = task["record"]
+        if view["cancellation"]["state"] == "none":
+            return
+        now = datetime.now(UTC).isoformat()
+        children_stopped = view["cancellation"]["childrenStopState"] in {"none", "confirmed"}
+        view["cancellation"].update(
+            state="confirmed" if children_stopped else "unconfirmed", updatedAt=now
+        )
+        if children_stopped and view["lifecycle"] == "open":
+            view.update(lifecycle="cancelled", outcomeReason="cancelled")
+            for key in ("progress", "waitReasons", "readyAt"):
+                view.pop(key, None)
+        view.update(revision=view["revision"] + 1, updatedAt=now)
+        self.work._save_task(connection, task)
+
+    def settle_pending(self, connection: Connection, task: dict[str, Any]) -> None:
+        """Close never-launched work under the same lock that guards every launch intent."""
+        if task["record"]["cancellation"]["state"] != "requested":
+            return
+        job = connection.execute(
+            text("SELECT job FROM control.worker_jobs WHERE task_id=:task"),
+            {"task": task["task_id"]},
+        ).scalar_one_or_none()
+        if job is not None:
+            if job["state"] == "lost":
+                view = task["record"]
+                now = datetime.now(UTC).isoformat()
+                view["cancellation"].update(state="unconfirmed", updatedAt=now)
+                view.update(revision=view["revision"] + 1, updatedAt=now)
+                self.work._save_task(connection, task)
+                return
+            if job["state"] != "stopped" or "supervisorEvidenceRef" not in job:
+                return
+        request = self.work._load(connection, task["requester_id"], task["request_id"])
+        self.work._release(connection, request)
+        self.work._save(connection, request)
+        self.confirm(connection, task)
+
+    def view(self, connection: Connection, task: dict[str, Any]) -> dict[str, Any]:
+        """Expose possible external effects independently of local and child stopping.
+
+        The current broker intentionally leaves effects unknown after dispatch.
+        A recorded/failed request with no dispatch claim cannot have sent an effect.
+        Ticket 18 owns authoritative external reconciliation.
+        """
+        result = dict(task["record"])
+        possible = connection.execute(
+            text(
+                "SELECT 1 FROM control.broker_actions WHERE task_id=:task "
+                "AND claim_id IS NOT NULL LIMIT 1"
+            ),
+            {"task": task["task_id"]},
+        ).scalar_one_or_none()
+        result["externalEffectState"] = "unknown" if possible is not None else "none"
+        validate_record("TaskView", result)
+        return result
+
+    def command(
+        self, identity: AuthenticatedIdentity, task: UUID, content: bytes
+    ) -> dict[str, Any]:
+        """Use the reserved owner control lane with exact command/revision deduplication."""
+        body = decode_body(content)
+        validate_record("TaskControlCommand", body)
+        retained: dict[str, Any] = {}
+
+        def revision(connection: Connection) -> int:
+            retained.update(self.load(connection, task))
+            return int(retained["record"]["revision"])
+
+        def mutate(connection: Connection) -> dict[str, Any]:
+            self.request(connection, retained, body["reasonCode"])
+            return self.view(connection, retained)
+
+        return CommandLedger(self.store, safety=True).execute(
+            identity,
+            CommandTarget(
+                "POST",
+                f"/v1/owner/agents/{self.store.settings.instance_id}/tasks/{task}/commands",
+                "owner:task:manage",
+                UUID(self.store.settings.instance_id),
+                {"taskId": task},
+            ),
+            content,
+            lock_revision=revision,
+            mutate=mutate,
+        )
