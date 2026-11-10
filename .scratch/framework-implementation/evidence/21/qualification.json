@@ -1,0 +1,188 @@
+{
+  "ticket": "21",
+  "date": "2026-11-10",
+  "status": "Component verification complete; feature PR publication is the final action; do not merge.",
+  "baseCommit": "cefbad9a92341ce948684837ccab641c0c5f1b02",
+  "applicationCommit": "e8595569cf8f90ad5bf55d80fa5bdb4c794e4587",
+  "fixtureCommit": "0258bfc5271b2e30be63bde880f43866f66a014f",
+  "finalFocusedTestCommit": "28504ffefab33b3faee67def4a481df2dcdff99f",
+  "native": {
+    "quality": {
+      "tests": 474,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 259,
+      "passed": 215
+    },
+    "qualityExitCode": 0,
+    "focusedPlannerCases": {
+      "passed": 8,
+      "exitCode": 0
+    },
+    "buildExitCode": 0,
+    "sourceMatchesInstalled": true,
+    "manifestFiles": 120,
+    "python": "3.14.7 (main, Aug  5 2026, 10:29:49) [Clang 21.0.0 (clang-2100.1.1.101)]",
+    "platform": "macOS-26.7.1-arm64-arm-64bit-Mach-O",
+    "openssl": "OpenSSL 3.6.4 25 Aug 2026"
+  },
+  "linux": {
+    "quality": {
+      "tests": 474,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 259,
+      "passed": 215
+    },
+    "regression": {
+      "tests": 20,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 20
+    },
+    "newPlanningRun": {
+      "tests": 11,
+      "failures": 0,
+      "errors": 1,
+      "skipped": 0,
+      "passed": 10
+    },
+    "newWorkRerun": {
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1
+    },
+    "newCasesWithPassingLatestOutcomes": 11,
+    "distinctRealComponentCasesWithPassingLatestOutcomes": 31,
+    "finalPhaseExitCodes": [
+      {
+        "name": "regression",
+        "command": [
+          "bash",
+          ".scratch/framework-implementation/evidence/21/run-linux.sh",
+          "regression"
+        ],
+        "exitCode": 0
+      },
+      {
+        "name": "linux-quality",
+        "command": [
+          ".venv/bin/python",
+          "tools/check.py"
+        ],
+        "exitCode": 0
+      },
+      {
+        "name": "linux-build",
+        "command": [
+          ".venv/bin/python",
+          "-m",
+          "uv",
+          "build",
+          "--no-build-isolation"
+        ],
+        "exitCode": 0
+      },
+      {
+        "name": "linux-runtime-manifest",
+        "command": [
+          ".venv/bin/python",
+          ".scratch/framework-implementation/evidence/19/runtime-manifest.py"
+        ],
+        "exitCode": 0
+      }
+    ],
+    "sourceMatchesInstalled": true,
+    "manifestFiles": 120,
+    "python": "3.14.7 (main, Sep 29 2026, 15:00:05) [Clang 22.1.3 ]",
+    "platform": "Linux-6.8.0-149-generic-aarch64-with-glibc2.39",
+    "openssl": "OpenSSL 3.5.9 29 Sep 2026",
+    "vm": {
+      "architecture": "aarch64",
+      "cpus": 4,
+      "memoryGiB": 6,
+      "diskGiB": 32
+    }
+  },
+  "wheelSha256": "3bbef2f22e24164b7db7055a3970bdcaad7bba109d767186f7540facc8203435",
+  "nativeLinuxWheelsMatch": true,
+  "reviews": {
+    "Standards": 0,
+    "Spec": 0,
+    "record": "../../reviews/21-code-review.md"
+  },
+  "profiles": {
+    "defaultPlannerSeconds": 2,
+    "compositeOwnerActivatedPlannerSeconds": 10,
+    "conditionGoalCheckExecutionSeconds": 1,
+    "compositeWorkAcceptanceSeconds": 90,
+    "candidateProviderLimit": 3,
+    "defaultsChanged": false
+  },
+  "sourcePhases": [
+    "7a3f53c introduces planning; independent review finds functional integration/recovery issues.",
+    "e859556 fixes all reviewed application issues. Ten PostgreSQL cases pass in the 12-linux run; the combined work case has a fixture candidates-key setup error.",
+    "0258bfc completes the explicit composite fixture. The work-only 15-linux-work run passes, superseding that setup error.",
+    "28504ff adds explicit depth-denial assertion; final native focused planner cases and Linux full quality include it.",
+    "Application source remains e859556 throughout final native/Linux checks, and both installed manifests match all 120 source/resource entries."
+  ],
+  "originalFailures": [
+    {
+      "logs": [
+        "01-red.log",
+        "04-linux-red.log"
+      ],
+      "observation": "Planner module missing before implementation."
+    },
+    {
+      "logs": [
+        "03-red.log"
+      ],
+      "observation": "PYTHONPATH source run misses packaged schema resources; use frozen noneditable install."
+    },
+    {
+      "logs": [
+        "06-linux.log"
+      ],
+      "observation": "Expected denial occurred as inline_input_denied; initial assertion was too narrow."
+    },
+    {
+      "logs": [
+        "07-linux.log",
+        "09-linux.log",
+        "10-condition-diagnostic.log"
+      ],
+      "observation": "Decision output integration was corrected; bounded diagnostic confirms the default composite attempt can exceed its two-second deadline on the small VM."
+    },
+    {
+      "logs": [
+        "11-linux.log"
+      ],
+      "observation": "Capacity test had not activated the owner policy required to register original content."
+    },
+    {
+      "logs": [
+        "12-linux.log"
+      ],
+      "observation": "Ten PostgreSQL cases pass; composite work setup lacked required candidates field. Superseded by passing 15-linux-work.log."
+    },
+    {
+      "logs": [
+        "17-final-docs.log"
+      ],
+      "observation": "PR-artifact local relative links were incorrect; corrected to feature-branch GitHub links before final document verification."
+    }
+  ],
+  "limitations": [
+    "The two-second composite sequence failed closed on this VM; successful cases use an explicitly activated ten-second owner planning profile. This is not default/reference-hardware performance qualification.",
+    "Trusted same-user decision processes and installed synthetic requester-evidence adapters are compatibility seams, not Linux isolation or production validator-trust qualification.",
+    "Automatic events/active-plan reassessment, root outcomes, standing renewal and requester validator trust selection remain tickets 22-24/27.",
+    "Full topology, hostile-input/isolation integration, Linux x86-64/reference hardware workload, soak and release gates remain pending."
+  ],
+  "githubActionsDispatched": false,
+  "merged": false,
+  "logNormalization": "03-red.log has trailing whitespace removed for Git hygiene; the byte-exact original is preserved as 03-red.raw.log.gz. Commands, trace text and outcomes are unchanged."
+}

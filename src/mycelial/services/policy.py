@@ -76,6 +76,12 @@ class PolicyStore:
         kind, body = registration["kind"], registration["body"]
         if kind == "policy":
             validate_policy(body, self.registry)
+        if kind == "planning_method":
+            from mycelial.planning import validate_graph
+
+            if type(body["preference"]) is not int:
+                raise ServiceFault("invalid_request", 400)
+            validate_graph(body["steps"])
         if kind == "limits":
             validate_limits(body)
         for name in ("ownerId", "agentId"):

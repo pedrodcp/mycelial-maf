@@ -469,6 +469,9 @@ def work_environment(
                 inputDeliverySeconds=acceptance_seconds + 30,
                 completionSeconds=acceptance_seconds + 120,
                 candidateProviderLimit=candidate_limit,
+                plannerSeconds=(
+                    configuration.get("planner", 2) if isinstance(configuration, dict) else 2
+                ),
                 rootOutstandingLimit=(
                     configuration.get("outstanding", 4) if isinstance(configuration, dict) else 4
                 ),

@@ -91,6 +91,20 @@ class GoalClient:
         """Inspect cumulative usage separately from lifecycle and satisfaction."""
         return self._record(self._request("GET", f"/{goal_id}", "GoalRecord"), goal_id)
 
+    def plan(self, goal_id: UUID) -> dict[str, Any]:
+        """Read a proposal bound to the exact selected agent and goal."""
+        result = self._request("GET", f"/{goal_id}/plan", "PlanRevision")
+        if result["goalRef"] != {"agentId": str(self.agent_id), "goalId": str(goal_id)}:
+            raise ServiceFault("invalid_service_response")
+        try:
+            strict_integers(result, ("revision",))
+            from mycelial.planning import validate_graph
+
+            validate_graph(result["steps"])
+        except ServiceFault:
+            raise ServiceFault("invalid_service_response") from None
+        return result
+
     def goals(self, page: PageRequest | None = None) -> dict[str, Any]:
         """Read one bounded owner-private page."""
         result = self._request(

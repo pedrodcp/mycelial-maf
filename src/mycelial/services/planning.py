@@ -1,0 +1,1042 @@
+"""Coordinate one durable bounded plan and dispatch through existing work authorities.
+
+This is an installed compatibility consumer. HTTP callers can inspect a plan but
+cannot supply trusted evidence, planner code, input resolvers or work sessions.
+Event reassessment and goal outcomes remain separate controller responsibilities.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import rfc8785
+from sqlalchemy import Connection, text
+
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.launcher_http import LauncherClient
+from mycelial.planning import ExpandedPlan, HierarchicalPlanner, bind_inputs, validate_graph
+from mycelial.policy import bounded_model
+from mycelial.schema_validation import validate_instance
+from mycelial.services.contracts import validate_record
+from mycelial.services.decisions import DecisionStore
+from mycelial.services.goals import GoalStore, timestamp
+from mycelial.services.origins import OriginStore
+from mycelial.services.requester import WorkRequester, WorkSearchScope
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import charge, check_disk
+from mycelial.services.wire import decode_body
+from mycelial.services.work import digest
+from mycelial.services.worker_catalog import WorkerCatalog
+
+
+@dataclass(frozen=True)
+class PlanStepSession:
+    """Name one durable operation at the installed requester boundary; never decoded from JSON."""
+
+    attempt_id: UUID
+    step_id: str
+
+
+@dataclass(frozen=True)
+class StepEvidence:
+    """Requester-trusted retained output, bound to an actual accepted task.
+
+    Installed adapters must establish retention/input permission and requester check
+    identities. Provider completion alone cannot set either validation field.
+    Unknown stopping/external effects retain the occupied step reservation.
+    """
+
+    task_ref: dict[str, str]
+    execution_completed: bool
+    schema_passed: bool
+    application_passed: bool
+    settled: bool
+    output: Any
+
+
+class PlanningStore:
+    """Serialize attempts/activation and fence every WorkRequester dispatch recheck."""
+
+    def __init__(
+        self,
+        goals: GoalStore,
+        *,
+        catalog: WorkerCatalog | None = None,
+        launcher: LauncherClient | None = None,
+        resolve_input: Callable[[Connection, dict[str, str]], Any] | None = None,
+        evidence: Callable[[Connection, UUID, str], StepEvidence | None] | None = None,
+        condition_input: Callable[[Connection, UUID, dict[str, str]], Any] | None = None,
+        peer_identity: AuthenticatedIdentity | None = None,
+        enabled: bool = True,
+        strategy: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None = None,
+    ) -> None:
+        """Install trusted adapters explicitly; disable or replace default method ordering.
+
+        A replacement may reorder approved alternatives, never introduce a method,
+        executable step or authority outside that immutable approved catalogue.
+        """
+        self.goals, self.store, self.policy = goals, goals.store, goals.policy
+        self.holder = uuid4()
+        self.resolve_input, self.evidence, self.peer_identity = (
+            resolve_input,
+            evidence,
+            peer_identity,
+        )
+        self.enabled, self.strategy = enabled, strategy
+        self.condition_input = condition_input
+        self.decisions = (
+            DecisionStore(self.policy, catalog, self.condition_guard, launcher=launcher)
+            if catalog
+            else None
+        )
+
+    def _manage(self, connection: Connection, identity: AuthenticatedIdentity) -> None:
+        """Keep installed planning mutations behind the owner's goal-management role."""
+        self.goals._owner(connection, identity)
+        self.store.authorize(
+            connection, identity.principal_id, "owner:goal:manage", identity.receiver_id
+        )
+
+    def _goal(self, connection: Connection, goal: UUID) -> dict[str, Any]:
+        row = self.goals.load(connection, goal)
+        self.goals.advance(connection, row)
+        if row["record"]["lifecycle"] not in {"active", "blocked"}:
+            raise ServiceFault("goal_stopped", 403)
+        self.policy.require_definition(
+            connection, "goal_type", row["record"]["goalTypeRef"], pinned=True
+        )
+        return row
+
+    @staticmethod
+    def _run(connection: Connection, goal: UUID, state: str) -> dict[str, Any] | None:
+        row = (
+            connection.execute(
+                text("SELECT * FROM control.plan_runs WHERE goal_id=:goal AND state=:state"),
+                {"goal": goal, "state": state},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        return dict(row) if row else None
+
+    def _input(self, connection: Connection, row: dict[str, Any]) -> Any:
+        if row["input_id"] is None:
+            return {}
+        ref = connection.execute(
+            text("SELECT input_ref FROM payload.goal_inputs WHERE input_id=:id"),
+            {"id": row["input_id"]},
+        ).scalar_one_or_none()
+        if ref is None or self.resolve_input is None:
+            raise ServiceFault("input_evidence_missing", 409)
+        return bounded_model({"input": self.resolve_input(connection, ref)})["input"]
+
+    def _types(
+        self, connection: Connection, references: list[dict[str, str]], *, pinned: bool
+    ) -> None:
+        for ref in references:
+            body = self.policy.require_definition(connection, "goal_type", ref, pinned=pinned)
+            checks = body["satisfactionCheckRefs"] + body.get("terminalFailureCheckRefs", [])
+            if len(checks) > 8:
+                raise ServiceFault("goal_check_limit", 403)
+            for check in checks:
+                handler = self.policy.require_definition(
+                    connection, "custom_handler", check, pinned=pinned
+                )
+                if handler["role"] != "goal_check":
+                    raise ServiceFault("goal_check_unavailable", 403)
+
+    def _methods(self, connection: Connection) -> list[dict[str, Any]]:
+        refs = list(
+            connection.execute(
+                text(
+                    "SELECT a.record->'definitionRef' FROM control.activation_slots s JOIN "
+                    "control.definition_activations a USING(activation_id) "
+                    "WHERE a.record->>'kind'='planning_method' AND a.record->>'state'='active' "
+                    "ORDER BY s.slot LIMIT 65"
+                )
+            ).scalars()
+        )
+        if len(refs) > 64:
+            raise ServiceFault("planning_catalog_limit", 409)
+        return [self.policy.require_definition(connection, "planning_method", ref) for ref in refs]
+
+    def _approved(self, connection: Connection, run: dict[str, Any], graph: ExpandedPlan) -> None:
+        row = self._goal(connection, run["goal_id"])
+        refs = [row["record"]["goalTypeRef"]]
+        refs.extend(step["goalTypeRef"] for step in graph.steps if step["kind"] == "subgoal")
+        self._types(connection, refs, pinned=run["state"] == "active")
+        for ref in graph.method_refs:
+            body = self.policy.require_definition(
+                connection, "planning_method", ref, pinned=run["state"] == "active"
+            )
+            for check in body["conditionRefs"]:
+                handler = self.policy.require_definition(
+                    connection, "custom_handler", check, pinned=run["state"] == "active"
+                )
+                if handler["role"] != "planning_condition":
+                    raise ServiceFault("condition_unavailable", 403)
+                supplied = (
+                    self.condition_input(connection, run["goal_id"], check)
+                    if self.condition_input
+                    else {}
+                )
+                if run.get("condition_inputs", {}).get(check["sha256"]) != digest(supplied):
+                    raise ServiceFault("condition_evidence_changed", 403)
+        limits = self.policy.limits(connection, [row["inherited_limits"]])
+        if len(graph.steps) > limits["expandedPlanSteps"]:
+            raise ServiceFault("plan_step_limit", 403)
+        for identifier in graph.parents:
+            depth, parent = 1, identifier
+            while parent in graph.parents:
+                depth += 1
+                parent = graph.parents[parent]
+                if depth > min(8, limits["methodDepth"]):
+                    raise ServiceFault("method_depth", 403)
+
+    @staticmethod
+    def _body(connection: Connection, run: dict[str, Any]) -> tuple[dict[str, Any], ExpandedPlan]:
+        stored = connection.execute(
+            text("SELECT body FROM payload.plan_bodies WHERE attempt_id=:id"),
+            {"id": run["attempt_id"]},
+        ).scalar_one_or_none()
+        if stored is None:
+            raise ServiceFault("plan_unavailable", 404)
+        record = dict(stored["plan"])
+        validate_record("PlanRevision", record)
+        graph = ExpandedPlan(record["steps"], stored["parents"], record["methodRefs"])
+        return record, graph
+
+    def read(self, identity: AuthenticatedIdentity, goal: UUID) -> dict[str, Any]:
+        """Read the current owner-private proposal; this does not authorise execution."""
+        with self.store.pools.control.begin() as connection:
+            self.goals._owner(connection, identity)
+            self.goals.load(connection, goal)
+            run = self._run(connection, goal, "active")
+            if run is None:
+                raise ServiceFault("plan_unavailable", 404)
+            return self._body(connection, run)[0]
+
+    def _block(self, connection: Connection, row: dict[str, Any], reason: str) -> None:
+        record = row["record"]
+        record.update(
+            lifecycle="blocked",
+            blockers=sorted(set(record.get("blockers", [])) | {reason}),
+            revision=record["revision"] + 1,
+            updatedAt=timestamp(datetime.now(UTC)),
+        )
+        self.goals.save(connection, row)
+
+    def plan(self, identity: AuthenticatedIdentity, goal: UUID) -> dict[str, Any]:
+        """Spend each root alternative before running it; retain failure and interrupted usage.
+
+        Repeated calls return the same active plan. Event-driven changes to active
+        plans belong to reassessment; this boundary never replaces accepted work.
+        """
+        if not self.enabled:
+            raise ServiceFault("planner_disabled", 403)
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            row = self._goal(connection, goal)
+            active = self._run(connection, goal, "active")
+            if active:
+                return self._body(connection, active)[0]
+            if self._run(connection, goal, "planning"):
+                raise ServiceFault("planning_in_progress", 409)
+            methods = self._methods(connection)
+            limits = self.policy.limits(connection, [row["inherited_limits"]])
+            engine = HierarchicalPlanner(
+                methods,
+                max_steps=min(64, limits["expandedPlanSteps"]),
+                max_depth=min(8, limits["methodDepth"]),
+            )
+            alternatives = engine.alternatives(row["record"]["goalTypeRef"])
+        if self.strategy:
+            selected = self.strategy(bounded_model({"refs": alternatives})["refs"])
+            keys = [rfc8785.dumps(ref) for ref in selected]
+            if len(keys) != len(set(keys)) or not set(keys) <= {
+                rfc8785.dumps(ref) for ref in alternatives
+            }:
+                raise ServiceFault("unapproved_strategy_output", 403)
+            alternatives = selected
+        reason = "no_approved_method"
+        for ref in alternatives:
+            run = self.begin(identity, goal)
+            condition_inputs: dict[str, str] = {}
+            try:
+                with self.store.pools.ordinary.begin() as connection:
+                    self._manage(connection, identity)
+                    row = self._goal(connection, goal)
+                    value = self._input(connection, row)
+                    definition = self.policy.require_definition(
+                        connection, "goal_type", row["record"]["goalTypeRef"], pinned=True
+                    )
+                validate_instance(definition["inputSchema"], value)
+
+                def condition(
+                    check: dict[str, str],
+                    run: dict[str, Any] = run,
+                    row: dict[str, Any] = row,
+                    condition_inputs: dict[str, str] = condition_inputs,
+                ) -> str:
+                    self._check_attempt(run)
+                    if self.decisions is None:
+                        return "error"
+                    handler = self.decisions.catalog.decision(check)
+                    if handler.registration["role"] != "planning_condition":
+                        return "error"
+                    with self.store.pools.ordinary.begin() as connection:
+                        self.goals.lock(connection)
+                        self._attempt(connection, run["attempt_id"])
+                        supplied = (
+                            self.condition_input(connection, goal, check)
+                            if self.condition_input
+                            else {}
+                        )
+                        supplied = bounded_model({"input": supplied})["input"]
+                        condition_inputs[check["sha256"]] = digest(supplied)
+                    result = self.decisions.execute(
+                        uuid4(),
+                        check,
+                        {"kind": "goal", "goalRef": row["record"]["goalRef"]},
+                        supplied,
+                        run["complete_by"],
+                    )
+                    return (
+                        result.output["outcome"]
+                        if result.state == "valid" and result.output
+                        else "error"
+                    )
+
+                graph = engine.expand(ref, condition=condition)
+                return self.activate(
+                    identity, run["attempt_id"], graph, condition_inputs=condition_inputs
+                )
+            except ServiceFault as error:
+                reason = (
+                    error.code
+                    if error.code
+                    in {"method_not_applicable", "input_evidence_missing", "method_unavailable"}
+                    else "planning_unavailable"
+                )
+                self.abandon(identity, run["attempt_id"], reason)
+        with self.store.pools.control.begin() as connection:
+            self._manage(connection, identity)
+            row = self._goal(connection, goal)
+            if self._run(connection, goal, "active") or self._run(connection, goal, "planning"):
+                raise ServiceFault("conflict", 409)
+            self._block(connection, row, reason)
+        raise ServiceFault(reason, 409)
+
+    def begin(self, identity: AuthenticatedIdentity, goal: UUID) -> dict[str, Any]:
+        """Reserve one bounded attempt under the same lock as owner activation and budgets."""
+        exhausted = False
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            row = self._goal(connection, goal)
+            check_disk(connection, dispatch=True)
+            if self._run(connection, goal, "active") or self._run(connection, goal, "planning"):
+                raise ServiceFault("planning_in_progress", 409)
+            budget = row["record"]["workBudget"]
+            limits = self.policy.limits(connection, [row["inherited_limits"]])
+            if budget["revisionsUsed"] >= min(budget["revisionLimit"], limits["goalRevisionUnits"]):
+                self._block(connection, row, "revision_allowance_exhausted")
+                exhausted = True
+            else:
+                budget["revisionsUsed"] += 1
+                row["record"].update(
+                    revision=row["record"]["revision"] + 1, updatedAt=timestamp(datetime.now(UTC))
+                )
+                self.goals.save(connection, row)
+                limits = self.policy.limits(connection, [row["inherited_limits"]])
+                complete = datetime.now(UTC) + timedelta(seconds=limits["plannerSeconds"])
+                if "deadline" in row["record"]:
+                    complete = min(complete, datetime.fromisoformat(row["record"]["deadline"]))
+                run = dict(
+                    attempt_id=uuid4(),
+                    goal_id=goal,
+                    holder=self.holder,
+                    state="planning",
+                    plan_id=uuid4(),
+                    revision=budget["revisionsUsed"],
+                    complete_by=complete,
+                )
+                charge(connection, 4096, 0)
+                connection.execute(
+                    text(
+                        "INSERT INTO "
+                        "control.plan_runs(attempt_id,goal_id,holder,state,plan_id,"
+                        "revision,complete_by) "
+                        "VALUES (:attempt_id,:goal_id,:holder,:state,:plan_id,"
+                        ":revision,:complete_by)"
+                    ),
+                    run,
+                )
+        if exhausted:
+            raise ServiceFault("revision_allowance_exhausted", 409)
+        return run
+
+    def _check_attempt(self, run: dict[str, Any]) -> None:
+        with self.store.pools.ordinary.begin() as connection:
+            self.goals.lock(connection)
+            self._attempt(connection, run["attempt_id"])
+
+    def _attempt(self, connection: Connection, attempt: UUID) -> dict[str, Any]:
+        row = (
+            connection.execute(
+                text("SELECT * FROM control.plan_runs WHERE attempt_id=:id"), {"id": attempt}
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if (
+            row is None
+            or row["holder"] != self.holder
+            or row["state"] != "planning"
+            or datetime.now(UTC) >= row["complete_by"]
+        ):
+            raise ServiceFault("planning_authority_unavailable", 403)
+        self._goal(connection, row["goal_id"])
+        return dict(row)
+
+    def condition_guard(self, connection: Connection, context: dict[str, Any]) -> None:
+        """Fence decision workers to this runtime's still-current planning attempt."""
+        if context.get("kind") != "goal" or context["goalRef"]["agentId"] != str(self.goals.agent):
+            raise ServiceFault("planning_authority_unavailable", 403)
+        run = self._run(connection, UUID(context["goalRef"]["goalId"]), "planning")
+        if run is not None:
+            self._attempt(connection, run["attempt_id"])
+            return
+        active = self._run(connection, UUID(context["goalRef"]["goalId"]), "active")
+        if active is None:
+            raise ServiceFault("planning_authority_unavailable", 403)
+        _, graph = self._body(connection, active)
+        self._approved(connection, active, graph)
+
+    def activate(
+        self,
+        identity: AuthenticatedIdentity,
+        attempt: UUID,
+        graph: ExpandedPlan,
+        *,
+        condition_inputs: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Commit a validated expansion atomically with its goal reference; no wire proposals."""
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            run = self._attempt(connection, attempt)
+            validate_graph(graph.steps)
+            run["condition_inputs"] = condition_inputs or {}
+            self._approved(connection, run, graph)
+            if not graph.method_refs:
+                raise ServiceFault("unapproved_plan", 403)
+            definitions = [
+                self.policy.require_definition(connection, "planning_method", ref)
+                for ref in graph.method_refs
+            ]
+            row = self._goal(connection, run["goal_id"])
+            if definitions[0]["goalTypeRef"] != row["record"]["goalTypeRef"]:
+                raise ServiceFault("wrong_goal_type", 403)
+            limits = self.policy.limits(connection, [row["inherited_limits"]])
+            rebuilt = HierarchicalPlanner(
+                definitions,
+                max_steps=min(64, limits["expandedPlanSteps"]),
+                max_depth=min(8, limits["methodDepth"]),
+            ).expand(graph.method_refs[0], condition=lambda _: "matched")
+            if rebuilt != graph:
+                raise ServiceFault("unapproved_plan", 403)
+            row = self._goal(connection, run["goal_id"])
+            record = dict(
+                planId=str(run["plan_id"]),
+                revision=run["revision"],
+                goalRef=row["record"]["goalRef"],
+                createdAt=timestamp(datetime.now(UTC)),
+                methodRefs=graph.method_refs,
+                selectionReason="approved_method_preference",
+                steps=graph.steps,
+            )
+            validate_record("PlanRevision", record)
+            encoded = rfc8785.dumps({"plan": record, "parents": graph.parents})
+            if len(encoded) > 262144:
+                raise ServiceFault("payload_too_large", 413)
+            charge(connection, 4096, len(encoded))
+            connection.execute(
+                text("INSERT INTO payload.plan_bodies VALUES (:id,CAST(:body AS jsonb))"),
+                {"id": attempt, "body": encoded.decode()},
+            )
+            self._attempt(connection, attempt)
+            activated = connection.execute(
+                text(
+                    "UPDATE control.plan_runs SET state='active',method_refs=CAST(:refs AS jsonb), "
+                    "condition_inputs=CAST(:conditions AS jsonb) WHERE attempt_id=:id "
+                    "AND complete_by>clock_timestamp() RETURNING attempt_id"
+                ),
+                {
+                    "id": attempt,
+                    "refs": rfc8785.dumps(graph.method_refs).decode(),
+                    "conditions": rfc8785.dumps(run["condition_inputs"]).decode(),
+                },
+            ).scalar_one_or_none()
+            if activated is None:
+                raise ServiceFault("planning_authority_unavailable", 403)
+            planning_reasons = {
+                "no_approved_method",
+                "planning_unavailable",
+                "method_not_applicable",
+                "input_evidence_missing",
+                "method_unavailable",
+            }
+            blockers = [
+                reason
+                for reason in row["record"].get("blockers", [])
+                if reason not in planning_reasons
+            ]
+            row["record"].update(
+                currentPlanRef={"planId": record["planId"], "revision": record["revision"]},
+                lifecycle="blocked" if blockers else "active",
+                blockers=blockers,
+                revision=row["record"]["revision"] + 1,
+                updatedAt=timestamp(datetime.now(UTC)),
+            )
+            self.goals.save(connection, row)
+            return record
+
+    def abandon(
+        self, identity: AuthenticatedIdentity, attempt: UUID, reason: str = "planning_interrupted"
+    ) -> None:
+        """Close interrupted proposals without refunding a revision."""
+        with self.store.pools.control.begin() as connection:
+            self._manage(connection, identity)
+            row = (
+                connection.execute(
+                    text("SELECT * FROM control.plan_runs WHERE attempt_id=:id"), {"id": attempt}
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None or row["state"] != "planning":
+                raise ServiceFault("conflict", 409)
+            if row["holder"] != self.holder and datetime.now(UTC) < row["complete_by"]:
+                raise ServiceFault("planning_in_progress", 409)
+            connection.execute(
+                text(
+                    "UPDATE control.plan_runs SET state='obstacle',reason=:reason WHERE "
+                    "attempt_id=:id"
+                ),
+                {
+                    "id": attempt,
+                    "reason": reason
+                    if reason
+                    in {
+                        "planning_interrupted",
+                        "planning_unavailable",
+                        "method_not_applicable",
+                        "input_evidence_missing",
+                        "method_unavailable",
+                    }
+                    else "planning_unavailable",
+                },
+            )
+
+    def _outcomes(
+        self,
+        connection: Connection,
+        run: dict[str, Any],
+        graph: ExpandedPlan,
+        *,
+        include_checks: bool = True,
+    ) -> tuple[dict[str, str], dict[str, Any], int]:
+        outcomes: dict[str, str] = {}
+        outputs: dict[str, Any] = {}
+        occupied = 0
+        rows = list(
+            connection.execute(
+                text("SELECT * FROM control.plan_steps WHERE attempt_id=:id"),
+                {"id": run["attempt_id"]},
+            ).mappings()
+        )
+        for row in rows:
+            name = row["step_id"]
+            outcomes[name] = "pending"
+            observed = self.evidence(connection, run["goal_id"], name) if self.evidence else None
+            search = connection.execute(
+                text(
+                    "SELECT record FROM control.work_searches WHERE goal_id=:goal AND "
+                    "operation_id=:operation"
+                ),
+                {"goal": run["goal_id"], "operation": row["operation_id"]},
+            ).scalar_one_or_none()
+            stopped_goal = self.goals.load(connection, run["goal_id"])["record"][
+                "lifecycle"
+            ] not in {"active", "blocked"}
+            never_sent = search is None and (stopped_goal or datetime.now(UTC) >= row["accept_by"])
+            never_accepted = (
+                search is not None
+                and search.get("state") == "unfulfilled"
+                and "taskRef" not in search
+                and self._no_unknown_attempts(connection, run["goal_id"], row["operation_id"])
+            )
+            if never_sent or never_accepted:
+                self._release_step(connection, run["attempt_id"], name)
+                outcomes[name] = "unfulfilled"
+                continue
+            if observed is None or search is None or search.get("taskRef") != observed.task_ref:
+                if not row["released"]:
+                    occupied += 1
+                continue
+            settled = observed.settled and self._no_unknown_attempts(
+                connection, run["goal_id"], row["operation_id"], current=search.get("actionId")
+            )
+            if settled and not row["released"]:
+                connection.execute(
+                    text(
+                        "UPDATE control.plan_steps SET released=true "
+                        "WHERE attempt_id=:id AND step_id=:step"
+                    ),
+                    {"id": run["attempt_id"], "step": name},
+                )
+            elif not row["released"]:
+                occupied += 1
+            if observed.execution_completed and observed.schema_passed:
+                outcomes[name] = "application" if observed.application_passed else "schema_only"
+                outputs[name] = bounded_model({"output": observed.output})["output"]
+        if not include_checks:
+            return outcomes, outputs, occupied
+        checks = list(
+            connection.execute(
+                text("SELECT * FROM control.plan_checks WHERE attempt_id=:id"),
+                {"id": run["attempt_id"]},
+            ).mappings()
+        )
+        pending = {check["step_id"]: check for check in checks}
+        for _ in range(len(pending)):
+            for name in list(pending):
+                if name not in graph.ready(outcomes):
+                    continue
+                check = pending.pop(name)
+                outcomes[name] = "unverified"
+                value = self._subgoal_input(connection, run, graph, name, outputs)
+                if check["state"] == "matched" and digest(value) == check["input_sha256"]:
+                    outcomes[name] = "application"
+                    outputs[name] = value
+        return outcomes, outputs, occupied
+
+    def ready(self, identity: AuthenticatedIdentity, goal: UUID) -> list[str]:
+        """Expose ready independent capability steps, while subgoal checks remain explicit."""
+        with self.store.pools.ordinary.begin() as connection:
+            self.goals._owner(connection, identity)
+            run = self._run(connection, goal, "active")
+            if run is None:
+                raise ServiceFault("plan_unavailable", 404)
+            _, graph = self._body(connection, run)
+            self._approved(connection, run, graph)
+            outcomes, _, _ = self._outcomes(connection, run, graph)
+            return graph.ready(outcomes)
+
+    def prepare_step(
+        self, identity: AuthenticatedIdentity, goal: UUID, identifier: str, artifact: UUID
+    ) -> PlanStepSession:
+        """Bind staged permitted input and a stable operation before any network dispatch."""
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            run = self._run(connection, goal, "active")
+            if run is None:
+                raise ServiceFault("plan_unavailable", 404)
+            _, graph = self._body(connection, run)
+            self._approved(connection, run, graph)
+            session = PlanStepSession(run["attempt_id"], identifier)
+            existing = (
+                connection.execute(
+                    text(
+                        "SELECT artifact_id,released FROM control.plan_steps "
+                        "WHERE attempt_id=:id AND step_id=:step"
+                    ),
+                    {"id": session.attempt_id, "step": identifier},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if existing is not None:
+                if existing["released"]:
+                    raise ServiceFault("plan_step_closed", 409)
+                if existing["artifact_id"] != artifact:
+                    raise ServiceFault("conflict", 409)
+                return session
+            outcomes, outputs, occupied = self._outcomes(connection, run, graph)
+            if identifier not in graph.ready(outcomes):
+                raise ServiceFault("plan_dependency_unverified", 409)
+            step = next(step for step in graph.steps if step["stepId"] == identifier)
+            if step["kind"] != "capability":
+                raise ServiceFault("subgoal_check_required", 409)
+            row = self._goal(connection, goal)
+            limits = self.policy.limits(connection, [row["inherited_limits"]])
+            total = 0
+            held = list(
+                connection.execute(
+                    text(
+                        "SELECT DISTINCT r.* FROM control.plan_runs r "
+                        "JOIN control.plan_steps s USING(attempt_id) "
+                        "WHERE NOT s.released"
+                    )
+                ).mappings()
+            )
+            for retained in held:
+                _, other_graph = self._body(connection, dict(retained))
+                _, _, count = self._outcomes(
+                    connection, dict(retained), other_graph, include_checks=False
+                )
+                total += count
+            if occupied >= limits["rootOutstandingLimit"] or total >= limits["runningTaskLimit"]:
+                raise ServiceFault("busy", 429)
+            source = OriginStore(self.store).load(connection, artifact)
+            content = decode_body(source.data)
+            self._validate_scopes(connection, graph, identifier, row, outputs)
+            expected = bind_inputs(graph, identifier, self._input(connection, row), outputs)
+            if content.get("inputDelivery") != {"mode": "inline", "input": expected}:
+                raise ServiceFault("plan_input_mismatch", 403)
+            now = datetime.now(UTC)
+            complete = now + timedelta(seconds=limits["completionSeconds"])
+            if "deadline" in row["record"]:
+                complete = min(complete, datetime.fromisoformat(row["record"]["deadline"]))
+            accept = min(complete, now + timedelta(seconds=limits["acceptanceSeconds"]))
+            due = min(complete, now + timedelta(seconds=limits["inputDeliverySeconds"]))
+            charge(connection, 8192, 0)
+            connection.execute(
+                text(
+                    "INSERT INTO control.plan_steps VALUES "
+                    "(:id,:step,:operation,:artifact,:now,:accept,:due,:complete,false)"
+                ),
+                dict(
+                    id=session.attempt_id,
+                    step=identifier,
+                    operation=uuid4(),
+                    artifact=artifact,
+                    now=now,
+                    accept=accept,
+                    due=due,
+                    complete=complete,
+                ),
+            )
+            return session
+
+    def scope(self, connection: Connection, opaque: object) -> WorkSearchScope:
+        """Reconstruct stable lineage for observation; dispatch adds its current-authority fence."""
+        if not isinstance(opaque, PlanStepSession) or self.peer_identity is None:
+            raise ServiceFault("planning_authority_unavailable", 403)
+        run = (
+            connection.execute(
+                text("SELECT * FROM control.plan_runs WHERE attempt_id=:id AND state='active'"),
+                {"id": opaque.attempt_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if run is None:
+            raise ServiceFault("planning_authority_unavailable", 403)
+        _, graph = self._body(connection, dict(run))
+        row = (
+            connection.execute(
+                text("SELECT * FROM control.plan_steps WHERE attempt_id=:id AND step_id=:step"),
+                {"id": opaque.attempt_id, "step": opaque.step_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ServiceFault("planning_authority_unavailable", 403)
+        step = next(step for step in graph.steps if step["stepId"] == opaque.step_id)
+        return WorkSearchScope(
+            scope_id=row["operation_id"],
+            identity=self.peer_identity,
+            goal_id=run["goal_id"],
+            operation_id=row["operation_id"],
+            artifact_ids=frozenset({row["artifact_id"]}),
+            started_at=row["started_at"],
+            accept_by=row["accept_by"],
+            input_due_by=row["input_due_by"],
+            complete_by=row["complete_by"],
+            expected_contract=step.get("selectedContractRef"),
+            dispatch_guard=lambda connection: self._dispatch_guard(connection, opaque),
+        )
+
+    def _dispatch_guard(self, connection: Connection, opaque: PlanStepSession) -> None:
+        """Deny fresh work without blocking reconciliation of previously sent requests."""
+        if not self.enabled:
+            raise ServiceFault("planner_disabled", 403)
+        run = (
+            connection.execute(
+                text("SELECT * FROM control.plan_runs WHERE attempt_id=:id AND state='active'"),
+                {"id": opaque.attempt_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        row = (
+            connection.execute(
+                text("SELECT * FROM control.plan_steps WHERE attempt_id=:id AND step_id=:step"),
+                {"id": opaque.attempt_id, "step": opaque.step_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if run is None or row is None or row["released"]:
+            raise ServiceFault("plan_step_closed", 403)
+        _, graph = self._body(connection, dict(run))
+        self._approved(connection, dict(run), graph)
+        outcomes, outputs, _ = self._outcomes(connection, dict(run), graph)
+        outcomes.pop(opaque.step_id, None)
+        if opaque.step_id not in graph.ready(outcomes):
+            raise ServiceFault("plan_dependency_unverified", 409)
+        # Revalidate retained input permission/content; staged data cannot be
+        # substituted or outlive its original authority between prepare and send.
+        goal = self._goal(connection, run["goal_id"])
+        self._validate_scopes(connection, graph, opaque.step_id, goal, outputs)
+        content = decode_body(OriginStore(self.store).load(connection, row["artifact_id"]).data)
+        if content.get("inputDelivery") != {
+            "mode": "inline",
+            "input": bind_inputs(graph, opaque.step_id, self._input(connection, goal), outputs),
+        }:
+            raise ServiceFault("plan_input_mismatch", 403)
+
+    def dispatch(self, session: PlanStepSession, requester: WorkRequester) -> dict[str, Any]:
+        """Use current eligible discovery and all existing policy/disclosure/allocation fences."""
+        if requester.store is not self.store or requester.context_authority != self.scope:
+            raise ServiceFault("planning_authority_unavailable", 403)
+        with self.store.pools.ordinary.begin() as connection:
+            self.goals.lock(connection)
+            self.scope(connection, session)
+            self._dispatch_guard(connection, session)
+            run = (
+                connection.execute(
+                    text("SELECT * FROM control.plan_runs WHERE attempt_id=:id"),
+                    {"id": session.attempt_id},
+                )
+                .mappings()
+                .one()
+            )
+            _, graph = self._body(connection, dict(run))
+            step = next(step for step in graph.steps if step["stepId"] == session.step_id)
+            artifact = connection.execute(
+                text(
+                    "SELECT artifact_id FROM control.plan_steps WHERE attempt_id=:id AND "
+                    "step_id=:step"
+                ),
+                {"id": session.attempt_id, "step": session.step_id},
+            ).scalar_one()
+        return requester.start(session, artifact, step["capabilityName"])
+
+    def check_subgoal(self, identity: AuthenticatedIdentity, goal: UUID, identifier: str) -> str:
+        """Spend one subgoal evaluation; all approved checks must match permitted evidence.
+
+        This establishes a dependency barrier only. It cannot change root goal
+        satisfaction/lifecycle. Failed or interrupted checks remain unverified;
+        retry/reassessment belongs to the next ticket's durable event controller.
+        """
+        from mycelial.services.work import digest
+
+        if self.decisions is None:
+            raise ServiceFault("goal_check_unavailable", 403)
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            run = self._run(connection, goal, "active")
+            if run is None:
+                raise ServiceFault("plan_unavailable", 404)
+            _, graph = self._body(connection, run)
+            self._approved(connection, run, graph)
+            outcomes, outputs, _ = self._outcomes(connection, run, graph)
+            if identifier not in graph.ready(outcomes):
+                raise ServiceFault("plan_dependency_unverified", 409)
+            step = next(step for step in graph.steps if step["stepId"] == identifier)
+            if step["kind"] != "subgoal":
+                raise ServiceFault("invalid_request", 400)
+            value = self._subgoal_input(connection, run, graph, identifier, outputs)
+            definition = self.policy.require_definition(
+                connection, "goal_type", step["goalTypeRef"], pinned=True
+            )
+            previous = connection.execute(
+                text(
+                    "SELECT state FROM control.plan_checks WHERE attempt_id=:id AND step_id=:step"
+                ),
+                {"id": run["attempt_id"], "step": identifier},
+            ).scalar_one_or_none()
+            if previous is not None:
+                return str(previous)
+            invocation = uuid4()
+            check_invocations = [str(uuid4()) for _ in definition["satisfactionCheckRefs"]]
+            charge(connection, 4096, 0)
+            connection.execute(
+                text(
+                    "INSERT INTO control.plan_checks VALUES "
+                    "(:id,:step,:invocation,:sha,'checking',CAST(:checks AS jsonb))"
+                ),
+                {
+                    "id": run["attempt_id"],
+                    "step": identifier,
+                    "invocation": invocation,
+                    "checks": rfc8785.dumps(check_invocations).decode(),
+                    "sha": digest(value),
+                },
+            )
+            row = self._goal(connection, goal)
+            limits = self.policy.limits(connection, [row["inherited_limits"]])
+            deadline = datetime.now(UTC) + timedelta(seconds=limits["plannerSeconds"])
+            if "deadline" in row["record"]:
+                deadline = min(deadline, datetime.fromisoformat(row["record"]["deadline"]))
+            context = {"kind": "goal", "goalRef": row["record"]["goalRef"]}
+        state = "matched"
+        try:
+            validate_instance(definition["inputSchema"], value["input"])
+            for index, check in enumerate(definition["satisfactionCheckRefs"]):
+                if self.decisions.catalog.decision(check).registration["role"] != "goal_check":
+                    raise ServiceFault("goal_check_unavailable", 403)
+                result = self.decisions.execute(
+                    UUID(check_invocations[index]), check, context, value, deadline
+                )
+                if (
+                    result.state != "valid"
+                    or not result.output
+                    or result.output["outcome"] != "matched"
+                ):
+                    state = "unverified"
+        except ServiceFault:
+            state = "unverified"
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            self._approved(connection, run, graph)
+            _, outputs, _ = self._outcomes(connection, run, graph)
+            if datetime.now(UTC) >= deadline or digest(
+                self._subgoal_input(connection, run, graph, identifier, outputs)
+            ) != digest(value):
+                state = "unverified"
+            connection.execute(
+                text(
+                    "UPDATE control.plan_checks SET state=:state WHERE attempt_id=:id AND "
+                    "step_id=:step"
+                ),
+                {"id": run["attempt_id"], "step": identifier, "state": state},
+            )
+        return state
+
+    def _subgoal_input(
+        self,
+        connection: Connection,
+        run: dict[str, Any],
+        graph: ExpandedPlan,
+        name: str,
+        outputs: dict[str, Any],
+    ) -> dict[str, Any]:
+        row = self._goal(connection, run["goal_id"])
+        return bounded_model(
+            {
+                "input": bind_inputs(graph, name, self._input(connection, row), outputs),
+                "steps": {
+                    child: outputs[child]
+                    for child, parent in graph.parents.items()
+                    if parent == name and child in outputs
+                },
+            }
+        )
+
+    def _validate_scopes(
+        self,
+        connection: Connection,
+        graph: ExpandedPlan,
+        identifier: str,
+        goal: dict[str, Any],
+        outputs: dict[str, Any],
+    ) -> None:
+        """Validate root and every enclosing subgoal input before any capability dispatch."""
+        by_id = {step["stepId"]: step for step in graph.steps}
+        value = self._input(connection, goal)
+        definition = self.policy.require_definition(
+            connection, "goal_type", goal["record"]["goalTypeRef"], pinned=True
+        )
+        validate_instance(definition["inputSchema"], value)
+        while identifier in graph.parents:
+            identifier = graph.parents[identifier]
+            parent = by_id[identifier]
+            definition = self.policy.require_definition(
+                connection, "goal_type", parent["goalTypeRef"], pinned=True
+            )
+            validate_instance(
+                definition["inputSchema"], bind_inputs(graph, identifier, value, outputs)
+            )
+
+    @staticmethod
+    def _release_step(connection: Connection, attempt: UUID, identifier: str) -> None:
+        """Release only admission capacity; the operation and its cumulative charges remain."""
+        connection.execute(
+            text(
+                "UPDATE control.plan_steps SET released=true WHERE attempt_id=:id AND step_id=:step"
+            ),
+            {"id": attempt, "step": identifier},
+        )
+
+    def abandon_step(self, identity: AuthenticatedIdentity, session: PlanStepSession) -> None:
+        """Close never-sent work under its dispatch fence; unknown sends cannot be abandoned."""
+        with self.store.pools.control.begin() as connection:
+            self._manage(connection, identity)
+            run = (
+                connection.execute(
+                    text("SELECT * FROM control.plan_runs WHERE attempt_id=:id"),
+                    {"id": session.attempt_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if run is None:
+                raise ServiceFault("not_found", 404)
+            step = connection.execute(
+                text(
+                    "SELECT operation_id FROM control.plan_steps WHERE attempt_id=:id AND "
+                    "step_id=:step"
+                ),
+                {"id": session.attempt_id, "step": session.step_id},
+            ).scalar_one_or_none()
+            if step is None:
+                raise ServiceFault("not_found", 404)
+            search = connection.execute(
+                text(
+                    "SELECT record FROM control.work_searches WHERE goal_id=:goal AND "
+                    "operation_id=:operation"
+                ),
+                {"goal": run["goal_id"], "operation": step},
+            ).scalar_one_or_none()
+            if (
+                search is not None and (search.get("state") != "unfulfilled" or "taskRef" in search)
+            ) or not self._no_unknown_attempts(connection, run["goal_id"], step):
+                raise ServiceFault("execution_uncertain", 409)
+            self._release_step(connection, session.attempt_id, session.step_id)
+
+    @staticmethod
+    def _no_unknown_attempts(
+        connection: Connection, goal: UUID, operation: UUID, *, current: str | None = None
+    ) -> bool:
+        """Retain older accepted/uncertain execution despite a declined replacement."""
+        attempts = connection.execute(
+            text(
+                "SELECT action_id,request_id,record FROM control.work_attempts WHERE "
+                "goal_id=:goal AND operation_id=:operation"
+            ),
+            {"goal": goal, "operation": operation},
+        ).mappings()
+        for attempt in attempts:
+            if (
+                str(attempt["action_id"]) == current
+                or attempt["record"].get("state") == "declined"
+                or "claimId" not in attempt["record"]
+            ):
+                continue
+            held = connection.execute(
+                text(
+                    "SELECT reservation_held FROM control.request_allocations WHERE "
+                    "goal_id=:goal AND record->'binding'->>'requestId'=:request"
+                ),
+                {"goal": goal, "request": str(attempt["request_id"])},
+            ).scalar_one_or_none()
+            if held is not False:
+                return False
+        return True

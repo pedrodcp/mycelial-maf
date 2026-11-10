@@ -255,6 +255,10 @@ class GoalStore:
                     "acceptanceSeconds",
                     "inputDeliverySeconds",
                     "delegationDepth",
+                    "methodDepth",
+                    "expandedPlanSteps",
+                    "plannerSeconds",
+                    "runningTaskLimit",
                 )
             }
             connection.execute(
@@ -302,6 +306,12 @@ class GoalStore:
             record["inputRef"] = value
         validate_record("GoalRecord", record)
         return record
+
+    def plan(self, identity: AuthenticatedIdentity, goal: UUID) -> dict[str, Any]:
+        """Inspect the current proposal without constructing execution adapters."""
+        from mycelial.services.planning import PlanningStore
+
+        return PlanningStore(self).read(identity, goal)
 
     def read(self, identity: AuthenticatedIdentity, goal: UUID) -> dict[str, Any]:
         """Inspect current lifecycle and retained cumulative allowances."""

@@ -1,0 +1,37 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/planning
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/planning
+Prepared 1 package in 276ms
+Uninstalled 1 package in 9ms
+Installed 1 package in 16ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/planning)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/planning
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 9 items
+
+tests/integration/test_planning_postgres.py .......F
+QUALIFICATION FAILURE: tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+tests/integration/test_planning_postgres.py:297: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    plan = runtime.plan(e.identity, identifier)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:325: in plan
+    raise ServiceFault(reason, 409)
+E   mycelial.services.settings.ServiceFault: method_not_applicable
+
+
+=================================== FAILURES ===================================
+_ test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch _
+tests/integration/test_planning_postgres.py:297: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    plan = runtime.plan(e.identity, identifier)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:325: in plan
+    raise ServiceFault(reason, 409)
+E   mycelial.services.settings.ServiceFault: method_not_applicable
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/planning/build/21-planning.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+==================== 1 failed, 7 passed in 68.20s (0:01:08) ====================

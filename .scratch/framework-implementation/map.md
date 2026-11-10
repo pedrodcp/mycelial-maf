@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-10. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–19 integrated. Ticket 20 is implemented and independently reviewed; local component verification is complete. Its feature PR targets `develop`; this run stops at PR creation without merging. No GitHub Actions were used.
+Status: tickets 01–20 integrated. Ticket 21 is implemented and independently reviewed; local component verification is complete. Its feature PR targets `develop`; this run stops at PR creation without merging. No GitHub Actions were used.
 
 ## Source and working rules
 
@@ -406,3 +406,5 @@ rootless deployment, workload, soak or release qualification. No Actions were us
   remain gated. Stop at feature PR creation, without merging or claiming ticket 20.
 
 - 2026-11-10 — GitHub confirmed [PR #20](https://github.com/pedrodcp/mycelial-maf/pull/20) merged at `0b6aea0`, integrating [19](issues/19-bounded-delegation.md). Implemented [20 — Run approved decision extensions safely](issues/20-bounded-decision-extensions.md) at runtime `a07e058`, with zero remaining independent Standards/Spec findings. Both full macOS/Linux quality suites pass 207 tests with 248 explicit integration skips each; all 56 selected real Linux component cases pass. Wheel hashes and all 117 installed source/resource hashes match on both hosts. [PR evidence](20-pr.md), [qualification](evidence/20/qualification.json), [acceptance mapping](evidence/20/acceptance-mapping.json), [review](reviews/20-code-review.md) and [observations](follow-ups/20-local-qualification-observations.md) retain exact commands, corrected initial findings and scope. This run creates the PR into `develop` and stops without merging. Ticket 21 remains unclaimed pending integration; whole M3 and deployment/workload/release qualification remain pending.
+
+- 2026-11-10 — Claimed and implemented [21 — Plan structured goals through approved methods](issues/21-structured-goal-planning.md) from integrated ticket 20 (`cefbad9`). Runtime `e859556` has zero remaining Standards/Spec findings. Native/Linux full quality each passes 215 tests with 259 explicit integration skips; 11 new and 20 existing real Linux component cases have passing latest outcomes. Builds/wheel hashes match and 120 source/resource entries match both installed packages. Composite tests explicitly activate a ten-second owner planning window and ninety-second acceptance window on the small ARM64 VM; default two-second composite performance remains unqualified. [PR evidence](21-pr.md), [review](reviews/21-code-review.md), [qualification](evidence/21/qualification.json) and [acceptance mapping](evidence/21/acceptance-mapping.json) retain exact commands, source phases, original failures and remaining gates. Stop at feature PR creation; do not merge or claim 22.

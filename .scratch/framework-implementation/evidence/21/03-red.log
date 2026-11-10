@@ -1,0 +1,339 @@
+FFFFFFF                                                                  [100%]
+=================================== FAILURES ===================================
+_ test_planner_orders_approved_alternatives_and_preserves_parallel_dependencies _
+
+    def test_planner_orders_approved_alternatives_and_preserves_parallel_dependencies() -> None:
+        from mycelial.planning import HierarchicalPlanner
+
+        preferred = method("first", [step("a"), step("b"), step("join", "a", "b")])
+        other = method("other", [step("unused")], 10)
+>       planner = HierarchicalPlanner([other, preferred], max_steps=64, max_depth=8)
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_planning.py:47:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src/mycelial/planning.py:108: in __init__
+    validate_record("PlanningMethod", body)
+src/mycelial/services/contracts.py:26: in validate_record
+    bundle = _bundle()
+             ^^^^^^^^^
+src/mycelial/services/contracts.py:20: in _bundle
+    dict[str, Any], json.loads(files("mycelial").joinpath("protocol.schema.json").read_text())
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
+______ test_hierarchy_keeps_scoped_inputs_and_requires_subgoal_validation ______
+
+    def test_hierarchy_keeps_scoped_inputs_and_requires_subgoal_validation() -> None:
+>       from mycelial.planning import HierarchicalPlanner, bind_inputs
+E       ImportError: cannot import name 'bind_inputs' from 'mycelial.planning' (/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/planning.py)
+
+tests/test_planning.py:60: ImportError
+_ test_invalid_dataflow_is_rejected_before_any_condition_execution[duplicate] __
+
+fault = 'duplicate'
+
+    @pytest.mark.parametrize("fault", ["duplicate", "cycle", "overlap", "missing_edge", "escape"])
+    def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
+        from mycelial.planning import HierarchicalPlanner
+        from mycelial.services.settings import ServiceFault
+
+        steps = [step("a"), step("b", "a")]
+        if fault == "duplicate":
+            steps.append(step("a"))
+        elif fault == "cycle":
+            steps[0]["dependencies"] = [{"stepId": "b", "validationRequirement": "application"}]
+        elif fault == "overlap":
+            steps[1]["inputBindings"].append(
+                {"targetPointer": "/x", "source": {"kind": "constant", "value": 1}}
+            )
+        elif fault == "missing_edge":
+            steps[0]["inputBindings"][0]["source"] = {"kind": "step_output", "stepId": "b", "pointer": ""}
+        else:
+            steps[0]["inputBindings"][0]["targetPointer"] = "/bad~2escape"
+        with pytest.raises(ServiceFault):
+>           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
+
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src/mycelial/planning.py:108: in __init__
+    validate_record("PlanningMethod", body)
+src/mycelial/services/contracts.py:26: in validate_record
+    bundle = _bundle()
+             ^^^^^^^^^
+src/mycelial/services/contracts.py:20: in _bundle
+    dict[str, Any], json.loads(files("mycelial").joinpath("protocol.schema.json").read_text())
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
+___ test_invalid_dataflow_is_rejected_before_any_condition_execution[cycle] ____
+
+fault = 'cycle'
+
+    @pytest.mark.parametrize("fault", ["duplicate", "cycle", "overlap", "missing_edge", "escape"])
+    def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
+        from mycelial.planning import HierarchicalPlanner
+        from mycelial.services.settings import ServiceFault
+
+        steps = [step("a"), step("b", "a")]
+        if fault == "duplicate":
+            steps.append(step("a"))
+        elif fault == "cycle":
+            steps[0]["dependencies"] = [{"stepId": "b", "validationRequirement": "application"}]
+        elif fault == "overlap":
+            steps[1]["inputBindings"].append(
+                {"targetPointer": "/x", "source": {"kind": "constant", "value": 1}}
+            )
+        elif fault == "missing_edge":
+            steps[0]["inputBindings"][0]["source"] = {"kind": "step_output", "stepId": "b", "pointer": ""}
+        else:
+            steps[0]["inputBindings"][0]["targetPointer"] = "/bad~2escape"
+        with pytest.raises(ServiceFault):
+>           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
+
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src/mycelial/planning.py:108: in __init__
+    validate_record("PlanningMethod", body)
+src/mycelial/services/contracts.py:26: in validate_record
+    bundle = _bundle()
+             ^^^^^^^^^
+src/mycelial/services/contracts.py:20: in _bundle
+    dict[str, Any], json.loads(files("mycelial").joinpath("protocol.schema.json").read_text())
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
+__ test_invalid_dataflow_is_rejected_before_any_condition_execution[overlap] ___
+
+fault = 'overlap'
+
+    @pytest.mark.parametrize("fault", ["duplicate", "cycle", "overlap", "missing_edge", "escape"])
+    def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
+        from mycelial.planning import HierarchicalPlanner
+        from mycelial.services.settings import ServiceFault
+
+        steps = [step("a"), step("b", "a")]
+        if fault == "duplicate":
+            steps.append(step("a"))
+        elif fault == "cycle":
+            steps[0]["dependencies"] = [{"stepId": "b", "validationRequirement": "application"}]
+        elif fault == "overlap":
+            steps[1]["inputBindings"].append(
+                {"targetPointer": "/x", "source": {"kind": "constant", "value": 1}}
+            )
+        elif fault == "missing_edge":
+            steps[0]["inputBindings"][0]["source"] = {"kind": "step_output", "stepId": "b", "pointer": ""}
+        else:
+            steps[0]["inputBindings"][0]["targetPointer"] = "/bad~2escape"
+        with pytest.raises(ServiceFault):
+>           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
+
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src/mycelial/planning.py:108: in __init__
+    validate_record("PlanningMethod", body)
+src/mycelial/services/contracts.py:26: in validate_record
+    bundle = _bundle()
+             ^^^^^^^^^
+src/mycelial/services/contracts.py:20: in _bundle
+    dict[str, Any], json.loads(files("mycelial").joinpath("protocol.schema.json").read_text())
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
+_ test_invalid_dataflow_is_rejected_before_any_condition_execution[missing_edge] _
+
+fault = 'missing_edge'
+
+    @pytest.mark.parametrize("fault", ["duplicate", "cycle", "overlap", "missing_edge", "escape"])
+    def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
+        from mycelial.planning import HierarchicalPlanner
+        from mycelial.services.settings import ServiceFault
+
+        steps = [step("a"), step("b", "a")]
+        if fault == "duplicate":
+            steps.append(step("a"))
+        elif fault == "cycle":
+            steps[0]["dependencies"] = [{"stepId": "b", "validationRequirement": "application"}]
+        elif fault == "overlap":
+            steps[1]["inputBindings"].append(
+                {"targetPointer": "/x", "source": {"kind": "constant", "value": 1}}
+            )
+        elif fault == "missing_edge":
+            steps[0]["inputBindings"][0]["source"] = {"kind": "step_output", "stepId": "b", "pointer": ""}
+        else:
+            steps[0]["inputBindings"][0]["targetPointer"] = "/bad~2escape"
+        with pytest.raises(ServiceFault):
+>           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
+
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src/mycelial/planning.py:108: in __init__
+    validate_record("PlanningMethod", body)
+src/mycelial/services/contracts.py:26: in validate_record
+    bundle = _bundle()
+             ^^^^^^^^^
+src/mycelial/services/contracts.py:20: in _bundle
+    dict[str, Any], json.loads(files("mycelial").joinpath("protocol.schema.json").read_text())
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
+___ test_invalid_dataflow_is_rejected_before_any_condition_execution[escape] ___
+
+fault = 'escape'
+
+    @pytest.mark.parametrize("fault", ["duplicate", "cycle", "overlap", "missing_edge", "escape"])
+    def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
+        from mycelial.planning import HierarchicalPlanner
+        from mycelial.services.settings import ServiceFault
+
+        steps = [step("a"), step("b", "a")]
+        if fault == "duplicate":
+            steps.append(step("a"))
+        elif fault == "cycle":
+            steps[0]["dependencies"] = [{"stepId": "b", "validationRequirement": "application"}]
+        elif fault == "overlap":
+            steps[1]["inputBindings"].append(
+                {"targetPointer": "/x", "source": {"kind": "constant", "value": 1}}
+            )
+        elif fault == "missing_edge":
+            steps[0]["inputBindings"][0]["source"] = {"kind": "step_output", "stepId": "b", "pointer": ""}
+        else:
+            steps[0]["inputBindings"][0]["targetPointer"] = "/bad~2escape"
+        with pytest.raises(ServiceFault):
+>           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
+
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src/mycelial/planning.py:108: in __init__
+    validate_record("PlanningMethod", body)
+src/mycelial/services/contracts.py:26: in validate_record
+    bundle = _bundle()
+             ^^^^^^^^^
+src/mycelial/services/contracts.py:20: in _bundle
+    dict[str, Any], json.loads(files("mycelial").joinpath("protocol.schema.json").read_text())
+                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json'
+
+/opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:771: FileNotFoundError
+=========================== short test summary info ============================
+FAILED tests/test_planning.py::test_planner_orders_approved_alternatives_and_preserves_parallel_dependencies
+FAILED tests/test_planning.py::test_hierarchy_keeps_scoped_inputs_and_requires_subgoal_validation
+FAILED tests/test_planning.py::test_invalid_dataflow_is_rejected_before_any_condition_execution[duplicate]
+FAILED tests/test_planning.py::test_invalid_dataflow_is_rejected_before_any_condition_execution[cycle]
+FAILED tests/test_planning.py::test_invalid_dataflow_is_rejected_before_any_condition_execution[overlap]
+FAILED tests/test_planning.py::test_invalid_dataflow_is_rejected_before_any_condition_execution[missing_edge]
+FAILED tests/test_planning.py::test_invalid_dataflow_is_rejected_before_any_condition_execution[escape]
+7 failed in 1.33s

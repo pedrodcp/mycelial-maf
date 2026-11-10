@@ -3246,6 +3246,60 @@
         },
         "summary": "Obtain provider evidence without asserting an outcome"
       }
+    },
+    "/v1/owner/agents/{agentId}/goals/{goalId}/plan": {
+      "get": {
+        "operationId": "readGoalPlan",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanRevision"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -3405,6 +3459,9 @@
       },
       "DelegationAuthority": {
         "$ref": "./protocol.schema.json#/$defs/DelegationAuthority"
+      },
+      "PlanRevision": {
+        "$ref": "./protocol.schema.json#/$defs/PlanRevision"
       }
     },
     "securitySchemes": {

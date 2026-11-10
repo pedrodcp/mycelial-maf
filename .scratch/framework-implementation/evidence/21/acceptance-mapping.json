@@ -1,0 +1,57 @@
+{
+  "scope": "Ticket 21 component contribution only; no complete acceptance or release gate is asserted.",
+  "A11": {
+    "behaviour": "Explicit immutable owner activation; deterministic approved alternatives and isolated observation conditions; exact revocation blocks fresh work.",
+    "tests": [
+      "tests/test_planning.py::test_planner_orders_approved_alternatives_and_preserves_parallel_dependencies",
+      "tests/integration/test_planning_postgres.py::test_exact_revocation_and_opt_out_block_plan_work",
+      "tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch",
+      "tests/integration/test_planning_postgres.py::test_activation_cannot_substitute_another_approved_goal_types_method"
+    ]
+  },
+  "A22": {
+    "behaviour": "Single coordinated active plan, durable interrupted attempts, independent steps/goals under shared capacity, history-aware uncertain reservations.",
+    "tests": [
+      "tests/integration/test_planning_postgres.py::test_concurrent_planning_activates_one_revision",
+      "tests/integration/test_planning_postgres.py::test_interrupted_attempt_stays_spent_and_stale_runtime_cannot_activate",
+      "tests/integration/test_planning_postgres.py::test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds",
+      "tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation"
+    ]
+  },
+  "A23": {
+    "behaviour": "Hierarchical expansion, scoped RFC 6901 bindings, cycle/dataflow/overlap/depth/step denials, explicit subgoal satisfaction barriers and durable missing-method obstacles.",
+    "tests": [
+      "tests/test_planning.py::test_hierarchy_keeps_scoped_inputs_and_requires_subgoal_validation",
+      "tests/test_planning.py::test_invalid_dataflow_is_rejected_before_any_condition_execution",
+      "tests/test_planning.py::test_method_depth_and_step_limits_fail_closed_and_conditions_need_evidence",
+      "tests/integration/test_planning_postgres.py::test_missing_method_is_a_durable_obstacle_and_repeated_invocation_cannot_reset_usage",
+      "tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation"
+    ]
+  },
+  "A29": {
+    "behaviour": "Planning descendants share the original goal and its cumulative allowances. Prepared operations retain fixed deadlines clamped to root/current/inherited bounds; existing online parent/claim enforcement remains mandatory. This is a contribution, not complete delegated-work or stopping qualification.",
+    "tests": [
+      "tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation",
+      "tests/integration/test_goals_postgres.py::test_retained_parent_observation_cannot_replace_online_authority",
+      "tests/integration/test_goals_postgres.py::test_provider_claim_is_exact_and_separate_from_durable_acceptance",
+      "tests/integration/test_work_postgres.py::test_requester_separates_own_work_permission_and_restores_same_acceptance"
+    ]
+  },
+  "A46": {
+    "behaviour": "Spent revisions survive failed attempts/restart; exhaustion blocks fresh attempts; real WorkRequester uses one shared unit across repeated dispatch/reconciliation; no-provider retries do not erase prior uncertainty or refund usage.",
+    "tests": [
+      "tests/integration/test_planning_postgres.py::test_revision_exhaustion_and_suspension_cannot_be_bypassed_by_fresh_attempts",
+      "tests/integration/test_planning_postgres.py::test_interrupted_attempt_stays_spent_and_stale_runtime_cannot_activate",
+      "tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation",
+      "tests/integration/test_goals_postgres.py"
+    ]
+  },
+  "remainingGates": [
+    "22 event-driven reassessment and active-plan revision",
+    "23 root goal outcomes",
+    "24 standing goals/renewal",
+    "27 requester validator trust selection",
+    "34-40 topology, security/fault integration, reference hardware workloads, soak and release qualification"
+  ],
+  "additionalBoundaries": "Owner-private plan inspection and requester validation barriers are tested; subgoal validation cannot change root satisfaction. Full outcome and validation gates remain tickets 23/27."
+}

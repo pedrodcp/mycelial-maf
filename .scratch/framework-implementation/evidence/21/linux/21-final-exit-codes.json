@@ -1,0 +1,38 @@
+[
+  {
+    "name": "regression",
+    "command": [
+      "bash",
+      ".scratch/framework-implementation/evidence/21/run-linux.sh",
+      "regression"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "linux-quality",
+    "command": [
+      ".venv/bin/python",
+      "tools/check.py"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "linux-build",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "uv",
+      "build",
+      "--no-build-isolation"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "linux-runtime-manifest",
+    "command": [
+      ".venv/bin/python",
+      ".scratch/framework-implementation/evidence/19/runtime-manifest.py"
+    ],
+    "exitCode": 0
+  }
+]

@@ -290,6 +290,16 @@
     "status": 200
   },
   {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/goals/{goalId}/plan",
+    "operationId": "readGoalPlan",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "PlanRevision",
+    "status": 200
+  },
+  {
     "method": "POST",
     "path": "/v1/owner/agents/{agentId}/goals/{goalId}/commands",
     "operationId": "commandGoal",
