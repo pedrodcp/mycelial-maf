@@ -23,6 +23,7 @@ from mycelial.launcher_engine import RootlessEngine
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_value
 from mycelial.worker_channel import FRAME_BYTES, OUTPUT_BYTES, FrameStream, stage
+from mycelial.worker_limits import decision_seconds
 
 
 class LauncherJob:
@@ -57,9 +58,7 @@ class LauncherJob:
         self.deadline = datetime.fromisoformat(job["completeBy"])
         self.decision_seconds: float | None = None
         if job["role"] != "capability":
-            maximum = (
-                1 if job["role"] in {"policy_check", "planning_condition", "goal_check"} else 2
-            )
+            maximum = decision_seconds(job["role"])
             self.decision_seconds = min(maximum, job.get("decisionSeconds", maximum))
             self.deadline = min(
                 self.deadline, datetime.now(UTC) + timedelta(seconds=5 + self.decision_seconds)

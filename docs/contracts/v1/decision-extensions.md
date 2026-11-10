@@ -8,7 +8,7 @@ I/O schemas and launch profile. Registration alone never activates executable co
 
 | Role | Fixed output definition | Execution seconds | Error outcome |
 | --- | --- | ---: | --- |
-| `policy_check` | `PolicyCheckOutput`: allow/deny and safe reason code | 1 | deny |
+| `policy_check` | `PolicyCheckOutput`: allow/deny/require_approval, safe reason and optional bounded evidence | 1 | deny |
 | `planning_condition`, `goal_check` | `ConditionCheckOutput`: matched/not_matched/error and reason | 1 | error; no satisfaction |
 | `planner` | `PlannerOutput`: 1–64 typed `PlanStep` proposals | 2 | error |
 | `adapter` | `AdapterOutput`: exact adapter reference, path and parameters | 2 | error |

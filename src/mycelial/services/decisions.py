@@ -18,11 +18,12 @@ from uuid import UUID, uuid4
 
 import rfc8785
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.broker import OperationRegistry
 from mycelial.decisions import DecisionResult, DecisionRunner, failed_decision
 from mycelial.launcher_http import LauncherClient, RestrictedProcess
-from mycelial.policy import PolicyDecision, bounded_model, evaluate_policy
+from mycelial.policy import Effect, PolicyDecision, bounded_model, evaluate_policy
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.policy import PolicyStore
@@ -30,6 +31,7 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import timestamp
 from mycelial.services.worker_catalog import WorkerCatalog
+from mycelial.worker_limits import decision_seconds
 
 
 @dataclass(frozen=True, repr=False)
@@ -78,7 +80,7 @@ class DecisionStore:
             with self.store.pools.ordinary.begin() as connection:
                 record, policy = self.policy.current(connection, "policy")
                 self.context_guard(connection, context)
-            results = {}
+            results: dict[str, Effect] = {}
             for reference in policy["customChecks"]:
                 handler = self.catalog.decision(reference)
                 if handler.registration["role"] != "policy_check":
@@ -91,9 +93,9 @@ class DecisionStore:
                     complete_by,
                 )
                 results[reference["sha256"]] = (
-                    result.state == "valid"
-                    and result.output is not None
-                    and result.output["effect"] == "allow"
+                    result.output["effect"]
+                    if result.state == "valid" and result.output is not None
+                    else "deny"
                 )
             with self.store.pools.ordinary.begin() as connection:
                 current, body = self.policy.current(connection, "policy")
@@ -107,9 +109,9 @@ class DecisionStore:
                     operation,
                     facts,
                     self.policy.registry,
-                    custom_check=lambda ref: results.get(ref["sha256"], False),
+                    custom_check=lambda ref: results.get(ref["sha256"], "deny"),
                 )
-        except ServiceFault, OSError, ValueError, TypeError, KeyError:
+        except ServiceFault, SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
             return PolicyDecision("deny", "custom_check_denied")
 
     def prepare(
@@ -152,10 +154,9 @@ class DecisionStore:
             ):
                 raise ServiceFault("job_already_dispatched", 409)
             role, now = registration["role"], datetime.now(UTC)
-            seconds = (
-                min(1, limits["customCheckSeconds"])
-                if role in {"policy_check", "planning_condition", "goal_check"}
-                else min(2, limits["plannerSeconds"])
+            maximum = decision_seconds(role)
+            seconds = min(
+                maximum, limits["customCheckSeconds" if maximum == 1 else "plannerSeconds"]
             )
             deadline = min(complete_by, now + timedelta(seconds=5 + seconds))
             if context["kind"] == "task":

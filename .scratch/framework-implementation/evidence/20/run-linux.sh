@@ -8,6 +8,9 @@ export MYCELIAL_SERVICE_IMAGE=mycelial-decisions-compat:local
 case "$1" in
   decisions)
     export MYCELIAL_DECISION_INTEGRATION=1
+    export MYCELIAL_ROOTLESS_SOCKET="/run/user/$(id -u)/docker.sock"
+    MYCELIAL_LAUNCHER_IMAGE=$(docker --host "unix://$MYCELIAL_ROOTLESS_SOCKET" image inspect mycelial-restricted-compat:local --format '{{.Id}}')
+    export MYCELIAL_LAUNCHER_IMAGE
     tests=(tests/integration/test_decisions_postgres.py)
     ;;
   workers)

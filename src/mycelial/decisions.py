@@ -21,6 +21,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_catalog import WorkerHandler
 from mycelial.trusted_process import ProcessOutcome, TrustedProcess, WorkerNotStarted
+from mycelial.worker_limits import decision_seconds
 
 OUTPUT_SCHEMAS = {
     "policy_check": "PolicyCheckOutput",
@@ -47,6 +48,12 @@ class DecisionResult:
 
 def failed_decision(role: str, process: ProcessOutcome | None = None) -> DecisionResult:
     """Errors never allow policy, satisfy conditions or assert validator correctness."""
+    if process is not None:
+        # Failed validation may follow a successful process exit. Retain only
+        # stopping evidence, so the raw output is not a second result surface.
+        process = ProcessOutcome(
+            process.execution, reason=process.reason, worker_instance=process.worker_instance
+        )
     state = (
         "deny"
         if role == "policy_check"
@@ -88,7 +95,7 @@ class DecisionRunner:
         dispatched = False
         try:
             validate_record("WorkerJob", job)
-            maximum = 1 if role in {"policy_check", "planning_condition", "goal_check"} else 2
+            maximum = decision_seconds(role)
             job["decisionSeconds"] = min(maximum, job.get("decisionSeconds", maximum))
             if (
                 role not in OUTPUT_SCHEMAS

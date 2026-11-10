@@ -272,7 +272,7 @@ def evaluate_policy(
     trusted_facts: Mapping[str, Any],
     registry: PolicyRegistry = DEFAULT_REGISTRY,
     *,
-    custom_check: Callable[[dict[str, str]], bool] | None = None,
+    custom_check: Callable[[dict[str, str]], Effect] | None = None,
 ) -> PolicyDecision:
     """Evaluate installed trusted facts; no HTTP caller supplies this mapping.
 
@@ -293,12 +293,19 @@ def evaluate_policy(
         ids = tuple(rule["ruleId"] for rule in matched)
         if not matched or any(rule["effect"] == "deny" for rule in matched):
             return PolicyDecision("deny", "policy_denied", ids)
+        check_effects: list[Effect] = []
         if body["customChecks"]:
             if custom_check is None:
                 return PolicyDecision("deny", "custom_check_unavailable", ids)
-            if not all(custom_check(reference) is True for reference in body["customChecks"]):
+            try:
+                check_effects = [custom_check(reference) for reference in body["customChecks"]]
+            except Exception:
                 return PolicyDecision("deny", "custom_check_denied", ids)
-        if any(rule["effect"] == "require_approval" for rule in matched):
+            if any(effect not in {"allow", "require_approval"} for effect in check_effects):
+                return PolicyDecision("deny", "custom_check_denied", ids)
+        if "require_approval" in check_effects or any(
+            rule["effect"] == "require_approval" for rule in matched
+        ):
             return PolicyDecision("require_approval", "owner_approval_required", ids)
         return PolicyDecision("allow", "policy_allowed", ids)
     except ServiceFault, ValueError, TypeError, KeyError:
