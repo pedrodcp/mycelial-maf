@@ -158,11 +158,6 @@ def root_case(
     body: dict[str, Any] = dict(
         commandId=str(uuid4()), goalId=str(identifier), goalTypeRef=definition["definitionRef"]
     )
-    if expiry:
-        body["deadline"] = (
-            (datetime.now(UTC) + timedelta(seconds=12)).isoformat().replace("+00:00", "Z")
-        )
-    client.submit(body)
     first = step("echo")
     first.update(
         capabilityName="echo",
@@ -181,6 +176,11 @@ def root_case(
     method["definitionRef"] = definition_reference(method)
     policies.register("planning_method", method, command_id=uuid4())
     policies.change("planning_method", method["definitionRef"], 0, command_id=uuid4())
+    if expiry:
+        body["deadline"] = (
+            (datetime.now(UTC) + timedelta(seconds=30)).isoformat().replace("+00:00", "Z")
+        )
+    client.submit(body)
     runtime = PlanningStore(goals, catalog=catalog, peer_identity=peer)
     runtime.plan(owner, identifier)
     artifact = e.disclosure.origins.register_original(
@@ -315,7 +315,8 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
         "echo",
         source=(
             "from mycelial.worker_channel import JobChannel\nimport time\n"
-            "channel=JobChannel.connect()\ntime.sleep(20)\nchannel.result(channel.input)\n"
+            f"channel=JobChannel.connect()\ntime.sleep({60 if outcome == 'expired' else 20})\n"
+            "channel.result(channel.input)\n"
         ),
     )
     e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
@@ -353,7 +354,7 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
         if outcome in {"suspended", "cancelled"}:
             change(case, "suspend" if outcome == "suspended" else "cancel")
         elif outcome == "expired":
-            until = time.monotonic() + 15
+            until = time.monotonic() + 40
             while (
                 case.client.read(case.goal)["lifecycle"] != "expired" and time.monotonic() < until
             ):
