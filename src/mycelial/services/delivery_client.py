@@ -88,6 +88,27 @@ class DeliveryClient:
             raise ServiceFault("invalid_service_response")
         return cast(EventReceipt, result)
 
+    def publish_peer_event(self, content: bytes) -> EventReceipt:
+        """Use agent DPoP on public ingress; publication grants no goal-management rights."""
+        event = event_submission(content)
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "POST",
+            self.base.replace("/v1/owner/agents/", "/v1/agents/") + "events",
+            "peer:event:publish",
+            "EventReceipt",
+            202,
+            rfc8785.dumps(event.body),
+        )
+        if (
+            result["eventRef"] != {"sourceId": event.source_id, "eventId": event.event_id}
+            or result["typeRef"] != event.body["typeRef"]
+            or result["bodySha256"] != event.sha256
+        ):
+            raise ServiceFault("invalid_service_response")
+        return cast(EventReceipt, result)
+
     def publish_membership_event(
         self, content: bytes, *, on_token: Callable[[str], None] | None = None
     ) -> EventReceipt:

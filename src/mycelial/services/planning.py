@@ -2,7 +2,8 @@
 
 This is an installed compatibility consumer. HTTP callers can inspect a plan but
 cannot supply trusted evidence, planner code, input resolvers or work sessions.
-Event reassessment and goal outcomes remain separate controller responsibilities.
+Durable event reassessment is installed through GoalController; goal outcomes
+remain a separate controller responsibility.
 """
 
 from __future__ import annotations
@@ -230,11 +231,18 @@ class PlanningStore:
         )
         self.goals.save(connection, row)
 
-    def plan(self, identity: AuthenticatedIdentity, goal: UUID) -> dict[str, Any]:
+    def plan(
+        self,
+        identity: AuthenticatedIdentity,
+        goal: UUID,
+        *,
+        revise: bool = False,
+        evaluation: UUID | None = None,
+    ) -> dict[str, Any]:
         """Spend each root alternative before running it; retain failure and interrupted usage.
 
-        Repeated calls return the same active plan. Event-driven changes to active
-        plans belong to reassessment; this boundary never replaces accepted work.
+        Ordinary calls return the same active plan. Installed reassessment may
+        explicitly request revision; accepted work retains its operation identity.
         """
         if not self.enabled:
             raise ServiceFault("planner_disabled", 403)
@@ -242,7 +250,21 @@ class PlanningStore:
             self._manage(connection, identity)
             row = self._goal(connection, goal)
             active = self._run(connection, goal, "active")
-            if active:
+            if evaluation is not None:
+                prior = (
+                    connection.execute(
+                        text("SELECT * FROM control.plan_runs WHERE evaluation_id=:id"),
+                        {"id": evaluation},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if prior is not None:
+                    if prior["state"] == "active":
+                        return self._body(connection, dict(prior))[0]
+                    # Never turn recovery of a spent event attempt into a second attempt.
+                    raise ServiceFault("planning_authority_unavailable", 403)
+            if active and not revise:
                 return self._body(connection, active)[0]
             if self._run(connection, goal, "planning"):
                 raise ServiceFault("planning_in_progress", 409)
@@ -263,8 +285,10 @@ class PlanningStore:
                 raise ServiceFault("unapproved_strategy_output", 403)
             alternatives = selected
         reason = "no_approved_method"
+        if evaluation is not None:
+            alternatives = alternatives[:1]
         for ref in alternatives:
-            run = self.begin(identity, goal)
+            run = self.begin(identity, goal, revise=revise, evaluation=evaluation)
             condition_inputs: dict[str, str] = {}
             try:
                 with self.store.pools.ordinary.begin() as connection:
@@ -331,15 +355,41 @@ class PlanningStore:
             self._block(connection, row, reason)
         raise ServiceFault(reason, 409)
 
-    def begin(self, identity: AuthenticatedIdentity, goal: UUID) -> dict[str, Any]:
+    def begin(
+        self,
+        identity: AuthenticatedIdentity,
+        goal: UUID,
+        *,
+        revise: bool = False,
+        evaluation: UUID | None = None,
+    ) -> dict[str, Any]:
         """Reserve one bounded attempt under the same lock as owner activation and budgets."""
         exhausted = False
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             row = self._goal(connection, goal)
             check_disk(connection, dispatch=True)
-            if self._run(connection, goal, "active") or self._run(connection, goal, "planning"):
+            if self._run(connection, goal, "planning") or (
+                not revise and self._run(connection, goal, "active")
+            ):
                 raise ServiceFault("planning_in_progress", 409)
+            if evaluation is not None:
+                admitted = connection.execute(
+                    text(
+                        "SELECT claim_until FROM control.goal_evaluations WHERE evaluation_id=:id "
+                        "AND goal_id=:goal AND state='evaluating' AND holder=:holder "
+                        "AND claim_until>clock_timestamp()"
+                    ),
+                    {"id": evaluation, "goal": goal, "holder": self.holder},
+                ).scalar_one_or_none()
+                if (
+                    admitted is None
+                    or connection.execute(
+                        text("SELECT 1 FROM control.plan_runs WHERE evaluation_id=:id"),
+                        {"id": evaluation},
+                    ).scalar_one_or_none()
+                ):
+                    raise ServiceFault("planning_authority_unavailable", 403)
             budget = row["record"]["workBudget"]
             limits = self.policy.limits(connection, [row["inherited_limits"]])
             if budget["revisionsUsed"] >= min(budget["revisionLimit"], limits["goalRevisionUnits"]):
@@ -355,6 +405,10 @@ class PlanningStore:
                 complete = datetime.now(UTC) + timedelta(seconds=limits["plannerSeconds"])
                 if "deadline" in row["record"]:
                     complete = min(complete, datetime.fromisoformat(row["record"]["deadline"]))
+                if evaluation is not None:
+                    if not isinstance(admitted, datetime):
+                        raise ServiceFault("planning_authority_unavailable", 403)
+                    complete = min(complete, admitted)
                 run = dict(
                     attempt_id=uuid4(),
                     goal_id=goal,
@@ -363,15 +417,16 @@ class PlanningStore:
                     plan_id=uuid4(),
                     revision=budget["revisionsUsed"],
                     complete_by=complete,
+                    evaluation_id=evaluation,
                 )
                 charge(connection, 4096, 0)
                 connection.execute(
                     text(
                         "INSERT INTO "
                         "control.plan_runs(attempt_id,goal_id,holder,state,plan_id,"
-                        "revision,complete_by) "
+                        "revision,complete_by,evaluation_id) "
                         "VALUES (:attempt_id,:goal_id,:holder,:state,:plan_id,"
-                        ":revision,:complete_by)"
+                        ":revision,:complete_by,:evaluation_id)"
                     ),
                     run,
                 )
@@ -468,6 +523,13 @@ class PlanningStore:
                 {"id": attempt, "body": encoded.decode()},
             )
             self._attempt(connection, attempt)
+            previous = self._run(connection, run["goal_id"], "active")
+            if previous:
+                self._retain_steps(connection, previous, run, graph)
+                connection.execute(
+                    text("UPDATE control.plan_runs SET state='superseded' WHERE attempt_id=:id"),
+                    {"id": previous["attempt_id"]},
+                )
             activated = connection.execute(
                 text(
                     "UPDATE control.plan_runs SET state='active',method_refs=CAST(:refs AS jsonb), "
@@ -502,7 +564,82 @@ class PlanningStore:
                 updatedAt=timestamp(datetime.now(UTC)),
             )
             self.goals.save(connection, row)
+            if run.get("evaluation_id") is not None:
+                connection.execute(
+                    text(
+                        "UPDATE control.goal_evaluations SET state='done',outcome='revised' "
+                        "WHERE evaluation_id=:id"
+                    ),
+                    {"id": run["evaluation_id"]},
+                )
             return record
+
+    def _retain_steps(
+        self,
+        connection: Connection,
+        previous: dict[str, Any],
+        run: dict[str, Any],
+        graph: ExpandedPlan,
+    ) -> None:
+        """Carry prepared/accepted/uncertain work exactly; revisions cannot replay it.
+
+        A changed or removed started step is rejected. It needs an explicit owner
+        resolution rather than guessing that accepted remote work has stopped.
+        Old sessions remain observable but cannot dispatch fresh work.
+        """
+        _, old = self._body(connection, previous)
+        before = {step["stepId"]: step for step in old.steps}
+        after = {step["stepId"]: step for step in graph.steps}
+        names = list(
+            connection.execute(
+                text(
+                    "SELECT step_id FROM control.plan_steps WHERE attempt_id=:id UNION "
+                    "SELECT step_id FROM control.plan_checks WHERE attempt_id=:id"
+                ),
+                {"id": previous["attempt_id"]},
+            ).scalars()
+        )
+        retained = set(names)
+        pending = list(names)
+        while pending:
+            name = pending.pop()
+            required = [edge["stepId"] for edge in before[name]["dependencies"]]
+            if name in old.parents:
+                required.append(old.parents[name])
+            for dependency in required:
+                if dependency not in retained:
+                    retained.add(dependency)
+                    pending.append(dependency)
+        for name in retained:
+            if before.get(name) != after.get(name) or old.parents.get(name) != graph.parents.get(
+                name
+            ):
+                raise ServiceFault("retained_step_conflict", 409)
+        steps = connection.execute(
+            text("SELECT count(*) FROM control.plan_steps WHERE attempt_id=:id"),
+            {"id": previous["attempt_id"]},
+        ).scalar_one()
+        checks = connection.execute(
+            text("SELECT count(*) FROM control.plan_checks WHERE attempt_id=:id"),
+            {"id": previous["attempt_id"]},
+        ).scalar_one()
+        charge(connection, steps * 8192 + checks * 4096, 0)
+        params = {"old": previous["attempt_id"], "new": run["attempt_id"]}
+        connection.execute(
+            text(
+                "INSERT INTO control.plan_steps SELECT :new,step_id,operation_id,artifact_id,"
+                "started_at,accept_by,input_due_by,complete_by,released FROM control.plan_steps "
+                "WHERE attempt_id=:old"
+            ),
+            params,
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.plan_checks SELECT :new,step_id,invocation_id,input_sha256,"
+                "state,check_invocations FROM control.plan_checks WHERE attempt_id=:old"
+            ),
+            params,
+        )
 
     def abandon(
         self, identity: AuthenticatedIdentity, attempt: UUID, reason: str = "planning_interrupted"
@@ -679,7 +816,7 @@ class PlanningStore:
                     text(
                         "SELECT DISTINCT r.* FROM control.plan_runs r "
                         "JOIN control.plan_steps s USING(attempt_id) "
-                        "WHERE NOT s.released"
+                        "WHERE NOT s.released AND r.state='active'"
                     )
                 ).mappings()
             )
@@ -728,7 +865,10 @@ class PlanningStore:
             raise ServiceFault("planning_authority_unavailable", 403)
         run = (
             connection.execute(
-                text("SELECT * FROM control.plan_runs WHERE attempt_id=:id AND state='active'"),
+                text(
+                    "SELECT * FROM control.plan_runs WHERE attempt_id=:id "
+                    "AND state IN ('active','superseded')"
+                ),
                 {"id": opaque.attempt_id},
             )
             .mappings()

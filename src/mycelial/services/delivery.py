@@ -1,7 +1,8 @@
 """Commit authenticated receipts independently of later business decisions.
 
-Peer ingress is a compatibility seam until live membership and request relationships
-land. Only explicitly registered owner event sources are exposed by the service.
+Owner and peer event ingress require exact registered source/type grants.
+Peer events additionally require fresh online membership; message ingress is an
+internal boundary for the owning work consumer.
 No receipt in this module asserts acceptance, execution, or stopping.
 """
 
@@ -10,7 +11,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 import rfc8785
@@ -21,9 +22,13 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.peer_access import require_peer
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
+
+if TYPE_CHECKING:
+    from mycelial.services.authority import LiveAuthority
 
 
 @dataclass(frozen=True)
@@ -58,13 +63,39 @@ class DeliveryStore:
 
     def receive_event(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Record one registered owner event before returning its original receipt."""
+        return self._receive_event(identity, content)
+
+    def receive_peer_event(
+        self, identity: AuthenticatedIdentity, content: bytes, authority: LiveAuthority | None
+    ) -> dict[str, Any]:
+        """Require fresh peer membership and an exact operator-installed source/type grant."""
+        if authority is None:
+            raise ServiceFault("authority_unavailable")
+        return self._receive_event(identity, content, authority=authority)
+
+    def _event_authorize(
+        self, connection: Connection, identity: AuthenticatedIdentity, peer: bool
+    ) -> UUID | None:
+        if peer:
+            return require_peer(self.store, connection, identity, "peer:event:publish")
+        self.store.authorize(
+            connection, identity.principal_id, "owner:event:publish", identity.receiver_id
+        )
+        return None
+
+    def _receive_event(
+        self,
+        identity: AuthenticatedIdentity,
+        content: bytes,
+        *,
+        authority: LiveAuthority | None = None,
+    ) -> dict[str, Any]:
         event = event_submission(content)
+        peer = authority is not None
         try:
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
-                self.store.authorize(
-                    connection, identity.principal_id, "owner:event:publish", identity.receiver_id
-                )
+                sender = self._event_authorize(connection, identity, peer)
                 grant = connection.execute(
                     text(
                         "SELECT payload_schema FROM control.event_sources WHERE "
@@ -82,11 +113,16 @@ class DeliveryStore:
                     raise ServiceFault("forbidden", 403)
             # Expensive validation is outside the transaction and bounded separately.
             validate_instance(grant, event.body["payload"])
+            permit = (
+                authority.verify(sender, UUID(self.store.settings.instance_id))
+                if authority and sender
+                else None
+            )
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
-                self.store.authorize(
-                    connection, identity.principal_id, "owner:event:publish", identity.receiver_id
-                )
+                self._event_authorize(connection, identity, peer)
+                if authority and permit:
+                    authority.assert_current(connection, permit)
                 current = connection.execute(
                     text(
                         "SELECT payload_schema FROM control.event_sources WHERE "

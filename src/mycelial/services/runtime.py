@@ -167,6 +167,7 @@ class ServiceRuntime:
     ) -> AuthenticatedIdentity:
         """Verify only registered agents against the configured peer audience."""
         if self.settings.kind != "agent" or scope not in {
+            "peer:event:publish",
             "peer:budget:allocate",
             "peer:budget:claim",
             "peer:disclosure:request",

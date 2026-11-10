@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 21
 Milestone: M4
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/22-event-driven-reassessment`.
+Updated: 2026-11-10
 
 **What to build:** Authorised events and periodic checks reassess a goal through its current coordinated plan without duplicating triggered work or silently spending allowances.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-10: PR #22 is merged at `38a1e8f`. Claimed from current develop. User authorises recommended event-ingress and installed controller/planning seams, with `origin/develop` as review base. Preserve event evidence, accepted/uncertain work, and cumulative accounting; stop at PR creation.

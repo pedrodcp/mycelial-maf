@@ -196,6 +196,22 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     assert result["state"] == "accepted", result
     assert runtime.dispatch(session, requester)["taskRef"] == result["taskRef"]
     assert goals.read(owner, identifier)["workBudget"]["requestsUsed"] == 1
+    # A changed plan retains the exact already accepted operation and contract.
+    from mycelial.services.reassessment import GoalController
+
+    previous_session = session
+    controller = GoalController(runtime, owner, needs_revision=lambda *_: True)
+    controller.wake(identifier)
+    assert controller.tick(identifier)
+    assert goals.read(owner, identifier)["workBudget"]["revisionsUsed"] == 2
+    assert requester.advance(previous_session)["taskRef"] == result["taskRef"]
+    with pytest.raises(ServiceFault, match="plan_step_closed"):
+        runtime.dispatch(previous_session, requester)
+    session = runtime.prepare_step(owner, identifier, "sub/first", artifact)
+    assert session.attempt_id != previous_session.attempt_id
+    assert runtime.dispatch(session, requester)["taskRef"] == result["taskRef"]
+    assert goals.read(owner, identifier)["workBudget"]["requestsUsed"] == 1
+
     retained = goals.read(owner, identifier)
     goals.change(
         owner,
@@ -271,3 +287,21 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     with pytest.raises(ServiceFault, match="busy"):
         runtime.prepare_step(owner, identifier, "probe", artifact)
     assert goals.read(owner, identifier)["workBudget"]["requestsUsed"] == 1
+
+    # A revision cannot erase still-uncertain accepted work to recover capacity.
+    current = runtime.read(owner, identifier)
+    replacement = dict(method)
+    replacement["definitionRef"] = {**method["definitionRef"], "version": "2"}
+    replacement["steps"] = [probe]
+    replacement["definitionRef"] = definition_reference(replacement)
+    policies.register("planning_method", replacement, command_id=uuid4())
+    policies.change("planning_method", replacement["definitionRef"], 3, command_id=uuid4())
+    controller.wake(identifier)
+    assert controller.tick(identifier)
+    assert runtime.read(owner, identifier) == current
+    retained = goals.read(owner, identifier)
+    assert retained["workBudget"]["requestsUsed"] == 1
+    assert retained["workBudget"]["revisionsUsed"] == 3
+    assert (
+        e.client.task(UUID(result["taskRef"]["taskId"]))["acceptedTerms"] == task["acceptedTerms"]
+    )

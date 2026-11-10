@@ -45,9 +45,11 @@ def test_publisher_payload_schema_is_local_and_bounded() -> None:
         validate_instance({"$ref": "https://untrusted.test/schema"}, {})
 
 
+@pytest.mark.parametrize("peer", [False, True])
 @pytest.mark.parametrize("substitution", [None, "source", "digest", "state", "receipt-path"])
 def test_sdk_rejects_substituted_receipts_and_uses_fresh_transport_proofs(
     substitution: str | None,
+    peer: bool,
 ) -> None:
     import json
 
@@ -83,6 +85,9 @@ def test_sdk_rejects_substituted_receipts_and_uses_fresh_transport_proofs(
                 json={"access_token": "synthetic-access", "token_type": "DPoP", "expires_in": 300},
             )
         proofs.append(request.headers["DPoP"])
+        if request.method == "POST":
+            expected = f"/v1/agents/{agent}/events" if peer else f"/v1/owner/agents/{agent}/events"
+            assert request.url.path == expected
         if request.method == "GET":
             receipt_agent = uuid4() if substitution == "receipt-path" else agent
             return httpx2.Response(
@@ -114,13 +119,14 @@ def test_sdk_rejects_substituted_receipts_and_uses_fresh_transport_proofs(
         transport=transport,
     )
     client = DeliveryClient("https://agent.test/", agent, session, transport=transport)
+    publish = client.publish_peer_event if peer else client.publish_event
     try:
         if substitution in {"source", "digest", "state"}:
             with pytest.raises(ServiceFault, match="invalid_service_response"):
-                client.publish_event(rfc8785.dumps(body))
+                publish(rfc8785.dumps(body))
         else:
-            assert client.publish_event(rfc8785.dumps(body)) == receipt
-            assert client.publish_event(rfc8785.dumps(body)) == receipt
+            assert publish(rfc8785.dumps(body)) == receipt
+            assert publish(rfc8785.dumps(body)) == receipt
             assert proofs[0] != proofs[1]
             if substitution == "receipt-path":
                 with pytest.raises(ServiceFault, match="invalid_service_response"):
