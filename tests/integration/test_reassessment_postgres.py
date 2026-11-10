@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import platform
+from collections.abc import Iterator
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -15,6 +16,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.goals import GoalStore
 from mycelial.services.operator import register_event_source
+from mycelial.services.pagination import PageQuery
 from mycelial.services.planning import PlanningStore
 from mycelial.services.settings import ServiceFault
 from tests.integration.test_planning_postgres import activate_method, goal
@@ -30,6 +32,29 @@ pytestmark = [
         reason="requires explicit PostgreSQL/Keycloak reassessment qualification",
     ),
 ]
+
+
+@pytest.fixture(autouse=True)
+def close_test_goals(environment: Environment) -> Iterator[None]:
+    """Close this module's roots through owner controls without lifting capacity limits."""
+    yield
+    goals = GoalStore(environment.store.store)
+    records = goals.goals(environment.identity, PageQuery.parse(b"limit=100", directory=False))
+    for record in records["items"]:
+        if record["lifecycle"] in {"active", "blocked", "suspended"}:
+            identifier = UUID(record["goalRef"]["goalId"])
+            goals.change(
+                environment.identity,
+                identifier,
+                rfc8785.dumps(
+                    dict(
+                        commandId=str(uuid4()),
+                        goalId=str(identifier),
+                        command="cancel",
+                        expectedRevision=record["revision"],
+                    )
+                ),
+            )
 
 
 def test_monitoring_wakeup_retains_plan_and_allowances_after_restart(
