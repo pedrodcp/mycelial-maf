@@ -311,9 +311,24 @@ def test_reassessment_cannot_exceed_the_owner_revision_allowance(environment: En
     from mycelial.services.reassessment import GoalController
 
     e = environment
-    _, definition = goal(e)
+    unused, definition = goal(e)
     activate_method(e, definition, [step("only")])
     planner = PlanningStore(GoalStore(e.store.store))
+    # Close the helper's unused goal through the owner seam; the shared fixture
+    # retains the production profile's eight-pursued-goal limit.
+    unused_record = planner.goals.read(e.identity, unused)
+    planner.goals.change(
+        e.identity,
+        unused,
+        rfc8785.dumps(
+            dict(
+                commandId=str(uuid4()),
+                goalId=str(unused),
+                command="cancel",
+                expectedRevision=unused_record["revision"],
+            )
+        ),
+    )
     identifier = uuid4()
     planner.goals.submit(
         e.identity,
