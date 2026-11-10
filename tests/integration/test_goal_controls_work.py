@@ -67,7 +67,13 @@ class RootCase:
     credentials: ServiceTokenClient
 
 
-def root_case(e: WorkEnvironment, *, approval: bool = False, expiry: bool = False) -> RootCase:
+def root_case(
+    e: WorkEnvironment,
+    *,
+    approval: bool = False,
+    expiry: bool = False,
+    work_client: WorkClient | None = None,
+) -> RootCase:
     """Install reviewed root criteria and policy through existing public provisioning seams."""
     base, goals, owner, peer, _, _ = e.disclosure.case
     fixture = base.fixture
@@ -189,7 +195,7 @@ def root_case(e: WorkEnvironment, *, approval: bool = False, expiry: bool = Fals
     requester = WorkRequester(
         base.authority.store,
         network=base.agent,
-        peers={UUID(e.settings.instance_id): WorkPeer(e.client, e.preflight)},
+        peers={UUID(e.settings.instance_id): WorkPeer(work_client or e.client, e.preflight)},
         units={UUID(base.agent_settings.instance_id): e.units},
         originals={UUID(base.agent_settings.instance_id): e.source},
         authority=base.gate,
@@ -476,5 +482,83 @@ def test_root_cancellation_survives_provider_outage_and_controller_restart(
         assert case.client.read(case.goal)["lifecycle"] == "cancelled"
         assert case.client.read(case.goal)["workBudget"]["requestsUsed"] == 1
     finally:
+        case.client.close()
+        case.credentials.close()
+
+
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 90, "candidates": 3, "planner": 10}], indirect=True
+)
+def test_suspension_with_lost_acceptance_reply_preserves_the_actual_task(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    base = e.disclosure.case[0]
+    fixture = base.fixture
+    # Deliberately omit an installed background client for this provider: only
+    # the explicit compatibility controller can consume its actual decision.
+    settings = e.root_settings.model_copy(
+        update={"peer_authorities": {fixture.agent_id: base.agent_settings.public_origin}}
+    )
+    fixture.docker("stop", "--time", "1", base.service_container)
+    base.service_container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+    entered, release = Event(), Event()
+
+    class DelayedDecisionClient(WorkClient):
+        def request(self, request_id: UUID, *, requester: UUID | None = None) -> dict[str, Any]:
+            decision = super().request(request_id, requester=requester)
+            if decision["decision"] == "accepted":
+                entered.set()
+                if not release.wait(30):
+                    raise TimeoutError("delayed_acceptance_reply")
+            return decision
+
+    delayed = DelayedDecisionClient(
+        e.client.origin, e.client.provider, e.client.requester, e.requester, tls=fixture.tls
+    )
+    case = root_case(e, work_client=delayed)
+
+    def dispatch() -> dict[str, Any]:
+        result = case.planner.dispatch(case.plan_session, case.requester)
+        until = time.monotonic() + 25
+        while result["state"] not in {"accepted", "unfulfilled"} and time.monotonic() < until:
+            result = case.requester.advance(case.plan_session)
+            time.sleep(0.1)
+        return result
+
+    executor = ThreadPoolExecutor(max_workers=1)
+    try:
+        pending = executor.submit(dispatch)
+        assert entered.wait(25)
+        change(case, "suspend")
+        uncertain = case.client.work(case.goal)["items"][0]
+        request_id = UUID(uncertain["requestId"])
+        assert uncertain["requestState"] == "uncertain"
+        assert uncertain["withdrawalState"] == "requested"
+        assert uncertain["cancelRequested"] is False
+        case.tracker.reconcile(case.goal, request_id)
+        observed = case.client.work(case.goal)["items"][0]
+        assert observed["requestState"] == "accepted"
+        assert observed["withdrawalState"] == "accepted"
+        assert observed["cancelRequested"] is False
+        task = e.client.task(UUID(observed["taskRef"]["taskId"]))
+        assert task["cancellation"]["state"] == "none"
+        release.set()
+        assert pending.result(timeout=10)["state"] == "unfulfilled"
+        assert case.client.read(case.goal)["lifecycle"] == "suspended"
+        assert case.client.read(case.goal)["workBudget"]["requestsUsed"] == 1
+        # Retained owner authority can still stop this independently accepted task.
+        case.client.cancel_work(case.goal, request_id, observed["revision"], command_id=uuid4())
+        until = time.monotonic() + 15
+        while time.monotonic() < until:
+            case.tracker.reconcile(case.goal, request_id)
+            if case.client.work(case.goal)["items"][0]["cancellationState"] == "confirmed":
+                break
+            time.sleep(0.1)
+        assert case.client.work(case.goal)["items"][0]["cancellationState"] == "confirmed"
+    finally:
+        release.set()
+        executor.shutdown(wait=True)
+        delayed.close()
         case.client.close()
         case.credentials.close()
