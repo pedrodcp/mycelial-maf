@@ -1,0 +1,20 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_delivery_postgres.py::test_simultaneous_receipt_and_last_publisher_slot_are_atomic PASSED [ 16%]
+tests/integration/test_delivery_postgres.py::test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics PASSED [ 33%]
+tests/integration/test_delivery_postgres.py::test_peer_envelope_receipt_binding_and_owner_read PASSED [ 50%]
+tests/integration/test_delivery_postgres.py::test_existing_control_mutation_survives_ordinary_exhaustion PASSED [ 66%]
+tests/integration/test_delivery_postgres.py::test_monitor_and_inbox_processing_share_admission_lock_order PASSED [ 83%]
+tests/integration/test_delivery_postgres.py::test_storage_loss_never_acknowledges_a_new_event PASSED [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/reassessment/build/22-delivery-final.xml -
+========================= 6 passed in 90.09s (0:01:30) =========================
+quality 0
+build 0
+manifest 0

@@ -60,6 +60,7 @@ pytestmark = [
 ]
 
 PEER_SCOPES = (
+    "peer:event:publish",
     "peer:disclosure:request",
     "peer:disclosure:read",
     "peer:disclosure:claim",

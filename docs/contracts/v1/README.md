@@ -163,3 +163,5 @@ References: [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12),
 [RFC 6901](https://www.rfc-editor.org/rfc/rfc6901.html).
 
 The [structured planning profile](structured-planning.md) records ticket 21's installed planning, durable attempt, dependency and owner inspection boundaries.
+
+The [event reassessment profile](event-reassessment.md) records ticket 22's exact publisher scopes, durable coalescing, periodic checks and retained-work revision seam.

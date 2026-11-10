@@ -14,7 +14,7 @@ from mycelial.identity import ServiceTokenClient
 from mycelial.identity._http import IdentityHttp
 from mycelial.identity._wire import canonical_uri
 from mycelial.identity.human import HumanLogin
-from mycelial.services.delivery import event_submission
+from mycelial.services.delivery import EventSubmission, event_submission
 from mycelial.services.settings import ServiceFault
 from mycelial.services.transport import authenticated_request
 
@@ -74,12 +74,9 @@ class DeliveryClient:
             self._http, self.session, method, self.base + suffix, scope, schema, status, content
         )
 
-    def publish_event(self, content: bytes) -> EventReceipt:
-        """Retain the source event ID across retries; each invocation signs a fresh proof."""
-        event = event_submission(content)
-        result = self._request(
-            "POST", "events", "owner:event:publish", "EventReceipt", 202, rfc8785.dumps(event.body)
-        )
+    @staticmethod
+    def _event_receipt(event: EventSubmission, result: dict[str, Any]) -> EventReceipt:
+        """Apply identical source/type/content binding to every event publication role."""
         if (
             result["eventRef"] != {"sourceId": event.source_id, "eventId": event.event_id}
             or result["typeRef"] != event.body["typeRef"]
@@ -87,6 +84,29 @@ class DeliveryClient:
         ):
             raise ServiceFault("invalid_service_response")
         return cast(EventReceipt, result)
+
+    def publish_event(self, content: bytes) -> EventReceipt:
+        """Retain the source event ID across retries; each invocation signs a fresh proof."""
+        event = event_submission(content)
+        result = self._request(
+            "POST", "events", "owner:event:publish", "EventReceipt", 202, rfc8785.dumps(event.body)
+        )
+        return self._event_receipt(event, result)
+
+    def publish_peer_event(self, content: bytes) -> EventReceipt:
+        """Use agent DPoP on public ingress; publication grants no goal-management rights."""
+        event = event_submission(content)
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "POST",
+            self.base.replace("/v1/owner/agents/", "/v1/agents/") + "events",
+            "peer:event:publish",
+            "EventReceipt",
+            202,
+            rfc8785.dumps(event.body),
+        )
+        return self._event_receipt(event, result)
 
     def publish_membership_event(
         self, content: bytes, *, on_token: Callable[[str], None] | None = None
@@ -105,13 +125,7 @@ class DeliveryClient:
             rfc8785.dumps(event.body),
             on_token=on_token,
         )
-        if (
-            result["eventRef"] != {"sourceId": event.source_id, "eventId": event.event_id}
-            or result["typeRef"] != event.body["typeRef"]
-            or result["bodySha256"] != event.sha256
-        ):
-            raise ServiceFault("invalid_service_response")
-        return cast(EventReceipt, result)
+        return self._event_receipt(event, result)
 
     def read_receipt(self, command_id: UUID) -> ApiReceipt:
         """Read recorded peer delivery separately from a work-request/task decision."""

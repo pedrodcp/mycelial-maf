@@ -1,0 +1,119 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/reassessment
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/reassessment
+Prepared 1 package in 142ms
+Uninstalled 1 package in 9ms
+Installed 1 package in 5ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/reassessment)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 7 items
+
+tests/integration/test_reassessment_postgres.py F
+QUALIFICATION FAILURE: tests/integration/test_reassessment_postgres.py::test_monitoring_wakeup_retains_plan_and_allowances_after_restart
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1284: in fetchone
+    row = dbapi_cursor.fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:250: in fetchone
+    record = self._tx.load_row(self._pos, self._make_row)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+psycopg_binary/_psycopg/transform.pyx:515: in psycopg_binary._psycopg.Transformer.load_row
+    ???
+psycopg_binary/types/datetime.pyx:796: in psycopg_binary._psycopg.TimestamptzLoader.cload
+    ???
+E   psycopg.DataError: timestamp too small (before year 1): '-infinity'
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_reassessment_postgres.py:49: in test_monitoring_wakeup_retains_plan_and_allowances_after_restart
+    assert restarted.tick() is True
+           ^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/reassessment.py:222: in tick
+    .one_or_none()
+     ^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/result.py:1714: in one_or_none
+    return self._only_one_row(
+lib/sqlalchemy/engine/_result_cy.py:536: in sqlalchemy.engine._result_cy.BaseResultInternal._only_one_row
+    ???
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/result.py:1280: in _fetchone_impl
+    return self._real_result._fetchone_impl(hard_close=hard_close)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:2374: in _fetchone_impl
+    return self.cursor_strategy.fetchone(self, self.cursor, hard_close)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1289: in fetchone
+    self.handle_exception(result, dbapi_cursor, e)
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1263: in handle_exception
+    result.connection._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1284: in fetchone
+    row = dbapi_cursor.fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:250: in fetchone
+    record = self._tx.load_row(self._pos, self._make_row)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+psycopg_binary/_psycopg/transform.pyx:515: in psycopg_binary._psycopg.Transformer.load_row
+    ???
+psycopg_binary/types/datetime.pyx:796: in psycopg_binary._psycopg.TimestamptzLoader.cload
+    ???
+E   sqlalchemy.exc.DataError: (psycopg.DataError) timestamp too small (before year 1): '-infinity'
+E   (Background on this error at: https://sqlalche.me/e/21/9h9h)
+
+
+=================================== FAILURES ===================================
+_______ test_monitoring_wakeup_retains_plan_and_allowances_after_restart _______
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1284: in fetchone
+    row = dbapi_cursor.fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:250: in fetchone
+    record = self._tx.load_row(self._pos, self._make_row)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+psycopg_binary/_psycopg/transform.pyx:515: in psycopg_binary._psycopg.Transformer.load_row
+    ???
+psycopg_binary/types/datetime.pyx:796: in psycopg_binary._psycopg.TimestamptzLoader.cload
+    ???
+E   psycopg.DataError: timestamp too small (before year 1): '-infinity'
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_reassessment_postgres.py:49: in test_monitoring_wakeup_retains_plan_and_allowances_after_restart
+    assert restarted.tick() is True
+           ^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/reassessment.py:222: in tick
+    .one_or_none()
+     ^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/result.py:1714: in one_or_none
+    return self._only_one_row(
+lib/sqlalchemy/engine/_result_cy.py:536: in sqlalchemy.engine._result_cy.BaseResultInternal._only_one_row
+    ???
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/result.py:1280: in _fetchone_impl
+    return self._real_result._fetchone_impl(hard_close=hard_close)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:2374: in _fetchone_impl
+    return self.cursor_strategy.fetchone(self, self.cursor, hard_close)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1289: in fetchone
+    self.handle_exception(result, dbapi_cursor, e)
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1263: in handle_exception
+    result.connection._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1284: in fetchone
+    row = dbapi_cursor.fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:250: in fetchone
+    record = self._tx.load_row(self._pos, self._make_row)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+psycopg_binary/_psycopg/transform.pyx:515: in psycopg_binary._psycopg.Transformer.load_row
+    ???
+psycopg_binary/types/datetime.pyx:796: in psycopg_binary._psycopg.TimestamptzLoader.cload
+    ???
+E   sqlalchemy.exc.DataError: (psycopg.DataError) timestamp too small (before year 1): '-infinity'
+E   (Background on this error at: https://sqlalche.me/e/21/9h9h)
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/reassessment/build/22-reassessment.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_reassessment_postgres.py::test_monitoring_wakeup_retains_plan_and_allowances_after_restart
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 52.49s ==============================

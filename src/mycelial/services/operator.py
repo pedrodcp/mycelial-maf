@@ -281,6 +281,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT,UPDATE ON control.plan_runs,control.plan_checks TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.plan_steps TO {role}",
         f"GRANT SELECT,INSERT ON payload.plan_bodies TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.goal_watches,control.goal_evaluations TO {role}",
+        f"GRANT SELECT,INSERT ON control.goal_event_sources,control.goal_events TO {role}",
         f"GRANT SELECT,INSERT ON control.worker_history TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.worker_checkpoints TO {role}",
         f"GRANT SELECT,INSERT ON payload.worker_checkpoints TO {role}",
@@ -370,11 +372,13 @@ def register_event_source(
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             permitted = connection.execute(
                 text(
-                    "SELECT 1 FROM control.principals p JOIN control.instance i ON "
-                    "p.owner_id=i.owner_id WHERE p.principal_id=:principal AND p.enabled "
-                    "AND p.kind IN ('owner_human','owner_service') "
-                    "AND 'owner:event:publish'=ANY(p.scopes) AND i.kind='agent' "
-                    "AND (p.agent_id IS NULL OR p.agent_id=i.instance_id)"
+                    "SELECT 1 FROM control.principals p CROSS JOIN control.instance i "
+                    "WHERE p.principal_id=:principal AND p.enabled AND i.kind='agent' AND ("
+                    "(p.kind IN ('owner_human','owner_service') AND p.owner_id=i.owner_id "
+                    "AND 'owner:event:publish'=ANY(p.scopes) "
+                    "AND (p.agent_id IS NULL OR p.agent_id=i.instance_id)) OR "
+                    "(p.kind='agent' AND p.network_id=i.network_id "
+                    "AND 'peer:event:publish'=ANY(p.scopes)))"
                 ),
                 values,
             ).scalar_one_or_none()

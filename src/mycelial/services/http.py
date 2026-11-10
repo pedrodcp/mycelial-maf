@@ -298,7 +298,7 @@ class BoundedIngress:
                 or (path.startswith(("/v1/owner/", "/health/")) and not owner_event)
                 or network_management
             )
-            if management != (self.listener == "control"):
+            if not membership_event and management != (self.listener == "control"):
                 raise ServiceFault("not_found", 404)
             if self.active >= self.limit:
                 raise ServiceFault("rate_limited", 429)
@@ -802,6 +802,20 @@ def create_app(
 
         @app.post("/v1/agents/{agent_id}/events")
         async def membership_event(request: Request, agent_id: str) -> JSONResponse:
+            if listener == "public":
+                identity = await peer_identity(request, agent_id, "peer:event:publish")
+                if delivery is None:
+                    raise ServiceFault("storage_unavailable")
+                return JSONResponse(
+                    await shared.run(
+                        delivery.receive_peer_event,
+                        identity,
+                        await request.body(),
+                        work.authority if work else None,
+                        control=False,
+                    ),
+                    status_code=202,
+                )
             if agent_id != runtime.settings.instance_id:
                 raise ServiceFault("not_found", 404)
             identity = await shared.run(
