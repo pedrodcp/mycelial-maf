@@ -194,6 +194,11 @@ class RootlessEngine:
                 "-m",
                 "mycelial._restricted_entrypoint",
                 "--probe" if probe else handler.script,
+                *(
+                    ["--decision"]
+                    if not probe and handler.registration["role"] != "capability"
+                    else []
+                ),
                 timeout=remaining(),
             )
             .decode()

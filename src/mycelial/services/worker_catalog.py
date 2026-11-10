@@ -29,6 +29,7 @@ class WorkerCatalog:
     def __init__(self, path: str | None, *, restricted: bool = False) -> None:
         """Default to no workers; reject ambiguous contracts and altered executable bytes."""
         self.handlers: dict[str, WorkerHandler] = {}
+        self.decisions: dict[str, WorkerHandler] = {}
         if path is None:
             return
         body = decode_body(_read_file(Path(path), 1048576, private=False, integrity=True))
@@ -51,9 +52,7 @@ class WorkerCatalog:
                 raise ServiceFault("invalid_worker_catalog")
             registration = entry["registration"]
             validate_record("HandlerRegistration", registration)
-            if registration["role"] != "capability" or registration[
-                "handlerRef"
-            ] != definition_reference(registration):
+            if registration["handlerRef"] != definition_reference(registration):
                 raise ServiceFault("invalid_worker_catalog")
             process: InstalledProcess | InstalledContainer
             if restricted:
@@ -71,6 +70,14 @@ class WorkerCatalog:
                 raise ServiceFault("invalid_worker_catalog")
             for adapter in adapters:
                 validate_record("DefinitionRef", adapter)
+            if registration["role"] != "capability":
+                if adapters or "capabilityRef" in registration:
+                    raise ServiceFault("invalid_worker_catalog")
+                digest = registration["handlerRef"]["sha256"]
+                if digest in self.decisions:
+                    raise ServiceFault("invalid_worker_catalog")
+                self.decisions[digest] = WorkerHandler(registration, process, ())
+                continue
             digest = registration["capabilityRef"]["sha256"]
             if digest in self.handlers:
                 raise ServiceFault("invalid_worker_catalog")
@@ -80,5 +87,13 @@ class WorkerCatalog:
         """Select exact contract identity; no peer can select a command, module or profile."""
         handler = self.handlers.get(reference["sha256"])
         if handler is None or handler.registration["capabilityRef"] != reference:
+            raise ServiceFault("installed_handler_unavailable", 403)
+        return handler
+
+    def decision(self, reference: dict[str, Any]) -> WorkerHandler:
+        """Select only a complete installed decision identity, without action adapters."""
+        validate_record("DefinitionRef", reference)
+        handler = self.decisions.get(reference["sha256"])
+        if handler is None or handler.registration["handlerRef"] != reference:
             raise ServiceFault("installed_handler_unavailable", 403)
         return handler

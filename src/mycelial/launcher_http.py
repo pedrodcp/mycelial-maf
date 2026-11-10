@@ -164,6 +164,7 @@ class RestrictedProcess:
         watcher.start()
         result: Any = None
         seen = False
+        ready = job["role"] == "capability"
         execution, reason = "failed", None
         try:
             launched = self.client.call("launch", {"job": job, "input": value})
@@ -193,9 +194,15 @@ class RestrictedProcess:
                 ):
                     raise ServiceFault("invalid_worker_frame", 400)
                 sequence += 1
-                if frame["kind"] == "result":
+                if frame["kind"] == "ready" and not ready:
+                    ready = True
+                elif frame["kind"] == "result" and ready:
                     seen, result = True, frame["payload"]
-                elif frame["kind"] == "action_request" and action is not None:
+                elif (
+                    frame["kind"] == "action_request"
+                    and job["role"] == "capability"
+                    and action is not None
+                ):
                     if guard is not None:
                         guard()
                     self.client.call("action", {"session": token, "sequence": frame["sequence"]})

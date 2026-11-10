@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import os
 import selectors
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -16,13 +18,26 @@ from mycelial.worker_limits import OUTPUT_BYTES
 
 def main() -> int:
     """Relay bounded pipes, stopping the entire child group on EOF or original deadline."""
-    script, expires = sys.argv[1:]
+    script, expires = sys.argv[1:3]
+    decision = sys.argv[3:]
     remaining = (datetime.fromisoformat(expires) - datetime.now(UTC)).total_seconds()
     if remaining <= 0:
         return 2
     deadline = time.monotonic() + remaining
+    complete_deadline = deadline
+    if decision:
+        remaining = min(remaining, 5)
+        deadline = min(deadline, time.monotonic() + remaining)
     process = subprocess.Popen(  # noqa: S603 - fixed interpreter, verified operator-installed script
-        [sys.executable, "-I", "-B", "-m", "mycelial._worker_entrypoint", script],
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-m",
+            "mycelial._worker_entrypoint",
+            script,
+            *(["--decision"] if decision else []),
+        ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -66,6 +81,8 @@ def main() -> int:
         expire()
     signal.signal(signal.SIGTERM, lambda *_: expire())
     output = logs = 0
+    startup = bytearray()
+    ready = not decision
     try:
         with selectors.DefaultSelector() as selector:
             selector.register(sys.stdin.buffer, selectors.EVENT_READ, "runtime")
@@ -83,6 +100,30 @@ def main() -> int:
                         output += len(data)
                         if output > OUTPUT_BYTES:
                             return 2
+                        if not ready:
+                            startup.extend(data)
+                            if len(startup) >= 4:
+                                length = struct.unpack("!I", startup[:4])[0]
+                                if not 1 <= length <= 1048576:
+                                    return 2
+                                if len(startup) >= length + 4:
+                                    frame = json.loads(startup[4 : 4 + length])
+                                    if (
+                                        frame.get("kind") != "ready"
+                                        or frame.get("jobId") != decision[1]
+                                        or frame.get("generation") != int(decision[2])
+                                    ):
+                                        return 2
+                                    ready = True
+                                    startup.clear()
+                                    remaining = min(
+                                        complete_deadline - time.monotonic(), float(decision[0])
+                                    )
+                                    deadline = time.monotonic() + remaining
+                                    watchdog.cancel()
+                                    watchdog = threading.Timer(remaining, expire)
+                                    watchdog.daemon = True
+                                    watchdog.start()
                         sys.stdout.buffer.write(data)
                         sys.stdout.buffer.flush()
                     elif key.data == "log":
@@ -95,7 +136,7 @@ def main() -> int:
                 if process.poll() is not None and len(selector.get_map()) == 1:
                     return int(process.returncode)
         return 2
-    except OSError, ValueError:
+    except OSError, ValueError, KeyError, TypeError:
         return 2
     finally:
         watchdog.cancel()

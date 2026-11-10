@@ -1,0 +1,82 @@
+{
+  "ticket": 20,
+  "qualification": "installed compatibility components only",
+  "wholeAcceptanceGatesPassed": false,
+  "slices": {
+    "A18": {
+      "behavior": "Failed required checks deny; custom allow cannot override declarative denial or approval requirements.",
+      "tests": [
+        "tests/test_decisions.py::test_permissive_owner_schema_cannot_accept_invalid_policy_result",
+        "tests/integration/test_decisions_postgres.py::test_successful_check_cannot_override_policy_precedence"
+      ],
+      "remaining": "Integrated broker/admission custom-check consumption, approval/security conformance."
+    },
+    "A52": {
+      "behavior": "Same restricted launcher/image/session machinery supports eight decision roles; pinned code/profile identity and shared rootless confinement remain mandatory.",
+      "tests": [
+        "tests/integration/test_restricted_workers.py::test_fixed_decision_outputs_use_real_rootless_workers",
+        "tests/integration/test_restricted_workers.py::test_host_network_credentials_and_cross_job_files_are_denied",
+        "tests/test_decisions.py::test_installed_code_change_never_produces_a_decision"
+      ],
+      "remaining": "Full supported deployment topology and hostile-input qualification; trusted process is not host isolation."
+    },
+    "A53": {
+      "behavior": "Decision roles reject action frames even with an accidental callback; strict bound channels reject stale substitutions.",
+      "tests": [
+        "tests/test_workers.py::test_decision_worker_rejects_actions_even_with_accidental_callback",
+        "tests/integration/test_restricted_workers.py::test_decision_role_cannot_obtain_action_scope",
+        "tests/integration/test_restricted_workers.py::test_stale_decision_channels_never_create_trusted_results"
+      ],
+      "remaining": "Whole protected-action security and uncertain external-effect qualification."
+    },
+    "A62": {
+      "behavior": "Decision sessions have no action scope; stale holder/closed invocations and substituted frame identities cannot obtain new authority.",
+      "tests": [
+        "tests/integration/test_decisions_postgres.py::test_restart_preserves_two_uncertain_slots_and_rejects_stale_sessions",
+        "tests/integration/test_decisions_postgres.py::test_reconciliation_uses_independent_launcher_evidence_and_preserves_spent_id",
+        "tests/integration/test_restricted_workers.py::test_stale_decision_channels_never_create_trusted_results"
+      ],
+      "remaining": "Integrated replaced-job and remote/session security qualification."
+    },
+    "A64": {
+      "behavior": "Owner registration does not activate code; exact installed identities, current activation and real revocation govern decision use.",
+      "tests": [
+        "tests/integration/test_decisions_postgres.py::test_registration_does_not_activate_and_revocation_blocks_fresh_use",
+        "tests/integration/test_decisions_postgres.py::test_real_owner_revocation_invalidates_inflight_ranker"
+      ],
+      "remaining": "Whole TOML, method lifecycle and restored-definition conformance."
+    },
+    "A65": {
+      "behavior": "Role errors preserve denial/unverified/error; failed checks cannot create permission or consume approval.",
+      "tests": [
+        "tests/test_decisions.py::test_invalid_results_and_action_frames_keep_role_specific_errors",
+        "tests/integration/test_decisions_postgres.py::test_context_substitution_and_wrong_role_cannot_supply_policy_permission",
+        "tests/integration/test_decisions_postgres.py::test_successful_check_cannot_override_policy_precedence"
+      ],
+      "remaining": "Integrated dispatch/approval and all missing-fact conformance."
+    },
+    "A74": {
+      "behavior": "Installed validator output has a fixed typed schema plus application restrictions; worker errors stay unverified, one invocation cannot relaunch.",
+      "tests": [
+        "tests/test_decisions.py::test_installed_roles_return_only_typed_proposals",
+        "tests/test_decisions.py::test_invalid_results_and_action_frames_keep_role_specific_errors",
+        "tests/integration/test_decisions_postgres.py::test_registration_does_not_activate_and_revocation_blocks_fresh_use"
+      ],
+      "remaining": "Ticket 27 owns requester-trusted result/criteria identity, evidence expiry and logical validation-attempt accounting."
+    },
+    "A75": {
+      "behavior": "Installed bounded ranker may only permute the caller-authorised candidate list; it cannot introduce or drop candidates for lack of history.",
+      "tests": [
+        "tests/test_decisions.py::test_ranker_cannot_add_or_drop_an_eligible_candidate",
+        "tests/integration/test_restricted_workers.py::test_fixed_decision_outputs_use_real_rootless_workers"
+      ],
+      "remaining": "Ticket 28 owns local samples, attribution, retry deduplication, default rotation and live eligibility integration."
+    }
+  },
+  "remainingGates": [
+    "Goal/planner integration and operation-level revision/attempt allowances",
+    "Requester validation trust and performance selection",
+    "Full Linux topology/hostile-input/security qualification",
+    "50-agent workloads, two-hour soak and release evidence"
+  ]
+}

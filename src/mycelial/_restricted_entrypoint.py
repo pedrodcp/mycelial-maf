@@ -72,7 +72,13 @@ def main() -> int:
         if sys.argv[1:] == ["--probe"]:
             print(json.dumps({"confinement": "verified"}), flush=True)
         else:
-            (script,) = sys.argv[1:]
+            script = sys.argv[1]
+            if sys.argv[2:] == ["--decision"]:
+                from mycelial.worker_channel import prepare_decision_channel
+
+                prepare_decision_channel()
+            elif len(sys.argv) != 2:
+                return 2
             runpy.run_path(script, run_name="__main__")
         return 0
     except OSError, ValueError, KeyError, RuntimeError:

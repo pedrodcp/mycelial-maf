@@ -11,7 +11,7 @@ import struct
 import subprocess
 import threading
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -23,6 +23,7 @@ from mycelial.launcher_engine import RootlessEngine
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_value
 from mycelial.worker_channel import FRAME_BYTES, OUTPUT_BYTES, FrameStream, stage
+from mycelial.worker_limits import decision_seconds
 
 
 class LauncherJob:
@@ -55,6 +56,15 @@ class LauncherJob:
         self.identifier: str | None = None
         self.process: subprocess.Popen[bytes] | None = None
         self.deadline = datetime.fromisoformat(job["completeBy"])
+        self.decision_seconds: float | None = None
+        if job["role"] != "capability":
+            maximum = decision_seconds(job["role"])
+            self.decision_seconds = min(maximum, job.get("decisionSeconds", maximum))
+            self.deadline = min(
+                self.deadline, datetime.now(UTC) + timedelta(seconds=5 + self.decision_seconds)
+            )
+        self.ready_seen = self.decision_seconds is None
+        self.watchdog: threading.Timer | None = None
         self.launch_deadline = time.monotonic() + 5
         self.initial = self._frame("checkpoint_input" if "checkpointRef" in job else "input", value)
         self.identifier = engine.create(
@@ -70,10 +80,13 @@ class LauncherJob:
     def start(self) -> None:
         """Start a daemon supervisor; a separate timer can stop even blocked pipe writes."""
         remaining = (self.deadline - datetime.now(UTC)).total_seconds()
+        if self.decision_seconds is not None:
+            remaining = min(remaining, 5)
         if remaining <= 0:
             self.stop("deadline_elapsed")
             return
         watchdog = threading.Timer(remaining, self.stop, args=("deadline_elapsed",))
+        self.watchdog = watchdog
         watchdog.daemon = True
         watchdog.start()
 
@@ -83,7 +96,8 @@ class LauncherJob:
             except ServiceFault, OSError, ValueError, TypeError, KeyError, queue.Full:
                 self.stop("worker_channel_failed")
             finally:
-                watchdog.cancel()
+                if self.watchdog is not None:
+                    self.watchdog.cancel()
                 if self.process is not None:
                     try:
                         self.process.wait(timeout=1)
@@ -144,7 +158,23 @@ class LauncherJob:
                             del buffer[: 4 + length]
                             if self.result_seen or self.pending_action:
                                 raise ServiceFault("invalid_worker_frame", 400)
-                            if frame["kind"] == "result":
+                            if frame["kind"] == "ready" and not self.ready_seen:
+                                self.ready_seen = True
+                                self.deadline = min(
+                                    self.deadline,
+                                    datetime.now(UTC)
+                                    + timedelta(seconds=self.decision_seconds or 0),
+                                )
+                                if self.watchdog is not None:
+                                    self.watchdog.cancel()
+                                self.watchdog = threading.Timer(
+                                    max(0, (self.deadline - datetime.now(UTC)).total_seconds()),
+                                    self.stop,
+                                    args=("deadline_elapsed",),
+                                )
+                                self.watchdog.daemon = True
+                                self.watchdog.start()
+                            elif frame["kind"] == "result" and self.ready_seen:
                                 self.result_seen = True
                                 frame["payload"] = self._result(frame["payload"])
                                 process.stdin.write(

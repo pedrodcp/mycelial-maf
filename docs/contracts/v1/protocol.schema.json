@@ -2769,7 +2769,9 @@
             "goal_check",
             "result_validator",
             "schema_validator",
-            "policy_check"
+            "policy_check",
+            "adapter",
+            "ranker"
           ]
         },
         "handlerRef": {
@@ -2814,6 +2816,11 @@
         },
         "supervisorEvidenceRef": {
           "$ref": "#/$defs/ArtifactRef"
+        },
+        "decisionSeconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 2
         }
       },
       "required": [
@@ -2856,6 +2863,11 @@
                   }
                 }
               }
+            },
+            "not": {
+              "required": [
+                "decisionSeconds"
+              ]
             }
           }
         },
@@ -4401,7 +4413,9 @@
             "goal_check",
             "result_validator",
             "schema_validator",
-            "policy_check"
+            "policy_check",
+            "adapter",
+            "ranker"
           ]
         },
         "scopes": {
@@ -4460,6 +4474,31 @@
             "required": [
               "revokedAt"
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "not": {
+                  "const": "capability"
+                }
+              }
+            },
+            "required": [
+              "role"
+            ]
+          },
+          "then": {
+            "properties": {
+              "scopes": {
+                "not": {
+                  "contains": {
+                    "const": "job:action:request"
+                  }
+                }
+              }
+            }
           }
         }
       ]
@@ -4734,7 +4773,8 @@
           "items": {
             "$ref": "#/$defs/DefinitionRef"
           },
-          "uniqueItems": true
+          "uniqueItems": true,
+          "maxItems": 8
         },
         "allowInlineInput": {
           "type": "boolean",
@@ -6681,7 +6721,9 @@
             "goal_check",
             "result_validator",
             "schema_validator",
-            "policy_check"
+            "policy_check",
+            "adapter",
+            "ranker"
           ]
         },
         "imageDigest": {
@@ -6732,6 +6774,27 @@
             "required": [
               "capabilityRef"
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "role": {
+                "not": {
+                  "const": "capability"
+                }
+              }
+            },
+            "required": [
+              "role"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "capabilityRef"
+              ]
+            }
           }
         }
       ]
@@ -7339,7 +7402,8 @@
             "action_response",
             "result",
             "stop",
-            "checkpoint_input"
+            "checkpoint_input",
+            "ready"
           ]
         },
         "payload": {
@@ -7670,6 +7734,144 @@
       "required": [
         "taskRef",
         "children"
+      ],
+      "additionalProperties": false
+    },
+    "PolicyCheckOutput": {
+      "type": "object",
+      "properties": {
+        "effect": {
+          "enum": [
+            "allow",
+            "deny",
+            "require_approval"
+          ]
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "evidence": {
+          "type": "object",
+          "maxProperties": 16,
+          "additionalProperties": {
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ],
+            "maxLength": 1024
+          }
+        }
+      },
+      "required": [
+        "effect",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "ConditionCheckOutput": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "enum": [
+            "matched",
+            "not_matched",
+            "error"
+          ]
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        }
+      },
+      "required": [
+        "outcome",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "ValidatorOutput": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "enum": [
+            "passed",
+            "failed",
+            "unverified"
+          ]
+        },
+        "reasonCode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        }
+      },
+      "required": [
+        "state",
+        "reasonCode"
+      ],
+      "additionalProperties": false
+    },
+    "PlannerOutput": {
+      "type": "object",
+      "properties": {
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanStep"
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "AdapterOutput": {
+      "type": "object",
+      "properties": {
+        "adapterRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "parameters": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "adapterRef",
+        "path",
+        "parameters"
+      ],
+      "additionalProperties": false
+    },
+    "RankerOutput": {
+      "type": "object",
+      "properties": {
+        "orderedCandidates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Id"
+          },
+          "maxItems": 3,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "orderedCandidates"
       ],
       "additionalProperties": false
     }

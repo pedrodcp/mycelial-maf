@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="57.784" timestamp="2026-11-10T11:21:00.206439+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_decisions_postgres" name="test_registration_does_not_activate_and_revocation_blocks_fresh_use" time="56.052"><failure message="mycelial.services.settings.ServiceFault: invalid_request">tests/integration/test_decisions_postgres.py:90: in test_registration_does_not_activate_and_revocation_blocks_fresh_use
+    result = runtime.execute(invocation, ref, context, {}, deadline())
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:269: in execute
+    self._close(
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:290: in _close
+    validate_record("WorkerJob", job)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase></testsuite></testsuites>

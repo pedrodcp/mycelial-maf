@@ -927,7 +927,7 @@
         "expiresAt": "2026-11-05T12:10:00Z",
         "state": "active"
       },
-      "expectedError": "decision_worker_action_scope"
+      "expectedError": "shape"
     },
     {
       "name": "revocation without timestamp",
