@@ -3478,6 +3478,9 @@
         },
         "acceptanceObservation": {
           "$ref": "#/$defs/AcceptanceObservation"
+        },
+        "inheritedLimits": {
+          "$ref": "#/$defs/LimitsProfile"
         }
       },
       "required": [
@@ -7579,6 +7582,83 @@
         "receiptId",
         "offerSha256",
         "expiresAt"
+      ],
+      "additionalProperties": false
+    },
+    "DelegationAuthority": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/TaskView"
+        },
+        "limits": {
+          "$ref": "#/$defs/LimitsProfile"
+        },
+        "acceptedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "task",
+        "limits",
+        "acceptedAt"
+      ],
+      "additionalProperties": false
+    },
+    "DelegationProgress": {
+      "type": "object",
+      "properties": {
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "$ref": "#/$defs/Id"
+              },
+              "providerAgentId": {
+                "$ref": "#/$defs/Id"
+              },
+              "state": {
+                "enum": [
+                  "pending",
+                  "accepted",
+                  "finished",
+                  "uncertain",
+                  "never_accepted"
+                ]
+              },
+              "taskRef": {
+                "$ref": "#/$defs/TaskRef"
+              },
+              "stopRequested": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "requestId",
+              "providerAgentId",
+              "state",
+              "stopRequested"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "taskRef",
+        "children",
+        "nextCursor"
       ],
       "additionalProperties": false
     }

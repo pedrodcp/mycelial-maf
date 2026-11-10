@@ -170,6 +170,7 @@ class OriginStore:
         classification: str,
         delete_by: datetime,
         allow_minimal_control: bool = False,
+        task_source: UUID | None = None,
     ) -> RegisteredContent:
         """Register exact owner data; consent defaults denied and cannot be asserted by a peer."""
         if type(data) is not bytes or len(data) > INLINE_CONTENT_BYTES:
@@ -188,6 +189,33 @@ class OriginStore:
                 source_refs: list[dict[str, Any]] = []
                 source_delete_by: list[str] = []
                 all_origins: dict[bytes, dict[str, Any]] = {}
+                if task_source is not None:
+                    task = (
+                        connection.execute(
+                            text(
+                                "SELECT t.input_delete_by,p.provenance FROM control.work_tasks t "
+                                "JOIN payload.work_tasks p USING(task_id) WHERE task_id=:task"
+                            ),
+                            {"task": task_source},
+                        )
+                        .mappings()
+                        .one_or_none()
+                    )
+                    if task is None:
+                        raise ServiceFault("not_found", 404)
+                    provenance = task["provenance"]
+                    bindings = (
+                        (provenance["request"], provenance["input"])
+                        if "request" in provenance
+                        else (provenance,)
+                    )
+                    for binding in bindings:
+                        delete_by = min(delete_by, datetime.fromisoformat(binding["deleteBy"]))
+                        source_delete_by.append(binding["deleteBy"])
+                        for origin in binding["originRefs"]:
+                            all_origins[rfc8785.dumps(origin)] = origin
+                    if task["input_delete_by"] is not None:
+                        delete_by = min(delete_by, task["input_delete_by"])
                 for source in source_contents:
                     source_retention = source.retention
                     if source_retention["classification"] != classification:
@@ -287,6 +315,33 @@ class OriginStore:
                 return self.load(connection, artifact)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    def register_task_derivation(
+        self,
+        identity: AuthenticatedIdentity,
+        task: UUID,
+        artifact: UUID,
+        data: bytes,
+        *,
+        classification: str,
+        delete_by: datetime,
+        allow_minimal_control: bool = False,
+    ) -> RegisteredContent:
+        """Register owner-derived bytes with every origin from actual accepted task provenance.
+
+        This installed ingestion seam reads authenticated retained provenance;
+        received origin assertions cannot replace it. It grants no additional
+        recipient permission. Every original authority is still checked online.
+        """
+        return self._register_content(
+            identity,
+            artifact,
+            data,
+            classification=classification,
+            delete_by=delete_by,
+            allow_minimal_control=allow_minimal_control,
+            task_source=task,
+        )
 
     def read(self, identity: AuthenticatedIdentity, artifact: UUID) -> RegisteredContent:
         """Read only this owner's retained content; no peer token has this authority."""

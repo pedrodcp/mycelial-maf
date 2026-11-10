@@ -219,6 +219,7 @@ async def _serve(
                 while not stopped.is_set():
                     try:
                         await applications[0].capacity.run(work.poll, control=False)
+                        await applications[0].capacity.run(work.delegation.poll, control=False)
                     except ServiceFault:
                         # Admission independently fences the same generation. The
                         # lease heartbeat continues while bounded peer I/O waits.
@@ -402,7 +403,9 @@ def serve(settings: ServiceSettings) -> None:
                 work=work,
                 workers=workers,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
-                allocations=AllocationStore(GoalStore(store), authority)
+                allocations=AllocationStore(
+                    GoalStore(store), authority, parents=work.remote if work else None
+                )
                 if settings.kind == "agent"
                 else None,
             ),
@@ -420,7 +423,9 @@ def serve(settings: ServiceSettings) -> None:
                 work=work,
                 workers=workers,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
-                allocations=AllocationStore(GoalStore(store), authority)
+                allocations=AllocationStore(
+                    GoalStore(store), authority, parents=work.remote if work else None
+                )
                 if settings.kind == "agent"
                 else None,
             ),

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import ssl
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -32,12 +33,14 @@ class WorkClient:
         *,
         tls: ssl.SSLContext | None = None,
         transport: httpx2.AsyncBaseTransport | None = None,
+        on_token: Callable[[str], None] | None = None,
     ) -> None:
         """Bind operator-selected HTTPS and exact local/remote identities, not response paths."""
         if canonical_uri(origin) != origin or not origin.endswith("/"):
             raise ValueError("canonical_service_origin_required")
         self.origin = origin
         self.provider, self.requester, self.session = provider, requester, session
+        self.on_token = on_token
         self.base = f"{origin}v1/agents/{provider}"
         self._http = IdentityHttp(tls, transport, request_deadline=10)
 
@@ -71,6 +74,7 @@ class WorkClient:
             202,
             encoded,
             disclosure_receipt=disclosure_receipt,
+            on_token=self.on_token,
         )
         if (
             receipt["commandId"] != body["messageId"]
@@ -80,21 +84,24 @@ class WorkClient:
             raise ServiceFault("invalid_service_response")
         return receipt
 
-    def request(self, request_id: UUID) -> dict[str, Any]:
+    def request(self, request_id: UUID, *, requester: UUID | None = None) -> dict[str, Any]:
         """Read an addressed provider's durable decision; pending exposes no task reference."""
         result = authenticated_request(
             self._http,
             self.session,
             "GET",
-            self.base + f"/requests/{request_id}",
+            self.base
+            + f"/requests/{request_id}"
+            + (f"?requesterAgentId={requester}" if requester is not None else ""),
             "peer:task:read",
             "RequestDecision",
             200,
             None,
+            on_token=self.on_token,
         )
         if (
             result["requestId"] != str(request_id)
-            or result["requesterAgentId"] != str(self.requester)
+            or result["requesterAgentId"] != str(requester or self.requester)
             or result["providerAgentId"] != str(self.provider)
             or type(result["revision"]) is not int
         ):
@@ -122,13 +129,37 @@ class WorkClient:
             "TaskView",
             200,
             None,
+            on_token=self.on_token,
         )
         if (
             result["taskRef"] != {"agentId": str(self.provider), "taskId": str(task_id)}
-            or result["requesterAgentId"] != str(self.requester)
+            or (
+                result["requesterAgentId"] != str(self.requester)
+                and result["acceptedTerms"]["rootGoalRef"]["agentId"] != str(self.requester)
+            )
             or result["acceptedTerms"]["capabilityRef"]["providerAgentId"] != str(self.provider)
             or type(result["revision"]) is not int
         ):
+            raise ServiceFault("invalid_service_response")
+        return result
+
+    def delegation_authority(self, task_id: UUID) -> dict[str, Any]:
+        """Read bounded parent state as its recorded original allowance authority."""
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "GET",
+            self.base + f"/tasks/{task_id}/delegation",
+            "peer:task:read",
+            "DelegationAuthority",
+            200,
+            None,
+            on_token=self.on_token,
+        )
+        if result["task"]["taskRef"] != {
+            "agentId": str(self.provider),
+            "taskId": str(task_id),
+        } or result["task"]["acceptedTerms"]["rootGoalRef"]["agentId"] != str(self.requester):
             raise ServiceFault("invalid_service_response")
         return result
 

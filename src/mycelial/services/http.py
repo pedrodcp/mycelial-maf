@@ -447,6 +447,23 @@ def create_app(
                 )
             )
 
+        @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}/children")
+        async def owner_children(request: Request, agent_id: str, task_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if work is None:
+                raise ServiceFault("work_authority_unavailable")
+            cursor = request.query_params.get("cursor")
+            if set(request.query_params) - {"cursor"}:
+                raise ServiceFault("invalid_request", 400)
+            return JSONResponse(
+                await shared.run(
+                    work.delegation.progress,
+                    identity,
+                    approval_identifier(task_id),
+                    approval_identifier(cursor) if cursor is not None else None,
+                )
+            )
+
         @app.get("/v1/owner/agents/{agent_id}/tasks/{task_id}/scheduling")
         async def owner_scheduling(request: Request, agent_id: str, task_id: str) -> JSONResponse:
             identity = await owner_identity(request, agent_id)
@@ -645,6 +662,24 @@ def create_app(
                 await shared.run(allocations.claim, identity, await request.body(), control=False)
             )
 
+        @app.post("/v1/agents/{agent_id}/allocations/{allocation_id}/reconcile")
+        async def reconcile_unit(
+            request: Request, agent_id: str, allocation_id: str
+        ) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:budget:allocate")
+            if allocations is None:
+                raise ServiceFault("allocation_authority_unavailable")
+            if await request.body() != b"{}":
+                raise ServiceFault("invalid_request", 400)
+            return JSONResponse(
+                await shared.run(
+                    allocations.reconcile,
+                    identity,
+                    approval_identifier(allocation_id),
+                    control=False,
+                )
+            )
+
         @app.post("/v1/agents/{agent_id}/messages")
         async def receive_work_message(request: Request, agent_id: str) -> JSONResponse:
             identity = await peer_identity(request, agent_id, "peer:message:deliver")
@@ -666,9 +701,16 @@ def create_app(
             identity = await peer_identity(request, agent_id, "peer:task:read")
             if work is None:
                 raise ServiceFault("work_authority_unavailable")
+            if set(request.query_params) - {"requesterAgentId"}:
+                raise ServiceFault("invalid_request", 400)
+            requester = request.query_params.get("requesterAgentId")
             return JSONResponse(
                 await shared.run(
-                    work.request, identity, approval_identifier(request_id), control=False
+                    work.request,
+                    identity,
+                    approval_identifier(request_id),
+                    approval_identifier(requester) if requester is not None else None,
+                    control=False,
                 )
             )
 
@@ -679,6 +721,17 @@ def create_app(
                 raise ServiceFault("work_authority_unavailable")
             return JSONResponse(
                 await shared.run(work.task, identity, approval_identifier(task_id), control=False)
+            )
+
+        @app.get("/v1/agents/{agent_id}/tasks/{task_id}/delegation")
+        async def parent_authority(request: Request, agent_id: str, task_id: str) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:task:read")
+            if work is None:
+                raise ServiceFault("work_authority_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    work.delegation_authority, identity, approval_identifier(task_id), control=False
+                )
             )
 
         @app.post("/v1/agents/{agent_id}/disclosure-offers")

@@ -125,6 +125,22 @@ class WorkerClient:
             raise ServiceFault("invalid_service_response")
         return result
 
+    def children(self, task: UUID, *, cursor: UUID | None = None) -> dict[str, Any]:
+        """Read bounded owner-only child progress; task identities grant no authority."""
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "GET",
+            f"{self.base}/{task}/children" + (f"?cursor={cursor}" if cursor else ""),
+            "owner:records:read",
+            "DelegationProgress",
+            200,
+            None,
+        )
+        if result["taskRef"] != {"agentId": str(self.agent), "taskId": str(task)}:
+            raise ServiceFault("invalid_service_response")
+        return result
+
     def capacity(self) -> dict[str, Any]:
         """Read desired capacity and all committed reservations, including uncertainty."""
         result = authenticated_request(

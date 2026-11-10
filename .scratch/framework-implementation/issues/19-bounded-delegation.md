@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 17
 Milestone: M3
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/19-bounded-delegation`.
+Updated: 2026-11-09
 
 **What to build:** A provider can fulfil an accepted task through another eligible participant while original owners retain control of disclosure and root work limits.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-09: Claimed from `develop` at `8d80fb9` after GitHub confirmed PR #19 merged. User authorises recommended boundaries and stopping at PR creation. Test seams: installed authenticated delegation requester, online root/provider API and owner SDK/CLI progress; real PostgreSQL/TLS race, fault, restart and stop propagation compatibility. No hosted Actions.

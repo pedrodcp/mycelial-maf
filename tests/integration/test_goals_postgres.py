@@ -370,7 +370,7 @@ def test_provider_claim_is_exact_and_separate_from_durable_acceptance(
     assert goals.read(owner, UUID(goal["goalRef"]["goalId"]))["workBudget"]["requestsUsed"] == 1
 
 
-def test_only_recorded_accepted_parent_can_continue_during_suspension(
+def test_retained_parent_observation_cannot_replace_online_authority(
     allocation_case: AllocationCase,
 ) -> None:
     import rfc8785
@@ -422,8 +422,11 @@ def test_only_recorded_accepted_parent_can_continue_during_suspension(
         allocations.observe_acceptance(provider, UUID(issued["allocationId"]), observation)
         == accepted
     )
-    child_unit = allocations.allocate(provider, rfc8785.dumps({"binding": child}))
-    assert child_unit["binding"]["parentTaskRef"] == task
+    # A retained acceptance is bookkeeping. Current online parent authority
+    # is required by executable delegation; real positive coverage is in
+    # test_delegation_postgres.py.
+    with pytest.raises(ServiceFault, match="parent_task_authority_unavailable"):
+        allocations.allocate(provider, rfc8785.dumps({"binding": child}))
     with pytest.raises(ServiceFault, match="parent_task_authority_unavailable"):
         allocations.allocate(
             provider,
@@ -445,7 +448,7 @@ def test_only_recorded_accepted_parent_can_continue_during_suspension(
         )
     latest = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
     assert latest["lifecycle"] == suspended["lifecycle"] == "suspended"
-    assert latest["workBudget"]["requestsUsed"] == 2
+    assert latest["workBudget"]["requestsUsed"] == 1
 
 
 def test_claimed_uncertainty_holds_outstanding_capacity_and_units_stay_charged(
@@ -909,7 +912,7 @@ def test_public_peer_sdk_uses_exact_audience_and_online_provider_claim(
 
 
 @pytest.mark.parametrize("lifecycle", ["suspended", "achieved"])
-def test_exhausted_continuation_never_unsuspends_root_after_budget_increase(
+def test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent(
     allocation_case: AllocationCase,
     lifecycle: str,
 ) -> None:
@@ -936,6 +939,20 @@ def test_exhausted_continuation_never_unsuspends_root_after_budget_increase(
             "taskRef": task,
         },
     )
+    # Exhaust the original allowance through root requests before suspension.
+    # Declines release outstanding places, never consumed request units.
+    for _ in range(4):
+        fresh = request_binding(e, goal)
+        issued = allocations.allocate(peer, rfc8785.dumps({"binding": fresh}))
+        allocations.observe_acceptance(
+            provider,
+            UUID(issued["allocationId"]),
+            {
+                "state": "declined",
+                "reportedByAgentId": e.fixture.second_agent_id,
+                "observedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+            },
+        )
     current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
     goals.change(
         owner,
@@ -974,19 +991,7 @@ def test_exhausted_continuation_never_unsuspends_root_after_budget_increase(
         "parentTaskRef": task,
         "capabilityRef": {**binding["capabilityRef"], "providerAgentId": e.fixture.agent_id},
     }
-    for _ in range(4):
-        child["requestId"] = str(uuid4())
-        issued = allocations.allocate(provider, rfc8785.dumps({"binding": child}))
-        allocations.observe_acceptance(
-            peer,
-            UUID(issued["allocationId"]),
-            {
-                "state": "declined",
-                "reportedByAgentId": e.fixture.agent_id,
-                "observedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-            },
-        )
-    with pytest.raises(ServiceFault, match="request_allowance_exhausted"):
+    with pytest.raises(ServiceFault, match="parent_task_authority_unavailable"):
         allocations.allocate(
             provider, rfc8785.dumps({"binding": {**child, "requestId": str(uuid4())}})
         )

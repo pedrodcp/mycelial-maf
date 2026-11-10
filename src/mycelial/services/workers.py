@@ -164,7 +164,7 @@ class WorkerStore:
                 or approval["policy_revision"] != snapshot.revision
             ):
                 raise ServiceFault("approval_unavailable", 403)
-        limits = self.work.policy.limits(connection)
+        limits = self.work.inherited_limits(connection, task["task_id"])
         if now >= request["received_at"] + timedelta(seconds=limits["completionSeconds"]):
             raise ServiceFault("authority_expired", 403)
         return handler, limits

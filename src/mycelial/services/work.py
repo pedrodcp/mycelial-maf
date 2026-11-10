@@ -20,6 +20,7 @@ from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.cancellation import TaskCancellation
 from mycelial.services.contracts import validate_record
+from mycelial.services.delegation_tracker import DelegationTracker
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.disclosure_offers import DisclosureAdmission, DisclosureInbox
 from mycelial.services.peer_access import require_peer
@@ -28,6 +29,7 @@ from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
+from mycelial.services.work_client import WorkClient
 from mycelial.services.work_contracts import WorkContract, WorkContracts
 from mycelial.work import (
     MESSAGE_SCOPES,
@@ -77,6 +79,7 @@ class WorkStore:
         self._pending_after: tuple[datetime, UUID, UUID] | None = None
         self.approvals = ApprovalStore(store)
         self.cancellation = TaskCancellation(self)
+        self.delegation = DelegationTracker(self)
         tls = ssl.create_default_context(cafile=store.settings.peer_ca_file)
         self.roots = {
             UUID(agent): AllocationClient(
@@ -84,6 +87,84 @@ class WorkStore:
             )
             for agent, origin in store.settings.peer_authorities.items()
         }
+
+        self.remote = {
+            UUID(agent): WorkClient(
+                origin,
+                UUID(agent),
+                UUID(store.settings.instance_id),
+                peers.session,
+                tls=tls,
+                on_token=peers.check_token,
+            )
+            for agent, origin in store.settings.peer_authorities.items()
+        }
+
+    def inherited_limits(self, connection: Connection, task: UUID) -> dict[str, Any]:
+        """Tighten the fixed accepted limits with current receiving-owner restrictions."""
+        inherited = connection.execute(
+            text("SELECT inherited FROM control.task_limits WHERE task_id=:task"),
+            {"task": task},
+        ).scalar_one_or_none()
+        return self.policy.limits(connection, [inherited] if inherited is not None else [])
+
+    def continuation(self, connection: Connection, task: dict[str, Any]) -> None:
+        """Recheck accepted authority without requiring a locally executable handler."""
+        view = task["record"]
+        if view["lifecycle"] != "open" or view["cancellation"]["state"] != "none":
+            raise ServiceFault("parent_task_authority_unavailable", 403)
+        request = self._load(connection, task["requester_id"], task["request_id"])
+        require_peer(
+            self.store,
+            connection,
+            self._identity(request),
+            "peer:work:request",
+            agent=str(task["requester_id"]),
+        )
+        terms = view["acceptedTerms"]
+        self.contracts.select(terms["capabilityRef"], new=False)
+        snapshot = self.policy.decide(
+            connection,
+            "work.accept",
+            {
+                "/identity/ownerId": self.store.settings.owner_id,
+                "/identity/agentId": self.store.settings.instance_id,
+                "/recipient/agentId": str(task["requester_id"]),
+                "/context/completeBy": terms["completeBy"],
+                **{
+                    f"/contract/{key}": terms["capabilityRef"][key]
+                    for key in ("name", "version", "sha256")
+                },
+            },
+        )
+        if snapshot.decision.effect == "deny":
+            raise ServiceFault("policy_denied", 403)
+        if snapshot.decision.effect == "require_approval":
+            approval = (
+                connection.execute(
+                    text(
+                        "SELECT record,policy_activation_id,policy_revision,consumed_claim_id "
+                        "FROM control.approvals WHERE approval_id=:id"
+                    ),
+                    {"id": request["approval_id"]},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if (
+                approval is None
+                or approval["record"]["state"] != "consumed"
+                or approval["consumed_claim_id"] != task["task_id"]
+                or approval["policy_activation_id"] != snapshot.activation_id
+                or approval["policy_revision"] != snapshot.revision
+            ):
+                raise ServiceFault("approval_unavailable", 403)
+        limits = self.inherited_limits(connection, task["task_id"])
+        if datetime.now(UTC) >= min(
+            datetime.fromisoformat(terms["completeBy"]),
+            request["received_at"] + timedelta(seconds=limits["completionSeconds"]),
+        ):
+            raise ServiceFault("authority_expired", 403)
 
     @staticmethod
     def _identity_data(identity: AuthenticatedIdentity) -> dict[str, Any]:
@@ -798,7 +879,16 @@ class WorkStore:
                         return
                 else:
                     self.policy.assert_current(connection, snapshot)
-                limits = self.policy.limits(connection)
+                limits = self.policy.limits(
+                    connection,
+                    [
+                        {
+                            key: value
+                            for key, value in claimed.get("inheritedLimits", {}).items()
+                            if type(value) is int
+                        }
+                    ],
+                )
                 issued = datetime.fromisoformat(claimed["issuedAt"])
                 if any(
                     datetime.fromisoformat(payload[key]) > issued + timedelta(seconds=limits[limit])
@@ -902,6 +992,15 @@ class WorkStore:
                     },
                 )
                 connection.execute(
+                    text("INSERT INTO control.task_limits VALUES (:task,CAST(:limits AS jsonb))"),
+                    {
+                        "task": task,
+                        "limits": rfc8785.dumps(
+                            {key: value for key, value in limits.items() if type(value) is int}
+                        ).decode(),
+                    },
+                )
+                connection.execute(
                     text(
                         "INSERT INTO payload.work_tasks VALUES (:task,CAST(:contract AS "
                         "jsonb),CAST(:input AS jsonb),CAST(:provenance AS jsonb))"
@@ -949,7 +1048,9 @@ class WorkStore:
             raise ServiceFault("authority_unavailable")
         self.authority.assert_current(connection, permit)
 
-    def request(self, identity: AuthenticatedIdentity, request: UUID) -> dict[str, Any]:
+    def request(
+        self, identity: AuthenticatedIdentity, request: UUID, requester: UUID | None = None
+    ) -> dict[str, Any]:
         """Read only the requester's record; a request ID is not an access credential."""
         try:
             with self.store.pools.ordinary.begin() as connection:
@@ -958,7 +1059,22 @@ class WorkStore:
             with self.store.pools.ordinary.begin() as connection:
                 require_peer(self.store, connection, identity, "peer:task:read", agent=str(sender))
                 self._current(connection, membership)
-                row = self._load(connection, sender, request)
+                actual = connection.execute(
+                    text(
+                        "SELECT requester_id FROM control.work_requests WHERE request_id=:request "
+                        "AND requester_id=:expected "
+                        "AND (requester_id=:sender OR terms->'rootGoalRef'->>'agentId'=:root)"
+                    ),
+                    {
+                        "request": request,
+                        "sender": sender,
+                        "root": str(sender),
+                        "expected": requester or sender,
+                    },
+                ).scalar_one_or_none()
+                if actual is None:
+                    raise ServiceFault("not_found", 404)
+                row = self._load(connection, actual, request)
                 self._advance(connection, row)
                 return dict(row["decision"])
         except SQLAlchemyError:
@@ -973,12 +1089,53 @@ class WorkStore:
             with self.store.pools.ordinary.begin() as connection:
                 require_peer(self.store, connection, identity, "peer:task:read", agent=str(sender))
                 self._current(connection, membership)
-                row = self._task_row(connection, sender, task)
+                actual = connection.execute(
+                    text(
+                        "SELECT requester_id FROM control.work_tasks WHERE task_id=:task AND "
+                        "(requester_id=:sender OR "
+                        "record->'acceptedTerms'->'rootGoalRef'->>'agentId'=:root)"
+                    ),
+                    {"task": task, "sender": sender, "root": str(sender)},
+                ).scalar_one_or_none()
+                if actual is None:
+                    raise ServiceFault("not_found", 404)
+                row = self._task_row(connection, actual, task)
                 self._advance_task(connection, row)
                 validate_record("TaskView", row["record"])
                 return self.cancellation.view(connection, row)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    def delegation_authority(self, identity: AuthenticatedIdentity, task: UUID) -> dict[str, Any]:
+        """Return parent authority only to its recorded root; no application content."""
+        with self.store.pools.ordinary.begin() as connection:
+            sender = require_peer(self.store, connection, identity, "peer:task:read")
+            row = self.cancellation.load(connection, task)
+            requester = row["requester_id"]
+        membership = self._membership(requester)
+        with self.store.pools.ordinary.begin() as connection:
+            require_peer(self.store, connection, identity, "peer:task:read", agent=str(sender))
+            self._current(connection, membership)
+            row = self.cancellation.load(connection, task)
+            if row["record"]["acceptedTerms"]["rootGoalRef"]["agentId"] != str(sender):
+                raise ServiceFault("not_found", 404)
+            self._advance_task(connection, row)
+            if (
+                connection.execute(
+                    text("SELECT 1 FROM control.task_limits WHERE task_id=:task"), {"task": task}
+                ).scalar_one_or_none()
+                is None
+            ):
+                raise ServiceFault("parent_task_authority_unavailable", 403)
+            self.continuation(connection, row)
+            request = self._load(connection, row["requester_id"], row["request_id"])
+            result = {
+                "task": self.cancellation.view(connection, row),
+                "limits": self.inherited_limits(connection, task),
+                "acceptedAt": request["decision"]["decidedAt"],
+            }
+            validate_record("DelegationAuthority", result)
+            return result
 
     def poll(self) -> None:
         """Rotate bounded admission fairly; one unavailable request cannot block the batch."""
@@ -1047,5 +1204,7 @@ class WorkStore:
 
     def close(self) -> None:
         """Close only owned root transports; the server owns the shared peer identity."""
+        for remote in self.remote.values():
+            remote.close()
         for root in self.roots.values():
             root.close()
