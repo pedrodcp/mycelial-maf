@@ -6,6 +6,7 @@ import asyncio
 import ipaddress
 import json
 import os
+import re
 import stat
 import threading
 import time
@@ -255,9 +256,25 @@ class BoundedIngress:
             activation_page = (
                 scope.get("method") == "GET"
                 and path.startswith("/v1/owner/agents/")
-                and path.endswith(("/activations", "/approvals", "/goals"))
+                and path.endswith(("/activations", "/approvals", "/goals", "/children"))
             )
-            if query and not (directory_page or member_page or activation_page):
+            request_lookup = (
+                scope.get("method") == "GET"
+                and path.startswith("/v1/agents/")
+                and "/requests/" in path
+            )
+            if request_lookup and query:
+                match = re.fullmatch(
+                    rb"requesterAgentId=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+                    query,
+                )
+                if match is None:
+                    raise ServiceFault("invalid_request", 400)
+                requester = UUID(match[1].decode())
+                if requester.version != 4 or str(requester).encode() != match[1]:
+                    raise ServiceFault("invalid_request", 400)
+                state["requester"] = requester
+            if query and not (directory_page or member_page or activation_page or request_lookup):
                 raise ServiceFault("invalid_request", 400)
             if directory_page or member_page or activation_page:
                 state["page"] = PageQuery.parse(query, directory=directory_page)
@@ -452,15 +469,12 @@ def create_app(
             identity = await owner_identity(request, agent_id)
             if work is None:
                 raise ServiceFault("work_authority_unavailable")
-            cursor = request.query_params.get("cursor")
-            if set(request.query_params) - {"cursor"}:
-                raise ServiceFault("invalid_request", 400)
             return JSONResponse(
                 await shared.run(
                     work.delegation.progress,
                     identity,
                     approval_identifier(task_id),
-                    approval_identifier(cursor) if cursor is not None else None,
+                    request.scope["state"]["page"],
                 )
             )
 
@@ -701,15 +715,12 @@ def create_app(
             identity = await peer_identity(request, agent_id, "peer:task:read")
             if work is None:
                 raise ServiceFault("work_authority_unavailable")
-            if set(request.query_params) - {"requesterAgentId"}:
-                raise ServiceFault("invalid_request", 400)
-            requester = request.query_params.get("requesterAgentId")
             return JSONResponse(
                 await shared.run(
                     work.request,
                     identity,
                     approval_identifier(request_id),
-                    approval_identifier(requester) if requester is not None else None,
+                    request.scope["state"].get("requester"),
                     control=False,
                 )
             )

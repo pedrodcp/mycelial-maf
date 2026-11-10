@@ -17,6 +17,11 @@ def upgrade() -> None:
     );
     CREATE INDEX work_search_parent ON control.work_searches
         ((record->'parentTaskRef'->>'taskId'));
+    CREATE TABLE control.work_withdrawals (
+        requester_id uuid NOT NULL, request_id uuid NOT NULL,
+        withdrawn_at timestamptz NOT NULL,
+        PRIMARY KEY(requester_id,request_id)
+    );
     """)
 
 

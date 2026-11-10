@@ -12,6 +12,7 @@ import pytest
 
 from mycelial.services.allocation_client import AllocationClient
 from mycelial.services.settings import ServiceFault
+from tests.integration.test_goals_postgres import AllocationCase
 from tests.integration.test_scheduling_postgres import task
 from tests.integration.test_work_postgres import WorkEnvironment
 from tests.integration.test_workers_postgres import allocation_case as _allocation_case
@@ -96,6 +97,7 @@ def test_online_parent_inherits_bounds_and_descendants_race_for_last_unit(
     try:
         unit = client.allocate(child)
         assert unit["inheritedLimits"]["delegationDepth"] == 3
+        assert unit["depth"] == 2
         assert client.allocate(child) == unit
         goal_id = UUID(goal["goalRef"]["goalId"])
         assert goals.read(owner, goal_id)["workBudget"]["requestsUsed"] == 2
@@ -144,9 +146,9 @@ def test_online_parent_inherits_bounds_and_descendants_race_for_last_unit(
 
 
 @pytest.mark.parametrize(
-    "work_environment", [{"acceptance": 60, "candidates": 3, "outstanding": 8}], indirect=True
+    "work_environment", [{"acceptance": 120, "candidates": 3, "outstanding": 8}], indirect=True
 )
-@pytest.mark.parametrize("stop_trigger", ["owner", "security", "expiry"])
+@pytest.mark.parametrize("stop_trigger", ["owner", "security", "expiry", "retry"])
 def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved(
     work_environment: WorkEnvironment,
     stop_trigger: str,
@@ -183,19 +185,24 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
     base, goals, root_owner, _, _, goal = e.disclosure.case
     fixture = base.fixture
     try:
-        if stop_trigger == "expiry":
-            from tests.integration.test_work_postgres import decided, request_with_disclosure
+        from tests.integration.test_work_postgres import (
+            decided,
+            input_with_disclosure,
+            request_with_disclosure,
+        )
 
-            request, permission = request_with_disclosure(
-                e,
-                accept_seconds=60,
-                input_seconds=90,
-                complete_seconds=90,
-            )
-            e.client.deliver(request, disclosure_receipt=permission)
-            parent_id = UUID(decided(e, UUID(request["payload"]["requestId"]))["taskRef"]["taskId"])
-        else:
-            parent_id = task(e)
+        expiring = stop_trigger == "expiry"
+        request, permission = request_with_disclosure(
+            e,
+            accept_seconds=60 if expiring else 120,
+            input_seconds=90 if expiring else 150,
+            complete_seconds=90 if expiring else 240,
+        )
+        e.client.deliver(request, disclosure_receipt=permission)
+        parent_id = UUID(decided(e, UUID(request["payload"]["requestId"]))["taskRef"]["taskId"])
+        if not expiring:
+            delivery, permission = input_with_disclosure(e, e.client.task(parent_id))
+            e.client.deliver(delivery, disclosure_receipt=permission)
     except ServiceFault as error:
         from pathlib import Path
 
@@ -377,11 +384,18 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
 
     class LostReply(WorkClient):
         lost = False
+        attempted = False
+        error_code = "none"
 
         def deliver(
             self, message: dict[str, Any], *, disclosure_receipt: UUID | None = None
         ) -> dict[str, Any]:
-            receipt = super().deliver(message, disclosure_receipt=disclosure_receipt)
+            self.attempted = True
+            try:
+                receipt = super().deliver(message, disclosure_receipt=disclosure_receipt)
+            except ServiceFault as error:
+                self.error_code = error.code
+                raise
             if not self.lost and message["kind"] == "work.request":
                 self.lost = True
                 raise ServiceFault("injected_response_loss")
@@ -434,7 +448,7 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
         restore().start(opaque, content.artifact_id, "echo")
         # The broker absorbs transport failures as uncertainty. This assertion
         # proves the addressed service received the request before its reply was lost.
-        assert outgoing.lost
+        assert outgoing.lost, (outgoing.attempted, outgoing.error_code)
         until = time.monotonic() + 35
         while True:
             result = restore().advance(opaque)
@@ -442,12 +456,32 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
                 break
             time.sleep(0.2)
         assert result["state"] == "accepted", result
-        assert goals.read(root_owner, goal_id)["workBudget"]["requestsUsed"] == 2
-        children = owner_client.children(parent_id)["children"]
-        assert len(children) == 1
+        units_used = 2
+        if stop_trigger == "retry":
+            first = outgoing.task(UUID(result["taskRef"]["taskId"]))
+            while datetime.now(UTC) <= scope.accept_by:
+                time.sleep(0.2)
+            restore().retry(opaque, UUID(first["acceptedTerms"]["requestId"]))
+            until = time.monotonic() + 35
+            while True:
+                result = restore().advance(opaque)
+                if result["state"] == "accepted" or time.monotonic() >= until:
+                    break
+                time.sleep(0.2)
+            assert result["state"] == "accepted" and result["requestCount"] == 2, result
+            units_used = 3
+        assert goals.read(root_owner, goal_id)["workBudget"]["requestsUsed"] == units_used
+        children = owner_client.children(parent_id, limit=1)
+        assert len(children["children"]) == 1
+        if stop_trigger == "retry":
+            following = owner_client.children(parent_id, limit=1, cursor=children["nextCursor"])
+            assert len(following["children"]) == 1
+            assert following["children"][0]["requestId"] != children["children"][0]["requestId"]
+        with pytest.raises(ServiceFault):
+            owner_client.children(parent_id, limit=101)
         assert e.client.task(parent_id)["cancellation"]["childrenStopState"] == "unconfirmed"
         fixture.docker("stop", "--time", "1", base.service_container)
-        if stop_trigger == "owner":
+        if stop_trigger in {"owner", "retry"}:
             owner_client.cancel(
                 parent_id, owner_client.task(parent_id)["revision"], command_id=uuid4()
             )
@@ -466,7 +500,7 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
             time.sleep(0.1)
         assert observed["cancellation"]["state"] == "unconfirmed"
         assert observed["cancellation"]["childrenStopState"] == "unconfirmed"
-        assert AllocationStore(goals, base.gate).outstanding(root_owner, goal_id) == 2
+        assert AllocationStore(goals, base.gate).outstanding(root_owner, goal_id) == units_used
         with pytest.raises(ServiceFault):
             restore().start(opaque, content.artifact_id, "echo")
         # Restart the delegating service while its child is unreachable. No new
@@ -490,7 +524,7 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
         assert owner_client.children(parent_id)["children"][0]["state"] == "finished"
         e.units.reconcile(UUID(parent["acceptedTerms"]["requestUnitRef"]["allocationId"]))
         assert AllocationStore(goals, base.gate).outstanding(root_owner, goal_id) == 0
-        assert goals.read(root_owner, goal_id)["workBudget"]["requestsUsed"] == 2
+        assert goals.read(root_owner, goal_id)["workBudget"]["requestsUsed"] == units_used
     finally:
         for resource in (
             owner_client,
@@ -503,3 +537,105 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
             pools,
         ):
             resource.close()
+
+
+def test_spoofed_allocation_relationships_never_query_parent_authorities(
+    allocation_case: AllocationCase,
+) -> None:
+    from typing import Any
+
+    import rfc8785
+
+    from mycelial.identity import ServiceTokenClient
+    from mycelial.services.allocations import AllocationStore
+    from mycelial.services.work_client import WorkClient
+    from tests.integration.test_goals_postgres import request_binding
+
+    e, goals, owner, requester, provider, goal = allocation_case
+    assert isinstance(e.agent.session, ServiceTokenClient)
+
+    class Parent(WorkClient):
+        def delegation_authority(
+            self, task_id: UUID, *, deadline: float | None = None
+        ) -> dict[str, Any]:
+            raise AssertionError("parent_query_before_relationship_authorization")
+
+    peers = {
+        UUID(agent): Parent(
+            "https://parent.example.test/", UUID(agent), goals.agent, e.agent.session
+        )
+        for agent in (e.fixture.agent_id, e.fixture.second_agent_id)
+    }
+    allocations = AllocationStore(goals, e.gate, parents=peers)
+    binding = request_binding(e, goal)
+    try:
+        spoofed = {
+            **binding,
+            "scope": "accepted_task",
+            "requesterAgentId": e.fixture.second_agent_id,
+            "recipientAgentId": e.fixture.agent_id,
+            "capabilityRef": {**binding["capabilityRef"], "providerAgentId": e.fixture.agent_id},
+            "parentTaskRef": {"agentId": e.fixture.second_agent_id, "taskId": str(uuid4())},
+        }
+        with pytest.raises(ServiceFault, match="forbidden"):
+            allocations.allocate(requester, rfc8785.dumps({"binding": spoofed}))
+        with pytest.raises(ServiceFault, match="not_found"):
+            allocations.claim(
+                provider,
+                rfc8785.dumps(
+                    {
+                        "allocationId": str(uuid4()),
+                        "binding": {
+                            **binding,
+                            "scope": "accepted_task",
+                            "parentTaskRef": {
+                                "agentId": e.fixture.agent_id,
+                                "taskId": str(uuid4()),
+                            },
+                        },
+                    }
+                ),
+            )
+        assert goals.read(owner, UUID(goal["goalRef"]["goalId"]))["workBudget"]["requestsUsed"] == 0
+    finally:
+        for client in peers.values():
+            client.close()
+
+
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 60, "candidates": 3, "outstanding": 8}], indirect=True
+)
+def test_withdrawal_fences_a_delayed_original_request_across_restart(
+    work_environment: WorkEnvironment,
+) -> None:
+    from mycelial.services.allocations import AllocationStore
+    from tests.integration.test_work_postgres import request_with_disclosure
+    from tools.service_fixture import start_service
+
+    e = work_environment
+    base, goals, owner, _, _, goal = e.disclosure.case
+    message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=180)
+    request_id = UUID(message["payload"]["requestId"])
+    withdrawal = {
+        "protocolVersion": "1",
+        "kind": "work.withdraw",
+        "messageId": str(uuid4()),
+        "sentAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "networkId": e.settings.network_id,
+        "senderAgentId": base.agent_settings.instance_id,
+        "recipientAgentId": e.settings.instance_id,
+        "payload": {"requestId": str(request_id)},
+    }
+    receipt = e.client.deliver(withdrawal)
+    assert e.client.deliver(withdrawal) == receipt
+    assert e.client.request(request_id)["decision"] == "withdrawn"
+    e.client.deliver(message, disclosure_receipt=permission)
+    decision = e.client.request(request_id)
+    assert decision["decision"] == "withdrawn" and "taskRef" not in decision
+    e.units.reconcile(UUID(message["payload"]["requestUnitRef"]["allocationId"]))
+    goal_id = UUID(goal["goalRef"]["goalId"])
+    assert AllocationStore(goals, base.gate).outstanding(owner, goal_id) == 0
+    assert goals.read(owner, goal_id)["workBudget"]["requestsUsed"] == 1
+    base.fixture.docker("stop", "--time", "1", e.container)
+    e.container = start_service(base.fixture, e.settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+    assert e.client.request(request_id)["decision"] == "withdrawn"

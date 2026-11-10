@@ -143,7 +143,9 @@ class WorkClient:
             raise ServiceFault("invalid_service_response")
         return result
 
-    def delegation_authority(self, task_id: UUID) -> dict[str, Any]:
+    def delegation_authority(
+        self, task_id: UUID, *, deadline: float | None = None
+    ) -> dict[str, Any]:
         """Read bounded parent state as its recorded original allowance authority."""
         result = authenticated_request(
             self._http,
@@ -155,6 +157,7 @@ class WorkClient:
             200,
             None,
             on_token=self.on_token,
+            deadline=deadline,
         )
         if result["task"]["taskRef"] != {
             "agentId": str(self.provider),

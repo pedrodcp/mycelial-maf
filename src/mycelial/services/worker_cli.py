@@ -22,7 +22,8 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         command.add_argument("--json", action="store_true")
         command.add_argument("--ephemeral", action="store_true")
         if name == "children":
-            command.add_argument("--cursor", type=UUID)
+            command.add_argument("--cursor")
+            command.add_argument("--limit", type=int, default=25)
         if name == "cancel":
             command.add_argument("--expected-revision", type=int, required=True)
             command.add_argument("--command-id", type=UUID, required=True)

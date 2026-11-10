@@ -141,7 +141,7 @@ class ServiceTokenClient:
         """Release the client pool and retain no persisted credential material."""
         self._http.close()
 
-    def fetch_token(self, scope: str) -> BoundAccessToken:
+    def fetch_token(self, scope: str, *, deadline: float | None = None) -> BoundAccessToken:
         """Retry only one explicit AS nonce challenge, with fresh credentials each time."""
         if len(scope) > 4096 or not re.fullmatch(r"[A-Za-z0-9:_-]+(?: [A-Za-z0-9:_-]+)*", scope):
             raise ValueError("invalid_requested_scopes")
@@ -164,6 +164,7 @@ class ServiceTokenClient:
                 headers={
                     "DPoP": create_dpop_proof(self.proof_key, "POST", self.endpoint, nonce=nonce)
                 },
+                deadline=deadline,
             )
             if response.status == 400 and response.data.get("error") == "use_dpop_nonce":
                 nonce = response.headers.get("dpop-nonce")

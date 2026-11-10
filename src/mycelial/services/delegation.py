@@ -10,6 +10,12 @@ from uuid import UUID
 from mycelial.services.settings import ServiceFault
 
 
+def require_delegation_depth(depth: int, limit: int) -> None:
+    """Measure inherited depth from the original goal, including the receiving edge."""
+    if type(depth) is not int or type(limit) is not int or not 1 <= depth <= min(limit, 64):
+        raise ServiceFault("delegation_depth", 403)
+
+
 @dataclass(frozen=True)
 class DelegationBounds:
     """Bind the accepted providers in an original root's recorded ancestry.
@@ -27,8 +33,7 @@ class DelegationBounds:
         """Reject cycles, depth expansion and any extension of the parent's deadline."""
         if recipient in self.providers or len(set(self.providers)) != len(self.providers):
             raise ServiceFault("delegation_cycle", 403)
-        if len(self.providers) >= self.depth_limit:
-            raise ServiceFault("delegation_depth", 403)
+        require_delegation_depth(len(self.providers) + 1, self.depth_limit)
         if complete_by > self.complete_by:
             raise ServiceFault("parent_task_authority_unavailable", 403)
 

@@ -20,6 +20,7 @@ from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.cancellation import TaskCancellation
 from mycelial.services.contracts import validate_record
+from mycelial.services.delegation import require_delegation_depth
 from mycelial.services.delegation_tracker import DelegationTracker
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.disclosure_offers import DisclosureAdmission, DisclosureInbox
@@ -27,7 +28,7 @@ from mycelial.services.peer_access import require_peer
 from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge
+from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body
 from mycelial.services.work_client import WorkClient
 from mycelial.services.work_contracts import WorkContract, WorkContracts
@@ -108,7 +109,7 @@ class WorkStore:
         ).scalar_one_or_none()
         return self.policy.limits(connection, [inherited] if inherited is not None else [])
 
-    def continuation(self, connection: Connection, task: dict[str, Any]) -> None:
+    def continuation(self, connection: Connection, task: dict[str, Any]) -> dict[str, Any]:
         """Recheck accepted authority without requiring a locally executable handler."""
         view = task["record"]
         if view["lifecycle"] != "open" or view["cancellation"]["state"] != "none":
@@ -165,6 +166,7 @@ class WorkStore:
             request["received_at"] + timedelta(seconds=limits["completionSeconds"]),
         ):
             raise ServiceFault("authority_expired", 403)
+        return limits
 
     @staticmethod
     def _identity_data(identity: AuthenticatedIdentity) -> dict[str, Any]:
@@ -439,6 +441,74 @@ class WorkStore:
             self.cancellation.request(connection, row, payload.get("reason", "requester_cancelled"))
             return self._receipt(connection, identity, content, safety=True)
 
+    def _receive_withdrawal(
+        self, identity: AuthenticatedIdentity, message: dict[str, Any], content: bytes
+    ) -> dict[str, Any]:
+        """Close unanswered or delayed requests; accepted tasks retain their separate stop state."""
+        request = UUID(message["payload"]["requestId"])
+        with self.store.pools.control.begin() as connection:
+            sender = require_peer(
+                self.store,
+                connection,
+                identity,
+                "peer:work:request",
+                agent=message["senderAgentId"],
+            )
+            recorded = connection.execute(
+                text(
+                    "SELECT 1 FROM control.inbox WHERE principal_id=:principal "
+                    "AND channel='message' "
+                    "AND source_id=:sender AND external_id=:message"
+                ),
+                {
+                    "principal": identity.principal_id,
+                    "sender": str(sender),
+                    "message": message["messageId"],
+                },
+            ).scalar_one_or_none()
+            if recorded is not None:
+                return self._receipt(connection, identity, content, safety=True)
+            key = {"sender": sender, "request": request}
+            prior = connection.execute(
+                text(
+                    "SELECT 1 FROM control.work_withdrawals WHERE requester_id=:sender "
+                    "AND request_id=:request"
+                ),
+                key,
+            ).scalar_one_or_none()
+            charge_publisher(
+                connection,
+                identity.principal_id,
+                2048 + (1024 if prior is None else 0),
+                len(content),
+            )
+            if prior is None:
+                # A peer cannot create unbounded delayed-message tombstones.
+                # The shared publisher cap and global control cap remain independent.
+                charge(connection, 1024, 0, safety=True)
+                connection.execute(
+                    text(
+                        "INSERT INTO control.work_withdrawals "
+                        "VALUES (:sender,:request,clock_timestamp())"
+                    ),
+                    key,
+                )
+            existing = connection.execute(
+                text(
+                    "SELECT 1 FROM control.work_requests WHERE requester_id=:sender "
+                    "AND request_id=:request"
+                ),
+                key,
+            ).scalar_one_or_none()
+            if existing is not None:
+                row = self._load(connection, sender, request)
+                if row["decision"]["decision"] == "pending":
+                    self._close(connection, row, "withdrawn", "requester_withdrawn")
+                elif row["decision"]["decision"] == "accepted":
+                    task = self._task_row(connection, sender, row["task_id"])
+                    self.cancellation.request(connection, task, "requester_withdrawn")
+            return self._receipt(connection, identity, content, safety=True)
+
     def _receive_input(
         self,
         identity: AuthenticatedIdentity,
@@ -563,6 +633,8 @@ class WorkStore:
                 return known
             if message["kind"] == "task.cancel":
                 return self._receive_cancel(identity, message, content)
+            if message["kind"] == "work.withdraw":
+                return self._receive_withdrawal(identity, message, content)
             if message["kind"] == "task.input":
                 return self._receive_input(identity, message, content, receipt)
         except SQLAlchemyError:
@@ -617,6 +689,11 @@ class WorkStore:
                     decline = "invalid_request"
                 else:
                     raise
+            # Approved application-schema checks run in bounded helper processes.
+            # They must not age the earlier original-authority observation past
+            # its five-second fence. Recheck the same exact permissions, without
+            # extending their deadlines, immediately before durable admission.
+            permission = self._permission(identity, message, receipt)
             with self.store.pools.ordinary.begin() as connection:
                 require_peer(
                     self.store, connection, identity, "peer:work:request", agent=str(sender)
@@ -663,7 +740,16 @@ class WorkStore:
                         "approval_id": None,
                         "task_id": None,
                     }
-                    if now >= ends:
+                    withdrawn = connection.execute(
+                        text(
+                            "SELECT withdrawn_at FROM control.work_withdrawals "
+                            "WHERE requester_id=:sender AND request_id=:request"
+                        ),
+                        {"sender": sender, "request": UUID(request["requestId"])},
+                    ).scalar_one_or_none()
+                    if withdrawn is not None:
+                        decision.update(decision="withdrawn", decidedAt=timestamp(withdrawn))
+                    elif now >= ends:
                         decision.update(decision="expired", decidedAt=timestamp(now))
                     elif decline is not None:
                         decision.update(
@@ -889,6 +975,13 @@ class WorkStore:
                         }
                     ],
                 )
+                try:
+                    require_delegation_depth(claimed.get("depth", 1), limits["delegationDepth"])
+                    if "parentTaskRef" in payload and "depth" not in claimed:
+                        raise ServiceFault("delegation_depth", 403)
+                except ServiceFault:
+                    self._close(connection, row, "declined", "policy_denied")
+                    return
                 issued = datetime.fromisoformat(claimed["issuedAt"])
                 if any(
                     datetime.fromisoformat(payload[key]) > issued + timedelta(seconds=limits[limit])
@@ -1073,6 +1166,28 @@ class WorkStore:
                     },
                 ).scalar_one_or_none()
                 if actual is None:
+                    # A withdrawal can precede a delayed original message. Only
+                    # its immediate requester has a relationship to this tombstone;
+                    # other root relationships require the original bound terms.
+                    withdrawn = connection.execute(
+                        text(
+                            "SELECT withdrawn_at FROM control.work_withdrawals "
+                            "WHERE requester_id=:sender AND request_id=:request"
+                        ),
+                        {"sender": sender, "request": request},
+                    ).scalar_one_or_none()
+                    if withdrawn is not None and (requester is None or requester == sender):
+                        result = {
+                            "requestId": str(request),
+                            "requesterAgentId": str(sender),
+                            "providerAgentId": self.store.settings.instance_id,
+                            "decision": "withdrawn",
+                            "revision": 1,
+                            "decidedAt": timestamp(withdrawn),
+                            "updatedAt": timestamp(withdrawn),
+                        }
+                        validate_record("RequestDecision", result)
+                        return result
                     raise ServiceFault("not_found", 404)
                 row = self._load(connection, actual, request)
                 self._advance(connection, row)

@@ -210,12 +210,16 @@ class WorkRequester:
                     raise ServiceFault("parent_task_authority_unavailable", 403)
                 self.parent_work.continuation(connection, parent)
                 limits = self._limits(connection, scope)
+                retry_record = self._load(connection, scope)
+                retrying = retry_authorization or (
+                    retry_record is not None and "retryOf" in retry_record["record"]
+                )
                 if (
                     view["lifecycle"] != "open"
                     or view["cancellation"]["state"] != "none"
                     or scope.complete_by
                     > datetime.fromisoformat(view["acceptedTerms"]["completeBy"])
-                    or datetime.now(UTC) >= scope.accept_by
+                    or datetime.now(UTC) >= (scope.complete_by if retrying else scope.accept_by)
                     or any(
                         bound > scope.started_at + timedelta(seconds=limits[key])
                         for bound, key in (

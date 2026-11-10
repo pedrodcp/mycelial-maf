@@ -28,6 +28,7 @@ def authenticated_request(
     *,
     on_token: Callable[[str], None] | None = None,
     disclosure_receipt: UUID | None = None,
+    deadline: float | None = None,
 ) -> dict[str, Any]:
     """Sign each invocation afresh without changing its retained business identity."""
     try:
@@ -39,7 +40,7 @@ def authenticated_request(
             token = session.refresh()
             proof = session.proof(token, method, proof_uri)
         else:
-            token = session.fetch_token(scope)
+            token = session.fetch_token(scope, deadline=deadline)
             proof = create_dpop_proof(
                 session.proof_key, method, proof_uri, access_token=token.value
             )
@@ -49,6 +50,7 @@ def authenticated_request(
             method,
             uri,
             content=content,
+            deadline=deadline,
             headers={
                 "Authorization": f"DPoP {token.value}",
                 "DPoP": proof,

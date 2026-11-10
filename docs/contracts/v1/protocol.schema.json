@@ -3481,6 +3481,11 @@
         },
         "inheritedLimits": {
           "$ref": "#/$defs/LimitsProfile"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
         }
       },
       "required": [
@@ -7613,7 +7618,7 @@
         },
         "children": {
           "type": "array",
-          "maxItems": 200,
+          "maxItems": 100,
           "items": {
             "type": "object",
             "properties": {
@@ -7649,16 +7654,14 @@
           }
         },
         "nextCursor": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
         }
       },
       "required": [
         "taskRef",
-        "children",
-        "nextCursor"
+        "children"
       ],
       "additionalProperties": false
     }

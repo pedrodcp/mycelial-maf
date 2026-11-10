@@ -42,6 +42,34 @@ from tools.identity_fixture import create_tls_files
 pytestmark = pytest.mark.acceptance("A58", "A59", "A63", "A81")
 
 
+def test_token_exchange_cannot_reset_an_aggregate_authority_deadline() -> None:
+    attempts: list[str] = []
+
+    async def slow_issuer(request: httpx2.Request) -> httpx2.Response:
+        attempts.append(request.method)
+        await asyncio.sleep(1)
+        return httpx2.Response(503, json={"error": "temporarily_unavailable"})
+
+    client = ServiceTokenClient(
+        "agent-a",
+        "https://issuer.test/token",
+        RSAKey.generate_key(2048, parameters={"kid": "client-a-1"}),
+        ECKey.generate_key("P-256"),
+        transport=httpx2.MockTransport(slow_issuer),
+    )
+    try:
+        started = time.monotonic()
+        with pytest.raises(IdentityDenied):
+            client.fetch_token("peer:task:read", deadline=started + 0.15)
+        assert time.monotonic() - started < 0.8
+        assert attempts == ["POST"]
+        with pytest.raises(IdentityDenied):
+            client.fetch_token("peer:task:read", deadline=started)
+        assert attempts == ["POST"]
+    finally:
+        client.close()
+
+
 def test_token_exchange_kills_stalled_resolver_within_total_deadline() -> None:
     children: list[asyncio.subprocess.Process] = []
     spawn = asyncio.create_subprocess_exec

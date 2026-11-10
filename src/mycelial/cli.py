@@ -147,7 +147,9 @@ def main() -> int:
                     elif args.operation == "scheduling":
                         view = worker_client.scheduling(args.task_id)
                     elif args.operation == "children":
-                        view = worker_client.children(args.task_id, cursor=args.cursor)
+                        view = worker_client.children(
+                            args.task_id, cursor=args.cursor, limit=args.limit
+                        )
                     elif args.operation == "recovery":
                         view = worker_client.recovery(args.task_id)
                     elif args.operation == "cancel":

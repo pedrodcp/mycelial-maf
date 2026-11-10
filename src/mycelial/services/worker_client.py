@@ -13,8 +13,10 @@ from mycelial.identity._http import IdentityHttp
 from mycelial.identity._wire import canonical_uri
 from mycelial.identity.human import HumanLogin
 from mycelial.identity.models import IdentityUnavailable
+from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 from mycelial.services.transport import authenticated_request
+from mycelial.services.wire import PageRequest
 
 
 class WorkerClient:
@@ -125,13 +127,14 @@ class WorkerClient:
             raise ServiceFault("invalid_service_response")
         return result
 
-    def children(self, task: UUID, *, cursor: UUID | None = None) -> dict[str, Any]:
+    def children(self, task: UUID, *, limit: int = 25, cursor: str | None = None) -> dict[str, Any]:
         """Read bounded owner-only child progress; task identities grant no authority."""
         result = authenticated_request(
             self._http,
             self.session,
             "GET",
-            f"{self.base}/{task}/children" + (f"?cursor={cursor}" if cursor else ""),
+            f"{self.base}/{task}/children?"
+            + PageQuery(PageRequest(limit, cursor)).query_string(directory=False),
             "owner:records:read",
             "DelegationProgress",
             200,

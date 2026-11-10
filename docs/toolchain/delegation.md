@@ -18,7 +18,8 @@ accepted parent + retained original provenance + current local policy
 
 The root obtains current parent state from operator-configured HTTPS endpoints,
 not URLs in received references. Each accepted ancestor must remain open and
-permitted; the whole observation expires after five seconds. The root checks its
+permitted; the whole observation expires after five seconds. Token acquisition and all ancestor HTTP reads share the same monotonic five-second
+deadline. Exact caller/binding authority is checked before this I/O. The root checks its
 own recorded allocations and exact accepted terms. Missing endpoint, stale
 membership, unavailable authority or missing acceptance evidence blocks new work.
 A retained acceptance observation alone is insufficient.
@@ -34,7 +35,8 @@ acceptance/input windows fit inside that fixed completion boundary.
 
 Limits tighten through root, ancestor and receiving-owner profiles. A claimed
 allocation carries its inherited profile; admission pins effective numeric limits
-in `control.task_limits`. Current policy can tighten these again. Increased policy
+in `control.task_limits`. The receiver checks the root-issued depth against its
+own tighter depth limit before acceptance. Current policy can tighten these again. Increased policy
 limits cannot widen a previously accepted inherited profile. Previously accepted
 tasks without that evidence remain executable under existing guards but cannot
 start delegation. Original root suspension/achievement can permit accepted-task
@@ -55,15 +57,18 @@ mycelial task children --profile OWNER_PROFILE --url OWNER_CONTROL_ORIGIN \
   --agent-id AGENT_UUID --task-id PARENT_TASK_UUID --json
 ```
 
-`WorkerClient.children(parent, cursor=...)` returns up to 200 safe child control
-records and a UUID `nextCursor`. Only the parent's owner can use this surface.
+`WorkerClient.children(parent, limit=25, cursor=...)` returns 25 safe child control records by default (maximum 100) and an opaque
+`nextCursor` bound to the caller, network and parent resource. Only the parent's owner can use this surface.
 Immediate requesters and the original root may read bound request/task control
 state; neither gains access to raw input/results. Only the original root may read
 the parent-authority projection. Sibling/unrelated identities gain no relationship.
 
 The service's rotating reconciliation driver reads four children per batch,
 retaining every candidate/retry attempt. Before stopping I/O it persists a stable
-withdrawal or cancellation message. An unknown acceptance is withdrawn; if later
+withdrawal or cancellation message. A bounded durable withdrawal tombstone also
+fences an original request that arrives later; exact retransmissions remain
+idempotent. Tombstones and their receipts consume both per-publisher and global
+storage quotas. An unknown acceptance is withdrawn; if later
 found accepted, cancellation targets the real provider task. Cancellation, expiry
 and known policy/membership restrictions propagate recursively through each
 provider's recorded children. A delegated provider independently checks restrictions
@@ -80,7 +85,9 @@ external effects are not rolled back.
 callers cannot assert an outcome. Shared reservations remain held for unknown
 acceptance or unsettled execution/descendants. The installed owner compatibility
 method `AllocationStore.outstanding(owner, goal)` reports their count, never a
-portable capacity permit. Released reservations do not refund charged request units.
+portable capacity permit. Provider stopping observations remain separate if the root is unavailable; the
+driver keeps retrying root reconciliation. Released reservations do not refund
+charged request units.
 
 ## Installation and validation boundary
 

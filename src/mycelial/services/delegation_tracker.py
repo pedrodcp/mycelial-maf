@@ -12,6 +12,7 @@ from sqlalchemy import Connection, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import task_settled
+from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -28,7 +29,7 @@ class DelegationTracker:
         self.task_after: UUID | None = None
 
     @staticmethod
-    def _attempts(connection: Connection, parent: UUID, after: UUID | None) -> list[Any]:
+    def _attempts(connection: Connection, parent: UUID, after: UUID, limit: int) -> list[Any]:
         return list(
             connection.execute(
                 text(
@@ -37,16 +38,17 @@ class DelegationTracker:
                     "JOIN control.work_searches s USING(goal_id,operation_id) "
                     "WHERE s.record->'parentTaskRef'->>'taskId'=:parent "
                     "AND (CAST(:after AS uuid) IS NULL OR a.action_id>CAST(:after AS uuid)) "
-                    "ORDER BY a.action_id LIMIT 201"
+                    "ORDER BY a.action_id LIMIT :limit"
                 ),
-                {"parent": str(parent), "after": after},
+                {"parent": str(parent), "after": after, "limit": limit},
             ).mappings()
         )
 
     def progress(
-        self, identity: AuthenticatedIdentity, parent: UUID, after: UUID | None = None
+        self, identity: AuthenticatedIdentity, parent: UUID, query: PageQuery | None = None
     ) -> dict[str, Any]:
         """Expose child control progress only to the parent's authorised owner."""
+        query = query or PageQuery()
         with self.store.pools.control.begin() as connection:
             self.work.policy._lock_authority(connection)
             self.store.authorize(
@@ -54,9 +56,12 @@ class DelegationTracker:
             )
             self.store.assert_identity_current(connection, identity)
             task = self.work.cancellation.load(connection, parent)
-            rows = self._attempts(connection, parent, after)
+            network = UUID(self.store.settings.network_id)
+            kind = f"children:{self.store.settings.instance_id}:{parent}"
+            after = query.after(identity.principal_id, network, kind)
+            rows = self._attempts(connection, parent, after, query.page.limit + 1)
             children = []
-            for row in rows[:200]:
+            for row in rows[: query.page.limit]:
                 record = row["record"]
                 child = {
                     "requestId": str(row["request_id"]),
@@ -69,11 +74,17 @@ class DelegationTracker:
                 if "childTaskRef" in record:
                     child["taskRef"] = record["childTaskRef"]
                 children.append(child)
-            result = {
+            result: dict[str, Any] = {
                 "taskRef": task["record"]["taskRef"],
                 "children": children,
-                "nextCursor": str(rows[199]["action_id"]) if len(rows) > 200 else None,
             }
+            if len(rows) > query.page.limit:
+                result["nextCursor"] = query.cursor(
+                    rows[query.page.limit - 1]["action_id"],
+                    identity.principal_id,
+                    network,
+                    kind,
+                )
             validate_record("DelegationProgress", result)
             return result
 
@@ -89,7 +100,9 @@ class DelegationTracker:
                         "FROM control.work_attempts a "
                         "JOIN control.work_searches s USING(goal_id,operation_id) "
                         "WHERE s.record ? 'parentTaskRef' AND "
-                        "COALESCE(a.record->>'childState','') NOT IN ('finished','never_accepted') "
+                        "(COALESCE(a.record->>'childState','') "
+                        "NOT IN ('finished','never_accepted') "
+                        "OR a.record->>'rootReconciled'='false') "
                         "AND (CAST(:after AS uuid) IS NULL OR a.action_id>CAST(:after AS uuid)) "
                         "ORDER BY a.action_id LIMIT 4"
                     ),
@@ -156,7 +169,7 @@ class DelegationTracker:
             row = self._load(connection, parent, action)
             message, record = row["message"], dict(row["record"])
             stopping = task["record"]["cancellation"]["state"] != "none"
-            if not stopping:
+            if not stopping and task["record"]["lifecycle"] == "open":
                 try:
                     self.work.continuation(connection, task)
                 except ServiceFault as error:
@@ -228,25 +241,42 @@ class DelegationTracker:
             child_view = client.task(UUID(task_ref["taskId"]))
             child_state = "finished" if task_settled(child_view) else "accepted"
         unit = message["payload"].get("requestUnitRef")
+        root_reconciled = unit is None
         if unit is not None:
             root = self.work.roots.get(UUID(unit["authorityAgentId"]))
-            if root is None:
-                raise ServiceFault("allocation_authority_unavailable")
-            root.reconcile(UUID(unit["allocationId"]))
+            if root is not None:
+                try:
+                    root.reconcile(UUID(unit["allocationId"]))
+                    root_reconciled = True
+                except ServiceFault:
+                    # Provider stopping and the root's capacity observation are
+                    # independent. Keep retrying the latter without erasing the former.
+                    pass
         with self.store.pools.control.begin() as connection:
             self.work.fence(connection, generation)
             self.work.policy._lock_authority(connection)
             current = self._load(connection, parent, action)
             record = dict(current["record"])
             record["childState"] = child_state
+            record["rootReconciled"] = root_reconciled
             if task_ref is not None:
                 record["childTaskRef"] = task_ref
             self._save(connection, action, record)
             task = self.work.cancellation.load(connection, parent)
+            prior_children = task["record"]["cancellation"]["childrenStopState"]
             self.work.cancellation.children_state(connection, task)
-            task["record"]["revision"] += 1
-            self.work._save_task(connection, task)
-            self.work.cancellation.settle_pending(connection, task)
+            cancellation = task["record"]["cancellation"]
+            if cancellation["childrenStopState"] != prior_children:
+                task["record"].update(
+                    revision=task["record"]["revision"] + 1,
+                    updatedAt=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                )
+                self.work._save_task(connection, task)
+            if cancellation["state"] == "requested" or (
+                cancellation["state"] == "unconfirmed"
+                and cancellation["childrenStopState"] == "confirmed"
+            ):
+                self.work.cancellation.settle_pending(connection, task)
 
     def _message(self, recipient: UUID, kind: str, payload: dict[str, Any]) -> dict[str, Any]:
         result = {
