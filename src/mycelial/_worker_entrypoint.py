@@ -13,6 +13,10 @@ def main() -> None:
     resource.setrlimit(resource.RLIMIT_FSIZE, (16777216, 16777216))
     if sys.platform.startswith("linux"):
         resource.setrlimit(resource.RLIMIT_AS, (256 * 1048576, 256 * 1048576))
+    if len(sys.argv) == 3 and sys.argv[2] == "--decision":
+        from mycelial.worker_channel import prepare_decision_channel
+
+        prepare_decision_channel()
     runpy.run_path(sys.argv[1], run_name="__main__")
 
 

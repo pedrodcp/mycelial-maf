@@ -145,6 +145,15 @@ def environment(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, 
     decision["role"] = "policy_check"
     decision.pop("capabilityRef")
     decision["handlerRef"] = definition_reference(decision)
+    from mycelial.decisions import OUTPUT_SCHEMAS
+
+    decisions = {}
+    for role in OUTPUT_SCHEMAS:
+        selected = copy.deepcopy(decision)
+        selected["role"] = role
+        selected["handlerRef"]["name"] = "restricted-" + role
+        selected["handlerRef"] = definition_reference(selected)
+        decisions[role] = selected
     path = directory / "catalog.json"
     path.write_text(
         json.dumps(
@@ -156,11 +165,14 @@ def environment(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, 
                         "python": "/usr/local/bin/python",
                         "script": "/fixture.py",
                     },
-                    {
-                        "registration": decision,
-                        "python": "/usr/local/bin/python",
-                        "script": "/fixture.py",
-                    },
+                    *[
+                        {
+                            "registration": selected,
+                            "python": "/usr/local/bin/python",
+                            "script": "/fixture.py",
+                        }
+                        for selected in [decision, *decisions.values()]
+                    ],
                 ],
             }
         )
@@ -194,6 +206,10 @@ def environment(tmp_path_factory: pytest.TempPathFactory) -> Iterator[dict[str, 
             catalog=catalog,
             handler=next(iter(catalog.handlers.values())),
             decision=catalog.handlers[decision["handlerRef"]["sha256"]],
+            decisions={
+                role: catalog.handlers[selected["handlerRef"]["sha256"]]
+                for role, selected in decisions.items()
+            },
             client=client("agent"),
             other=client("other"),
             unregistered=client("unregistered"),
@@ -439,6 +455,105 @@ def test_decision_role_cannot_obtain_action_scope(environment: dict[str, Any]) -
     )
     assert outcome.execution == "failed"
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "role,output",
+    [
+        ("policy_check", {"effect": "allow", "reasonCode": "checked"}),
+        ("planning_condition", {"outcome": "matched", "reasonCode": "checked"}),
+        ("goal_check", {"outcome": "not_matched", "reasonCode": "checked"}),
+        ("schema_validator", {"state": "passed", "reasonCode": "checked"}),
+        ("result_validator", {"state": "unverified", "reasonCode": "no_evidence"}),
+        (
+            "planner",
+            {
+                "steps": [
+                    {
+                        "stepId": "one",
+                        "kind": "capability",
+                        "capabilityName": "echo",
+                        "dependencies": [],
+                        "inputBindings": [],
+                    }
+                ]
+            },
+        ),
+        (
+            "adapter",
+            {
+                "adapterRef": {"name": "installed", "version": "1", "sha256": "b" * 64},
+                "path": "/reviewed",
+                "parameters": {},
+            },
+        ),
+        ("ranker", {"orderedCandidates": []}),
+    ],
+)
+def test_fixed_decision_outputs_use_real_rootless_workers(
+    environment: dict[str, Any], role: str, output: dict[str, Any]
+) -> None:
+    from mycelial.decisions import DecisionRunner
+    from mycelial.services.worker_catalog import WorkerHandler
+    from tests.test_decisions import operations
+
+    registry, reference = operations()
+    if role == "adapter":
+        output = dict(output, adapterRef=reference)
+
+    handler = environment["decisions"][role]
+    specification = job(environment)
+    specification.update(role=role, handlerRef=handler.registration["handlerRef"])
+    specification.pop("contractRef")
+    result = DecisionRunner(RestrictedProcess(environment["client"]), operations=registry).run(
+        WorkerHandler(handler.registration, handler, ()),
+        specification,
+        {"mode": "echo", "value": output, "candidateIds": []},
+        guard=lambda: None,
+    )
+    assert result.state == "valid"
+    assert result.output == output
+
+
+@pytest.mark.parametrize("mode", ["wrong_generation", "wrong_job", "replayed_sequence"])
+def test_stale_decision_channels_never_create_trusted_results(
+    environment: dict[str, Any], mode: str
+) -> None:
+    from mycelial.decisions import DecisionRunner
+    from mycelial.services.worker_catalog import WorkerHandler
+
+    handler = environment["decisions"]["policy_check"]
+    specification = job(environment)
+    specification.update(role="policy_check", handlerRef=handler.registration["handlerRef"])
+    specification.pop("contractRef")
+    result = DecisionRunner(RestrictedProcess(environment["client"])).run(
+        WorkerHandler(handler.registration, handler, ()),
+        specification,
+        {"mode": mode},
+        guard=lambda: None,
+    )
+    assert result.state == "deny"
+    assert result.output is None
+
+
+def test_decision_timer_survives_runtime_disconnect(environment: dict[str, Any]) -> None:
+    handler = environment["decisions"]["policy_check"]
+    specification = job(environment, seconds=30)
+    specification.update(role="policy_check", handlerRef=handler.registration["handlerRef"])
+    specification.pop("contractRef")
+    started = time.monotonic()
+    launched = environment["client"].call(
+        "launch", {"job": specification, "input": {"mode": "slow"}}
+    )
+    deadline = started + 12
+    response = environment["client"].call("poll", launched)
+    while "outcome" not in response and time.monotonic() < deadline:
+        time.sleep(0.1)
+        response = environment["client"].call("poll", launched)
+    assert response["outcome"]["execution"] == "failed"
+    assert response["outcome"]["reason"] == "deadline_elapsed"
+    assert "worker_instance" in response["outcome"]
+    assert time.monotonic() - started < 12
 
 
 def test_launcher_restart_blocks_uncertain_launch_and_never_repeats_job(

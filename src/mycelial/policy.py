@@ -11,7 +11,7 @@ import json
 import math
 import re
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from types import MappingProxyType
@@ -179,7 +179,11 @@ def validate_policy(
     """Validate a complete immutable policy without activating or running its checks."""
     body = bounded_model(value)
     validate_record("PolicyDefinition", body)
-    if type(body["schemaVersion"]) is not int or len(body["rules"]) > 128:
+    if (
+        type(body["schemaVersion"]) is not int
+        or len(body["rules"]) > 128
+        or len(body["customChecks"]) > 8
+    ):
         raise ServiceFault("invalid_request", 400)
     rule_ids: set[str] = set()
     for rule in body["rules"]:
@@ -267,6 +271,8 @@ def evaluate_policy(
     operation: str,
     trusted_facts: Mapping[str, Any],
     registry: PolicyRegistry = DEFAULT_REGISTRY,
+    *,
+    custom_check: Callable[[dict[str, str]], bool] | None = None,
 ) -> PolicyDecision:
     """Evaluate installed trusted facts; no HTTP caller supplies this mapping.
 
@@ -285,10 +291,13 @@ def evaluate_policy(
             if operation in rule["operations"] and _matches(rule["when"], trusted_facts)
         ]
         ids = tuple(rule["ruleId"] for rule in matched)
-        if body["customChecks"]:
-            return PolicyDecision("deny", "custom_check_unavailable", ids)
         if not matched or any(rule["effect"] == "deny" for rule in matched):
             return PolicyDecision("deny", "policy_denied", ids)
+        if body["customChecks"]:
+            if custom_check is None:
+                return PolicyDecision("deny", "custom_check_unavailable", ids)
+            if not all(custom_check(reference) is True for reference in body["customChecks"]):
+                return PolicyDecision("deny", "custom_check_denied", ids)
         if any(rule["effect"] == "require_approval" for rule in matched):
             return PolicyDecision("require_approval", "owner_approval_required", ids)
         return PolicyDecision("allow", "policy_allowed", ids)

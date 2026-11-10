@@ -61,6 +61,23 @@ def test_partial_trailing_frame_cannot_turn_into_success(tmp_path: Path) -> None
     assert result.execution == "failed"
 
 
+def test_decision_worker_rejects_actions_even_with_accidental_callback(tmp_path: Path) -> None:
+    handler = installed(
+        tmp_path,
+        "from mycelial.worker_channel import JobChannel\n"
+        "channel = JobChannel.connect()\nchannel.action({'operation': 'forbidden'})\n"
+        "channel.result({'effect': 'allow'})\n",
+    )
+    specification = job()
+    specification["role"] = "policy_check"
+    actions: list[Any] = []
+    outcome = TrustedProcess().run(
+        handler, specification, {}, action=lambda proposal: actions.append(proposal)
+    )
+    assert actions == []
+    assert outcome.execution == "failed"
+
+
 def test_supervisor_deadline_stops_worker_that_never_reads_input(tmp_path: Path) -> None:
     import time
 

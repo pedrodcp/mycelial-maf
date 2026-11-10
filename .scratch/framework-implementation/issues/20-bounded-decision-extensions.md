@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 15
 Milestone: M3
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/20-bounded-decision-extensions`; implementation in progress.
+Updated: 2026-11-10
 
 **What to build:** An owner can activate installed decision extensions whose bounded typed output informs policy or planning without acquiring work-action authority.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-10: Claimed from integrated `develop` at `0b6aea0`. User approves explicit adapter/ranker roles and versioned fixed output profile, at installed decision execution/activation and Linux launcher compatibility seams. Stop at PR creation. No hosted Actions.

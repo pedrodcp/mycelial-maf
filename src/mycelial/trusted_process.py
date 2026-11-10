@@ -78,6 +78,9 @@ class TrustedProcess:
             if remaining <= 0:
                 raise ServiceFault("authority_expired", 403)
             deadline = time.monotonic() + remaining
+            complete_deadline = deadline
+            if "decisionSeconds" in job:
+                deadline = min(deadline, time.monotonic() + 5)
             if guard is not None:
                 guard()
         except ServiceFault as error:
@@ -99,6 +102,11 @@ class TrustedProcess:
                     "mycelial._worker_supervisor",
                     str(script),
                     job["completeBy"],
+                    *(
+                        [str(job["decisionSeconds"]), job["jobId"], str(job["generation"])]
+                        if "decisionSeconds" in job
+                        else []
+                    ),
                 ],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
@@ -142,6 +150,7 @@ class TrustedProcess:
                 buffer = bytearray()
                 output: Any = None
                 has_result = False
+                ready = "decisionSeconds" not in job
                 action_tokens, action_updated = 40.0, time.monotonic()
                 with selectors.DefaultSelector() as selector:
                     selector.register(process.stdout, selectors.EVENT_READ)
@@ -181,7 +190,12 @@ class TrustedProcess:
                             del buffer[: 4 + length]
                             if has_result:
                                 raise ServiceFault("invalid_worker_frame", 400)
-                            if frame["kind"] == "result":
+                            if frame["kind"] == "ready" and not ready:
+                                ready = True
+                                deadline = min(
+                                    complete_deadline, time.monotonic() + job["decisionSeconds"]
+                                )
+                            elif frame["kind"] == "result" and ready:
                                 has_result, output = (
                                     True,
                                     unstage(frame["payload"], Path(directory)),
@@ -190,7 +204,11 @@ class TrustedProcess:
                                     stream.output_bytes += len(rfc8785.dumps(output))
                                     if stream.output_bytes > OUTPUT_BYTES:
                                         raise ServiceFault("payload_too_large", 413)
-                            elif frame["kind"] == "action_request" and action is not None:
+                            elif (
+                                frame["kind"] == "action_request"
+                                and job.get("role", "capability") == "capability"
+                                and action is not None
+                            ):
                                 current = time.monotonic()
                                 action_tokens = min(
                                     40.0, action_tokens + 20 * (current - action_updated)

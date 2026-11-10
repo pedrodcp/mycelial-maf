@@ -1,5 +1,8 @@
 # Mycelial contract design v1
 
+The additive [decision extension profile v1](decision-extensions.md) records ticket
+20's approved fixed decision outputs, explicit adapter/ranker roles and job timing.
+
 Design status: Q1–Q7 closed on 2026-11-05; specification artifacts verified.
 Application implementation, deployed security and release measurements are pending.
 Protocol version: `1`. This is not a software release or implemented service.

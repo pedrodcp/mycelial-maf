@@ -21,6 +21,16 @@ from mycelial.services.wire import decode_body, decode_value
 from mycelial.worker_limits import FRAME_BYTES as FRAME_BYTES
 from mycelial.worker_limits import OUTPUT_BYTES as OUTPUT_BYTES
 
+_DECISION_CHANNEL: JobChannel | None = None
+
+
+def prepare_decision_channel() -> None:
+    """Finish trusted channel setup before the host starts the decision time budget."""
+    global _DECISION_CHANNEL
+    _DECISION_CHANNEL = JobChannel.connect()
+    sys.stdout.buffer.write(_DECISION_CHANNEL.stream.encode("ready", {}))
+    sys.stdout.buffer.flush()
+
 
 def _require_utf8(content: bytes) -> None:
     # json.loads(bytes) also accepts UTF-16/32 and BOMs; this channel does not.
@@ -172,6 +182,8 @@ class JobChannel:
     @classmethod
     def connect(cls) -> JobChannel:
         """Accept the initial bound job input; identifiers alone grant no remote authority."""
+        if _DECISION_CHANNEL is not None:
+            return _DECISION_CHANNEL
         content = read_frame(sys.stdin.buffer)
         frame = decode_body(content)
         stream = FrameStream(frame["jobId"], frame["generation"])
