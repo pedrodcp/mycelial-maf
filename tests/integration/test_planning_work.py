@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import platform
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -17,7 +19,7 @@ from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.planning import PlanningStore, StepEvidence
 from mycelial.services.requester import WorkPeer, WorkRequester
 from mycelial.services.settings import ServiceFault
-from mycelial.services.worker_catalog import WorkerCatalog
+from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
 from tests.integration.test_work_postgres import WorkEnvironment
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
 from tests.integration.test_work_postgres import authority_environment as _authority_environment
@@ -130,7 +132,24 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     policies.register("planning_method", method, command_id=uuid4())
     policies.change("planning_method", method["definitionRef"], 0, command_id=uuid4())
     observations: dict[str, StepEvidence] = {}
-    catalog = WorkerCatalog(None)
+
+    class PausingCatalog(WorkerCatalog):
+        """Let the harness interleave a revision before the installed check executes."""
+
+        pause = False
+        entered = Event()
+        proceed = Event()
+
+        def decision(self, reference: dict[str, Any]) -> WorkerHandler:
+            handler = super().decision(reference)
+            if self.pause:
+                self.pause = False
+                self.entered.set()
+                if not self.proceed.wait(5):
+                    raise ServiceFault("synthetic_check_timeout")
+            return handler
+
+    catalog = PausingCatalog(None)
     catalog.decisions[registration["handlerRef"]["sha256"]] = checker
     runtime = PlanningStore(
         goals,
@@ -157,6 +176,27 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
         ).artifact_id
 
     artifact = stage({"message": "hello"})
+    from mycelial.services.reassessment import GoalController
+
+    unused_goal = uuid4()
+    goals.submit(
+        owner,
+        rfc8785.dumps(
+            dict(
+                commandId=str(uuid4()),
+                goalId=str(unused_goal),
+                goalTypeRef=goal_type["definitionRef"],
+            )
+        ),
+    )
+    runtime.plan(owner, unused_goal)
+    unused = runtime.prepare_step(owner, unused_goal, "sub/first", artifact)
+    unused_controller = GoalController(runtime, owner, needs_revision=lambda *_: True)
+    unused_controller.wake(unused_goal)
+    assert unused_controller.tick(unused_goal)
+    runtime.abandon_step(owner, unused)
+    with pytest.raises(ServiceFault, match="plan_step_closed"):
+        runtime.prepare_step(owner, unused_goal, "sub/first", artifact)
     with pytest.raises(ServiceFault, match="plan_input_mismatch"):
         runtime.prepare_step(owner, identifier, "sub/first", stage({"message": "substituted"}))
     session = runtime.prepare_step(owner, identifier, "sub/first", artifact)
@@ -197,8 +237,6 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     assert runtime.dispatch(session, requester)["taskRef"] == result["taskRef"]
     assert goals.read(owner, identifier)["workBudget"]["requestsUsed"] == 1
     # A changed plan retains the exact already accepted operation and contract.
-    from mycelial.services.reassessment import GoalController
-
     previous_session = session
     controller = GoalController(runtime, owner, needs_revision=lambda *_: True)
     controller.wake(identifier)
@@ -253,8 +291,18 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
         result["taskRef"], True, True, True, False, {"message": "hello"}
     )
     assert runtime.ready(owner, identifier) == ["sub", "probe"]
-    assert runtime.check_subgoal(owner, identifier, "sub") == "matched"
+    catalog.pause = True
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        checking = pool.submit(runtime.check_subgoal, owner, identifier, "sub")
+        assert catalog.entered.wait(5)
+        try:
+            controller.wake(identifier)
+            assert controller.tick(identifier)
+        finally:
+            catalog.proceed.set()
+        assert checking.result(timeout=10) == "matched"
     assert runtime.ready(owner, identifier) == ["after", "probe"]
+    session = runtime.prepare_step(owner, identifier, "sub/first", artifact)
     after = runtime.prepare_step(owner, identifier, "after", artifact)
     policies.change(
         "planning_method", method["definitionRef"], 1, command="revoke", command_id=uuid4()
@@ -301,7 +349,7 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     assert runtime.read(owner, identifier) == current
     retained = goals.read(owner, identifier)
     assert retained["workBudget"]["requestsUsed"] == 1
-    assert retained["workBudget"]["revisionsUsed"] == 3
+    assert retained["workBudget"]["revisionsUsed"] == 4
     assert (
         e.client.task(UUID(result["taskRef"]["taskId"]))["acceptedTerms"] == task["acceptedTerms"]
     )

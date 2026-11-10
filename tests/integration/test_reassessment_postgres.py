@@ -305,3 +305,33 @@ def test_expired_and_unsubscribed_events_cannot_trigger_work(environment: Enviro
     assert controller.ingest()
     assert not controller.tick(identifier)
     assert planner.goals.read(e.identity, identifier)["workBudget"]["revisionsUsed"] == 1
+
+
+def test_reassessment_cannot_exceed_the_owner_revision_allowance(environment: Environment) -> None:
+    from mycelial.services.reassessment import GoalController
+
+    e = environment
+    _, definition = goal(e)
+    activate_method(e, definition, [step("only")])
+    planner = PlanningStore(GoalStore(e.store.store))
+    identifier = uuid4()
+    planner.goals.submit(
+        e.identity,
+        rfc8785.dumps(
+            dict(
+                commandId=str(uuid4()),
+                goalId=str(identifier),
+                goalTypeRef=definition["definitionRef"],
+                revisionLimit=1,
+            )
+        ),
+    )
+    first = planner.plan(e.identity, identifier)
+    controller = GoalController(planner, e.identity, needs_revision=lambda *_: True)
+    controller.wake(identifier)
+    assert controller.tick(identifier)
+    assert planner.read(e.identity, identifier) == first
+    retained = planner.goals.read(e.identity, identifier)
+    assert retained["workBudget"]["revisionsUsed"] == 1
+    assert retained["workBudget"]["requestsUsed"] == 0
+    assert "revision_allowance_exhausted" in retained["blockers"]

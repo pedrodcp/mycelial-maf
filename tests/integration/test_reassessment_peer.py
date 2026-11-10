@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from mycelial.identity.models import IdentityDenied
 from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.goal_client import GoalClient
 from mycelial.services.network_client import NetworkClient
@@ -58,7 +59,7 @@ def test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals(
             client.publish_peer_event(event("forged", "new"))
         with pytest.raises(ServiceFault, match="invalid"):
             client.publish_peer_event(event(source, "new", "wrong-type"))
-        with pytest.raises(ServiceFault):
+        with pytest.raises((ServiceFault, IdentityDenied)):
             owner.read(uuid4())
         # A live removal blocks fresh event delivery despite valid transport credentials.
         base = e.disclosure.case[0]

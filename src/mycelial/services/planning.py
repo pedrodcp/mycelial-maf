@@ -728,13 +728,7 @@ class PlanningStore:
                 connection, run["goal_id"], row["operation_id"], current=search.get("actionId")
             )
             if settled and not row["released"]:
-                connection.execute(
-                    text(
-                        "UPDATE control.plan_steps SET released=true "
-                        "WHERE attempt_id=:id AND step_id=:step"
-                    ),
-                    {"id": run["attempt_id"], "step": name},
-                )
+                self._release_step(connection, run["attempt_id"], name)
             elif not row["released"]:
                 occupied += 1
             if observed.execution_completed and observed.schema_passed:
@@ -1052,11 +1046,8 @@ class PlanningStore:
             ) != digest(value):
                 state = "unverified"
             connection.execute(
-                text(
-                    "UPDATE control.plan_checks SET state=:state WHERE attempt_id=:id AND "
-                    "step_id=:step"
-                ),
-                {"id": run["attempt_id"], "step": identifier, "state": state},
+                text("UPDATE control.plan_checks SET state=:state WHERE invocation_id=:invocation"),
+                {"invocation": invocation, "state": state},
             )
         return state
 
@@ -1110,7 +1101,9 @@ class PlanningStore:
         """Release only admission capacity; the operation and its cumulative charges remain."""
         connection.execute(
             text(
-                "UPDATE control.plan_steps SET released=true WHERE attempt_id=:id AND step_id=:step"
+                "UPDATE control.plan_steps SET released=true WHERE operation_id=("
+                "SELECT operation_id FROM control.plan_steps "
+                "WHERE attempt_id=:id AND step_id=:step)"
             ),
             {"id": attempt, "step": identifier},
         )
