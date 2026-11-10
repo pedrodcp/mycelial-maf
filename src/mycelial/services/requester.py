@@ -71,6 +71,7 @@ class WorkSearchScope:
     complete_by: datetime
     parent_task_id: UUID | None = None
     expected_contract: dict[str, Any] | None = None
+    dispatch_guard: Callable[[Connection], None] | None = None
 
 
 @dataclass(frozen=True)
@@ -203,6 +204,8 @@ class WorkRequester:
             or not scope.accept_by <= scope.input_due_by <= scope.complete_by
         ):
             raise ServiceFault("context_unavailable", 403)
+        if dispatch and scope.dispatch_guard is not None:
+            scope.dispatch_guard(connection)
         if scope.parent_task_id is not None:
             parent = self._parent(connection, scope)
             if dispatch:

@@ -13,6 +13,7 @@ import pytest
 import rfc8785
 
 from mycelial.policy import definition_reference
+from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.planning import PlanningStore, StepEvidence
 from mycelial.services.requester import WorkPeer, WorkRequester
 from mycelial.services.settings import ServiceFault
@@ -39,7 +40,7 @@ pytestmark = [
 ]
 
 
-@pytest.mark.parametrize("work_environment", [90], indirect=True)
+@pytest.mark.parametrize("work_environment", [{"acceptance": 90, "planner": 10}], indirect=True)
 def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     work_environment: WorkEnvironment,
 ) -> None:
@@ -47,7 +48,7 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     base, goals, owner, peer, _, _ = e.disclosure.case
     policies = e.disclosure.policies
     checker = installed(
-        base.fixture.directory, "goal_check", "{'state': 'matched', 'reasonCode': 'ok'}"
+        base.fixture.directory, "goal_check", "{'outcome': 'matched', 'reasonCode': 'ok'}"
     )
     registration = checker.registration
     registration["handlerRef"]["name"] += uuid4().hex
@@ -110,6 +111,8 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
         "dependencies": [],
         "inputBindings": [],
     }
+    probe = dict(first)
+    probe["stepId"] = "probe"
     method: dict[str, Any] = {
         "definitionRef": {
             "name": "planned-method-" + uuid4().hex,
@@ -119,7 +122,7 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
         "goalTypeRef": goal_type["definitionRef"],
         "conditionRefs": [],
         "preference": 0,
-        "steps": [subgoal, second],
+        "steps": [subgoal, second, probe],
     }
     method["definitionRef"] = definition_reference(method)
     policies.register("planning_method", method, command_id=uuid4())
@@ -191,20 +194,49 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     assert result["state"] == "accepted", result
     assert runtime.dispatch(session, requester)["taskRef"] == result["taskRef"]
     assert goals.read(owner, identifier)["workBudget"]["requestsUsed"] == 1
+    retained = goals.read(owner, identifier)
+    goals.change(
+        owner,
+        identifier,
+        rfc8785.dumps(
+            {
+                "commandId": str(uuid4()),
+                "goalId": str(identifier),
+                "expectedRevision": retained["revision"],
+                "command": "suspend",
+            }
+        ),
+    )
+    assert requester.advance(session)["taskRef"] == result["taskRef"]
+    with pytest.raises(ServiceFault, match="goal_stopped"):
+        runtime.dispatch(session, requester)
+    retained = goals.read(owner, identifier)
+    goals.change(
+        owner,
+        identifier,
+        rfc8785.dumps(
+            {
+                "commandId": str(uuid4()),
+                "goalId": str(identifier),
+                "expectedRevision": retained["revision"],
+                "command": "resume",
+            }
+        ),
+    )
     # Explicit requester-evidence compatibility seam. This does not qualify a
     # provider worker or ticket 27's validator trust-selection integration.
     observations["sub/first"] = StepEvidence(
         result["taskRef"], True, True, False, False, {"message": "hello"}
     )
-    assert runtime.ready(owner, identifier) == []
+    assert runtime.ready(owner, identifier) == ["probe"]
     with pytest.raises(ServiceFault, match="plan_dependency_unverified"):
         runtime.prepare_step(owner, identifier, "after", artifact)
     observations["sub/first"] = StepEvidence(
         result["taskRef"], True, True, True, False, {"message": "hello"}
     )
-    assert runtime.ready(owner, identifier) == ["sub"]
+    assert runtime.ready(owner, identifier) == ["sub", "probe"]
     assert runtime.check_subgoal(owner, identifier, "sub") == "matched"
-    assert runtime.ready(owner, identifier) == ["after"]
+    assert runtime.ready(owner, identifier) == ["after", "probe"]
     after = runtime.prepare_step(owner, identifier, "after", artifact)
     policies.change(
         "planning_method", method["definitionRef"], 1, command="revoke", command_id=uuid4()
@@ -214,3 +246,26 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     retained = goals.read(owner, identifier)
     assert retained["satisfaction"] == {"state": "unknown"}
     assert retained["workBudget"]["requestsUsed"] == 1
+
+    # A permitted repeat-safe retry that finds no current provider cannot release
+    # the older accepted execution's slot or erase its original allocation.
+    policies.change("planning_method", method["definitionRef"], 2, command_id=uuid4())
+    published = e.network.directory(
+        filters=DirectoryFilters(agent_id=UUID(e.settings.instance_id))
+    )["entries"][0]
+    e.network.publish_endpoint(
+        UUID(e.settings.instance_id),
+        e.settings.public_origin,
+        [],
+        published["revision"],
+        reported_at=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        command_id=uuid4(),
+    )
+    task = e.client.task(UUID(result["taskRef"]["taskId"]))
+    retried = requester.retry(session, UUID(task["acceptedTerms"]["requestId"]))
+    assert retried["state"] == "unfulfilled"
+    with pytest.raises(ServiceFault, match="execution_uncertain"):
+        runtime.abandon_step(owner, session)
+    with pytest.raises(ServiceFault, match="busy"):
+        runtime.prepare_step(owner, identifier, "probe", artifact)
+    assert goals.read(owner, identifier)["workBudget"]["requestsUsed"] == 1

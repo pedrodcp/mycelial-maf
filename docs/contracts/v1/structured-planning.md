@@ -63,11 +63,18 @@ exactly the materialised inline input in the existing work envelope. The artifac
 provenance, consent and disclosure controls remain mandatory. It records stable
 operation identity and deadlines before dispatch. Independent steps and separate
 goals share the owner's selected running-step bound, while each goal retains its
-own outstanding bound. Unknown work keeps its reservation.
+own outstanding bound. Unknown work keeps its reservation, including earlier
+accepted/uncertain attempts when a replacement request becomes unfulfilled. Proven
+nonacceptance and never-sent stopped/elapsed work release concurrency only.
+`abandon_step` closes never-sent work under the same dispatch lock; closed sessions
+cannot launch later or refund a request unit.
 
 `dispatch(session, requester)` requires the same store and `context_authority=planner.scope`
-on a configured `WorkRequester`. Its every context recheck fences the active plan,
-methods/checks, current goal, inputs and dependency validation. Exact contracts
+on a configured `WorkRequester`. Its dispatch guard fences the active plan,
+methods/checks, current goal, inputs and dependency validation. Observation-only
+reconciliation keeps stable lineage available after suspension, expiry, cancellation
+or method revocation; it cannot send new work. Planning mutations additionally
+require the owner's `owner:goal:manage` role. Exact contracts
 come only from current eligible discovery. A template contract pin is an additional
 exact filter. Existing membership, schema, policy, single-use approval, original
 owner disclosure, shared allocation, deadlines, candidate/retry and provider
@@ -80,7 +87,8 @@ and permission, provider execution, and requester schema/application validation
 independently. JSON cannot set this callback or its trust. Unverified/failed checks
 do not satisfy application dependencies. Confirmed settling releases only concurrency,
 never cumulative requests. `check_subgoal` uses approved isolated goal checks once
-per barrier, pins the evidence digest, and leaves errors/interruption unverified.
+per barrier, retains each check's UUIDv4 invocation, pins the evidence digest,
+and leaves errors/interruption unverified.
 Root achievement/failure and validator trust selection remain tickets 23/27.
 
 ## Storage and scope
@@ -97,3 +105,14 @@ reassessment, root outcomes, standing renewal, production requester validation,
 full topology/workload/soak, Linux x86-64 and release qualification retain their
 owning tickets. Trusted same-user Python decision workers do not establish host
 isolation. No GitHub Actions are required or dispatched for these checks.
+
+## Local qualification configuration
+
+The reference two-second planning window remains unchanged and fails closed when
+the complete check sequence exceeds it on the small ARM64 VM. The composite
+condition/subgoal tests explicitly owner-activate `plannerSeconds=10` before
+creating their goals; their independent condition/goal-check execution limit stays
+one second. The work/disclosure fixture also selects a 90-second acceptance window
+before new goals, as earlier composite compatibility cases do. These selected
+profiles are component-test configuration, not reference-hardware performance
+qualification or evidence that the two-second default meets the workload targets.

@@ -30,7 +30,9 @@ pytestmark = [
 
 
 def goal(e: Environment) -> tuple[UUID, dict[str, Any]]:
-    check = installed(e.fixture.directory, "goal_check", "{'state': 'matched', 'reasonCode': 'ok'}")
+    check = installed(
+        e.fixture.directory, "goal_check", "{'outcome': 'matched', 'reasonCode': 'ok'}"
+    )
     registration = check.registration
     registration["handlerRef"]["name"] += uuid4().hex
     registration["handlerRef"] = definition_reference(registration)
@@ -262,6 +264,7 @@ def close_test_goals(environment: Environment) -> Any:
             )
 
 
+@pytest.mark.usefixtures("condition_window")
 def test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch(
     environment: Environment,
 ) -> None:
@@ -271,7 +274,9 @@ def test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_
     e = environment
     identifier, definition = goal(e)
     handler = installed(
-        e.fixture.directory, "planning_condition", "{'state': 'matched', 'reasonCode': 'observed'}"
+        e.fixture.directory,
+        "planning_condition",
+        "{'outcome': 'matched', 'reasonCode': 'observed'}",
     )
     ref = handler.registration["handlerRef"]
     e.client.register("custom_handler", handler.registration, command_id=uuid4())
@@ -300,3 +305,114 @@ def test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_
     permitted["available"] = False
     with pytest.raises(ServiceFault, match="condition_evidence_changed"):
         runtime.ready(e.identity, identifier)
+
+
+def test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds(
+    environment: Environment,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.services.origins import OriginStore
+    from mycelial.services.planning import PlanningStore
+    from tests.integration.test_policy_postgres import activate, policy
+
+    e = environment
+    activate(e, policy(e))
+    first, definition = goal(e)
+    activate_method(e, definition, [step("a"), step("b")])
+    second, other_type = goal(e)
+    activate_method(e, other_type, [step("c")])
+    runtime = PlanningStore(GoalStore(e.store.store))
+    runtime.plan(e.identity, first)
+    runtime.plan(e.identity, second)
+    with e.operator.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE control.principals SET scopes=array_append(scopes,'owner:artifact:manage') "
+                "WHERE principal_id=:id"
+            ),
+            {"id": e.identity.principal_id},
+        )
+    source = OriginStore(e.store.store).register_original(
+        e.identity,
+        uuid4(),
+        rfc8785.dumps(
+            {
+                "decisionMetadata": {},
+                "inputDelivery": {"mode": "inline", "input": {}},
+                "constraints": {},
+            }
+        ),
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=5),
+        allow_minimal_control=True,
+    )
+    one = runtime.prepare_step(e.identity, first, "a", source.artifact_id)
+    runtime.prepare_step(e.identity, first, "b", source.artifact_id)
+    with pytest.raises(ServiceFault, match="busy"):
+        runtime.prepare_step(e.identity, second, "c", source.artifact_id)
+    runtime.abandon_step(e.identity, one)
+    runtime.prepare_step(e.identity, second, "c", source.artifact_id)
+    with pytest.raises(ServiceFault, match="plan_step_closed"):
+        runtime.prepare_step(e.identity, first, "a", source.artifact_id)
+    for identifier in (first, second):
+        assert runtime.goals.read(e.identity, identifier)["workBudget"]["requestsUsed"] == 0
+        assert runtime.goals.read(e.identity, identifier)["workBudget"]["revisionsUsed"] == 1
+
+
+@pytest.fixture
+def condition_window(environment: Environment) -> Any:
+    """Select an explicit owner window for the composite check on the small VM."""
+    from mycelial.limits import reference_limits
+
+    e = environment
+    with e.pools.control.begin() as connection:
+        previous = connection.execute(
+            text(
+                "SELECT a.record FROM control.activation_slots s JOIN "
+                "control.definition_activations a USING(activation_id) WHERE s.slot='limits'"
+            )
+        ).scalar_one_or_none()
+    defaults = reference_limits()
+    defaults["name"] = "restore-planning-defaults-" + uuid4().hex
+    e.client.register("limits", defaults, command_id=uuid4())
+    profile = reference_limits()
+    profile.update(name="composite-planning-" + uuid4().hex, plannerSeconds=10)
+    e.client.register("limits", profile, command_id=uuid4())
+    activated = e.client.change(
+        "limits",
+        definition_reference(profile),
+        previous["revision"] if previous else 0,
+        command_id=uuid4(),
+    )
+    try:
+        yield
+    finally:
+        e.client.change(
+            "limits",
+            previous["definitionRef"] if previous else definition_reference(defaults),
+            activated["revision"],
+            command_id=uuid4(),
+        )
+
+
+def test_activation_cannot_substitute_another_approved_goal_types_method(
+    environment: Environment,
+) -> None:
+    from mycelial.planning import HierarchicalPlanner
+    from mycelial.services.planning import PlanningStore
+
+    e = environment
+    first, _ = goal(e)
+    _, other_type = goal(e)
+    ref = activate_method(e, other_type, [step("foreign")])
+    graph = HierarchicalPlanner([e.client.read(ref)["body"]], max_steps=64, max_depth=8).expand(
+        ref, condition=lambda _: "matched"
+    )
+    runtime = PlanningStore(GoalStore(e.store.store))
+    attempt = runtime.begin(e.identity, first)
+    with pytest.raises(ServiceFault, match="wrong_goal_type"):
+        runtime.activate(e.identity, attempt["attempt_id"], graph)
+    with pytest.raises(ServiceFault, match="plan_unavailable"):
+        runtime.read(e.identity, first)
+    runtime.abandon(e.identity, attempt["attempt_id"])

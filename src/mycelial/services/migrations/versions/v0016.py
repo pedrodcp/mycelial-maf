@@ -28,6 +28,7 @@ def upgrade() -> None:
         attempt_id uuid NOT NULL REFERENCES control.plan_runs(attempt_id),
         step_id varchar(4096) NOT NULL, invocation_id uuid UNIQUE NOT NULL,
         input_sha256 varchar(64) NOT NULL, state varchar(32) NOT NULL,
+        check_invocations jsonb NOT NULL,
         PRIMARY KEY(attempt_id,step_id)
     );
     CREATE TABLE control.plan_steps (
