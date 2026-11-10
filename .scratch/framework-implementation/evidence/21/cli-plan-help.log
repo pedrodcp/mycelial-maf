@@ -1,0 +1,13 @@
+usage: mycelial goal plan [-h] --profile PROFILE --url URL --agent-id AGENT_ID
+                          [--ca-file CA_FILE] [--json] [--ephemeral]
+                          --goal-id GOAL_ID
+
+options:
+  -h, --help           show this help message and exit
+  --profile PROFILE
+  --url URL
+  --agent-id AGENT_ID
+  --ca-file CA_FILE
+  --json
+  --ephemeral
+  --goal-id GOAL_ID

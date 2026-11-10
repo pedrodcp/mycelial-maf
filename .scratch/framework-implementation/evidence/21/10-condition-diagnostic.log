@@ -1,0 +1,32 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/planning
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/planning
+Prepared 1 package in 186ms
+Uninstalled 1 package in 8ms
+Installed 1 package in 10ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/planning)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/planning
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 8 items / 7 deselected / 1 selected
+
+tests/integration/test_planning_postgres.py PLANNING_FAULT _attempt 401 planning_authority_unavailable
+PLANNING_FAULT condition_guard 411 planning_authority_unavailable
+PLANNING_FAULT plan 314 method_not_applicable
+PLANNING_FAULT plan 332 method_not_applicable
+F
+
+=================================== FAILURES ===================================
+_ test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch _
+tests/integration/test_planning_postgres.py:301: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    plan = runtime.plan(e.identity, identifier)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:332: in plan
+    raise ServiceFault(reason, 409)
+E   mycelial.services.settings.ServiceFault: method_not_applicable
+=========================== short test summary info ============================
+FAILED tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================= 1 failed, 7 deselected in 56.50s =======================

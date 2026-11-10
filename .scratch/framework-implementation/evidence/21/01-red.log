@@ -1,0 +1,12 @@
+F                                                                        [100%]
+=================================== FAILURES ===================================
+_ test_planner_orders_approved_alternatives_and_preserves_parallel_dependencies _
+
+    def test_planner_orders_approved_alternatives_and_preserves_parallel_dependencies() -> None:
+>       from mycelial.planning import HierarchicalPlanner
+E       ModuleNotFoundError: No module named 'mycelial.planning'
+
+tests/test_planning.py:43: ModuleNotFoundError
+=========================== short test summary info ============================
+FAILED tests/test_planning.py::test_planner_orders_approved_alternatives_and_preserves_parallel_dependencies
+1 failed in 1.15s
