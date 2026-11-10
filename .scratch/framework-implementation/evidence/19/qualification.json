@@ -1,0 +1,115 @@
+{
+  "date": "2026-11-10",
+  "kind": "local_component_compatibility_only",
+  "base": "8d80fb9706385e810cea89ec344e617a1f90be10",
+  "runtime": "0d97739ddc67b76bcf446398c5c5dc26c9022d41",
+  "finalTestAndGuideCommit": "9d66940",
+  "matchingWheelSha256": true,
+  "buildArtifacts": {
+    "macos": "macos-build-artifacts.json",
+    "linux": "linux-build-artifacts.json"
+  },
+  "platforms": {
+    "macos": {
+      "passed": 184,
+      "skipped": 224,
+      "failed": 0,
+      "errors": 0
+    },
+    "linux": {
+      "passed": 184,
+      "skipped": 224,
+      "failed": 0,
+      "errors": 0
+    }
+  },
+  "selectedRealLinuxCohorts": {
+    "delegation-results.xml": {
+      "passed": 8,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "goal-regressions-results.xml": {
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "corrected-results.xml": {
+      "passed": 2,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "workers-results.xml": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "scheduling-results.xml": {
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "work-results.xml": {
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    },
+    "stops-results.xml": {
+      "passed": 5,
+      "skipped": 0,
+      "failed": 0,
+      "errors": 0
+    }
+  },
+  "distinctRealLinuxCasesWithPassingLatestOutcomes": 30,
+  "caseEvidence": "component-latest-outcomes.json",
+  "latestCommandExitCodes": "latest-command-exit-codes.json",
+  "allLatestSelectedCommandExitCodesZero": true,
+  "fullDelegationMatrixRepeatedAfterFinalTestOnlyChange": false,
+  "sourcePhases": {
+    "delegationMatrix": "0d97739 runtime logic before equivalent operator SQL string formatting; stronger original reservation assertions; all eight pass.",
+    "finalRegressionsAndLinuxQuality": "Exact final 0d97739 runtime and 9d66940 test/guide source.",
+    "macosQuality": "Final runtime; final Linux-only assertion changes are explicitly skipped.",
+    "finalTestDelta": "Capture held reservations after outage to account for an already-settled older retry; allow five seconds for independent root reconciliation. No runtime change."
+  },
+  "configuration": {
+    "vm": "existing Ubuntu ARM64 Lima compatibility VM",
+    "cpus": 4,
+    "memoryGiB": 6,
+    "diskGiB": 32,
+    "python": "3.14.7",
+    "serviceImage": "mycelial-delegation-compat:local",
+    "baseImages": "docs/toolchain/images.lock.json",
+    "serviceManifest": "service-image-manifest.json",
+    "restrictedManifest": "restricted-image-manifest.json",
+    "nativeInstalledSource": "macos-runtime-manifest.json",
+    "linuxInstalledSource": "19-linux-runtime-manifest.log"
+  },
+  "unconfirmedObservations": [
+    "Early original-parent setup unauthenticated",
+    "Early isolated original-parent setup transport_unavailable"
+  ],
+  "followUp": "../../follow-ups/19-local-qualification-observations.md",
+  "notQualified": [
+    "whole two-distinct-participant A48",
+    "generic worker/planner delegation adapters",
+    "full rootless service topology",
+    "active-stream disclosure revocation",
+    "unselected opt-in cohorts",
+    "interactive owner CLI transport",
+    "workloads",
+    "soak",
+    "release"
+  ],
+  "hostedActionsUsed": false,
+  "paidInfrastructureUsed": false,
+  "dependenciesChanged": false,
+  "newDependencyAuditRun": false,
+  "reportNormalization": "Trailing whitespace removed from text logs and one retained failed XML report for repository hygiene; outcomes unchanged."
+}

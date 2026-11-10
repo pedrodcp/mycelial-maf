@@ -518,5 +518,35 @@
     "requestSchema": null,
     "responseSchema": "RecoveryDecision",
     "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/tasks/{taskId}/children",
+    "operationId": "ownerTaskChildren",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "DelegationProgress",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/agents/{agentId}/tasks/{taskId}/delegation",
+    "operationId": "parentDelegationAuthority",
+    "audience": "peer",
+    "scope": "peer:task:read",
+    "requestSchema": null,
+    "responseSchema": "DelegationAuthority",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/allocations/{allocationId}/reconcile",
+    "operationId": "reconcileAllocation",
+    "audience": "peer",
+    "scope": "peer:budget:allocate",
+    "requestSchema": null,
+    "responseSchema": "AllocationRecord",
+    "status": 200
   }
 ]

@@ -1,0 +1,16 @@
+usage: mycelial task children [-h] --profile PROFILE --url URL
+                              --agent-id AGENT_ID --task-id TASK_ID
+                              [--ca-file CA_FILE] [--json] [--ephemeral]
+                              [--cursor CURSOR] [--limit LIMIT]
+
+options:
+  -h, --help           show this help message and exit
+  --profile PROFILE
+  --url URL
+  --agent-id AGENT_ID
+  --task-id TASK_ID
+  --ca-file CA_FILE
+  --json
+  --ephemeral
+  --cursor CURSOR
+  --limit LIMIT

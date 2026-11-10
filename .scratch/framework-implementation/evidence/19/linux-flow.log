@@ -1,0 +1,32 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+Prepared 1 package in 145ms
+Uninstalled 1 package in 5ms
+Installed 1 package in 4ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/delegation)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/delegation
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 2 items / 1 deselected / 1 selected
+
+tests/integration/test_delegation_postgres.py F                          [100%]
+
+=================================== FAILURES ===================================
+_ test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[work_environment0] _
+tests/integration/test_delegation_postgres.py:165: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    parent_id = task(e)
+                ^^^^^^^
+tests/integration/test_scheduling_postgres.py:86: in task
+    e.client.deliver(message, disclosure_receipt=permission)
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:67: in deliver
+    receipt = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:64: in authenticated_request
+    raise ServiceFault("temporarily_unavailable") from None
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/delegation/build/delegation-flow-results.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[work_environment0]
+================= 1 failed, 1 deselected in 117.29s (0:01:57) ==================

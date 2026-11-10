@@ -707,6 +707,16 @@
               "type": "string",
               "format": "uuid"
             }
+          },
+          {
+            "name": "requesterAgentId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Exact requester identity for an original-root control lookup; grants no new relationship."
           }
         ]
       }
@@ -3039,6 +3049,203 @@
         ],
         "summary": "Inspect the latest durable recovery decision"
       }
+    },
+    "/v1/owner/agents/{agentId}/tasks/{taskId}/children": {
+      "get": {
+        "operationId": "ownerTaskChildren",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegationProgress"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 25,
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "summary": "Inspect owner-authorised recorded child progress"
+      }
+    },
+    "/v1/agents/{agentId}/tasks/{taskId}/delegation": {
+      "get": {
+        "operationId": "parentDelegationAuthority",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:task:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DelegationAuthority"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "summary": "Inspect parent authority as its recorded root allowance agent"
+      }
+    },
+    "/v1/agents/{agentId}/allocations/{allocationId}/reconcile": {
+      "post": {
+        "operationId": "reconcileAllocation",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "peer:budget:allocate",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllocationRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "allocationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "summary": "Obtain provider evidence without asserting an outcome"
+      }
     }
   },
   "components": {
@@ -3192,6 +3399,12 @@
       },
       "RecoveryDecision": {
         "$ref": "./protocol.schema.json#/$defs/RecoveryDecision"
+      },
+      "DelegationProgress": {
+        "$ref": "./protocol.schema.json#/$defs/DelegationProgress"
+      },
+      "DelegationAuthority": {
+        "$ref": "./protocol.schema.json#/$defs/DelegationAuthority"
       }
     },
     "securitySchemes": {

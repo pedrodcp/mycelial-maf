@@ -1,0 +1,64 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+Prepared 1 package in 131ms
+Uninstalled 1 package in 5ms
+Installed 1 package in 8ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/delegation)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/delegation
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 6 items
+
+tests/integration/test_delegation_postgres.py .FFFF.                     [100%]
+
+=================================== FAILURES ===================================
+_ test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0] _
+tests/integration/test_delegation_postgres.py:448: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    restore().start(opaque, content.artifact_id, "echo")
+.venv/lib/python3.14/site-packages/mycelial/services/requester.py:816: in start
+    return self.advance(session)
+           ^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/requester.py:967: in advance
+    self._send(session, search, attempt, peer)
+.venv/lib/python3.14/site-packages/mycelial/services/requester.py:1072: in _send
+    accepted = peer.disclosures.offer({"binding": offer.binding, "decisions": offer.decisions})
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_client.py:123: in offer
+    record = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden
+_ test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[security-work_environment0] _
+tests/integration/test_delegation_postgres.py:520: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    assert observed["lifecycle"] == ("expired" if stop_trigger == "expiry" else "cancelled"), (
+E   AssertionError: {'taskRef': {'taskId': 'b9611b44-4194-4727-9d09-6e79acfeecea', 'agentId': '00000000-0000-4000-8000-000000000412'}, 'progress': 'recovering', 'revision': 7, 'lifecycle': 'open', ...}
+E   assert 'open' == 'cancelled'
+E
+E     - cancelled
+E     + open
+_ test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[expiry-work_environment0] _
+tests/integration/test_delegation_postgres.py:523: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    assert observed["cancellation"]["childrenStopState"] == "confirmed"
+E   AssertionError: assert 'unconfirmed' == 'confirmed'
+E
+E     - confirmed
+E     + unconfirmed
+E     ? ++
+_ test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[retry-work_environment0] _
+tests/integration/test_delegation_postgres.py:471: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    assert result["state"] == "accepted" and result["requestCount"] == 2, result
+E   AssertionError: {'state': 'unfulfilled', 'reason': 'no_eligible_provider', 'retryOf': 'cd2e47bf-2e4e-47b3-a751-3041b718e60e', 'acceptBy': '2026-11-10T09:47:24.025683Z', ...}
+E   assert ('unfulfilled' == 'accepted'
+E
+E     - accepted
+E     + unfulfilled)
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/delegation/build/delegation-results.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0]
+FAILED tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[security-work_environment0]
+FAILED tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[expiry-work_environment0]
+FAILED tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[retry-work_environment0]
+=================== 4 failed, 2 passed in 520.80s (0:08:40) ====================

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import math
 import ssl
 import subprocess
 import sys
@@ -72,12 +73,22 @@ class IdentityHttp:
         data: dict[str, str] | None = None,
         content: bytes | None = None,
         headers: dict[str, str] | None = None,
+        deadline: float | None = None,
     ) -> IdentityResponse:
         """Apply admission and total time limits without abandoning blocked network threads."""
         if content is not None and (len(content) > 1048576 or data is not None):
             raise ValueError("invalid_transport_request_body")
-        deadline = time.monotonic() + self._request_deadline
-        if not self._slots.acquire(timeout=1):
+        if deadline is not None and not math.isfinite(deadline):
+            raise ValueError("invalid_transport_deadline")
+        deadline = (
+            min(time.monotonic() + self._request_deadline, deadline)
+            if deadline is not None
+            else time.monotonic() + self._request_deadline
+        )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise IdentityUnavailable("identity_deadline_elapsed")
+        if not self._slots.acquire(timeout=min(1, remaining)):
             raise IdentityUnavailable("identity_connection_capacity")
         try:
             with self._state_lock:

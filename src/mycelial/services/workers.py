@@ -126,47 +126,7 @@ class WorkerStore:
             registration[key] != task["contract"][key] for key in ("inputSchema", "outputSchema")
         ):
             raise ServiceFault("handler_contract_mismatch", 403)
-        snapshot = self.work.policy.decide(
-            connection,
-            "work.accept",
-            {
-                "/identity/ownerId": self.store.settings.owner_id,
-                "/identity/agentId": self.store.settings.instance_id,
-                "/recipient/agentId": str(task["requester_id"]),
-                "/context/completeBy": terms["completeBy"],
-                **{
-                    f"/contract/{key}": terms["capabilityRef"][key]
-                    for key in ("name", "version", "sha256")
-                },
-            },
-        )
-        if snapshot.decision.effect == "deny":
-            raise ServiceFault("policy_denied", 403)
-        if snapshot.decision.effect == "require_approval":
-            # Acceptance approval is already spent on this task. It grants no
-            # worker action; the broker independently approves each protected action.
-            approval = (
-                connection.execute(
-                    text(
-                        "SELECT policy_activation_id,policy_revision,consumed_claim_id,record "
-                        "FROM control.approvals WHERE approval_id=:id"
-                    ),
-                    {"id": request["approval_id"]},
-                )
-                .mappings()
-                .one_or_none()
-            )
-            if (
-                approval is None
-                or approval["record"]["state"] != "consumed"
-                or approval["consumed_claim_id"] != task["task_id"]
-                or approval["policy_activation_id"] != snapshot.activation_id
-                or approval["policy_revision"] != snapshot.revision
-            ):
-                raise ServiceFault("approval_unavailable", 403)
-        limits = self.work.policy.limits(connection)
-        if now >= request["received_at"] + timedelta(seconds=limits["completionSeconds"]):
-            raise ServiceFault("authority_expired", 403)
+        limits = self.work.continuation(connection, task)
         return handler, limits
 
     def prepare(

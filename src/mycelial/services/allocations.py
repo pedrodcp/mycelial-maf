@@ -8,6 +8,8 @@ admitting work. Unknown acceptance keeps its outstanding reservation held.
 from __future__ import annotations
 
 import hashlib
+import time
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -19,11 +21,13 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
+from mycelial.services.delegation import DelegationBounds, task_settled
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.peer_access import require_peer
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
 from mycelial.services.wire import decode_body
+from mycelial.services.work_client import WorkClient
 
 ALLOCATION_BYTES = 8192
 
@@ -31,15 +35,85 @@ ALLOCATION_BYTES = 8192
 class AllocationStore:
     """Serialize shared counters, identity bindings, claims and conservative reservations."""
 
-    def __init__(self, goals: GoalStore, authority: LiveAuthority | None) -> None:
+    def __init__(
+        self,
+        goals: GoalStore,
+        authority: LiveAuthority | None,
+        *,
+        parents: Mapping[UUID, WorkClient] | None = None,
+    ) -> None:
         """Use installed membership transport; no body can select an authority endpoint."""
         self.goals, self.authority = goals, authority
         self.store = goals.store
+        self.parents = dict(parents or {})
+        if len(self.parents) > 64 or any(
+            client.provider != agent or client.requester != goals.agent
+            for agent, client in self.parents.items()
+        ):
+            raise ValueError("invalid_parent_authorities")
+
+    def _parent(self, binding: dict[str, Any]) -> tuple[dict[str, Any], float] | None:
+        """Query the configured parent provider online, outside all mutation locks."""
+        if binding["scope"] == "goal_plan":
+            return None
+        ref = binding["parentTaskRef"]
+        if ref["agentId"] != binding["requesterAgentId"]:
+            raise ServiceFault("parent_task_authority_unavailable", 403)
+        client = self.parents.get(UUID(ref["agentId"]))
+        if client is None:
+            raise ServiceFault("parent_task_authority_unavailable", 403)
+        started = time.monotonic()
+        deadline = started + 5
+        state = client.delegation_authority(UUID(ref["taskId"]), deadline=deadline)
+        ancestors = []
+        current = state
+        visited = {rfc8785.dumps(ref)}
+        while (previous := current["task"]["acceptedTerms"].get("parentTaskRef")) is not None:
+            key = rfc8785.dumps(previous)
+            if key in visited or len(visited) >= 64:
+                raise ServiceFault("delegation_cycle", 403)
+            visited.add(key)
+            parent_client = self.parents.get(UUID(previous["agentId"]))
+            if parent_client is None:
+                raise ServiceFault("parent_task_authority_unavailable", 403)
+            if time.monotonic() >= deadline:
+                raise ServiceFault("parent_task_authority_unavailable", 403)
+            current = parent_client.delegation_authority(
+                UUID(previous["taskId"]), deadline=deadline
+            )
+            if (
+                current["task"]["acceptedTerms"]["rootGoalRef"] != binding["rootGoalRef"]
+                or current["task"]["lifecycle"] != "open"
+                or current["task"]["cancellation"]["state"] != "none"
+            ):
+                raise ServiceFault("parent_task_authority_unavailable", 403)
+            ancestors.append(current)
+        state["ancestors"] = ancestors
+        return state, started
 
     def _peer(
         self, connection: Connection, identity: AuthenticatedIdentity, scope: str, agent: str
     ) -> None:
         require_peer(self.store, connection, identity, scope, agent=agent)
+
+    def outstanding(self, identity: AuthenticatedIdentity, goal: UUID) -> int:
+        """Inspect held root capacity at the installed owner compatibility boundary.
+
+        This is bookkeeping, never a free-slot or dispatch permit. Mutations still
+        serialise admission independently; unknown peers remain counted.
+        """
+        with self.store.pools.control.begin() as connection:
+            self.goals._owner(connection, identity)
+            self.goals.load(connection, goal)
+            return int(
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM control.request_allocations WHERE goal_id=:goal "
+                        "AND reservation_held"
+                    ),
+                    {"goal": goal},
+                ).scalar_one()
+            )
 
     def _members(self, binding: dict[str, Any]) -> tuple[MembershipPermit, MembershipPermit]:
         if self.authority is None:
@@ -77,9 +151,17 @@ class AllocationStore:
             raise ServiceFault("invalid_request", 400)
 
     def _scope(
-        self, connection: Connection, row: dict[str, Any], binding: dict[str, Any], *, new: bool
-    ) -> None:
+        self,
+        connection: Connection,
+        row: dict[str, Any],
+        binding: dict[str, Any],
+        *,
+        new: bool,
+        parent_state: tuple[dict[str, Any], float] | None = None,
+    ) -> tuple[dict[str, Any], int]:
         record = row["record"]
+        depth = 1
+        inherited = [row["inherited_limits"]]
         self.goals.policy.require_definition(
             connection, "goal_type", record["goalTypeRef"], pinned=True
         )
@@ -91,21 +173,104 @@ class AllocationStore:
         else:
             if record["lifecycle"] in {"failed", "cancelled", "expired"}:
                 raise ServiceFault("goal_stopped", 403)
-            parent = connection.execute(
-                text(
-                    "SELECT record FROM control.request_allocations WHERE goal_id=:goal "
-                    "AND continuation_open AND record->'acceptanceObservation'->'taskRef'="
-                    "CAST(:task AS jsonb) AND record->'binding'->>'recipientAgentId'=:requester"
-                ),
-                {
-                    "goal": row["goal_id"],
-                    "task": rfc8785.dumps(binding["parentTaskRef"]).decode(),
-                    "requester": binding["requesterAgentId"],
-                },
-            ).scalar_one_or_none()
-            if parent is None or datetime.fromisoformat(
-                binding["completeBy"]
-            ) > datetime.fromisoformat(parent["binding"]["completeBy"]):
+            if parent_state is None or time.monotonic() - parent_state[1] >= 5:
+                raise ServiceFault("parent_task_authority_unavailable", 403)
+            state, _ = parent_state
+            view = state["task"]
+            terms = view["acceptedTerms"]
+            if (
+                view["taskRef"] != binding["parentTaskRef"]
+                or terms["rootGoalRef"] != binding["rootGoalRef"]
+                or view["lifecycle"] != "open"
+                or view["cancellation"]["state"] != "none"
+            ):
+                raise ServiceFault("parent_task_authority_unavailable", 403)
+            parent = self._load(connection, UUID(terms["requestUnitRef"]["allocationId"]))
+            parent_record = parent["record"]
+            parent_binding = parent_record["binding"]
+            if (
+                parent["goal_id"] != row["goal_id"]
+                or parent_record["state"] != "claimed"
+                or parent_binding["recipientAgentId"] != binding["requesterAgentId"]
+                or view["requesterAgentId"] != parent_binding["requesterAgentId"]
+                or terms["requestUnitRef"]["authorityAgentId"] != self.store.settings.instance_id
+                or terms["requestUnitRef"]["goalId"] != str(row["goal_id"])
+                or not datetime.fromisoformat(parent_record["issuedAt"])
+                <= datetime.fromisoformat(state["acceptedAt"])
+                < min(datetime.fromisoformat(parent_record["expiresAt"]), datetime.now(UTC))
+                or any(
+                    terms.get(key) != parent_binding.get(key)
+                    for key in (
+                        "requestId",
+                        "operationId",
+                        "rootGoalRef",
+                        "parentTaskRef",
+                        "capabilityRef",
+                        "acceptBy",
+                        "completeBy",
+                        "inputDueBy",
+                    )
+                )
+                or (
+                    "claimClosedAt" in parent_record
+                    and datetime.fromisoformat(state["acceptedAt"])
+                    >= datetime.fromisoformat(parent_record["claimClosedAt"])
+                )
+            ):
+                raise ServiceFault("parent_task_authority_unavailable", 403)
+            inherited.extend(
+                [
+                    {key: value for key, value in profile.items() if type(value) is int}
+                    for profile in (parent_record.get("inheritedLimits", {}), state["limits"])
+                ]
+            )
+            inherited.extend(
+                {key: value for key, value in ancestor["limits"].items() if type(value) is int}
+                for ancestor in state["ancestors"]
+            )
+            limits = self.goals.policy.limits(connection, inherited)
+            providers: list[UUID] = []
+            ancestor = parent_record
+            visited: set[str] = set()
+            while True:
+                if ancestor["allocationId"] in visited or len(visited) >= 64:
+                    raise ServiceFault("delegation_cycle", 403)
+                visited.add(ancestor["allocationId"])
+                providers.append(UUID(ancestor["binding"]["recipientAgentId"]))
+                ref = ancestor["binding"].get("parentTaskRef")
+                if ref is None:
+                    break
+                previous = connection.execute(
+                    text(
+                        "SELECT allocation_id FROM control.request_allocations WHERE goal_id=:goal "
+                        "AND record->'acceptanceObservation'->'taskRef'=CAST(:ref AS jsonb)"
+                    ),
+                    {"goal": row["goal_id"], "ref": rfc8785.dumps(ref).decode()},
+                ).scalar_one_or_none()
+                if previous is None:
+                    raise ServiceFault("parent_task_authority_unavailable", 403)
+                ancestor = self._load(connection, previous)["record"]
+            depth = len(providers) + 1
+            DelegationBounds(
+                tuple(providers),
+                datetime.fromisoformat(terms["completeBy"]),
+                limits["delegationDepth"],
+            ).check(
+                UUID(binding["recipientAgentId"]), datetime.fromisoformat(binding["completeBy"])
+            )
+            prior = parent_record["acceptanceObservation"]
+            if prior["state"] == "unknown":
+                parent_record.update(
+                    acceptanceObservation={
+                        "state": "accepted",
+                        "reportedByAgentId": binding["requesterAgentId"],
+                        "observedAt": state["acceptedAt"],
+                        "taskRef": view["taskRef"],
+                    },
+                    revision=parent_record["revision"] + 1,
+                )
+                self._save(connection, parent)
+            elif prior["state"] != "accepted" or prior["taskRef"] != view["taskRef"]:
                 raise ServiceFault("parent_task_authority_unavailable", 403)
         now = datetime.now(UTC)
         if now >= datetime.fromisoformat(binding["acceptBy"]):
@@ -114,8 +279,8 @@ class AllocationStore:
             binding["completeBy"]
         ) > datetime.fromisoformat(record["deadline"]):
             raise ServiceFault("forbidden", 403)
+        limits = self.goals.policy.limits(connection, inherited)
         if new:
-            limits = self.goals.policy.limits(connection, [row["inherited_limits"]])
             if datetime.fromisoformat(binding["completeBy"]) > now + timedelta(
                 seconds=limits["completionSeconds"]
             ) or datetime.fromisoformat(binding["acceptBy"]) > now + timedelta(
@@ -126,6 +291,7 @@ class AllocationStore:
                 binding["inputDueBy"]
             ) > now + timedelta(seconds=limits["inputDeliverySeconds"]):
                 raise ServiceFault("forbidden", 403)
+        return limits, depth
 
     def _load(self, connection: Connection, identifier: UUID) -> dict[str, Any]:
         row = (
@@ -194,7 +360,10 @@ class AllocationStore:
         validate_record("AllocationRequest", body)
         binding = body["binding"]
         self._binding(binding)
+        with self.store.pools.ordinary.begin() as connection:
+            self._peer(connection, identity, "peer:budget:allocate", binding["requesterAgentId"])
         permits = self._members(binding)
+        parent_state = self._parent(binding)
         goal = UUID(binding["rootGoalRef"]["goalId"])
         error: ServiceFault | None = None
         result: dict[str, Any] = {}
@@ -228,8 +397,9 @@ class AllocationStore:
                     if existing["binding_sha256"] != digest:
                         raise ServiceFault("conflict", 409)
                     return dict(self._load(connection, existing["allocation_id"])["record"])
-                self._scope(connection, row, binding, new=True)
-                limits = self.goals.policy.limits(connection, [row["inherited_limits"]])
+                limits, depth = self._scope(
+                    connection, row, binding, new=True, parent_state=parent_state
+                )
                 budget = row["record"]["workBudget"]
                 if budget["requestsUsed"] >= min(
                     budget["requestLimit"], limits["goalRequestUnits"]
@@ -272,6 +442,8 @@ class AllocationStore:
                         "issuedAt": timestamp(datetime.now(UTC)),
                         "expiresAt": binding["acceptBy"],
                         "acceptanceObservation": {"state": "unknown"},
+                        "inheritedLimits": limits,
+                        "depth": depth,
                     }
                     validate_record("AllocationRecord", result)
                     charge(connection, ALLOCATION_BYTES, 0)
@@ -311,7 +483,13 @@ class AllocationStore:
         validate_record("AllocationClaim", body)
         binding = body["binding"]
         self._binding(binding)
+        with self.store.pools.ordinary.begin() as connection:
+            self._peer(connection, identity, "peer:budget:claim", binding["recipientAgentId"])
+            existing = self._load(connection, UUID(body["allocationId"]))
+            if existing["record"]["binding"] != binding:
+                raise ServiceFault("conflict", 409)
         permits = self._members(binding)
+        parent_state = self._parent(binding)
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._peer(connection, identity, "peer:budget:claim", binding["recipientAgentId"])
@@ -322,7 +500,16 @@ class AllocationStore:
                     raise ServiceFault("conflict", 409)
                 goal = self.goals.load(connection, row["goal_id"])
                 self.goals.advance(connection, goal)
-                self._scope(connection, goal, binding, new=False)
+                limits, depth = self._scope(
+                    connection, goal, binding, new=False, parent_state=parent_state
+                )
+                if record.get("depth", depth) != depth:
+                    raise ServiceFault("allocation_unavailable")
+                inherited = [
+                    {key: value for key, value in profile.items() if type(value) is int}
+                    for profile in (limits, record.get("inheritedLimits", {}))
+                ]
+                limits = self.goals.policy.limits(connection, inherited)
                 if "claimClosedAt" in record or record["acceptanceObservation"]["state"] in {
                     "declined",
                     "withdrawn",
@@ -335,7 +522,11 @@ class AllocationStore:
                         claimedByAgentId=binding["recipientAgentId"],
                         claimedAt=timestamp(datetime.now(UTC)),
                         revision=record["revision"] + 1,
+                        inheritedLimits=limits,
                     )
+                    self._save(connection, row)
+                elif record.get("inheritedLimits") != limits:
+                    record.update(inheritedLimits=limits, revision=record["revision"] + 1)
                     self._save(connection, row)
                 return dict(record)
         except SQLAlchemyError:
@@ -411,3 +602,78 @@ class AllocationStore:
                 return dict(record)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    def reconcile(self, identity: AuthenticatedIdentity, allocation: UUID) -> dict[str, Any]:
+        """Query the configured provider; an unavailable peer never releases its reservation."""
+        with self.store.pools.ordinary.begin() as connection:
+            actor = require_peer(self.store, connection, identity, "peer:budget:allocate")
+            row = self._load(connection, allocation)
+            binding = row["record"]["binding"]
+            if str(actor) not in {binding["requesterAgentId"], binding["recipientAgentId"]}:
+                raise ServiceFault("not_found", 404)
+        permits = self._members(binding)
+        client = self.parents.get(UUID(binding["recipientAgentId"]))
+        if client is None:
+            raise ServiceFault("allocation_authority_unavailable")
+        decision = client.request(
+            UUID(binding["requestId"]), requester=UUID(binding["requesterAgentId"])
+        )
+        view = None
+        if decision["decision"] == "accepted":
+            view = client.task(UUID(decision["taskRef"]["taskId"]))
+            terms = view["acceptedTerms"]
+            if (
+                terms != decision["acceptedTerms"]
+                or terms["requestUnitRef"]["allocationId"] != str(allocation)
+                or any(
+                    terms.get(key) != binding.get(key)
+                    for key in (
+                        "requestId",
+                        "operationId",
+                        "rootGoalRef",
+                        "parentTaskRef",
+                        "capabilityRef",
+                        "acceptBy",
+                        "completeBy",
+                        "inputDueBy",
+                    )
+                )
+            ):
+                raise ServiceFault("invalid_service_response")
+        with self.store.pools.ordinary.begin() as connection:
+            require_peer(self.store, connection, identity, "peer:budget:allocate", agent=str(actor))
+            self._current(connection, permits)
+            row = self._load(connection, allocation)
+            record = row["record"]
+            state = decision["decision"]
+            if state == "pending":
+                return dict(record)
+            observation = {
+                "state": state,
+                "reportedByAgentId": binding["recipientAgentId"],
+                "observedAt": decision["decidedAt"],
+            }
+            if view is not None:
+                observation["taskRef"] = view["taskRef"]
+            prior = record["acceptanceObservation"]
+            if prior["state"] != "unknown" and prior != observation:
+                raise ServiceFault("conflict", 409)
+            if view is not None and record["state"] != "claimed":
+                raise ServiceFault("conflict", 409)
+            record.update(acceptanceObservation=observation, revision=record["revision"] + 1)
+            if view is None or task_settled(view):
+                row["reservation_held"] = False
+            self._save(connection, row)
+            connection.execute(
+                text(
+                    "UPDATE control.request_allocations SET continuation_open=:open "
+                    "WHERE allocation_id=:id"
+                ),
+                {
+                    "id": allocation,
+                    "open": view is not None
+                    and view["lifecycle"] == "open"
+                    and view["cancellation"]["state"] == "none",
+                },
+            )
+            return dict(record)

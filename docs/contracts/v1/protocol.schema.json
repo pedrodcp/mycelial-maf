@@ -3478,6 +3478,14 @@
         },
         "acceptanceObservation": {
           "$ref": "#/$defs/AcceptanceObservation"
+        },
+        "inheritedLimits": {
+          "$ref": "#/$defs/LimitsProfile"
+        },
+        "depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64
         }
       },
       "required": [
@@ -7579,6 +7587,89 @@
         "receiptId",
         "offerSha256",
         "expiresAt"
+      ],
+      "additionalProperties": false
+    },
+    "DelegationAuthority": {
+      "type": "object",
+      "properties": {
+        "task": {
+          "$ref": "#/$defs/TaskView"
+        },
+        "limits": {
+          "$ref": "#/$defs/LimitsProfile"
+        },
+        "acceptedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "task",
+        "limits",
+        "acceptedAt"
+      ],
+      "additionalProperties": false
+    },
+    "DelegationProgress": {
+      "type": "object",
+      "properties": {
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "children": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "$ref": "#/$defs/Id"
+              },
+              "providerAgentId": {
+                "$ref": "#/$defs/Id"
+              },
+              "state": {
+                "enum": [
+                  "pending",
+                  "accepted",
+                  "finished",
+                  "uncertain",
+                  "never_accepted"
+                ]
+              },
+              "taskRef": {
+                "$ref": "#/$defs/TaskRef"
+              },
+              "stopRequested": {
+                "type": "boolean"
+              },
+              "externalEffectState": {
+                "enum": [
+                  "none",
+                  "unknown",
+                  "confirmed_applied"
+                ],
+                "description": "External effects observed through installed authoritative adapters, independent of local or child stopping. No rollback is implied."
+              }
+            },
+            "required": [
+              "requestId",
+              "providerAgentId",
+              "state",
+              "stopRequested"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "taskRef",
+        "children"
       ],
       "additionalProperties": false
     }

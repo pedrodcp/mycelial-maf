@@ -1,0 +1,122 @@
+{
+  "tests.integration.test_delegation_postgres::test_online_parent_inherits_bounds_and_descendants_race_for_last_unit[work_environment0]": {
+    "result": "passed",
+    "report": "delegation-results.xml"
+  },
+  "tests.integration.test_delegation_postgres::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0]": {
+    "result": "passed",
+    "report": "delegation-results.xml"
+  },
+  "tests.integration.test_delegation_postgres::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[security-work_environment0]": {
+    "result": "passed",
+    "report": "delegation-results.xml"
+  },
+  "tests.integration.test_delegation_postgres::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[expiry-work_environment0]": {
+    "result": "passed",
+    "report": "delegation-results.xml"
+  },
+  "tests.integration.test_delegation_postgres::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[retry-work_environment0]": {
+    "result": "passed",
+    "report": "delegation-results.xml"
+  },
+  "tests.integration.test_delegation_postgres::test_spoofed_allocation_relationships_never_query_parent_authorities": {
+    "result": "passed",
+    "report": "delegation-results.xml"
+  },
+  "tests.integration.test_delegation_postgres::test_withdrawal_fences_a_delayed_original_request_across_restart[work_environment0]": {
+    "result": "passed",
+    "report": "delegation-results.xml"
+  },
+  "tests.integration.test_delegation_postgres::test_withdrawal_preserves_accepted_work_until_explicit_task_cancellation[work_environment0]": {
+    "result": "passed",
+    "report": "delegation-results.xml"
+  },
+  "tests.integration.test_goals_postgres::test_retained_parent_observation_cannot_replace_online_authority": {
+    "result": "passed",
+    "report": "goal-regressions-results.xml"
+  },
+  "tests.integration.test_goals_postgres::test_claimed_uncertainty_holds_outstanding_capacity_and_units_stay_charged": {
+    "result": "passed",
+    "report": "goal-regressions-results.xml"
+  },
+  "tests.integration.test_goals_postgres::test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[suspended]": {
+    "result": "passed",
+    "report": "goal-regressions-results.xml"
+  },
+  "tests.integration.test_goals_postgres::test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[achieved]": {
+    "result": "passed",
+    "report": "goal-regressions-results.xml"
+  },
+  "tests.integration.test_cancellation_postgres::test_owner_pending_cancel_is_revision_bound_and_never_reopens[60]": {
+    "result": "passed",
+    "report": "corrected-results.xml"
+  },
+  "tests.integration.test_cancellation_postgres::test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity[60]": {
+    "result": "passed",
+    "report": "corrected-results.xml"
+  },
+  "tests.integration.test_workers_postgres::test_activated_worker_completes_and_owner_result_survives_restart[echo-60]": {
+    "result": "passed",
+    "report": "workers-results.xml"
+  },
+  "tests.integration.test_workers_postgres::test_runtime_loss_retains_interrupted_work_without_relaunch[60]": {
+    "result": "passed",
+    "report": "workers-results.xml"
+  },
+  "tests.integration.test_workers_postgres::test_worker_action_uses_durable_broker_with_current_session[60]": {
+    "result": "passed",
+    "report": "workers-results.xml"
+  },
+  "tests.integration.test_scheduling_postgres::test_admission_start_race_preserves_return_places_and_unknown_execution[60]": {
+    "result": "passed",
+    "report": "scheduling-results.xml"
+  },
+  "tests.integration.test_scheduling_postgres::test_scheduler_uses_owner_priority_skips_missing_input_and_rechecks_activation[60]": {
+    "result": "passed",
+    "report": "scheduling-results.xml"
+  },
+  "tests.integration.test_scheduling_postgres::test_busy_workers_leave_owner_control_available_and_capacity_reductions_drain[60]": {
+    "result": "passed",
+    "report": "scheduling-results.xml"
+  },
+  "tests.integration.test_work_postgres::test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work[False]": {
+    "result": "passed",
+    "report": "work-results.xml"
+  },
+  "tests.integration.test_work_postgres::test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work[True]": {
+    "result": "passed",
+    "report": "work-results.xml"
+  },
+  "tests.integration.test_work_postgres::test_concurrent_admission_counts_input_waits_against_pending_capacity[60]": {
+    "result": "passed",
+    "report": "work-results.xml"
+  },
+  "tests.integration.test_work_postgres::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment0]": {
+    "result": "passed",
+    "report": "work-results.xml"
+  },
+  "tests.integration.test_work_postgres::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment1]": {
+    "result": "passed",
+    "report": "work-results.xml"
+  },
+  "tests.integration.test_restricted_workers::test_deadline_stops_worker_after_runtime_disconnect": {
+    "result": "passed",
+    "report": "stops-results.xml"
+  },
+  "tests.integration.test_restricted_workers::test_stopping_fences_queued_actions_before_runtime_dispatch": {
+    "result": "passed",
+    "report": "stops-results.xml"
+  },
+  "tests.integration.test_restricted_workers::test_requested_stop_preserves_launcher_evidence": {
+    "result": "passed",
+    "report": "stops-results.xml"
+  },
+  "tests.integration.test_restricted_workers::test_stop_reaches_launcher_while_broker_action_is_blocked": {
+    "result": "passed",
+    "report": "stops-results.xml"
+  },
+  "tests.integration.test_restricted_workers::test_close_before_launch_permanently_fences_stable_job": {
+    "result": "passed",
+    "report": "stops-results.xml"
+  }
+}

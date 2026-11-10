@@ -1,0 +1,29 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+Prepared 1 package in 149ms
+Uninstalled 1 package in 7ms
+Installed 1 package in 5ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/delegation)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/delegation
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 4 items / 3 deselected / 1 selected
+
+tests/integration/test_delegation_postgres.py F                          [100%]
+
+=================================== FAILURES ===================================
+_ test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0] _
+tests/integration/test_delegation_postgres.py:444: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    assert outgoing.lost, (outgoing.attempted, outgoing.error_code)
+E   AssertionError: (True, 'forbidden')
+E   assert False
+E    +  where False = <tests.integration.test_delegation_postgres.test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved.<locals>.LostReply object at 0xef2e49a7f8c0>.lost
+----------------------------- Captured stdout call -----------------------------
+[DEBUG-19] disclosure_dispatch ServiceFault forbidden
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/delegation/build/delegation-owner-results.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0]
+================= 1 failed, 3 deselected in 118.94s (0:01:58) ==================

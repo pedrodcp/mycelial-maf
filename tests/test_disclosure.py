@@ -167,3 +167,118 @@ def test_preflight_receipt_is_bound_to_the_exact_offer_and_recipient() -> None:
     finally:
         client.close()
         session.close()
+
+
+def test_recipient_checks_multiple_originals_within_one_freshness_window() -> None:
+    import asyncio
+    import json
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.services.disclosure_broker import DisclosureOffer, DisclosureRecipient
+    from mycelial.services.disclosure_client import DisclosureClient
+
+    sender, recipient, goal = uuid4(), uuid4(), uuid4()
+    now = datetime.now(UTC)
+
+    def stamp(value: datetime) -> str:
+        return value.isoformat().replace("+00:00", "Z")
+
+    origins = [
+        {
+            "authorityAgentId": str(uuid4()),
+            "artifactId": str(uuid4()),
+            "originalOwnerId": str(uuid4()),
+            "sha256": "a" * 64,
+        }
+        for _ in range(4)
+    ]
+    binding: dict[str, Any] = {
+        "actionId": str(uuid4()),
+        "transferId": str(uuid4()),
+        "senderAgentId": str(sender),
+        "recipientAgentId": str(recipient),
+        "context": {"kind": "goal", "goalRef": {"agentId": str(sender), "goalId": str(goal)}},
+        "dataSha256": "b" * 64,
+        "purpose": "decision_metadata",
+        "deleteBy": stamp(now + timedelta(minutes=2)),
+        "completeBy": stamp(now + timedelta(minutes=1)),
+        "originRefs": origins,
+    }
+    records: dict[str, dict[str, Any]] = {}
+    decisions: list[dict[str, Any]] = []
+    for origin in origins:
+        request = {key: value for key, value in binding.items() if key != "originRefs"}
+        request["originRef"] = origin
+        identifier = str(uuid4())
+        fingerprint = hashlib.sha256(rfc8785.dumps(request)).hexdigest()
+        records[identifier] = {
+            "disclosureId": identifier,
+            "request": request,
+            "requestSha256": fingerprint,
+            "state": "approved",
+            "revision": 1,
+            "createdAt": stamp(now),
+            "expiresAt": stamp(now + timedelta(seconds=45)),
+            "claimState": "unclaimed",
+            "policyRef": {"name": "share", "version": "1", "sha256": "c" * 64},
+        }
+        decisions.append(
+            {"originRef": origin, "disclosureId": identifier, "requestSha256": fingerprint}
+        )
+
+    async def respond(call: httpx2.Request) -> httpx2.Response:
+        if call.url.host == "identity.test":
+            return httpx2.Response(
+                200, json={"access_token": "synthetic", "token_type": "DPoP", "expires_in": 300}
+            )
+        # Independent original authorities each incur ordinary network latency.
+        # All four must fit the SAME five-second observation window.
+        await asyncio.sleep(0.8)
+        identifier = (
+            json.loads(call.content)["disclosureId"]
+            if call.method == "POST"
+            else call.url.path.rsplit("/", 1)[1]
+        )
+        record = records[identifier]
+        if call.method == "POST":
+            record.update(
+                claimState="claimed",
+                claimedByAgentId=str(recipient),
+                claimedAt=stamp(datetime.now(UTC)),
+                revision=2,
+            )
+        return httpx2.Response(200, json=record)
+
+    transport = httpx2.MockTransport(respond)
+    session = ServiceTokenClient(
+        "peer",
+        "https://identity.test/token",
+        RSAKey.generate_key(2048, parameters={"kid": "1"}),
+        ECKey.generate_key("P-256"),
+        transport=transport,
+    )
+    from uuid import UUID
+
+    clients = {
+        UUID(origin["authorityAgentId"]): DisclosureClient(
+            "https://authority.test/",
+            UUID(origin["authorityAgentId"]),
+            session,
+            transport=transport,
+        )
+        for origin in origins
+    }
+    offer = DisclosureOffer(rfc8785.dumps(binding), rfc8785.dumps(decisions))
+    try:
+        started = time.monotonic()
+        ends = DisclosureRecipient(recipient, clients).claim(offer)
+        assert ends > datetime.now(UTC) and time.monotonic() - started < 5
+        assert all(record["claimState"] == "claimed" for record in records.values())
+        records[decisions[1]["disclosureId"]]["state"] = "revoked"
+        with pytest.raises(ServiceFault):
+            DisclosureRecipient(recipient, clients).verify(offer)
+    finally:
+        for client in clients.values():
+            client.close()
+        session.close()

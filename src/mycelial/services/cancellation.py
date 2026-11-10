@@ -39,7 +39,10 @@ class TaskCancellation:
         """Persist only intent; a 202 response cannot attest that execution stopped."""
         self.work._advance_task(connection, task)
         view = task["record"]
-        if view["lifecycle"] in {"completed", "failed", "cancelled"}:
+        self.children_state(connection, task)
+        if view["lifecycle"] in {"completed", "failed", "cancelled"} and view["cancellation"][
+            "childrenStopState"
+        ] in {"none", "confirmed"}:
             return
         if view["cancellation"]["state"] != "none":
             return
@@ -52,13 +55,9 @@ class TaskCancellation:
         self.work._save_task(connection, task)
 
     def confirm(self, connection: Connection, task: dict[str, Any]) -> None:
-        """Settle only observed local stopping, retaining separately recorded child uncertainty.
-
-        Delegation dispatch is closed until ticket 19. Its eventual recorded-child
-        propagation must precede setting childrenStopState to confirmed; local
-        evidence can never supply that fact.
-        """
+        """Settle local stopping only after every recorded descendant has settled."""
         view = task["record"]
+        self.children_state(connection, task)
         if view["cancellation"]["state"] == "none":
             return
         now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
@@ -73,9 +72,24 @@ class TaskCancellation:
         view.update(revision=view["revision"] + 1, updatedAt=now)
         self.work._save_task(connection, task)
 
+    def children_state(self, connection: Connection, task: dict[str, Any]) -> None:
+        """Aggregate every attempt, including unknown acceptance after a lost reply."""
+        rows = connection.execute(
+            text(
+                "SELECT count(*),count(*) FILTER (WHERE a.record->>'childState' "
+                "IN ('finished','never_accepted')) FROM control.work_attempts a "
+                "JOIN control.work_searches s USING(goal_id,operation_id) "
+                "WHERE s.record->'parentTaskRef'->>'taskId'=:task"
+            ),
+            {"task": str(task["task_id"])},
+        ).one()
+        task["record"]["cancellation"]["childrenStopState"] = (
+            "none" if rows[0] == 0 else "confirmed" if rows[0] == rows[1] else "unconfirmed"
+        )
+
     def settle_pending(self, connection: Connection, task: dict[str, Any]) -> None:
         """Close never-launched work under the same lock that guards every launch intent."""
-        if task["record"]["cancellation"]["state"] != "requested":
+        if task["record"]["cancellation"]["state"] not in {"requested", "unconfirmed"}:
             return
         job = connection.execute(
             text("SELECT job FROM control.worker_jobs WHERE task_id=:task"),
@@ -104,6 +118,8 @@ class TaskCancellation:
         effect. No worker/peer response can supply trusted reconciliation.
         """
         result = dict(task["record"])
+        self.children_state(connection, task)
+        result["cancellation"] = dict(task["record"]["cancellation"])
         possible = connection.execute(
             text(
                 "SELECT 1 FROM control.broker_actions WHERE task_id=:task "

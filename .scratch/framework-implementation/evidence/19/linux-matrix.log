@@ -1,0 +1,47 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+Prepared 1 package in 124ms
+Uninstalled 1 package in 4ms
+Installed 1 package in 4ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/delegation)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/delegation
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 2 items
+
+tests/integration/test_delegation_postgres.py FF                         [100%]
+
+=================================== FAILURES ===================================
+_ test_online_parent_inherits_bounds_and_descendants_race_for_last_unit[work_environment0] _
+tests/integration/test_delegation_postgres.py:119: in test_online_parent_inherits_bounds_and_descendants_race_for_last_unit
+    assert sorted(outcomes) == ["issued", "request_allowance_exhausted"]
+E   AssertionError: assert ['conflict', 'issued'] == ['issued', 'r...ce_exhausted']
+E
+E     At index 0 diff: 'conflict' != 'issued'
+E     Use -v to get more diff
+_ test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[work_environment0] _
+tests/integration/test_delegation_postgres.py:165: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    parent_id = task(e)
+                ^^^^^^^
+tests/integration/test_scheduling_postgres.py:80: in task
+    message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=180)
+                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_work_postgres.py:626: in request_with_disclosure
+    decision = e.source.request(disclosure)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_client.py:88: in request
+    self._request("POST", "", "peer:disclosure:request", 202, request), request=request
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_client.py:70: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:77: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: unauthenticated
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/delegation/build/delegation-results.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_delegation_postgres.py::test_online_parent_inherits_bounds_and_descendants_race_for_last_unit[work_environment0]
+FAILED tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[work_environment0]
+======================== 2 failed in 123.25s (0:02:03) =========================

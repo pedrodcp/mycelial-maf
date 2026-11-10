@@ -1,0 +1,135 @@
+[
+  {
+    "name": "linux-quality",
+    "command": [
+      ".venv/bin/python",
+      "tools/check.py"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "linux-build",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "uv",
+      "build",
+      "--no-build-isolation"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "goal-regressions",
+    "command": [
+      "bash",
+      "/tmp/mycelial19-run-linux.sh",
+      "goal-regressions"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "cancellation",
+    "command": [
+      "bash",
+      "/tmp/mycelial19-run-linux.sh",
+      "corrected"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "workers",
+    "command": [
+      "bash",
+      "/tmp/mycelial19-run-linux.sh",
+      "workers"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "scheduling",
+    "command": [
+      "bash",
+      "/tmp/mycelial19-run-linux.sh",
+      "scheduling"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "work",
+    "command": [
+      "bash",
+      "/tmp/mycelial19-run-linux.sh",
+      "work"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "rootless-build",
+    "command": [
+      ".venv/bin/python",
+      "-c",
+      "import os; from pathlib import Path; from tools.restricted_image import prepare_image; prepare_image(Path('/run/user') / str(os.getuid()) / 'docker.sock')"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "stops",
+    "command": [
+      "bash",
+      "/tmp/mycelial19-run-linux.sh",
+      "stops"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "linux-runtime-manifest",
+    "command": [
+      ".venv/bin/python",
+      ".scratch/framework-implementation/evidence/19/runtime-manifest.py"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "delegation",
+    "command": [
+      "bash",
+      "/tmp/mycelial19-run-linux.sh",
+      "delegation"
+    ],
+    "exitCode": 0,
+    "sourcePhase": "0d97739 runtime, before final test-only delta"
+  },
+  {
+    "name": "macos-quality",
+    "command": [
+      ".venv/bin/python",
+      "tools/check.py"
+    ],
+    "environment": {
+      "UV_CACHE_DIR": ".runtime/uv-cache",
+      "PYTEST_ADDOPTS": "--tb=short --no-showlocals --junitxml=build/19-macos-final-quality.xml"
+    },
+    "exitCode": 0
+  },
+  {
+    "name": "macos-build",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "uv",
+      "build",
+      "--no-build-isolation"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "owner-cli-syntax",
+    "command": [
+      ".venv/bin/mycelial",
+      "task",
+      "children",
+      "--help"
+    ],
+    "exitCode": 0
+  }
+]

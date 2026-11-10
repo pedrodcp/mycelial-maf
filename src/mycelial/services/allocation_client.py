@@ -76,3 +76,22 @@ class AllocationClient:
     def close(self) -> None:
         """Release this transport without closing the caller's session."""
         self._http.close()
+
+    def reconcile(self, allocation: UUID) -> dict[str, Any]:
+        """Ask the root to obtain provider evidence; this body asserts no outcome."""
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "POST",
+            self.base + f"/{allocation}/reconcile",
+            "peer:budget:allocate",
+            "AllocationRecord",
+            200,
+            b"{}",
+            on_token=self.on_token,
+        )
+        if result["allocationId"] != str(allocation) or result["authorityAgentId"] != str(
+            self.agent
+        ):
+            raise ServiceFault("invalid_service_response")
+        return result

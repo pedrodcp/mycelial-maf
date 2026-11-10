@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/Documents/ChatGPT/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 3 items / 2 deselected / 1 selected
+
+tests/test_disclosure.py F                                               [100%]
+
+=================================== FAILURES ===================================
+_____ test_recipient_checks_multiple_originals_within_one_freshness_window _____
+tests/test_disclosure.py:272: in test_recipient_checks_multiple_originals_within_one_freshness_window
+    ends = DisclosureRecipient(recipient, clients).claim(offer)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_broker.py:185: in claim
+    return self._check(offer, claim=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_broker.py:207: in _check
+    raise ServiceFault("authority_expired", 403)
+E   mycelial.services.settings.ServiceFault: authority_expired
+=========================== short test summary info ============================
+FAILED tests/test_disclosure.py::test_recipient_checks_multiple_originals_within_one_freshness_window
+======================= 1 failed, 2 deselected in 7.17s ========================

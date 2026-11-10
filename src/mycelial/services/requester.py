@@ -43,7 +43,7 @@ from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
 from mycelial.services.wire import decode_body
-from mycelial.services.work import digest, timestamp
+from mycelial.services.work import WorkStore, digest, timestamp
 from mycelial.services.work_client import WorkClient
 from mycelial.work import allocation_binding, disclosure_content, request_context, work_terms
 
@@ -69,6 +69,7 @@ class WorkSearchScope:
     accept_by: datetime
     input_due_by: datetime
     complete_by: datetime
+    parent_task_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,7 @@ class WorkRequester:
         authority: LiveAuthority,
         context_authority: Callable[[Connection, object], WorkSearchScope] | None = None,
         compatibility_only: bool = False,
+        parent_work: WorkStore | None = None,
     ) -> None:
         """Borrow finite operator-selected clients; received records never choose URLs or code."""
         if len(peers) > 64 or len(units) > 64 or len(originals) > 64:
@@ -156,6 +158,9 @@ class WorkRequester:
             MappingProxyType(dict(originals)),
         )
         self.context_authority, self.compatibility_only = context_authority, compatibility_only
+        if parent_work is not None and parent_work.store is not store:
+            raise ValueError("parent_store_binding_mismatch")
+        self.parent_work = parent_work
         self.goals, self.origins, self.policy = (
             GoalStore(store),
             OriginStore(store),
@@ -197,6 +202,35 @@ class WorkRequester:
             or not scope.accept_by <= scope.input_due_by <= scope.complete_by
         ):
             raise ServiceFault("context_unavailable", 403)
+        if scope.parent_task_id is not None:
+            parent = self._parent(connection, scope)
+            if dispatch:
+                view = parent["record"]
+                if self.parent_work is None:
+                    raise ServiceFault("parent_task_authority_unavailable", 403)
+                self.parent_work.continuation(connection, parent)
+                limits = self._limits(connection, scope)
+                retry_record = self._load(connection, scope)
+                retrying = retry_authorization or (
+                    retry_record is not None and "retryOf" in retry_record["record"]
+                )
+                if (
+                    view["lifecycle"] != "open"
+                    or view["cancellation"]["state"] != "none"
+                    or scope.complete_by
+                    > datetime.fromisoformat(view["acceptedTerms"]["completeBy"])
+                    or datetime.now(UTC) >= (scope.complete_by if retrying else scope.accept_by)
+                    or any(
+                        bound > scope.started_at + timedelta(seconds=limits[key])
+                        for bound, key in (
+                            (scope.accept_by, "acceptanceSeconds"),
+                            (scope.input_due_by, "inputDeliverySeconds"),
+                            (scope.complete_by, "completionSeconds"),
+                        )
+                    )
+                ):
+                    raise ServiceFault("parent_task_authority_unavailable", 403)
+            return scope
         goal = self.goals.load(connection, scope.goal_id)
         self.goals.advance(connection, goal)
         if dispatch:
@@ -229,6 +263,20 @@ class WorkRequester:
                 raise ServiceFault("authority_expired", 403)
         return scope
 
+    def _parent(self, connection: Connection, scope: WorkSearchScope) -> dict[str, Any]:
+        if self.parent_work is None or scope.parent_task_id is None:
+            raise ServiceFault("parent_task_authority_unavailable", 403)
+        parent = self.parent_work.cancellation.load(connection, scope.parent_task_id)
+        self.parent_work._advance_task(connection, parent)
+        if parent["record"]["acceptedTerms"]["rootGoalRef"]["goalId"] != str(scope.goal_id):
+            raise ServiceFault("parent_task_authority_unavailable", 403)
+        return parent
+
+    def _root(self, connection: Connection, scope: WorkSearchScope) -> dict[str, str]:
+        if scope.parent_task_id is not None:
+            return dict(self._parent(connection, scope)["record"]["acceptedTerms"]["rootGoalRef"])
+        return {"agentId": self.store.settings.instance_id, "goalId": str(scope.goal_id)}
+
     @staticmethod
     def _key(scope: WorkSearchScope) -> dict[str, UUID]:
         return {"goal": scope.goal_id, "operation": scope.operation_id}
@@ -250,6 +298,12 @@ class WorkRequester:
         record = dict(row["record"])
         if (
             row["scope_id"] != scope.scope_id
+            or record.get("parentTaskRef")
+            != (
+                {"agentId": self.store.settings.instance_id, "taskId": str(scope.parent_task_id)}
+                if scope.parent_task_id is not None
+                else None
+            )
             or row["artifact_id"] not in scope.artifact_ids
             or record["principalId"] != str(scope.identity.principal_id)
             or any(
@@ -321,6 +375,20 @@ class WorkRequester:
         repeating: bool = False,
     ) -> PolicySnapshot:
         source = self.origins.load(connection, search["artifact_id"])
+        if scope.parent_task_id is not None:
+            provenance = self._parent(connection, scope)["provenance"]
+            bindings = (
+                (provenance["request"], provenance["input"])
+                if "request" in provenance
+                else (provenance,)
+            )
+            retained = {rfc8785.dumps(origin) for origin in source.retention["originRefs"]}
+            if any(
+                rfc8785.dumps(origin) not in retained
+                for binding in bindings
+                for origin in binding["originRefs"]
+            ):
+                raise ServiceFault("delegation_origins_missing", 403)
         message, record = attempt["message"], attempt["record"]
         if message is None or attempt["contract"] is None:
             raise ServiceFault("context_unavailable", 403)
@@ -389,6 +457,8 @@ class WorkRequester:
         return snapshot
 
     def _limits(self, connection: Connection, scope: WorkSearchScope) -> dict[str, Any]:
+        if scope.parent_task_id is not None and self.parent_work is not None:
+            return self.parent_work.inherited_limits(connection, scope.parent_task_id)
         goal = self.goals.load(connection, scope.goal_id)
         return self.policy.limits(connection, [goal["inherited_limits"]])
 
@@ -562,14 +632,16 @@ class WorkRequester:
                     **content,
                     "requestId": str(request),
                     "operationId": str(scope.operation_id),
-                    "rootGoalRef": {
-                        "agentId": self.store.settings.instance_id,
-                        "goalId": str(scope.goal_id),
-                    },
+                    "rootGoalRef": self._root(connection, scope),
                     "capabilityRef": ref,
                     "acceptBy": timestamp(scope.accept_by),
                     "completeBy": timestamp(scope.complete_by),
                 }
+                if scope.parent_task_id is not None:
+                    payload["parentTaskRef"] = {
+                        "agentId": self.store.settings.instance_id,
+                        "taskId": str(scope.parent_task_id),
+                    }
                 if prior is not None and "retryOf" in prior["record"]:
                     limits = self._limits(connection, scope)
                     created = datetime.now(UTC)
@@ -617,7 +689,7 @@ class WorkRequester:
                     "payload": {
                         **payload,
                         "requestUnitRef": {
-                            "authorityAgentId": self.store.settings.instance_id,
+                            "authorityAgentId": payload["rootGoalRef"]["agentId"],
                             "goalId": str(scope.goal_id),
                             "allocationId": str(request),
                         },
@@ -667,6 +739,8 @@ class WorkRequester:
                     for key in ("retryContract", "retryCheck", "retryOf"):
                         if key in prior["record"]:
                             search["record"][key] = prior["record"][key]
+                if scope.parent_task_id is not None:
+                    search["record"]["parentTaskRef"] = payload["parentTaskRef"]
                 self._guard(connection, scope, search, attempt)
             # Do not hold a local mutation lock across original-authority I/O.
             # No local intent/proposal/unit may precede ALL original consents.
@@ -734,6 +808,11 @@ class WorkRequester:
                         "contract": rfc8785.dumps(definition).decode(),
                     },
                 )
+                if scope.parent_task_id is not None and self.parent_work is not None:
+                    parent = self._parent(connection, scope)
+                    self.parent_work.cancellation.children_state(connection, parent)
+                    parent["record"]["revision"] += 1
+                    self.parent_work._save_task(connection, parent)
             return self.advance(session)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -832,7 +911,8 @@ class WorkRequester:
             if search["record"]["state"] == "seeking":
                 return self.start(session, search["artifact_id"], search["name"])
             if attempt["record"]["state"] == "preparing":
-                root = self.units.get(UUID(self.store.settings.instance_id))
+                root_agent = attempt["message"]["payload"]["rootGoalRef"]["agentId"]
+                root = self.units.get(UUID(root_agent))
                 if root is None:
                     raise ServiceFault("allocation_authority_unavailable")
                 unit = root.allocate(allocation_binding(attempt["message"]))
@@ -843,7 +923,7 @@ class WorkRequester:
                     if current["record"]["state"] == "preparing":
                         message = current["message"]
                         message["payload"]["requestUnitRef"] = {
-                            "authorityAgentId": self.store.settings.instance_id,
+                            "authorityAgentId": root_agent,
                             "goalId": str(scope.goal_id),
                             "allocationId": unit["allocationId"],
                         }
@@ -947,7 +1027,11 @@ class WorkRequester:
                 raise ServiceFault("context_unavailable", 403)
             current = self._attempt(connection, action)
             self._guard(connection, scope, current_search, current)
-            inherited = self.goals.load(connection, scope.goal_id)["inherited_limits"]
+            inherited = {
+                key: value
+                for key, value in self._limits(connection, scope).items()
+                if type(value) is int
+            }
             return DisclosureScope(
                 scope.scope_id,
                 scope.identity,

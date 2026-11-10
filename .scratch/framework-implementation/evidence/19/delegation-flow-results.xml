@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="123.300" timestamp="2026-11-10T09:14:54.665076+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_delegation_postgres" name="test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[work_environment0]" time="121.902"><failure message="Failed: DID NOT RAISE ServiceFault">tests/integration/test_delegation_postgres.py:396: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    with pytest.raises(ServiceFault, match="injected_response_loss"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault</failure></testcase></testsuite></testsuites>
