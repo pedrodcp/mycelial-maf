@@ -8,6 +8,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from inspect import unwrap
 from threading import Event
 from typing import Any
 from uuid import UUID, uuid4
@@ -41,7 +42,10 @@ from tools.human_fixture import HUMAN_AUDIENCE
 from tools.service_fixture import start_service, wait_for_service_ready
 
 allocation_case = _allocation_case
-authority_environment = _authority_environment
+# These cases intentionally retain accepted work without inventing requester
+# validation. Give each one a fresh authority database so retained reservations
+# cannot consume a later case's real running-task allowance.
+authority_environment = pytest.fixture(scope="function")(unwrap(_authority_environment))
 disclosure_environment = _disclosure_environment
 work_environment = _work_environment
 pytestmark = [
