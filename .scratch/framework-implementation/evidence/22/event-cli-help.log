@@ -1,0 +1,13 @@
+usage: mycelial event [-h] --profile PROFILE --url URL --agent-id AGENT_ID
+                      [--ca-file CA_FILE] [--json] [--ephemeral]
+                      --submission SUBMISSION
+
+options:
+  -h, --help            show this help message and exit
+  --profile PROFILE
+  --url URL
+  --agent-id AGENT_ID
+  --ca-file CA_FILE
+  --json
+  --ephemeral
+  --submission SUBMISSION

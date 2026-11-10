@@ -1,0 +1,43 @@
+{
+  "ticket": "22",
+  "scope": "Installed event/controller/planning component seams; cross-cutting and release gates remain pending",
+  "acceptance": {
+    "A21": [
+      "test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals",
+      "test_individual_events_coalesce_and_lost_ack_cannot_create_a_revision",
+      "test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics",
+      "test_assessment_fault_rolls_back_pending_evaluation",
+      "test_crash_after_spending_cannot_charge_the_event_again"
+    ],
+    "A22": [
+      "test_required_revision_is_charged_once_and_changes_only_unstarted_work",
+      "test_concurrent_evaluators_charge_one_attempt",
+      "test_plan_dispatch_rechecks_authority_and_requires_requester_validation"
+    ],
+    "A26": [
+      "test_periodic_check_recovers_a_relevant_planning_blocker",
+      "test_reassessment_cannot_exceed_the_owner_revision_allowance"
+    ],
+    "A27": [
+      "test_events_and_periodic_checks_cannot_resume_stopped_goals",
+      "test_expired_and_unsubscribed_events_cannot_trigger_work",
+      "test_periodic_check_recovers_a_relevant_planning_blocker"
+    ],
+    "A46": [
+      "test_monitoring_wakeup_retains_plan_and_allowances_after_restart",
+      "test_individual_events_coalesce_and_lost_ack_cannot_create_a_revision",
+      "test_reassessment_cannot_exceed_the_owner_revision_allowance",
+      "test_plan_dispatch_rechecks_authority_and_requires_requester_validation"
+    ]
+  },
+  "preservation_races": {
+    "operation": "Historical-session abandonment closes the same operation in the current revision; an actual accepted task keeps its exact contract/request unit across revision; uncertain work cannot be deleted to free capacity.",
+    "invocation": "Installed PausingCatalog interleaves revision with an in-flight subgoal check; completion reaches the current plan by stable invocation identity. Unchanged rejection is retained, per V5."
+  },
+  "not_qualified": [
+    "Default production domain observation/relevance/controller adapters",
+    "Root goal outcomes and standing renewal (23-24)",
+    "Production requester validation selection (27)",
+    "Full topology, Linux security, reference workload, soak and release gates"
+  ]
+}

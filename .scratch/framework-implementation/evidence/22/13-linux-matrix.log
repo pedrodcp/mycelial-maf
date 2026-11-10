@@ -1,0 +1,73 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/reassessment
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/reassessment
+Prepared 1 package in 145ms
+Uninstalled 1 package in 5ms
+Installed 1 package in 5ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/reassessment)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 10 items
+
+tests/integration/test_reassessment_postgres.py::test_monitoring_wakeup_retains_plan_and_allowances_after_restart PASSED [ 10%]
+tests/integration/test_reassessment_postgres.py::test_required_revision_is_charged_once_and_changes_only_unstarted_work PASSED [ 20%]
+tests/integration/test_reassessment_postgres.py::test_individual_events_coalesce_and_lost_ack_cannot_create_a_revision PASSED [ 30%]
+tests/integration/test_reassessment_postgres.py::test_events_and_periodic_checks_cannot_resume_stopped_goals[suspend] PASSED [ 40%]
+tests/integration/test_reassessment_postgres.py::test_events_and_periodic_checks_cannot_resume_stopped_goals[cancel] PASSED [ 50%]
+tests/integration/test_reassessment_postgres.py::test_assessment_fault_rolls_back_pending_evaluation PASSED [ 60%]
+tests/integration/test_reassessment_postgres.py::test_concurrent_evaluators_charge_one_attempt PASSED [ 70%]
+tests/integration/test_reassessment_postgres.py::test_periodic_check_recovers_a_relevant_planning_blocker PASSED [ 80%]
+tests/integration/test_reassessment_postgres.py::test_crash_after_spending_cannot_charge_the_event_again PASSED [ 90%]
+tests/integration/test_reassessment_postgres.py::test_expired_and_unsubscribed_events_cannot_trigger_work PASSED [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/reassessment/build/22-reassessment.xml -
+======================== 10 passed in 84.91s (0:01:24) =========================
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/reassessment/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/reassessment
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 38 items
+
+tests/integration/test_reassessment_peer.py::test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals FAILED [  2%]
+QUALIFICATION FAILURE: tests/integration/test_reassessment_peer.py::test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals
+tests/integration/test_reassessment_peer.py:62: in test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals
+    owner.read(uuid4())
+.venv/lib/python3.14/site-packages/mycelial/services/goal_client.py:92: in read
+    return self._record(self._request("GET", f"/{goal_id}", "GoalRecord"), goal_id)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/goal_client.py:56: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:43: in authenticated_request
+    token = session.fetch_token(scope, deadline=deadline)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/identity/client.py:203: in fetch_token
+    raise IdentityDenied(
+E   mycelial.identity.models.IdentityDenied: service_token_exchange_denied_400_invalid_scope_unspecified
+
+
+=================================== FAILURES ===================================
+_____ test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals ______
+tests/integration/test_reassessment_peer.py:62: in test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals
+    owner.read(uuid4())
+.venv/lib/python3.14/site-packages/mycelial/services/goal_client.py:92: in read
+    return self._record(self._request("GET", f"/{goal_id}", "GoalRecord"), goal_id)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/goal_client.py:56: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:43: in authenticated_request
+    token = session.fetch_token(scope, deadline=deadline)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/identity/client.py:203: in fetch_token
+    raise IdentityDenied(
+E   mycelial.identity.models.IdentityDenied: service_token_exchange_denied_400_invalid_scope_unspecified
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/reassessment/build/22-regression.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_reassessment_peer.py::test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed in 72.68s (0:01:12) =========================

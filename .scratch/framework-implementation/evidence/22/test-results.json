@@ -1,0 +1,322 @@
+{
+  "rawReports": [
+    {
+      "report": "linux/22-reassessment.xml",
+      "tests": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "report": "linux/22-regression.xml",
+      "tests": 33,
+      "passed": 32,
+      "failed": 1,
+      "skipped": 0
+    },
+    {
+      "report": "linux/22-delivery-final.xml",
+      "tests": 6,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0
+    }
+  ],
+  "latestPassed": 49,
+  "latestCases": [
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_existing_control_mutation_survives_ordinary_exhaustion",
+      "outcome": "passed",
+      "report": "linux/22-delivery-final.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_fenced_processing_commits_inbox_and_outbox_once",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_monitor_and_inbox_processing_share_admission_lock_order",
+      "outcome": "passed",
+      "report": "linux/22-delivery-final.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics",
+      "outcome": "passed",
+      "report": "linux/22-delivery-final.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_peer_envelope_receipt_binding_and_owner_read",
+      "outcome": "passed",
+      "report": "linux/22-delivery-final.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_processing_rollback_and_notification_free_recovery",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_quota_race_disk_thresholds_and_reserved_control",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_receipt_survives_restart_and_conflicting_redelivery",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_simultaneous_receipt_and_last_publisher_slot_are_atomic",
+      "outcome": "passed",
+      "report": "linux/22-delivery-final.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_storage_loss_never_acknowledges_a_new_event",
+      "outcome": "passed",
+      "report": "linux/22-delivery-final.xml"
+    },
+    {
+      "class": "tests.integration.test_delivery_postgres",
+      "name": "test_unknown_send_response_stays_uncertain_across_restart",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_budget_exhaustion_notification_and_explicit_increase_preserve_charges",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[achieved]",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[suspended]",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_claimed_uncertainty_holds_outstanding_capacity_and_units_stay_charged",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_final_request_unit_race_and_retransmission_do_not_refund_or_repurpose",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_owner_commands_reject_changed_intent_stale_revision_and_terminal_reactivation",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_owner_goal_cli_uses_real_mfa_for_submission_and_budget",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_owner_role_scope_and_foreign_ownership_denials_preserve_no_creation",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_owner_submission_is_durable_deduplicated_and_budget_controls_preserve_usage",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_provider_claim_is_exact_and_separate_from_durable_acceptance",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_public_peer_sdk_uses_exact_audience_and_online_provider_claim",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_resume_never_reopens_closed_units_or_acceptance_during_suspension",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_retained_parent_observation_cannot_replace_online_authority",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_unavailable_or_revoked_allocation_authority_cannot_issue_new_units",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_goals_postgres",
+      "name": "test_unclaimed_expiry_releases_capacity_without_refunding_issued_units",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_activation_cannot_substitute_another_approved_goal_types_method",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_concurrent_planning_activates_one_revision",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_exact_revocation_and_opt_out_block_plan_work",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_interrupted_attempt_stays_spent_and_stale_runtime_cannot_activate",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_missing_method_is_a_durable_obstacle_and_repeated_invocation_cannot_reset_usage",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_owner_api_inspects_the_same_plan_and_rejects_foreign_goal",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_plan_is_atomic_durable_and_parallel_without_implying_goal_satisfaction",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_postgres",
+      "name": "test_revision_exhaustion_and_suspension_cannot_be_bypassed_by_fresh_attempts",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_planning_work",
+      "name": "test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_peer",
+      "name": "test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals",
+      "outcome": "passed",
+      "report": "linux/22-regression.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_assessment_fault_rolls_back_pending_evaluation",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_concurrent_evaluators_charge_one_attempt",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_crash_after_spending_cannot_charge_the_event_again",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_events_and_periodic_checks_cannot_resume_stopped_goals[cancel]",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_events_and_periodic_checks_cannot_resume_stopped_goals[suspend]",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_expired_and_unsubscribed_events_cannot_trigger_work",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_individual_events_coalesce_and_lost_ack_cannot_create_a_revision",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_monitoring_wakeup_retains_plan_and_allowances_after_restart",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_periodic_check_recovers_a_relevant_planning_blocker",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_reassessment_cannot_exceed_the_owner_revision_allowance",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    },
+    {
+      "class": "tests.integration.test_reassessment_postgres",
+      "name": "test_required_revision_is_charged_once_and_changes_only_unstarted_work",
+      "outcome": "passed",
+      "report": "linux/22-reassessment.xml"
+    }
+  ]
+}

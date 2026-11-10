@@ -1,0 +1,26 @@
+{
+  "rawReports": [
+    {
+      "report": "linux/22-reassessment.xml",
+      "tests": 11,
+      "passed": 11,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "report": "linux/22-regression.xml",
+      "tests": 33,
+      "passed": 32,
+      "failed": 1,
+      "skipped": 0
+    },
+    {
+      "report": "linux/22-delivery-final.xml",
+      "tests": 6,
+      "passed": 6,
+      "failed": 0,
+      "skipped": 0
+    }
+  ],
+  "latestPassed": 49
+}

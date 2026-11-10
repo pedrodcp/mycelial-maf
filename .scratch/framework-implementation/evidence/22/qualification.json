@@ -1,0 +1,125 @@
+{
+  "ticket": "22",
+  "date": "2026-11-10",
+  "base": "38a1e8f3ef74a5d1ec9a92353776c1fcca5fef58",
+  "runtimeSource": "4956386b3bccd9d0d3f8e4123a56c57720f4b6e6",
+  "finalLinuxFixtureSource": "9117533600823bfcbe00900560da433194f276ba",
+  "nativePhase": "Runtime 4956386; subsequent changes affect only skipped Linux opt-in fixture cleanup.",
+  "results": {
+    "nativeQuality": {
+      "tests": 491,
+      "passed": 220,
+      "skipped": 271,
+      "failures": 0
+    },
+    "reassessment": {
+      "tests": 11,
+      "passed": 11,
+      "skipped": 0,
+      "failures": 0
+    },
+    "regressionRaw": {
+      "tests": 33,
+      "passed": 32,
+      "skipped": 0,
+      "failures": 1
+    },
+    "deliveryFinal": {
+      "tests": 6,
+      "passed": 6,
+      "skipped": 0,
+      "failures": 0
+    },
+    "linuxQuality": {
+      "tests": 491,
+      "passed": 220,
+      "skipped": 271,
+      "failures": 0
+    }
+  },
+  "distinctRealLinuxComponentCases": 49,
+  "review": {
+    "standardsResidualFindings": 0,
+    "specResidualFindings": 0
+  },
+  "wheelSha256": "e9585b98ebf1da424ca3da382844dc1fc5eb14d4c7b3d34bf1025ea5119dfcbe",
+  "matchingSourceResourceEntries": 122,
+  "linuxCommandResults": [
+    {
+      "name": "quality",
+      "command": [
+        ".venv/bin/python",
+        "tools/check.py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "build",
+      "command": [
+        ".venv/bin/python",
+        "-m",
+        "uv",
+        "build",
+        "--no-build-isolation"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "manifest",
+      "command": [
+        ".venv/bin/python",
+        ".scratch/framework-implementation/evidence/19/runtime-manifest.py"
+      ],
+      "exitCode": 0
+    }
+  ],
+  "rawRegressionExitCode": 1,
+  "deliveryFinalExitCode": 0,
+  "caseAggregation": "test-results.json preserves each raw report; latest outcome per class/name across reports is 49 passes.",
+  "configuration": {
+    "vm": "Existing Ubuntu ARM64 Lima; 4 CPUs / 6 GiB / 32 GiB",
+    "image": "mycelial-reassessment-compat:local",
+    "matrixScript": "run-linux.sh",
+    "regressionScript": "run-regression.sh",
+    "qualityBuildManifestDriver": "qualify-linux.py",
+    "optIns": [
+      "MYCELIAL_REASSESSMENT_INTEGRATION=1",
+      "MYCELIAL_PLANNING_INTEGRATION=1",
+      "MYCELIAL_GOAL_INTEGRATION=1",
+      "MYCELIAL_DELIVERY_INTEGRATION=1"
+    ],
+    "qualityOptIns": "unset",
+    "workComposite": {
+      "plannerSeconds": 10,
+      "acceptanceSeconds": 90
+    },
+    "otherNewControllerCases": "existing reference defaults",
+    "humanCli": "private DBus/Secret Service session in regression script",
+    "versionsAndImageLocks": "frozen uv.lock and docs/toolchain/images.lock.json"
+  },
+  "nativeCommands": [
+    "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python -m uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf --offline",
+    "UV_CACHE_DIR=.runtime/uv-cache PYTEST_ADDOPTS='--tb=short --no-showlocals --junitxml=.scratch/framework-implementation/evidence/22/native-quality.xml' .venv/bin/python tools/check.py",
+    "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python -m uv build --no-build-isolation",
+    ".venv/bin/python .scratch/framework-implementation/evidence/19/runtime-manifest.py",
+    ".venv/bin/mycelial event --help"
+  ],
+  "hostedActionsUsed": false,
+  "originalFailures": "../follow-ups/22-local-qualification-observations.md",
+  "notQualified": [
+    "default production domain adapters",
+    "root outcomes/standing renewal",
+    "production requester validation selection",
+    "full topology/Linux security",
+    "reference workloads/soak/release"
+  ],
+  "notRun": [
+    "new network dependency advisory audit (dependencies unchanged)"
+  ],
+  "rawCapture": {
+    "archive": "20-linux-final.raw.log.gz",
+    "sha256": "e1fc564e641d0726d42bf28a57acde67dfae3cd41893627e085c2249242d8604",
+    "readableCopy": "20-linux-final.log",
+    "normalization": "Remove trailing spaces from two captured child pytest lines only; exact original capture preserved in gzip."
+  }
+}
