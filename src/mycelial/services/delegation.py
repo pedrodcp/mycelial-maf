@@ -38,8 +38,8 @@ class DelegationBounds:
             raise ServiceFault("parent_task_authority_unavailable", 403)
 
 
-def task_settled(view: dict[str, Any]) -> bool:
-    """Require independent local and descendant evidence before releasing shared capacity."""
+def task_stopped(view: dict[str, Any]) -> bool:
+    """Observe local and descendant cessation separately from external effects."""
     if view["cancellation"]["childrenStopState"] not in {"none", "confirmed"}:
         return False
     if view["lifecycle"] in {"completed", "failed"}:
@@ -48,3 +48,8 @@ def task_settled(view: dict[str, Any]) -> bool:
         view["lifecycle"] in {"cancelled", "expired"}
         and view["cancellation"]["state"] == "confirmed"
     )
+
+
+def task_settled(view: dict[str, Any]) -> bool:
+    """Retain shared capacity while external work could still be active."""
+    return task_stopped(view) and view.get("externalEffectState", "unknown") != "unknown"

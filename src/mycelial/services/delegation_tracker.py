@@ -11,7 +11,7 @@ from sqlalchemy import Connection, text
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
-from mycelial.services.delegation import task_settled
+from mycelial.services.delegation import task_settled, task_stopped
 from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 
@@ -73,6 +73,8 @@ class DelegationTracker:
                 }
                 if "childTaskRef" in record:
                     child["taskRef"] = record["childTaskRef"]
+                if "childExternalEffectState" in record:
+                    child["externalEffectState"] = record["childExternalEffectState"]
                 children.append(child)
             result: dict[str, Any] = {
                 "taskRef": task["record"]["taskRef"],
@@ -220,6 +222,7 @@ class DelegationTracker:
             client.deliver(record["stopMessage"])
         decision = client.request(row["request_id"])
         child_state, task_ref = "uncertain", None
+        child_view = None
         if decision["decision"] in {"declined", "withdrawn", "expired"}:
             child_state = "never_accepted"
         elif decision["decision"] == "accepted":
@@ -239,7 +242,7 @@ class DelegationTracker:
                         self._save(connection, action, record)
                 client.deliver(record["stopMessage"])
             child_view = client.task(UUID(task_ref["taskId"]))
-            child_state = "finished" if task_settled(child_view) else "accepted"
+            child_state = "finished" if task_stopped(child_view) else "accepted"
         unit = message["payload"].get("requestUnitRef")
         root_reconciled = unit is None
         if unit is not None:
@@ -247,7 +250,7 @@ class DelegationTracker:
             if root is not None:
                 try:
                     root.reconcile(UUID(unit["allocationId"]))
-                    root_reconciled = True
+                    root_reconciled = child_view is None or task_settled(child_view)
                 except ServiceFault:
                     # Provider stopping and the root's capacity observation are
                     # independent. Keep retrying the latter without erasing the former.
@@ -261,6 +264,10 @@ class DelegationTracker:
             record["rootReconciled"] = root_reconciled
             if task_ref is not None:
                 record["childTaskRef"] = task_ref
+            if child_view is not None:
+                record["childExternalEffectState"] = child_view.get(
+                    "externalEffectState", "unknown"
+                )
             self._save(connection, action, record)
             task = self.work.cancellation.load(connection, parent)
             prior_children = task["record"]["cancellation"]["childrenStopState"]

@@ -504,9 +504,9 @@ class WorkStore:
                 row = self._load(connection, sender, request)
                 if row["decision"]["decision"] == "pending":
                     self._close(connection, row, "withdrawn", "requester_withdrawn")
-                elif row["decision"]["decision"] == "accepted":
-                    task = self._task_row(connection, sender, row["task_id"])
-                    self.cancellation.request(connection, task, "requester_withdrawn")
+                # An accepted decision stays accepted. The requester must use
+                # task.cancel separately; suspension/achievement withdrawal alone
+                # cannot stop valid accepted work.
             return self._receipt(connection, identity, content, safety=True)
 
     def _receive_input(

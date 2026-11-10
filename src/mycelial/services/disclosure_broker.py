@@ -12,6 +12,7 @@ import hashlib
 import json
 import time
 from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -197,18 +198,28 @@ class DisclosureRecipient:
         if binding["context"]["kind"] == "task":
             ends = min(ends, datetime.fromisoformat(binding["context"]["completeBy"]))
         started = time.monotonic()
-        for decision in offer.decisions:
-            if time.monotonic() - started >= 5 or datetime.now(UTC) >= ends:
+        deadline = started + 5
+
+        def inspect(decision: dict[str, Any]) -> datetime:
+            if time.monotonic() >= deadline or datetime.now(UTC) >= ends:
                 raise ServiceFault("authority_expired", 403)
             client = self.authorities.client(decision["originRef"]["authorityAgentId"])
-            record = client.read(UUID(decision["disclosureId"]))
+            record = client.read(UUID(decision["disclosureId"]), deadline=deadline)
             _check_decision(offer, decision, record, claimed=not claim)
-            if time.monotonic() - started >= 5:
-                raise ServiceFault("authority_expired", 403)
             if claim:
-                record = client.claim(UUID(decision["disclosureId"]), record["request"])
+                record = client.claim(
+                    UUID(decision["disclosureId"]), record["request"], deadline=deadline
+                )
                 _check_decision(offer, decision, record, claimed=True)
-            ends = min(ends, datetime.fromisoformat(record["expiresAt"]))
+            return datetime.fromisoformat(record["expiresAt"])
+
+        # Independent authorities may be slow without being unavailable. Bound
+        # fan-out to four; token exchange and HTTP share ONE absolute deadline.
+        # No receipt or bytes can escape unless every result passes its binding.
+        decisions = offer.decisions
+        with ThreadPoolExecutor(max_workers=min(4, len(decisions))) as checks:
+            expiries = list(checks.map(inspect, decisions))
+        ends = min(ends, *expiries)
         if time.monotonic() - started >= 5 or datetime.now(UTC) >= ends:
             raise ServiceFault("authority_expired", 403)
         return ends
@@ -605,15 +616,9 @@ class DisclosureBroker:
 
     def _online(self, offer: DisclosureOffer) -> OriginalAuthorityPermit:
         started = time.monotonic()
-        _check_origins(offer)
-        ends = datetime.fromisoformat(offer.binding["completeBy"])
-        for decision in offer.decisions:
-            OriginalAuthorityPermit(ends, started).assert_current()
-            record = self.authorities.client(decision["originRef"]["authorityAgentId"]).read(
-                UUID(decision["disclosureId"])
-            )
-            _check_decision(offer, decision, record, claimed=True)
-            ends = min(ends, datetime.fromisoformat(record["expiresAt"]))
+        if self.target is None:
+            raise ServiceFault("execution_boundary_unavailable", 403)
+        ends = DisclosureRecipient(self.target.agent_id, self.authorities.clients).verify(offer)
         permit = OriginalAuthorityPermit(ends, started)
         permit.assert_current()
         return permit

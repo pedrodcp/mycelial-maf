@@ -65,7 +65,14 @@ class DisclosureClient:
         return value
 
     def _request(
-        self, method: str, suffix: str, scope: str, status: int, body: dict[str, Any] | None = None
+        self,
+        method: str,
+        suffix: str,
+        scope: str,
+        status: int,
+        body: dict[str, Any] | None = None,
+        *,
+        deadline: float | None = None,
     ) -> dict[str, Any]:
         return authenticated_request(
             self._http,
@@ -77,6 +84,7 @@ class DisclosureClient:
             status,
             None if body is None else rfc8785.dumps(body),
             on_token=self.on_token,
+            deadline=deadline,
         )
 
     def request(self, request: dict[str, Any]) -> dict[str, Any]:
@@ -88,13 +96,16 @@ class DisclosureClient:
             self._request("POST", "", "peer:disclosure:request", 202, request), request=request
         )
 
-    def read(self, disclosure: UUID) -> dict[str, Any]:
+    def read(self, disclosure: UUID, *, deadline: float | None = None) -> dict[str, Any]:
         """Read current retained state without refreshing its original lifetime."""
         return self._record(
-            self._request("GET", f"/{disclosure}", "peer:disclosure:read", 200), disclosure
+            self._request("GET", f"/{disclosure}", "peer:disclosure:read", 200, deadline=deadline),
+            disclosure,
         )
 
-    def claim(self, disclosure: UUID, request: dict[str, Any]) -> dict[str, Any]:
+    def claim(
+        self, disclosure: UUID, request: dict[str, Any], *, deadline: float | None = None
+    ) -> dict[str, Any]:
         """Claim online as the addressed recipient, never using a portable sender assertion."""
         validate_record("DisclosureRequest", request)
         body = {
@@ -103,7 +114,7 @@ class DisclosureClient:
             "transferId": request["transferId"],
         }
         record = self._record(
-            self._request("POST", "/claims", "peer:disclosure:claim", 200, body),
+            self._request("POST", "/claims", "peer:disclosure:claim", 200, body, deadline=deadline),
             disclosure,
             request,
         )

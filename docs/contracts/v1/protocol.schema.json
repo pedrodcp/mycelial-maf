@@ -7642,6 +7642,14 @@
               },
               "stopRequested": {
                 "type": "boolean"
+              },
+              "externalEffectState": {
+                "enum": [
+                  "none",
+                  "unknown",
+                  "confirmed_applied"
+                ],
+                "description": "External effects observed through installed authoritative adapters, independent of local or child stopping. No rollback is implied."
               }
             },
             "required": [

@@ -461,7 +461,11 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
             first = outgoing.task(UUID(result["taskRef"]["taskId"]))
             while datetime.now(UTC) <= scope.accept_by:
                 time.sleep(0.2)
-            restore().retry(opaque, UUID(first["acceptedTerms"]["requestId"]))
+            restore().retry(
+                opaque,
+                UUID(first["acceptedTerms"]["requestId"]),
+                provider=UUID(root_settings.instance_id),
+            )
             until = time.monotonic() + 35
             while True:
                 result = restore().advance(opaque)
@@ -639,3 +643,47 @@ def test_withdrawal_fences_a_delayed_original_request_across_restart(
     base.fixture.docker("stop", "--time", "1", e.container)
     e.container = start_service(base.fixture, e.settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
     assert e.client.request(request_id)["decision"] == "withdrawn"
+
+
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 60, "candidates": 3, "outstanding": 8}], indirect=True
+)
+def test_withdrawal_preserves_accepted_work_until_explicit_task_cancellation(
+    work_environment: WorkEnvironment,
+) -> None:
+    import time
+
+    e = work_environment
+    base = e.disclosure.case[0]
+    task_id = task(e, ready=False)
+    original = e.client.task(task_id)
+    withdrawal = {
+        "protocolVersion": "1",
+        "kind": "work.withdraw",
+        "messageId": str(uuid4()),
+        "sentAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "networkId": e.settings.network_id,
+        "senderAgentId": base.agent_settings.instance_id,
+        "recipientAgentId": e.settings.instance_id,
+        "payload": {"requestId": original["acceptedTerms"]["requestId"]},
+    }
+    e.client.deliver(withdrawal)
+    decision = e.client.request(UUID(original["acceptedTerms"]["requestId"]))
+    assert decision["decision"] == "accepted" and decision["taskRef"] == original["taskRef"]
+    continued = e.client.task(task_id)
+    assert continued["lifecycle"] == "open" and continued["cancellation"]["state"] == "none"
+    e.client.deliver(
+        {
+            **withdrawal,
+            "kind": "task.cancel",
+            "messageId": str(uuid4()),
+            "payload": {"taskRef": original["taskRef"]},
+        }
+    )
+    until = time.monotonic() + 8
+    while True:
+        stopped = e.client.task(task_id)
+        if stopped["lifecycle"] == "cancelled" or time.monotonic() >= until:
+            break
+        time.sleep(0.2)
+    assert stopped["lifecycle"] == "cancelled" and stopped["cancellation"]["state"] == "confirmed"
