@@ -117,6 +117,24 @@ def test_method_depth_and_step_limits_fail_closed_and_conditions_need_evidence()
         HierarchicalPlanner([body], max_steps=1, max_depth=1).expand(
             body["definitionRef"], condition=lambda _: "matched"
         )
+    nested = method("nested-bound", [step("leaf")])
+    outer = method(
+        "outer-bound",
+        [
+            {
+                "stepId": "nested",
+                "kind": "subgoal",
+                "goalTypeRef": reference("goal"),
+                "methodRef": nested["definitionRef"],
+                "dependencies": [],
+                "inputBindings": [],
+            }
+        ],
+    )
+    with pytest.raises(ServiceFault, match="method_depth"):
+        HierarchicalPlanner([outer, nested], max_steps=64, max_depth=1).expand(
+            outer["definitionRef"], condition=lambda _: "matched"
+        )
     body["conditionRefs"] = [reference("observation-required")]
     body["definitionRef"] = definition_reference(body)
     for outcome in ("not_matched", "error"):
