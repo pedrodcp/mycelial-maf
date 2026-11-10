@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-09. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–17 integrated. Ticket 18 is implemented, independently reviewed and locally component-qualified. Its feature PR targets `develop`; this run stops at PR creation without merging. No GitHub Actions were used.
+Updated: 2026-11-10. User-approved breakdown: 40 implementation tickets.
+Status: tickets 01–18 integrated. Ticket 19 is implemented, independently reviewed and locally component-qualified. Its feature PR targets `develop`; this run stops at PR creation without merging. No GitHub Actions were used.
 
 ## Source and working rules
 
@@ -385,3 +385,22 @@ rootless deployment, workload, soak or release qualification. No Actions were us
 - 2026-11-09 — GitHub confirmed [PR #17](https://github.com/pedrodcp/mycelial-maf/pull/17) merged at `2590cd2`, integrating [16](issues/16-capacity-and-readiness-scheduling.md). Implemented [17 — Cancel and expire work with stopping evidence](issues/17-cancellation-and-expiry.md) from that baseline on `codex/17-cancellation-and-expiry`, using the user-authorised recommended seams. Runtime `fd233a5` passes both frozen full macOS/Linux quality suites (176 tests / 209 explicit integration skips each), matching builds and 15 distinct real Linux component cases with passing latest outcomes. Both independent review axes have zero remaining findings; all four final regression cohort exit codes are zero. [PR evidence](17-pr.md), [review](reviews/17-code-review.md), [qualification](evidence/17/qualification.json), [acceptance mapping](evidence/17/acceptance-mapping.json) and [operator guide](../../docs/toolchain/cancellation.md) retain exact commands, original failures, source phases and remaining gates. Feature publication is the final step; do not merge or claim 18 in this run. Executable delegation/propagation, push reports, distributed recovery, full topology/workload/soak and release qualification remain gated.
 
 - 2026-11-09 — GitHub confirmed [PR #18](https://github.com/pedrodcp/mycelial-maf/pull/18) merged at `cc4e6ab`, integrating [17](issues/17-cancellation-and-expiry.md). Claimed [18 — Recover interrupted execution safely](issues/18-execution-reconciliation-and-checkpoints.md) from that baseline on `codex/18-execution-reconciliation`, using the user-authorised owner inspection and installed recovery/retry compatibility boundaries. Runtime `f6355bb` has zero remaining Standards/Spec findings; frozen native/Linux quality suites each pass 179 tests with 216 explicit skips, builds pass, and 15 distinct real Linux component cases have passing latest outcomes. [PR evidence](18-pr.md), [qualification](evidence/18/qualification.json), [review](reviews/18-code-review.md) and the ticket Answer retain exact commands, original failures, source phases and the unconfirmed admission-status observation. Component compatibility does not establish topology/workload/soak/release qualification. Stop at feature PR creation; do not merge or claim 19.
+
+
+- 2026-11-10 — [PR #19](https://github.com/pedrodcp/mycelial-maf/pull/19)
+  was confirmed merged at `8d80fb9`, integrating [18](issues/18-execution-reconciliation-and-checkpoints.md).
+  Implemented [19 — Delegate accepted work under inherited constraints](issues/19-bounded-delegation.md)
+  on `codex/19-bounded-delegation` at runtime `0d97739`, with final test/guide follow-up
+  `9d66940`. Both independent review axes have zero remaining findings. Frozen full
+  macOS/Linux quality suites each pass 184 tests with 224 explicit opt-in skips;
+  30 distinct selected real Linux cases have passing latest outcomes.
+  [PR evidence](19-pr.md), [review](reviews/19-code-review.md),
+  [qualification](evidence/19/qualification.json),
+  [acceptance mapping](evidence/19/acceptance-mapping.json) and
+  [original observations](follow-ups/19-local-qualification-observations.md) retain
+  exact commands, source phases, original failures and remaining gates. The eight-case
+  delegation matrix passed before the final test-only asynchronous-observation change;
+  final quality and selected regressions use the final source. This enables the
+  installed accepted-task requester/owner-ingestion seam; generic worker/planner
+  adapters, whole two-participant A48, full topology/workload/soak/release qualification
+  remain gated. Stop at feature PR creation, without merging or claiming ticket 20.

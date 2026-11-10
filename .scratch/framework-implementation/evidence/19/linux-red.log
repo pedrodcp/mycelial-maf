@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/delegation
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 1 item
+
+tests/integration/test_delegation_postgres.py F                          [100%]
+
+=================================== FAILURES ===================================
+__ test_online_parent_inherits_bounds_and_descendants_race_for_last_unit[60] ___
+tests/integration/test_delegation_postgres.py:73: in test_online_parent_inherits_bounds_and_descendants_race_for_last_unit
+    unit = client.allocate(child)
+           ^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:70: in allocate
+    return self._request(binding, None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:46: in _request
+    validate_record("AllocationRequest" if allocation is None else "AllocationClaim", body)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/delegation/build/delegation-results.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_delegation_postgres.py::test_online_parent_inherits_bounds_and_descendants_race_for_last_unit[60]
+========================= 1 failed in 83.10s (0:01:23) =========================

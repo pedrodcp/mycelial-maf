@@ -1,0 +1,28 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/delegation
+Prepared 1 package in 129ms
+Uninstalled 1 package in 13ms
+Installed 1 package in 5ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/delegation)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/delegation
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 1 item
+
+tests/integration/test_delegation_postgres.py F                          [100%]
+
+=================================== FAILURES ===================================
+__ test_online_parent_inherits_bounds_and_descendants_race_for_last_unit[60] ___
+tests/integration/test_delegation_postgres.py:117: in test_online_parent_inherits_bounds_and_descendants_race_for_last_unit
+    assert sorted(outcomes) == ["issued", "request_allowance_exhausted"]
+E   AssertionError: assert ['rate_limite...rate_limited'] == ['issued', 'r...ce_exhausted']
+E
+E     At index 0 diff: 'rate_limited' != 'issued'
+E     Use -v to get more diff
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/delegation/build/delegation-results.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_delegation_postgres.py::test_online_parent_inherits_bounds_and_descendants_race_for_last_unit[60]
+========================= 1 failed in 84.92s (0:01:24) =========================

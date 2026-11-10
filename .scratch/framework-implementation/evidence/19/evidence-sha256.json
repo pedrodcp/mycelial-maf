@@ -1,0 +1,282 @@
+[
+  {
+    "file": "19-cancellation.log",
+    "sha256": "68f4009091fb747fb9bb496971caf51346db86bdfe50951927de7bee1d5d6f88"
+  },
+  {
+    "file": "19-goal-regressions.log",
+    "sha256": "72ff109fe885acc466b993b45beacb3841e6e63b17ae4a3d29f38fcf26c919e7"
+  },
+  {
+    "file": "19-linux-build.log",
+    "sha256": "ed28a54a18ac1ef4f7281ba3499c3e35100eed694e7077c2dc1bad78368ed4fe"
+  },
+  {
+    "file": "19-linux-quality.log",
+    "sha256": "e8e0aec6d3c0a100972c4286d96a2c674a7575bd4c3d6a889506e7d464ccdda3"
+  },
+  {
+    "file": "19-linux-quality.xml",
+    "sha256": "b1dd040d14c3fa290f9e7e2cd559423099d473f6867af00f422479492818edeb"
+  },
+  {
+    "file": "19-linux-runtime-manifest.log",
+    "sha256": "8b139734e92f470c97e60ccfdb79c5efe4b834bd68d8da2c10ec5131c25fb2a9"
+  },
+  {
+    "file": "19-prior-delegation-results.xml",
+    "sha256": "d295ddbbe04a8437ed4f7a069c7702a68454abc5a1d5c119c281836883918ec9"
+  },
+  {
+    "file": "19-regression-exit-codes.json",
+    "sha256": "15a8009f43153f7a67e361d103480a992351cb86dfb2049cb60106086d92e934"
+  },
+  {
+    "file": "19-rootless-build.log",
+    "sha256": "77d4dc6deea4449aee3950895d3e4a0cb7ae53909d249fb5e72944aa2fb4b3b4"
+  },
+  {
+    "file": "19-scheduling.log",
+    "sha256": "5df9a289c381af7685bbd4bcd3c2b905428fd5934d3d88ca87024c44fca8ad98"
+  },
+  {
+    "file": "19-stops.log",
+    "sha256": "ce8e1b2a6491c556631099b7569c367cf2df4a3b16d28da9d25cbd14b6ca4d08"
+  },
+  {
+    "file": "19-work.log",
+    "sha256": "e45ccdeb28e2ae153e733185eaebb5acf51a39f34754122519313ca81c1df433"
+  },
+  {
+    "file": "19-workers.log",
+    "sha256": "3d2c2bb485527e61637396fdbf5efb38246daf128d559897671edb4d7b83a957"
+  },
+  {
+    "file": "acceptance-mapping.json",
+    "sha256": "2fae6d7d78f7ba5cd5480faf4f97ef92ee9df681b783ad1aacedab4459eafd00"
+  },
+  {
+    "file": "cli-children-help.txt",
+    "sha256": "1396a508f87dc9d9b37c5afeb8a66b14155fdffb96ec515cbc26844de5d93984"
+  },
+  {
+    "file": "collect-linux.py",
+    "sha256": "73cfa62d6a11f88d1b07784714a004fc2ee7760579bd52d393a0d36fd100bcbc"
+  },
+  {
+    "file": "component-latest-outcomes.json",
+    "sha256": "5184612facf4341ea1299baeda8dd9a4d67330350a4b04f003e7c0b3e8cb99cc"
+  },
+  {
+    "file": "contracts-corrected.log",
+    "sha256": "5667aec5df82f9783fe8e62b1a8e6e47151d3bcf7baa51d8e819f7a532b2a729"
+  },
+  {
+    "file": "contracts-reviewed.log",
+    "sha256": "5667aec5df82f9783fe8e62b1a8e6e47151d3bcf7baa51d8e819f7a532b2a729"
+  },
+  {
+    "file": "contracts.log",
+    "sha256": "17eef9e5389360ce1f97cbfbbb7d832cd646288a5b5dc8cf39ba62371d698138"
+  },
+  {
+    "file": "corrected-results.xml",
+    "sha256": "1a13ce6ea5e425f6bc4f606bab953d432df79e030861d87a4fb0304e68150988"
+  },
+  {
+    "file": "delegation-flow-results.xml",
+    "sha256": "c877733838f5ae62d307ca21a26fb636dedf769829c4962f6f451fb6502ad9ce"
+  },
+  {
+    "file": "delegation-owner-results.xml",
+    "sha256": "27b8294aa69b8abb142b5dae7769aac68546ab5b2b67f564d1a0ecac3b6a2a79"
+  },
+  {
+    "file": "delegation-results.xml",
+    "sha256": "d295ddbbe04a8437ed4f7a069c7702a68454abc5a1d5c119c281836883918ec9"
+  },
+  {
+    "file": "finalize-evidence.py",
+    "sha256": "73accae03e68a25ac5f67b8915dc49ad617e8c5114d0115020f47e65a09f8c88"
+  },
+  {
+    "file": "goal-regressions-results.xml",
+    "sha256": "fca575626d7033b2debaf3193b5e69f84c1e6016aab11ab3790ae4699933e229"
+  },
+  {
+    "file": "green-multiple-originals.log",
+    "sha256": "1a83cabb02ae155059feb4e84cdccf7a5a5c208bacd2597a57d2a5e65e83247a"
+  },
+  {
+    "file": "latest-command-exit-codes.json",
+    "sha256": "c26b66ebc2312c680028cd281c02923cf5601207751e34c7615329ad20abe41a"
+  },
+  {
+    "file": "linux-build-artifacts.json",
+    "sha256": "d221e616667477652179de6c90a08853b009978466d521ce966b672cdb33fe6b"
+  },
+  {
+    "file": "linux-corrected-matrix.log",
+    "sha256": "224fbebe22e65c457db629893a21f7ee3cadbc04f4fb9b0650c5c9d0a57bbaa3"
+  },
+  {
+    "file": "linux-final-matrix.log",
+    "sha256": "580d967145fc27a049a77d4b688e19c3a9c3f174f8d5e0bbfd916effa38b271b"
+  },
+  {
+    "file": "linux-final-regressions.log",
+    "sha256": "9d043d38a7ea6c1e3e58d37670d8aefc09f700c9fbbd5c7b32425008f81217f3"
+  },
+  {
+    "file": "linux-first-green.log",
+    "sha256": "a86873817d17be14994aa068bc92f8b0bd5c8b3f21101da14bdae8ab0185ab53"
+  },
+  {
+    "file": "linux-flow-diagnostic.log",
+    "sha256": "48998e0a17f9a617249d566fe0282142b936b52172527a60acb42538ebcf1936"
+  },
+  {
+    "file": "linux-flow.log",
+    "sha256": "698287b378301654892ccb8eac5b4acd50917d7a658617561e7f0220a58508ce"
+  },
+  {
+    "file": "linux-grants-corrected-matrix.log",
+    "sha256": "543b9d0c9093a953553cd22b477dc210d82e999ac03123ab317282776ed18efa"
+  },
+  {
+    "file": "linux-matrix-second.log",
+    "sha256": "cb9f714ae9850d9c3314ecdaad4dc149fa73107842923551ca1ff18f8e8ef9f9"
+  },
+  {
+    "file": "linux-matrix.log",
+    "sha256": "9c5915ee40dd248cb1ef51ca2f4225b5509b528b7bc3902815159f72ba021d47"
+  },
+  {
+    "file": "linux-owner-current.log",
+    "sha256": "d427eb770ada3359e6047e11816d55cdeb633f7f4c9fbb08167c967c95721664"
+  },
+  {
+    "file": "linux-owner-debug.log",
+    "sha256": "28999ba553434c7150e63a87bcaced7b23aea378a2bbcf0122f704a0aa1abb58"
+  },
+  {
+    "file": "linux-owner-driver-diagnostic.log",
+    "sha256": "2353a5e220cbe0dffc79235f8e32d2385805c4ccf72fceabce8ddaff0f1c501a"
+  },
+  {
+    "file": "linux-owner-permit-diagnostic.log",
+    "sha256": "d8f4d95fe22a7f29fd4c8ca628cbe4c4352a1730b78fe3bf9fb52866885900e5"
+  },
+  {
+    "file": "linux-owner-remote-diagnostic.log",
+    "sha256": "8534ff0cc1ae8188a14172948534f08e2a44f2b4c69736638dd6b258d848dafe"
+  },
+  {
+    "file": "linux-owner-transport-diagnostic.log",
+    "sha256": "012a223d83a548403d6402a091c3814932d9ff684740a5f53841d42419aeb149"
+  },
+  {
+    "file": "linux-red-corrected.log",
+    "sha256": "7121ce5a2725dfb3ba4ac9f1323fb3557891790eb94f720fea0d999403676f24"
+  },
+  {
+    "file": "linux-red.log",
+    "sha256": "0bfc0c132cfb0de88d726b1712bb56806b05742708062785bc3a85262b365962"
+  },
+  {
+    "file": "linux-second-green.log",
+    "sha256": "2ffe63df841b3ae1775b29bea93d7a692274c4f13c57b90f955d7996eb50ac84"
+  },
+  {
+    "file": "macos-build-artifacts.json",
+    "sha256": "fba9889b8d1673c13861ecb5e22f61217ee9fc50d9f61c4ad2e89e3835535927"
+  },
+  {
+    "file": "macos-build.log",
+    "sha256": "ed28a54a18ac1ef4f7281ba3499c3e35100eed694e7077c2dc1bad78368ed4fe"
+  },
+  {
+    "file": "macos-final-build.log",
+    "sha256": "ed28a54a18ac1ef4f7281ba3499c3e35100eed694e7077c2dc1bad78368ed4fe"
+  },
+  {
+    "file": "macos-final-quality.log",
+    "sha256": "c7744fb3fdb1d9290f77624cb16717e00404542510e801162e911e1fff846eca"
+  },
+  {
+    "file": "macos-final-quality.xml",
+    "sha256": "82e71554fcb91e2db92206d2f075ed7b6cb94210f8b171ffb29d1e94e1f59143"
+  },
+  {
+    "file": "macos-quality-corrected.log",
+    "sha256": "12c322cdf152cb0544a4c270c681608517fa8a65c4e45e435e5581441df38ec8"
+  },
+  {
+    "file": "macos-quality-corrected.xml",
+    "sha256": "d2219982e18b4ca922eba1e9613c65a160c1fc8f3bd43f0763e52f759801a2a0"
+  },
+  {
+    "file": "macos-quality.log",
+    "sha256": "ab55349414ae383d6e284db66af39fc68f9b7dbd119c1ea10de22c89ea71953c"
+  },
+  {
+    "file": "macos-quality.xml",
+    "sha256": "247e6b4455428977514f5bf9de2631a7bc44170b39c70dd5cbd31dbc2f86a4cf"
+  },
+  {
+    "file": "macos-runtime-manifest.json",
+    "sha256": "f00c3fb12c8e0697801f5d0a32d2d960b4025f552d0c6c8b10a54c41efb4ed7d"
+  },
+  {
+    "file": "qualification.json",
+    "sha256": "049f043c2c010cf800bb1b81108dbab930650ab2173752bcf918a2a203746135"
+  },
+  {
+    "file": "red-bounds.log",
+    "sha256": "207b66b2c283f1b0827dae0222ab3d7eec11e6c88e8daa252ea68857c649046b"
+  },
+  {
+    "file": "red-multiple-originals.log",
+    "sha256": "e3a002e18dd1f68d9a397919b02b3b9382d1af891d8f6eac40f99795bace52a6"
+  },
+  {
+    "file": "restricted-image-manifest.json",
+    "sha256": "1d384ee1de127966c6b1c8a0f28683603ef4f26b4453010388650b536be8aeae"
+  },
+  {
+    "file": "run-linux.sh",
+    "sha256": "d8a2c634f6c566a67e6d37e62548b83d206a27dd83f033ec267b210f7fe19871"
+  },
+  {
+    "file": "run-pytest.py",
+    "sha256": "662896761bd980dabc10820cb4003a68b0834efc1128687187a92ec81f6ec0a1"
+  },
+  {
+    "file": "run-regressions.py",
+    "sha256": "bf68d0af597d667f394765c2e0f5fac317a545fb1997612a9a4d0eaaf1bb6c4e"
+  },
+  {
+    "file": "runtime-manifest.py",
+    "sha256": "f7ecfd388764be911991e21349adfdfd7c9f4e02880348d22cacaab95bb00b7b"
+  },
+  {
+    "file": "scheduling-results.xml",
+    "sha256": "75bf2779a02974d0afa1963482b63ac50a4ff07da3abaed85bf49f067ecb5da4"
+  },
+  {
+    "file": "service-image-manifest.json",
+    "sha256": "3e8399bcbbb51e3f978ada3a21d5b0bd1e5219b72b63726f22fe62b7a0daa804"
+  },
+  {
+    "file": "stops-results.xml",
+    "sha256": "79ef60fc46d2edf23f416a4e4be64ba03b702bd5fa74b2abaf5323a42ec7df9b"
+  },
+  {
+    "file": "work-results.xml",
+    "sha256": "4ff9b2132ed5fe79fa01fc8f1de0026c5fe592d4a64db71bf84ac4ebd6327a56"
+  },
+  {
+    "file": "workers-results.xml",
+    "sha256": "2841826013958e2dcff850631853393075512eb05ba95bc52e7bc41ff52c84c8"
+  }
+]
