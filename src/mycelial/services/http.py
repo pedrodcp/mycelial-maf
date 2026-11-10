@@ -628,6 +628,15 @@ def create_app(
                 await shared.run(goals.read, identity, approval_identifier(goal_id))
             )
 
+        @app.get("/v1/owner/agents/{agent_id}/goals/{goal_id}/plan")
+        async def read_goal_plan(request: Request, agent_id: str, goal_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if goals is None:
+                raise ServiceFault("goal_unavailable")
+            return JSONResponse(
+                await shared.run(goals.plan, identity, approval_identifier(goal_id))
+            )
+
         @app.post("/v1/owner/agents/{agent_id}/goals/{goal_id}/commands")
         async def change_goal(request: Request, agent_id: str, goal_id: str) -> JSONResponse:
             identity = await owner_identity(request, agent_id, "owner:goal:manage")

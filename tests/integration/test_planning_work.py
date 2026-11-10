@@ -1,0 +1,216 @@
+"""Exercise plan dispatch against the existing real independent-owner work harness."""
+
+from __future__ import annotations
+
+import os
+import platform
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import rfc8785
+
+from mycelial.policy import definition_reference
+from mycelial.services.planning import PlanningStore, StepEvidence
+from mycelial.services.requester import WorkPeer, WorkRequester
+from mycelial.services.settings import ServiceFault
+from mycelial.services.worker_catalog import WorkerCatalog
+from tests.integration.test_work_postgres import WorkEnvironment
+from tests.integration.test_work_postgres import allocation_case as _allocation_case
+from tests.integration.test_work_postgres import authority_environment as _authority_environment
+from tests.integration.test_work_postgres import disclosure_environment as _disclosure_environment
+from tests.integration.test_work_postgres import work_environment as _work_environment
+from tests.test_decisions import installed
+from tests.test_planning import step
+
+allocation_case = _allocation_case
+authority_environment = _authority_environment
+disclosure_environment = _disclosure_environment
+work_environment = _work_environment
+
+pytestmark = [
+    pytest.mark.acceptance("A11", "A22", "A23", "A29", "A46"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_PLANNING_INTEGRATION") != "1" or platform.system() != "Linux",
+        reason="requires explicit real planning/work compatibility qualification",
+    ),
+]
+
+
+@pytest.mark.parametrize("work_environment", [90], indirect=True)
+def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    base, goals, owner, peer, _, _ = e.disclosure.case
+    policies = e.disclosure.policies
+    checker = installed(
+        base.fixture.directory, "goal_check", "{'state': 'matched', 'reasonCode': 'ok'}"
+    )
+    registration = checker.registration
+    registration["handlerRef"]["name"] += uuid4().hex
+    registration["handlerRef"] = definition_reference(registration)
+    policies.register("custom_handler", registration, command_id=uuid4())
+    policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
+    goal_type: dict[str, Any] = {
+        "definitionRef": {"name": "planned-" + uuid4().hex, "version": "1", "sha256": "0" * 64},
+        "kind": "finite",
+        "inputSchema": {"type": "object"},
+        "satisfactionCheckRefs": [registration["handlerRef"]],
+    }
+    goal_type["definitionRef"] = definition_reference(goal_type)
+    policies.register("goal_type", goal_type, command_id=uuid4())
+    policies.change("goal_type", goal_type["definitionRef"], 0, command_id=uuid4())
+    identifier = uuid4()
+    goals.submit(
+        owner,
+        rfc8785.dumps(
+            {
+                "commandId": str(uuid4()),
+                "goalId": str(identifier),
+                "goalTypeRef": goal_type["definitionRef"],
+            }
+        ),
+    )
+    first = step("first")
+    first["selectedContractRef"] = e.contract.publication()["contractRef"]
+    first.update(
+        capabilityName="echo",
+        inputBindings=[
+            {"targetPointer": "", "source": {"kind": "constant", "value": {"message": "hello"}}}
+        ],
+    )
+    second = step("after", "sub")
+    second.update(
+        capabilityName="echo",
+        inputBindings=[
+            {
+                "targetPointer": "",
+                "source": {"kind": "step_output", "stepId": "sub", "pointer": "/steps/sub~1first"},
+            }
+        ],
+    )
+    leaf: dict[str, Any] = {
+        "definitionRef": {"name": "leaf-" + uuid4().hex, "version": "1", "sha256": "0" * 64},
+        "goalTypeRef": goal_type["definitionRef"],
+        "conditionRefs": [],
+        "preference": 10,
+        "steps": [first],
+    }
+    leaf["definitionRef"] = definition_reference(leaf)
+    policies.register("planning_method", leaf, command_id=uuid4())
+    policies.change("planning_method", leaf["definitionRef"], 0, command_id=uuid4())
+    subgoal = {
+        "stepId": "sub",
+        "kind": "subgoal",
+        "goalTypeRef": goal_type["definitionRef"],
+        "methodRef": leaf["definitionRef"],
+        "dependencies": [],
+        "inputBindings": [],
+    }
+    method: dict[str, Any] = {
+        "definitionRef": {
+            "name": "planned-method-" + uuid4().hex,
+            "version": "1",
+            "sha256": "0" * 64,
+        },
+        "goalTypeRef": goal_type["definitionRef"],
+        "conditionRefs": [],
+        "preference": 0,
+        "steps": [subgoal, second],
+    }
+    method["definitionRef"] = definition_reference(method)
+    policies.register("planning_method", method, command_id=uuid4())
+    policies.change("planning_method", method["definitionRef"], 0, command_id=uuid4())
+    observations: dict[str, StepEvidence] = {}
+    catalog = WorkerCatalog(None)
+    catalog.decisions[registration["handlerRef"]["sha256"]] = checker
+    runtime = PlanningStore(
+        goals,
+        catalog=catalog,
+        peer_identity=peer,
+        evidence=lambda connection, goal, name: observations.get(name),
+    )
+    runtime.plan(owner, identifier)
+
+    def stage(value: Any) -> UUID:
+        return e.disclosure.origins.register_original(
+            owner,
+            uuid4(),
+            rfc8785.dumps(
+                {
+                    "decisionMetadata": {"format": "json", "size": 10},
+                    "inputDelivery": {"mode": "inline", "input": value},
+                    "constraints": {},
+                }
+            ),
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=10),
+            allow_minimal_control=True,
+        ).artifact_id
+
+    artifact = stage({"message": "hello"})
+    with pytest.raises(ServiceFault, match="plan_input_mismatch"):
+        runtime.prepare_step(owner, identifier, "sub/first", stage({"message": "substituted"}))
+    session = runtime.prepare_step(owner, identifier, "sub/first", artifact)
+    requester = WorkRequester(
+        base.authority.store,
+        network=base.agent,
+        peers={UUID(e.settings.instance_id): WorkPeer(e.client, e.preflight)},
+        units={UUID(base.agent_settings.instance_id): e.units},
+        originals={UUID(base.agent_settings.instance_id): e.source},
+        authority=base.gate,
+        context_authority=runtime.scope,
+        compatibility_only=True,
+    )
+    with pytest.raises(ServiceFault, match="policy_denied|forbidden|inline_input_denied"):
+        runtime.dispatch(session, requester)
+    assert goals.read(owner, identifier)["workBudget"]["requestsUsed"] == 0
+    policy = policies.read(e.source_policy["definitionRef"])["body"]
+    policy.update(name="planned-request-" + uuid4().hex, allowInlineInput=True)
+    policy["rules"].append(
+        {
+            "ruleId": "request-echo",
+            "operations": ["work.request"],
+            "when": {"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
+            "effect": "allow",
+            "reasonCode": "owner_policy",
+        }
+    )
+    policies.register("policy", policy, command_id=uuid4())
+    policies.change(
+        "policy", definition_reference(policy), e.source_policy["revision"], command_id=uuid4()
+    )
+    result = runtime.dispatch(session, requester)
+    until = time.monotonic() + 30
+    while result["state"] != "accepted" and time.monotonic() < until:
+        time.sleep(0.2)
+        result = requester.advance(session)
+    assert result["state"] == "accepted", result
+    assert runtime.dispatch(session, requester)["taskRef"] == result["taskRef"]
+    assert goals.read(owner, identifier)["workBudget"]["requestsUsed"] == 1
+    # Explicit requester-evidence compatibility seam. This does not qualify a
+    # provider worker or ticket 27's validator trust-selection integration.
+    observations["sub/first"] = StepEvidence(
+        result["taskRef"], True, True, False, False, {"message": "hello"}
+    )
+    assert runtime.ready(owner, identifier) == []
+    with pytest.raises(ServiceFault, match="plan_dependency_unverified"):
+        runtime.prepare_step(owner, identifier, "after", artifact)
+    observations["sub/first"] = StepEvidence(
+        result["taskRef"], True, True, True, False, {"message": "hello"}
+    )
+    assert runtime.ready(owner, identifier) == ["sub"]
+    assert runtime.check_subgoal(owner, identifier, "sub") == "matched"
+    assert runtime.ready(owner, identifier) == ["after"]
+    after = runtime.prepare_step(owner, identifier, "after", artifact)
+    policies.change(
+        "planning_method", method["definitionRef"], 1, command="revoke", command_id=uuid4()
+    )
+    with pytest.raises(ServiceFault, match="definition_unavailable"):
+        runtime.dispatch(after, requester)
+    retained = goals.read(owner, identifier)
+    assert retained["satisfaction"] == {"state": "unknown"}
+    assert retained["workBudget"]["requestsUsed"] == 1

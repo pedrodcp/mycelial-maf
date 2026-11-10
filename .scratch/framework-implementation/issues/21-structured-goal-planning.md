@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 18, 19, 20
 Milestone: M4
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on codex/21-structured-goal-planning from develop cefbad9.
+Updated: 2026-11-10
 
 **What to build:** A structured developer-defined goal produces one bounded executable plan using approved hierarchical methods and permitted capability tasks.
 
@@ -36,5 +36,7 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
 ## Comments
+
+- 2026-11-10: Claimed after GitHub confirmed dependencies 18–20 merged. User authorised recommended boundaries and stopping at PR creation. Test seams: owner definition activation and plan inspection API/SDK/CLI; installed bounded hierarchical planner; PostgreSQL planning/dispatch authority harness using existing WorkRequester. These cover graph/dataflow denials, immutable activation, budgets, races, restart and validation gating. Automatic event reassessment/outcomes remain tickets 22–24; no release qualification is claimed. Review base: cefbad9.
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.

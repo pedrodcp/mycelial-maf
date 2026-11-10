@@ -70,6 +70,7 @@ class WorkSearchScope:
     input_due_by: datetime
     complete_by: datetime
     parent_task_id: UUID | None = None
+    expected_contract: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -413,6 +414,8 @@ class WorkRequester:
         ):
             raise ServiceFault("context_unavailable", 403)
         ref = message["payload"]["capabilityRef"]
+        if scope.expected_contract is not None and ref != scope.expected_contract:
+            raise ServiceFault("contract_unavailable", 403)
         if (
             len(rfc8785.dumps(message["payload"]["decisionMetadata"]))
             > self._limits(connection, scope)["metadataBytes"]
@@ -576,6 +579,7 @@ class WorkRequester:
                         if entry["apiBaseUri"] == self.peers[candidate].work.origin
                         for ref in entry["capabilityRefs"]
                         if ref["name"] == name
+                        and (scope.expected_contract is None or ref == scope.expected_contract)
                     ),
                     None,
                 )
