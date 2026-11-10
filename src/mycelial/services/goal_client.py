@@ -116,6 +116,63 @@ class GoalClient:
             self._record(record)
         return result
 
+    def work(self, goal_id: UUID, page: PageRequest | None = None) -> dict[str, Any]:
+        """Inspect late task/result references and independently observed stopping outcomes."""
+        result = self._request(
+            "GET",
+            f"/{goal_id}/work?" + PageQuery(page or PageRequest()).query_string(directory=False),
+            "GoalWorkPage",
+        )
+        expected = {"agentId": str(self.agent_id), "goalId": str(goal_id)}
+        if result["goalRef"] != expected:
+            raise ServiceFault("invalid_service_response")
+        for record in result["items"]:
+            self._work_record(record, expected)
+        return result
+
+    @staticmethod
+    def _work_record(record: dict[str, Any], expected: dict[str, str]) -> None:
+        if (
+            record["goalRef"] != expected
+            or type(record["revision"]) is not int
+            or ("providerRevision" in record and type(record["providerRevision"]) is not int)
+            or ("taskRef" in record and record["taskRef"]["agentId"] != record["providerAgentId"])
+        ):
+            raise ServiceFault("invalid_service_response")
+
+    def cancel_work(
+        self,
+        goal_id: UUID,
+        request_id: UUID,
+        expected_revision: int,
+        *,
+        command_id: UUID,
+    ) -> dict[str, Any]:
+        """Request stopping of a known task while preserving a terminal root's lifecycle."""
+        strict_integers({"expectedRevision": expected_revision}, ("expectedRevision",))
+        body: dict[str, Any] = dict(
+            commandId=str(command_id),
+            goalId=str(goal_id),
+            requestId=str(request_id),
+            expectedRevision=expected_revision,
+            command="cancel",
+        )
+        validate_record("GoalWorkCommand", body)
+        result = authenticated_request(
+            self._http,
+            self.session,
+            "POST",
+            self.base + f"/{goal_id}/work/{request_id}/commands",
+            "owner:task:manage",
+            "GoalWorkRecord",
+            202,
+            rfc8785.dumps(body),
+        )
+        self._work_record(result, {"agentId": str(self.agent_id), "goalId": str(goal_id)})
+        if result["requestId"] != str(request_id):
+            raise ServiceFault("invalid_service_response")
+        return result
+
     def change(
         self,
         goal_id: UUID,

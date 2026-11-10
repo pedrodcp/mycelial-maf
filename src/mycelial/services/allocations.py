@@ -170,6 +170,20 @@ class AllocationStore:
                 raise ServiceFault("forbidden", 403)
             if record["lifecycle"] not in {"active", "blocked"}:
                 raise ServiceFault("goal_stopped", 403)
+            if (
+                new
+                and connection.execute(
+                    text(
+                        "SELECT 1 FROM control.goal_work w "
+                        "JOIN control.work_attempts a USING(action_id) "
+                        "WHERE a.goal_id=:goal AND a.request_id=:request AND "
+                        "(w.record->>'withdrawalState'<>'none' "
+                        "OR w.record->>'cancelRequested'='true')"
+                    ),
+                    {"goal": row["goal_id"], "request": UUID(binding["requestId"])},
+                ).scalar_one_or_none()
+            ):
+                raise ServiceFault("goal_request_closed", 403)
         else:
             if record["lifecycle"] in {"failed", "cancelled", "expired"}:
                 raise ServiceFault("goal_stopped", 403)

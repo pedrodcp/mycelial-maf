@@ -28,6 +28,7 @@ from mycelial.services.authority import AuthorityStore
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.disclosure_offers import DisclosureInbox
 from mycelial.services.disclosures import DisclosureStore
+from mycelial.services.goal_work import GoalWorkStore
 from mycelial.services.goals import GoalStore
 from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
@@ -256,7 +257,7 @@ class BoundedIngress:
             activation_page = (
                 scope.get("method") == "GET"
                 and path.startswith("/v1/owner/agents/")
-                and path.endswith(("/activations", "/approvals", "/goals", "/children"))
+                and path.endswith(("/activations", "/approvals", "/goals", "/children", "/work"))
             )
             request_lookup = (
                 scope.get("method") == "GET"
@@ -626,6 +627,41 @@ def create_app(
                 raise ServiceFault("goal_unavailable")
             return JSONResponse(
                 await shared.run(goals.read, identity, approval_identifier(goal_id))
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/goals/{goal_id}/work")
+        async def read_goal_work(request: Request, agent_id: str, goal_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if goals is None:
+                raise ServiceFault("goal_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    GoalWorkStore(goals).page,
+                    identity,
+                    approval_identifier(goal_id),
+                    request.scope["state"]["page"],
+                )
+            )
+
+        @app.post("/v1/owner/agents/{agent_id}/goals/{goal_id}/work/{request_id}/commands")
+        async def command_goal_work(
+            request: Request,
+            agent_id: str,
+            goal_id: str,
+            request_id: str,
+        ) -> JSONResponse:
+            identity = await owner_identity(request, agent_id, "owner:task:manage")
+            if goals is None:
+                raise ServiceFault("goal_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    GoalWorkStore(goals).command,
+                    identity,
+                    approval_identifier(goal_id),
+                    approval_identifier(request_id),
+                    await request.body(),
+                ),
+                status_code=202,
             )
 
         @app.get("/v1/owner/agents/{agent_id}/goals/{goal_id}/plan")

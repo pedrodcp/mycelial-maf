@@ -1,0 +1,378 @@
+"""Qualify root controls with independently owned work and real trusted-process workers."""
+
+from __future__ import annotations
+
+import os
+import platform
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import rfc8785
+from sqlalchemy import text
+
+from mycelial.identity import ServiceTokenClient
+from mycelial.identity.models import AuthenticatedIdentity, IdentityDenied
+from mycelial.policy import definition_reference
+from mycelial.services.goal_client import GoalClient
+from mycelial.services.goal_outcomes import GoalEvidence, GoalOutcomeStore
+from mycelial.services.goal_work import GoalWorkStore, GoalWorkTracker
+from mycelial.services.goals import GoalStore
+from mycelial.services.planning import PlanningStore, PlanStepSession
+from mycelial.services.requester import WorkPeer, WorkRequester
+from mycelial.services.settings import ServiceFault
+from mycelial.services.worker_catalog import WorkerCatalog
+from mycelial.services.worker_client import WorkerClient
+from tests.integration.test_work_postgres import WorkEnvironment, session
+from tests.integration.test_work_postgres import allocation_case as _allocation_case
+from tests.integration.test_work_postgres import authority_environment as _authority_environment
+from tests.integration.test_work_postgres import disclosure_environment as _disclosure_environment
+from tests.integration.test_work_postgres import work_environment as _work_environment
+from tests.integration.test_workers_postgres import install_worker
+from tests.test_decisions import installed
+from tests.test_planning import step
+from tools.human_fixture import HUMAN_AUDIENCE
+from tools.service_fixture import start_service
+
+allocation_case = _allocation_case
+authority_environment = _authority_environment
+disclosure_environment = _disclosure_environment
+work_environment = _work_environment
+pytestmark = [
+    pytest.mark.acceptance("A10", "A26", "A27", "A28", "A32", "A33", "A34", "A35", "A50", "A51"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_OUTCOMES_INTEGRATION") != "1" or platform.system() != "Linux",
+        reason="requires explicit real goal/work/worker compatibility qualification",
+    ),
+]
+
+
+@dataclass
+class RootCase:
+    goal: UUID
+    goals: GoalStore
+    owner: AuthenticatedIdentity
+    planner: PlanningStore
+    outcomes: GoalOutcomeStore
+    requester: WorkRequester
+    plan_session: PlanStepSession
+    tracker: GoalWorkTracker
+    client: GoalClient
+    credentials: ServiceTokenClient
+
+
+def root_case(e: WorkEnvironment, *, approval: bool = False, expiry: bool = False) -> RootCase:
+    """Install reviewed root criteria and policy through existing public provisioning seams."""
+    base, goals, owner, peer, _, _ = e.disclosure.case
+    fixture = base.fixture
+    policies = e.disclosure.policies
+    catalog = WorkerCatalog(None)
+    references = []
+    for field in ("satisfied", "failed"):
+        handler = installed(
+            fixture.directory,
+            "goal_check",
+            "{'outcome': 'matched' if channel.input['"
+            + field
+            + "'] else 'not_matched', 'reasonCode':'criteria'}",
+        )
+        registration = handler.registration
+        registration["handlerRef"]["name"] += uuid4().hex
+        registration["handlerRef"] = definition_reference(registration)
+        policies.register("custom_handler", registration, command_id=uuid4())
+        policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
+        catalog.decisions[registration["handlerRef"]["sha256"]] = handler
+        references.append(registration["handlerRef"])
+    definition: dict[str, Any] = dict(
+        definitionRef={"name": "root-outcome-" + uuid4().hex, "version": "1", "sha256": "0" * 64},
+        kind="finite",
+        inputSchema={"type": "object"},
+        satisfactionCheckRefs=[references[0]],
+        terminalFailureCheckRefs=[references[1]],
+    )
+    definition["definitionRef"] = definition_reference(definition)
+    policies.register("goal_type", definition, command_id=uuid4())
+    policies.change("goal_type", definition["definitionRef"], 0, command_id=uuid4())
+    policy = policies.read(e.source_policy["definitionRef"])["body"]
+    policy.update(name="goal-request-" + uuid4().hex, allowInlineInput=True)
+    policy["rules"].append(
+        dict(
+            ruleId="goal-echo",
+            operations=["work.request"],
+            when={"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
+            effect="require_approval" if approval else "allow",
+            reasonCode="owner_policy",
+        )
+    )
+    policies.register("policy", policy, command_id=uuid4())
+    policies.change(
+        "policy", definition_reference(policy), e.source_policy["revision"], command_id=uuid4()
+    )
+    credentials, subject = session(
+        e.disclosure,
+        HUMAN_AUDIENCE,
+        ("owner:records:read", "owner:goal:manage", "owner:task:manage"),
+    )
+    with base.operator.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO control.principals VALUES (:id,:issuer,:subject,:client, "
+                "'owner_service',:scopes,true,:owner,:agent,:network)"
+            ),
+            dict(
+                id=uuid4(),
+                issuer=fixture.issuer,
+                subject=subject,
+                client=credentials.client_id,
+                scopes=["owner:records:read", "owner:goal:manage", "owner:task:manage"],
+                owner=UUID(base.agent_settings.owner_id),
+                agent=UUID(base.agent_settings.instance_id),
+                network=UUID(base.agent_settings.network_id),
+            ),
+        )
+    client = GoalClient(
+        base.agent_settings.control_origin,
+        UUID(base.agent_settings.instance_id),
+        credentials,
+        tls=fixture.tls,
+    )
+    identifier = uuid4()
+    body: dict[str, Any] = dict(
+        commandId=str(uuid4()), goalId=str(identifier), goalTypeRef=definition["definitionRef"]
+    )
+    if expiry:
+        body["deadline"] = (
+            (datetime.now(UTC) + timedelta(seconds=12)).isoformat().replace("+00:00", "Z")
+        )
+    client.submit(body)
+    first = step("echo")
+    first.update(
+        capabilityName="echo",
+        selectedContractRef=e.contract.publication()["contractRef"],
+        inputBindings=[
+            {"targetPointer": "", "source": {"kind": "constant", "value": {"message": "hello"}}}
+        ],
+    )
+    method: dict[str, Any] = dict(
+        definitionRef={"name": "root-method-" + uuid4().hex, "version": "1", "sha256": "0" * 64},
+        goalTypeRef=definition["definitionRef"],
+        conditionRefs=[],
+        preference=0,
+        steps=[first],
+    )
+    method["definitionRef"] = definition_reference(method)
+    policies.register("planning_method", method, command_id=uuid4())
+    policies.change("planning_method", method["definitionRef"], 0, command_id=uuid4())
+    runtime = PlanningStore(goals, catalog=catalog, peer_identity=peer)
+    runtime.plan(owner, identifier)
+    artifact = e.disclosure.origins.register_original(
+        owner,
+        uuid4(),
+        rfc8785.dumps(
+            dict(
+                decisionMetadata={"format": "json", "size": 10},
+                inputDelivery={"mode": "inline", "input": {"message": "hello"}},
+                constraints={},
+            )
+        ),
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=10),
+        allow_minimal_control=True,
+    ).artifact_id
+    plan_session = runtime.prepare_step(owner, identifier, "echo", artifact)
+    requester = WorkRequester(
+        base.authority.store,
+        network=base.agent,
+        peers={UUID(e.settings.instance_id): WorkPeer(e.client, e.preflight)},
+        units={UUID(base.agent_settings.instance_id): e.units},
+        originals={UUID(base.agent_settings.instance_id): e.source},
+        authority=base.gate,
+        context_authority=runtime.scope,
+        compatibility_only=True,
+    )
+    outcomes = GoalOutcomeStore(runtime)
+    tracker = GoalWorkTracker(
+        GoalWorkStore(goals),
+        {UUID(e.settings.instance_id): e.client},
+        roots={UUID(base.agent_settings.instance_id): e.units},
+    )
+    return RootCase(
+        identifier,
+        goals,
+        owner,
+        runtime,
+        outcomes,
+        requester,
+        plan_session,
+        tracker,
+        client,
+        credentials,
+    )
+
+
+def accepted(case: RootCase) -> dict[str, Any]:
+    result = case.planner.dispatch(case.plan_session, case.requester)
+    until = time.monotonic() + 30
+    while result["state"] != "accepted" and time.monotonic() < until:
+        time.sleep(0.1)
+        result = case.requester.advance(case.plan_session)
+    assert result["state"] == "accepted", result
+    return result
+
+
+def change(case: RootCase, operation: str) -> None:
+    current = case.client.read(case.goal)
+    case.client.change(case.goal, current["revision"], command=operation, command_id=uuid4())
+
+
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 90, "candidates": 3, "planner": 10}], indirect=True
+)
+def test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    case = root_case(e, approval=True)
+    try:
+        result = case.planner.dispatch(case.plan_session, case.requester)
+        assert result["state"] == "approval_required"
+        before = case.client.read(case.goal)["workBudget"]["requestsUsed"]
+        change(case, "suspend")
+        rows = case.client.work(case.goal)["items"]
+        assert len(rows) == 1
+        assert rows[0]["requestState"] == "not_sent"
+        assert rows[0]["withdrawalState"] == "confirmed"
+        assert rows[0]["cancellationState"] == "none"
+        change(case, "resume")
+        with pytest.raises(ServiceFault, match="goal_request_closed|plan_step_closed"):
+            case.planner.dispatch(case.plan_session, case.requester)
+        assert case.client.read(case.goal)["workBudget"]["requestsUsed"] == before
+        latest = case.client.work(case.goal)["items"][0]
+        with pytest.raises(ServiceFault, match="conflict"):
+            case.client.cancel_work(
+                case.goal, UUID(latest["requestId"]), latest["revision"], command_id=uuid4()
+            )
+        with pytest.raises(ServiceFault, match="not_found"):
+            case.client.work(uuid4())
+    finally:
+        case.client.close()
+        case.credentials.close()
+
+
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 90, "candidates": 3, "planner": 10}], indirect=True
+)
+@pytest.mark.parametrize(
+    "outcome", ["achieved", "suspended", "failed", "cancelled", "expired", "explicit_cancel"]
+)
+def test_root_outcome_preserves_live_work_and_independent_stopping(
+    work_environment: WorkEnvironment,
+    outcome: str,
+) -> None:
+    e = work_environment
+    fixture = e.disclosure.case[0].fixture
+    settings, registration = install_worker(
+        e,
+        "echo",
+        source=(
+            "from mycelial.worker_channel import JobChannel\nimport time\n"
+            "channel=JobChannel.connect()\ntime.sleep(20)\nchannel.result(channel.input)\n"
+        ),
+    )
+    e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
+    fixture.docker("stop", "--time", "1", e.container)
+    e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+    case = root_case(e, expiry=outcome == "expired")
+    provider = WorkerClient(
+        settings.control_origin, UUID(settings.instance_id), e.policies.session, tls=fixture.tls
+    )
+    try:
+        result = accepted(case)
+        request_id = UUID(
+            e.client.task(UUID(result["taskRef"]["taskId"]))["acceptedTerms"]["requestId"]
+        )
+        task_id = UUID(result["taskRef"]["taskId"])
+        until = time.monotonic() + 12
+        task = provider.task(task_id)
+        while task.get("progress") != "running" and time.monotonic() < until:
+            time.sleep(0.1)
+            task = provider.task(task_id)
+        assert task.get("progress") == "running", task
+        case.tracker.reconcile(case.goal, request_id)
+        facts = GoalEvidence(
+            {
+                "satisfied": outcome in {"achieved", "explicit_cancel"},
+                "failed": outcome == "failed",
+            },
+            (),
+            datetime.now(UTC) + timedelta(minutes=2),
+            False,
+        )
+        case.outcomes = GoalOutcomeStore(case.planner, evidence=lambda *_: facts)
+        if outcome in {"suspended", "cancelled"}:
+            change(case, "suspend" if outcome == "suspended" else "cancel")
+        elif outcome == "expired":
+            until = time.monotonic() + 15
+            while (
+                case.client.read(case.goal)["lifecycle"] != "expired" and time.monotonic() < until
+            ):
+                time.sleep(0.1)
+        else:
+            case.outcomes.evaluate(case.owner, case.goal)
+        expected = "achieved" if outcome == "explicit_cancel" else outcome
+        assert case.client.read(case.goal)["lifecycle"] == expected
+        snapshot = case.client.work(case.goal)["items"][0]
+        if outcome in {"achieved", "suspended", "explicit_cancel"}:
+            assert snapshot["cancelRequested"] is False
+            assert provider.task(task_id)["cancellation"]["state"] == "none"
+        if outcome == "explicit_cancel":
+            identifier = uuid4()
+            command_result = case.client.cancel_work(
+                case.goal, request_id, snapshot["revision"], command_id=identifier
+            )
+            assert command_result["cancellationState"] == "requested"
+            assert (
+                case.client.cancel_work(
+                    case.goal, request_id, snapshot["revision"], command_id=identifier
+                )
+                == command_result
+            )
+            with pytest.raises(ServiceFault, match="conflict"):
+                case.client.cancel_work(
+                    case.goal, request_id, snapshot["revision"], command_id=uuid4()
+                )
+        until = time.monotonic() + 35
+        snapshot = case.client.work(case.goal)["items"][0]
+        while time.monotonic() < until:
+            case.tracker.reconcile(case.goal, request_id)
+            snapshot = case.client.work(case.goal)["items"][0]
+            if (
+                snapshot.get("taskLifecycle") == "completed"
+                or snapshot["cancellationState"] == "confirmed"
+            ):
+                break
+            time.sleep(0.2)
+        if outcome in {"achieved", "suspended"}:
+            assert snapshot["taskLifecycle"] == "completed", snapshot
+            assert "resultRef" in snapshot
+            assert provider.result(task_id) == rfc8785.dumps({"message": "hello"})
+        else:
+            assert snapshot["cancellationState"] == "confirmed", snapshot
+        assert case.client.read(case.goal)["lifecycle"] == expected
+        assert case.outcomes.evaluate(case.owner, case.goal)["lifecycle"] == expected
+        assert case.client.read(case.goal)["workBudget"]["requestsUsed"] == 1
+        peer_owner = GoalClient(
+            case.client.base.split("v1/owner/")[0], case.goals.agent, e.requester, tls=fixture.tls
+        )
+        try:
+            with pytest.raises((ServiceFault, IdentityDenied)):
+                peer_owner.work(case.goal)
+        finally:
+            peer_owner.close()
+    finally:
+        provider.close()
+        case.client.close()
+        case.credentials.close()

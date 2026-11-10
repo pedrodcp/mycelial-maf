@@ -3300,6 +3300,151 @@
           }
         ]
       }
+    },
+    "/v1/owner/agents/{agentId}/goals/{goalId}/work": {
+      "get": {
+        "operationId": "listGoalWork",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:records:read",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalWorkPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 25
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            }
+          }
+        ]
+      }
+    },
+    "/v1/owner/agents/{agentId}/goals/{goalId}/work/{requestId}/commands": {
+      "post": {
+        "operationId": "commandGoalWork",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "owner",
+        "x-mycelial-scope": "owner:task:manage",
+        "responses": {
+          "202": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoalWorkRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "goalId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoalWorkCommand"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3462,6 +3607,15 @@
       },
       "PlanRevision": {
         "$ref": "./protocol.schema.json#/$defs/PlanRevision"
+      },
+      "GoalWorkRecord": {
+        "$ref": "./protocol.schema.json#/$defs/GoalWorkRecord"
+      },
+      "GoalWorkPage": {
+        "$ref": "./protocol.schema.json#/$defs/GoalWorkPage"
+      },
+      "GoalWorkCommand": {
+        "$ref": "./protocol.schema.json#/$defs/GoalWorkCommand"
       }
     },
     "securitySchemes": {

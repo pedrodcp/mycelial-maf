@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 22
 Milestone: M4
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/23-goal-outcomes-and-controls`.
+Updated: 2026-11-10
 
 **What to build:** An owner observes and controls goal pursuit with accurate achievement, blockage, suspension, failure, cancellation and expiry outcomes independent of task stopping.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-10: PR #23 is merged at `9c68180`. Claimed from integrated ticket 22. Continue the user-authorised recommended owner API/SDK/CLI and installed trusted-check/control reconciliation seams, reviewing against `9c68180`; stop at feature PR creation without merging.

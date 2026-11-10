@@ -16,7 +16,18 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     """Keep stable command IDs and revisions explicit in owner mutations."""
     goal = commands.add_parser("goal", help="Submit and manage owner goals and budgets")
     operations = goal.add_subparsers(dest="operation", required=True)
-    for name in ("submit", "list", "show", "plan", "suspend", "resume", "cancel", "budget"):
+    for name in (
+        "submit",
+        "list",
+        "show",
+        "plan",
+        "work",
+        "cancel-task",
+        "suspend",
+        "resume",
+        "cancel",
+        "budget",
+    ):
         operation = operations.add_parser(name)
         operation.add_argument("--profile", type=Path, required=True)
         operation.add_argument("--url", required=True)
@@ -31,7 +42,12 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
             operation.add_argument("--body", type=Path, required=True)
         else:
             operation.add_argument("--goal-id", type=UUID, required=True)
-            if name not in {"show", "plan"}:
+            if name == "work":
+                operation.add_argument("--limit", type=int, default=25)
+                operation.add_argument("--cursor")
+            if name == "cancel-task":
+                operation.add_argument("--request-id", type=UUID, required=True)
+            if name not in {"show", "plan", "work"}:
                 operation.add_argument("--expected-revision", type=int, required=True)
                 operation.add_argument("--command-id", type=UUID, required=True)
             if name == "budget":
@@ -46,6 +62,12 @@ def execute(args: argparse.Namespace, client: GoalClient) -> dict[str, Any]:
         return client.goals(PageRequest(args.limit, args.cursor))
     if args.operation == "plan":
         return client.plan(args.goal_id)
+    if args.operation == "work":
+        return client.work(args.goal_id, PageRequest(args.limit, args.cursor))
+    if args.operation == "cancel-task":
+        return client.cancel_work(
+            args.goal_id, args.request_id, args.expected_revision, command_id=args.command_id
+        )
     if args.operation == "show":
         return client.read(args.goal_id)
     return client.change(

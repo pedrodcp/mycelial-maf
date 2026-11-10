@@ -30,6 +30,7 @@ from mycelial.services.database import DatabasePools
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.disclosure_offers import DisclosureInbox
 from mycelial.services.disclosures import DisclosureStore
+from mycelial.services.goal_work import GoalWorkStore, GoalWorkTracker
 from mycelial.services.goals import GoalStore
 from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
 from mycelial.services.membership_publisher import MembershipPublisher, load_publisher_profile
@@ -214,6 +215,12 @@ async def _serve(
 
             accepting.append(asyncio.create_task(poll()))
         if work is not None:
+            goal_tracker = GoalWorkTracker(
+                GoalWorkStore(GoalStore(work.store)),
+                work.remote,
+                roots=work.roots,
+                fence=lambda connection: work.fence(connection, None),
+            )
 
             async def admit_work() -> None:
                 while not stopped.is_set():
@@ -230,6 +237,20 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(admit_work()))
+
+            async def reconcile_goal_work() -> None:
+                # Slow or unavailable peers must not stall local work admission.
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(goal_tracker.poll, control=False)
+                    except ServiceFault:
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(reconcile_goal_work()))
         if workers is not None:
 
             async def execute_work() -> None:

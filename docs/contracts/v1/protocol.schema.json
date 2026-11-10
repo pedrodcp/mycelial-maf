@@ -7874,6 +7874,173 @@
         "orderedCandidates"
       ],
       "additionalProperties": false
+    },
+    "GoalWorkRecord": {
+      "type": "object",
+      "properties": {
+        "goalRef": {
+          "$ref": "#/$defs/GoalRef"
+        },
+        "requestId": {
+          "$ref": "#/$defs/Id"
+        },
+        "providerAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "requestState": {
+          "enum": [
+            "not_sent",
+            "uncertain",
+            "declined",
+            "withdrawn",
+            "expired",
+            "accepted"
+          ]
+        },
+        "withdrawalState": {
+          "enum": [
+            "none",
+            "requested",
+            "confirmed",
+            "accepted"
+          ]
+        },
+        "cancellationState": {
+          "enum": [
+            "none",
+            "requested",
+            "confirmed",
+            "unconfirmed"
+          ]
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "availability": {
+          "enum": [
+            "unknown",
+            "available",
+            "unavailable"
+          ]
+        },
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "taskLifecycle": {
+          "enum": [
+            "open",
+            "completed",
+            "failed",
+            "cancelled",
+            "expired"
+          ]
+        },
+        "taskProgress": {
+          "enum": [
+            "waiting",
+            "ready",
+            "running",
+            "recovering"
+          ]
+        },
+        "childrenStopState": {
+          "enum": [
+            "none",
+            "confirmed",
+            "unconfirmed"
+          ]
+        },
+        "externalEffectState": {
+          "enum": [
+            "none",
+            "unknown",
+            "confirmed_applied"
+          ]
+        },
+        "resultRef": {
+          "$ref": "#/$defs/ArtifactRef"
+        },
+        "providerRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observedAt": {
+          "$ref": "#/$defs/Time"
+        }
+      },
+      "required": [
+        "goalRef",
+        "requestId",
+        "providerAgentId",
+        "revision",
+        "updatedAt",
+        "requestState",
+        "withdrawalState",
+        "cancellationState",
+        "cancelRequested",
+        "availability"
+      ],
+      "additionalProperties": false
+    },
+    "GoalWorkPage": {
+      "type": "object",
+      "properties": {
+        "goalRef": {
+          "$ref": "#/$defs/GoalRef"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GoalWorkRecord"
+          },
+          "maxItems": 100
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "goalRef",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "GoalWorkCommand": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "goalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "requestId": {
+          "$ref": "#/$defs/Id"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "command": {
+          "const": "cancel"
+        }
+      },
+      "required": [
+        "commandId",
+        "goalId",
+        "requestId",
+        "expectedRevision",
+        "command"
+      ],
+      "additionalProperties": false
     }
   }
 }

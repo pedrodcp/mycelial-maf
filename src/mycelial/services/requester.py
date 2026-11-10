@@ -378,6 +378,15 @@ class WorkRequester:
         *,
         repeating: bool = False,
     ) -> PolicySnapshot:
+        closed = connection.execute(
+            text(
+                "SELECT 1 FROM control.goal_work WHERE action_id=:id AND "
+                "(record->>'withdrawalState'<>'none' OR record->>'cancelRequested'='true')"
+            ),
+            {"id": attempt["action_id"]},
+        ).scalar_one_or_none()
+        if closed is not None:
+            raise ServiceFault("goal_request_closed", 403)
         source = self.origins.load(connection, search["artifact_id"])
         if scope.parent_task_id is not None:
             provenance = self._parent(connection, scope)["provenance"]
