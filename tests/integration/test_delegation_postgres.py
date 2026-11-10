@@ -521,8 +521,21 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
             if observed["cancellation"]["state"] == "confirmed" or time.monotonic() >= until:
                 break
             time.sleep(0.2)
+        diagnostic = {}
+        if observed["cancellation"]["state"] != "confirmed":
+            diagnostic["parent"] = observed["cancellation"]
+            diagnostic["children"] = owner_client.children(parent_id)
+            try:
+                child = outgoing.task(UUID(result["taskRef"]["taskId"]))
+                diagnostic["child"] = {
+                    "lifecycle": child["lifecycle"],
+                    "cancellation": child["cancellation"],
+                    "execution": child["executionObservation"]["state"],
+                }
+            except ServiceFault as error:
+                diagnostic["childFault"] = error.code
         assert observed["lifecycle"] == ("expired" if stop_trigger == "expiry" else "cancelled"), (
-            observed
+            json.dumps(diagnostic)
         )
         assert observed["cancellation"]["childrenStopState"] == "confirmed"
         assert owner_client.children(parent_id)["children"][0]["state"] == "finished"
@@ -530,6 +543,9 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
         assert AllocationStore(goals, base.gate).outstanding(root_owner, goal_id) == 0
         assert goals.read(root_owner, goal_id)["workBudget"]["requestsUsed"] == units_used
     finally:
+        # Restore a deliberately stopped fixture service even when an assertion
+        # fails, so outer owner-limit cleanup cannot obscure the original failure.
+        fixture.docker("start", base.service_container)
         for resource in (
             owner_client,
             units,

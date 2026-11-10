@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 import rfc8785
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
@@ -91,7 +92,13 @@ class DelegationTracker:
             return result
 
     def poll(self) -> None:
-        """Rotate after faults; restart reuses durable request and stop identities."""
+        """Retry storage outages without losing recorded descendants or stopping the driver."""
+        try:
+            self._poll()
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def _poll(self) -> None:
         self._security_poll()
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)

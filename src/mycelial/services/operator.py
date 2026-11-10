@@ -275,6 +275,7 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT,UPDATE ON control.task_scheduling TO {role}",
         f"GRANT SELECT,INSERT ON control.task_limits TO {role}",
         f"GRANT SELECT,INSERT ON control.work_withdrawals TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.publication_usage TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.worker_jobs TO {role}",
         f"GRANT SELECT,INSERT ON control.worker_history TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.worker_checkpoints TO {role}",
@@ -299,8 +300,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
             f"GRANT SELECT,INSERT,UPDATE ON control.membership_change_events TO {role}",
             "GRANT SELECT,INSERT ON payload.membership_change_events,"
             f"payload.membership_reasons TO {role}",
-            "GRANT SELECT,INSERT,UPDATE ON control.memberships,control.directory_entries,"
-            f"control.publication_usage TO {role}",
+            "GRANT SELECT,INSERT,UPDATE ON control.memberships,"
+            f"control.directory_entries TO {role}",
             f"GRANT SELECT,INSERT ON control.capabilities,payload.capability_bodies TO {role}",
         )
     for statement in statements:
