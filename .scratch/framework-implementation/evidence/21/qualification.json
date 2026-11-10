@@ -183,5 +183,6 @@
     "Full topology, hostile-input/isolation integration, Linux x86-64/reference hardware workload, soak and release gates remain pending."
   ],
   "githubActionsDispatched": false,
-  "merged": false
+  "merged": false,
+  "logNormalization": "03-red.log has trailing whitespace removed for Git hygiene; the byte-exact original is preserved as 03-red.raw.log.gz. Commands, trace text and outcomes are unchanged."
 }

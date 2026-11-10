@@ -4,14 +4,14 @@ _ test_planner_orders_approved_alternatives_and_preserves_parallel_dependencies 
 
     def test_planner_orders_approved_alternatives_and_preserves_parallel_dependencies() -> None:
         from mycelial.planning import HierarchicalPlanner
-    
+
         preferred = method("first", [step("a"), step("b"), step("join", "a", "b")])
         other = method("other", [step("unused")], 10)
 >       planner = HierarchicalPlanner([other, preferred], max_steps=64, max_depth=8)
                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-tests/test_planning.py:47: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_planning.py:47:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 src/mycelial/planning.py:108: in __init__
     validate_record("PlanningMethod", body)
 src/mycelial/services/contracts.py:26: in validate_record
@@ -23,7 +23,7 @@ src/mycelial/services/contracts.py:20: in _bundle
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
     with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
@@ -56,7 +56,7 @@ fault = 'duplicate'
     def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
         from mycelial.planning import HierarchicalPlanner
         from mycelial.services.settings import ServiceFault
-    
+
         steps = [step("a"), step("b", "a")]
         if fault == "duplicate":
             steps.append(step("a"))
@@ -73,8 +73,8 @@ fault = 'duplicate'
         with pytest.raises(ServiceFault):
 >           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
 
-tests/test_planning.py:104: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 src/mycelial/planning.py:108: in __init__
     validate_record("PlanningMethod", body)
 src/mycelial/services/contracts.py:26: in validate_record
@@ -86,7 +86,7 @@ src/mycelial/services/contracts.py:20: in _bundle
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
     with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
@@ -112,7 +112,7 @@ fault = 'cycle'
     def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
         from mycelial.planning import HierarchicalPlanner
         from mycelial.services.settings import ServiceFault
-    
+
         steps = [step("a"), step("b", "a")]
         if fault == "duplicate":
             steps.append(step("a"))
@@ -129,8 +129,8 @@ fault = 'cycle'
         with pytest.raises(ServiceFault):
 >           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
 
-tests/test_planning.py:104: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 src/mycelial/planning.py:108: in __init__
     validate_record("PlanningMethod", body)
 src/mycelial/services/contracts.py:26: in validate_record
@@ -142,7 +142,7 @@ src/mycelial/services/contracts.py:20: in _bundle
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
     with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
@@ -168,7 +168,7 @@ fault = 'overlap'
     def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
         from mycelial.planning import HierarchicalPlanner
         from mycelial.services.settings import ServiceFault
-    
+
         steps = [step("a"), step("b", "a")]
         if fault == "duplicate":
             steps.append(step("a"))
@@ -185,8 +185,8 @@ fault = 'overlap'
         with pytest.raises(ServiceFault):
 >           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
 
-tests/test_planning.py:104: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 src/mycelial/planning.py:108: in __init__
     validate_record("PlanningMethod", body)
 src/mycelial/services/contracts.py:26: in validate_record
@@ -198,7 +198,7 @@ src/mycelial/services/contracts.py:20: in _bundle
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
     with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
@@ -224,7 +224,7 @@ fault = 'missing_edge'
     def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
         from mycelial.planning import HierarchicalPlanner
         from mycelial.services.settings import ServiceFault
-    
+
         steps = [step("a"), step("b", "a")]
         if fault == "duplicate":
             steps.append(step("a"))
@@ -241,8 +241,8 @@ fault = 'missing_edge'
         with pytest.raises(ServiceFault):
 >           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
 
-tests/test_planning.py:104: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 src/mycelial/planning.py:108: in __init__
     validate_record("PlanningMethod", body)
 src/mycelial/services/contracts.py:26: in validate_record
@@ -254,7 +254,7 @@ src/mycelial/services/contracts.py:20: in _bundle
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
     with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
@@ -280,7 +280,7 @@ fault = 'escape'
     def test_invalid_dataflow_is_rejected_before_any_condition_execution(fault: str) -> None:
         from mycelial.planning import HierarchicalPlanner
         from mycelial.services.settings import ServiceFault
-    
+
         steps = [step("a"), step("b", "a")]
         if fault == "duplicate":
             steps.append(step("a"))
@@ -297,8 +297,8 @@ fault = 'escape'
         with pytest.raises(ServiceFault):
 >           HierarchicalPlanner([method("bad", steps)], max_steps=64, max_depth=8)
 
-tests/test_planning.py:104: 
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+tests/test_planning.py:104:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 src/mycelial/planning.py:108: in __init__
     validate_record("PlanningMethod", body)
 src/mycelial/services/contracts.py:26: in validate_record
@@ -310,7 +310,7 @@ src/mycelial/services/contracts.py:20: in _bundle
 /opt/homebrew/Cellar/python@3.14/3.14.7/Frameworks/Python.framework/Versions/3.14/lib/python3.14/pathlib/__init__.py:787: in read_text
     with self.open(mode='r', encoding=encoding, errors=errors, newline=newline) as f:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = PosixPath('/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/src/mycelial/protocol.schema.json')
 mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
