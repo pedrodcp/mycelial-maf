@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-10. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–18 integrated. Ticket 19 is implemented, independently reviewed and locally component-qualified. Its feature PR targets `develop`; this run stops at PR creation without merging. No GitHub Actions were used.
+Status: tickets 01–19 integrated. Ticket 20 is implemented and independently reviewed; local component verification is complete. Its feature PR targets `develop`; this run stops at PR creation without merging. No GitHub Actions were used.
 
 ## Source and working rules
 
@@ -404,3 +404,5 @@ rootless deployment, workload, soak or release qualification. No Actions were us
   installed accepted-task requester/owner-ingestion seam; generic worker/planner
   adapters, whole two-participant A48, full topology/workload/soak/release qualification
   remain gated. Stop at feature PR creation, without merging or claiming ticket 20.
+
+- 2026-11-10 — GitHub confirmed [PR #20](https://github.com/pedrodcp/mycelial-maf/pull/20) merged at `0b6aea0`, integrating [19](issues/19-bounded-delegation.md). Implemented [20 — Run approved decision extensions safely](issues/20-bounded-decision-extensions.md) at runtime `a07e058`, with zero remaining independent Standards/Spec findings. Both full macOS/Linux quality suites pass 207 tests with 248 explicit integration skips each; all 56 selected real Linux component cases pass. Wheel hashes and all 117 installed source/resource hashes match on both hosts. [PR evidence](20-pr.md), [qualification](evidence/20/qualification.json), [acceptance mapping](evidence/20/acceptance-mapping.json), [review](reviews/20-code-review.md) and [observations](follow-ups/20-local-qualification-observations.md) retain exact commands, corrected initial findings and scope. This run creates the PR into `develop` and stops without merging. Ticket 21 remains unclaimed pending integration; whole M3 and deployment/workload/release qualification remain pending.

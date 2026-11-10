@@ -1,0 +1,52 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+Building wheel...
+Successfully built dist/mycelial_maf-0.1.0.dev0-py3-none-any.whl
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 455B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/mycelial-frozen-base:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [internal] load build context
+#4 transferring context: 319.60kB 0.0s done
+#4 DONE 0.0s
+
+#5 [1/4] FROM docker.io/library/mycelial-frozen-base:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115@sha256:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115
+#5 resolve docker.io/library/mycelial-frozen-base:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115@sha256:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115 0.0s done
+#5 CACHED
+
+#6 [2/4] COPY mycelial_maf-0.1.0.dev0-py3-none-any.whl /wheel.whl
+#6 DONE 0.3s
+
+#7 [3/4] RUN mv /wheel.whl /mycelial_maf-0.1.0.dev0-py3-none-any.whl && python -m pip install --no-index --no-deps --force-reinstall /mycelial_maf-0.1.0.dev0-py3-none-any.whl && rm /mycelial_maf-0.1.0.dev0-py3-none-any.whl
+#7 1.401 Processing ./mycelial_maf-0.1.0.dev0-py3-none-any.whl
+#7 1.484 Installing collected packages: mycelial-maf
+#7 1.484   Attempting uninstall: mycelial-maf
+#7 1.486     Found existing installation: mycelial-maf 0.1.0.dev0
+#7 1.505     Uninstalling mycelial-maf-0.1.0.dev0:
+#7 1.579       Successfully uninstalled mycelial-maf-0.1.0.dev0
+#7 1.797 Successfully installed mycelial-maf-0.1.0.dev0
+#7 1.797 WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager, possibly rendering your system unusable. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv. Use the --root-user-action option if you know what you are doing and want to suppress this warning.
+#7 DONE 1.9s
+
+#8 [4/4] COPY fixture.py /fixture.py
+#8 DONE 0.0s
+
+#9 exporting to image
+#9 exporting layers
+#9 exporting layers 0.2s done
+#9 exporting manifest sha256:e0ef68f6c24b353e21fd54ac8ff3568ba8195dd1352c678869745cf624473a62 0.0s done
+#9 exporting config sha256:bdb221ab680ede23d17e96eda567725653a0f566297c749ffca817cc1e04e981 done
+#9 exporting attestation manifest sha256:dff1f62131a0b63b02311f4c796f83ac5bb73899395b836a99e22563b9fb609c 0.0s done
+#9 exporting manifest list sha256:5a0c9836f5727110bfa02ee5172a4f3865e0731fe7dd0ac1be8eec056fbe0baa done
+#9 naming to docker.io/library/mycelial-restricted-compat:local done
+#9 unpacking to docker.io/library/mycelial-restricted-compat:local 0.1s done
+#9 DONE 0.3s
+sha256:5a0c9836f5727110bfa02ee5172a4f3865e0731fe7dd0ac1be8eec056fbe0baa

@@ -1,0 +1,11 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/decisions
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 7 items / 4 deselected / 3 selected
+
+tests/integration/test_workers_postgres.py ...                           [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/decisions/build/20-workers.xml -
+================= 3 passed, 4 deselected in 199.20s (0:03:19) ==================

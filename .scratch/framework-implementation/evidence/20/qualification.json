@@ -1,0 +1,85 @@
+{
+  "ticket": 20,
+  "date": "2026-11-10",
+  "level": "local installed compatibility components",
+  "runtimeCommit": "a07e058",
+  "reviewBase": "0b6aea04cad7d00c754bfa826bd32009098dda9c",
+  "finalTestDelta": "Reconciliation delayed-launch assertion uses a fresh deadline on the same spent ID; included in final Linux matrix and both full quality suites.",
+  "reports": {
+    "native-quality.xml": {
+      "tests": 455,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 248,
+      "passed": 207
+    },
+    "20-linux-quality.xml": {
+      "tests": 455,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 248,
+      "passed": 207
+    },
+    "20-decisions.xml": {
+      "tests": 12,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 12
+    },
+    "20-restricted.xml": {
+      "tests": 38,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 38
+    },
+    "20-policy.xml": {
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3
+    },
+    "20-workers.xml": {
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3
+    }
+  },
+  "distinctSelectedLinuxIntegrationCases": 56,
+  "allFinalCommandExitCodesZero": true,
+  "nativeCommands": "native-exit-codes.json",
+  "linuxCommands": "20-final-exit-codes.json",
+  "configuration": {
+    "native": "macOS ARM64, CPython 3.14.7, uv 0.13.7; local loopback permitted",
+    "linux": "Existing Ubuntu ARM64 Lima VM, 4 CPUs, 6 GiB RAM, 32 GiB disk; pinned PostgreSQL/Keycloak, real TLS/DPoP, rootful service compatibility engine plus separate rootless worker engine",
+    "decisionStartupSeconds": 5,
+    "checkExecutionSeconds": 1,
+    "otherDecisionExecutionSeconds": 2,
+    "decisionWorkerLimit": 2,
+    "decisionBytes": 65536,
+    "workerCpu": 1,
+    "workerMemoryMiB": 256,
+    "workerProcesses": 64,
+    "automaticDecisionRetries": 0
+  },
+  "wheelSha256": "179a245a263ee21280ea5e17a90066acfc59e1b2f40d1bad00fb0112540af575",
+  "nativeLinuxWheelHashesMatch": true,
+  "sourceAndInstalledResourceHashesMatchPerPlatform": 117,
+  "sourceArchives": "Both builds passed; archive hashes are retained separately. Byte equality was checked for the wheel and installed runtime/resources, not source archives.",
+  "hostedActionsDispatched": false,
+  "dependencyOrLockChanges": false,
+  "newDependencyAuditRun": false,
+  "wholeAcceptanceOrReleaseGatesPassed": false,
+  "remaining": [
+    "Full supported topology and hostile-input/security qualification",
+    "Goal/planner integration and logical revision/attempt accounting",
+    "Requester validator trust and performance sample integration",
+    "Workloads, soak and release qualification",
+    "Separate interactive owner CLI transport qualification"
+  ],
+  "observations": "../../follow-ups/20-local-qualification-observations.md"
+}

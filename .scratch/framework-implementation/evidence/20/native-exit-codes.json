@@ -1,0 +1,28 @@
+[
+  {
+    "name": "frozen-install",
+    "command": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python -m uv sync --frozen --all-groups --no-editable --no-build-isolation --reinstall-package mycelial-maf --offline",
+    "exitCode": 0
+  },
+  {
+    "name": "native-quality",
+    "command": "UV_CACHE_DIR=.runtime/uv-cache PYTEST_ADDOPTS='--tb=short --no-showlocals --junitxml=.scratch/framework-implementation/evidence/20/native-quality.xml' .venv/bin/python tools/check.py",
+    "exitCode": 0,
+    "configuration": "authorised native local loopback; no Linux opt-ins"
+  },
+  {
+    "name": "native-build",
+    "command": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/python -m uv build --no-build-isolation",
+    "exitCode": 0
+  },
+  {
+    "name": "native-runtime-manifest",
+    "command": ".venv/bin/python .scratch/framework-implementation/evidence/19/runtime-manifest.py",
+    "exitCode": 0
+  },
+  {
+    "name": "owner-definition-cli",
+    "command": ".venv/bin/mycelial definition --help",
+    "exitCode": 0
+  }
+]

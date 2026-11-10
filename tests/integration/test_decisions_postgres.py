@@ -303,7 +303,9 @@ def test_reconciliation_uses_independent_launcher_evidence_and_preserves_spent_i
         with pytest.raises(ServiceFault, match="already_dispatched"):
             restarted.prepare(invocation, reference, context, {}, deadline())
         with pytest.raises(ServiceFault, match="already_dispatched"):
-            rootless["client"].call("launch", {"job": job, "input": {}})
+            delayed = copy.deepcopy(job)
+            delayed["completeBy"] = deadline().isoformat().replace("+00:00", "Z")
+            rootless["client"].call("launch", {"job": delayed, "input": {}})
         restarted.prepare(uuid4(), reference, context, {}, deadline())
         restarted.prepare(uuid4(), reference, context, {}, deadline())
         with pytest.raises(ServiceFault, match="busy"):

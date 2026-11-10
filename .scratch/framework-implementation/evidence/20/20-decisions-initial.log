@@ -1,0 +1,38 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/decisions
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collected 4 items
+
+tests/integration/test_decisions_postgres.py F
+QUALIFICATION FAILURE: tests/integration/test_decisions_postgres.py::test_registration_does_not_activate_and_revocation_blocks_fresh_use
+tests/integration/test_decisions_postgres.py:90: in test_registration_does_not_activate_and_revocation_blocks_fresh_use
+    result = runtime.execute(invocation, ref, context, {}, deadline())
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:269: in execute
+    self._close(
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:290: in _close
+    validate_record("WorkerJob", job)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+
+
+=================================== FAILURES ===================================
+_____ test_registration_does_not_activate_and_revocation_blocks_fresh_use ______
+tests/integration/test_decisions_postgres.py:90: in test_registration_does_not_activate_and_revocation_blocks_fresh_use
+    result = runtime.execute(invocation, ref, context, {}, deadline())
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:269: in execute
+    self._close(
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:290: in _close
+    validate_record("WorkerJob", job)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/decisions/build/20-decisions.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_decisions_postgres.py::test_registration_does_not_activate_and_revocation_blocks_fresh_use
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 57.78s ==============================
