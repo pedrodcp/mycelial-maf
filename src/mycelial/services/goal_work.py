@@ -106,7 +106,18 @@ class GoalWorkStore:
                 ),
                 {"id": row["action_id"], "record": rfc8785.dumps(record).decode()},
             )
-        return dict(record)
+        record = dict(record)
+        current = self._default(row)
+        if record["requestState"] == "not_sent" and current["requestState"] != "not_sent":
+            # A background read can create this row before dispatch claims it.
+            # The durable claim supersedes that earlier local absence of a send.
+            record["requestState"] = current["requestState"]
+        elif record["requestState"] == "uncertain" and current["requestState"] == "accepted":
+            record["requestState"] = "accepted"
+        if "taskRef" in current and "taskRef" not in record:
+            record["taskRef"] = current["taskRef"]
+        self._save(connection, row["action_id"], record)
+        return record
 
     @staticmethod
     def _save(connection: Connection, action: UUID, record: dict[str, Any]) -> None:
@@ -197,9 +208,9 @@ class GoalWorkStore:
             rows = list(
                 connection.execute(
                     text(
-                        "SELECT a.request_id,a.action_id,w.record FROM control.work_attempts a "
+                        "SELECT a.request_id,a.action_id FROM control.work_attempts a "
                         "JOIN control.work_searches s USING(goal_id,operation_id) "
-                        "LEFT JOIN control.goal_work w USING(action_id) WHERE a.goal_id=:goal "
+                        "WHERE a.goal_id=:goal "
                         "AND NOT (s.record ? 'parentTaskRef') AND a.action_id>:after "
                         "ORDER BY a.action_id LIMIT :limit"
                     ),
@@ -208,10 +219,8 @@ class GoalWorkStore:
             )
             records = []
             for row in rows[: query.page.limit]:
-                record = (
-                    dict(row["record"])
-                    if row["record"]
-                    else self._default(self._attempt(connection, goal, row["request_id"]))
+                record = self._ensure(
+                    connection, self._attempt(connection, goal, row["request_id"])
                 )
                 records.append(record)
             result = {"goalRef": root["record"]["goalRef"], "items": records}
