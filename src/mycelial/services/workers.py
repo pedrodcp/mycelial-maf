@@ -417,8 +417,12 @@ class WorkerStore:
                     {"id": session.job_id, "job": rfc8785.dumps(job).decode()},
                 )
                 task, _ = self._task(connection, task_id)
+                observed_at = timestamp(datetime.now(UTC))
                 task["record"]["executionObservation"].update(
-                    state="running", observedAt=timestamp(datetime.now(UTC))
+                    state="running", observedAt=observed_at
+                )
+                task["record"].update(
+                    revision=task["record"]["revision"] + 1, updatedAt=observed_at
                 )
                 self.work._save_task(connection, task)
             dispatch_attempted = True

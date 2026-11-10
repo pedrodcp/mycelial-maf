@@ -475,14 +475,15 @@ class GoalWorkTracker:
         core["cancellation"] = dict(view["cancellation"])
         core["cancellation"].pop("childrenStopState", None)
         fingerprint = digest(core)
-        if prior["provider_revision"] is not None and (
-            view["revision"] < prior["provider_revision"]
-            or (
+        if prior["provider_revision"] is not None:
+            if view["revision"] < prior["provider_revision"]:
+                # Concurrent HTTP reads can finish out of order. Preserve the newer proof.
+                return
+            if (
                 view["revision"] == prior["provider_revision"]
                 and fingerprint != prior["provider_sha256"]
-            )
-        ):
-            raise ServiceFault("stale_task_observation", 409)
+            ):
+                raise ServiceFault("task_revision_conflict", 409)
         record.update(
             taskRef=view["taskRef"],
             taskLifecycle=view["lifecycle"],

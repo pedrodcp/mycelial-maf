@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import platform
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from threading import Event
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -24,6 +26,7 @@ from mycelial.services.goals import GoalStore
 from mycelial.services.planning import PlanningStore, PlanStepSession
 from mycelial.services.requester import WorkPeer, WorkRequester
 from mycelial.services.settings import ServiceFault
+from mycelial.services.work_client import WorkClient
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.worker_client import WorkerClient
 from tests.integration.test_work_postgres import WorkEnvironment, session
@@ -35,7 +38,7 @@ from tests.integration.test_workers_postgres import install_worker
 from tests.test_decisions import installed
 from tests.test_planning import step
 from tools.human_fixture import HUMAN_AUDIENCE
-from tools.service_fixture import start_service
+from tools.service_fixture import start_service, wait_for_service_ready
 
 allocation_case = _allocation_case
 authority_environment = _authority_environment
@@ -213,6 +216,27 @@ def root_case(e: WorkEnvironment, *, approval: bool = False, expiry: bool = Fals
     )
 
 
+class DelayedTaskClient(WorkClient):
+    """Hold a real authenticated snapshot while another controller observes newer work."""
+
+    def __init__(self, e: WorkEnvironment) -> None:
+        super().__init__(
+            e.client.origin,
+            e.client.provider,
+            e.client.requester,
+            e.requester,
+            tls=e.disclosure.case[0].fixture.tls,
+        )
+        self.entered, self.release = Event(), Event()
+
+    def task(self, task_id: UUID) -> dict[str, Any]:
+        snapshot = super().task(task_id)
+        self.entered.set()
+        if not self.release.wait(40):
+            raise TimeoutError("delayed_task_snapshot")
+        return snapshot
+
+
 def accepted(case: RootCase) -> dict[str, Any]:
     result = case.planner.dispatch(case.plan_session, case.requester)
     until = time.monotonic() + 30
@@ -286,6 +310,8 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
     fixture.docker("stop", "--time", "1", e.container)
     e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
     case = root_case(e, expiry=outcome == "expired")
+    delayed: DelayedTaskClient | None = None
+    executor: ThreadPoolExecutor | None = None
     provider = WorkerClient(
         settings.control_origin, UUID(settings.instance_id), e.policies.session, tls=fixture.tls
     )
@@ -328,6 +354,13 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
         if outcome in {"achieved", "suspended", "explicit_cancel"}:
             assert snapshot["cancelRequested"] is False
             assert provider.task(task_id)["cancellation"]["state"] == "none"
+        delayed = DelayedTaskClient(e) if outcome == "explicit_cancel" else None
+        executor = ThreadPoolExecutor(max_workers=1)
+        pending = None
+        if delayed is not None:
+            late_tracker = GoalWorkTracker(GoalWorkStore(case.goals), {e.client.provider: delayed})
+            pending = executor.submit(late_tracker.reconcile, case.goal, request_id)
+            assert delayed.entered.wait(10)
         if outcome == "explicit_cancel":
             identifier = uuid4()
             command_result = case.client.cancel_work(
@@ -361,6 +394,15 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
             assert provider.result(task_id) == rfc8785.dumps({"message": "hello"})
         else:
             assert snapshot["cancellationState"] == "confirmed", snapshot
+        if delayed is not None:
+            assert pending is not None
+            delayed.release.set()
+            pending.result(timeout=15)
+            after_delay = case.client.work(case.goal)["items"][0]
+            assert after_delay["providerRevision"] == snapshot["providerRevision"]
+            assert after_delay["cancellationState"] == "confirmed"
+            delayed.close()
+        executor.shutdown(wait=True)
         assert case.client.read(case.goal)["lifecycle"] == expected
         assert case.outcomes.evaluate(case.owner, case.goal)["lifecycle"] == expected
         assert case.client.read(case.goal)["workBudget"]["requestsUsed"] == 1
@@ -373,6 +415,66 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
         finally:
             peer_owner.close()
     finally:
+        if delayed is not None:
+            delayed.release.set()
+            delayed.close()
+        if executor is not None:
+            executor.shutdown(wait=True)
         provider.close()
+        case.client.close()
+        case.credentials.close()
+
+
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 90, "candidates": 3, "planner": 10}], indirect=True
+)
+def test_root_cancellation_survives_provider_outage_and_controller_restart(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    base = e.disclosure.case[0]
+    fixture = base.fixture
+    case = root_case(e)
+    try:
+        result = accepted(case)
+        task_id = UUID(result["taskRef"]["taskId"])
+        request_id = UUID(e.client.task(task_id)["acceptedTerms"]["requestId"])
+        case.tracker.reconcile(case.goal, request_id)
+        fixture.docker("stop", "--time", "1", e.container)
+        change(case, "cancel")
+        with pytest.raises(ServiceFault):
+            case.tracker.reconcile(case.goal, request_id)
+        unavailable = case.client.work(case.goal)["items"][0]
+        assert unavailable["availability"] == "unavailable"
+        assert unavailable["cancelRequested"] is True
+        assert unavailable["cancellationState"] == "unconfirmed"
+        assert case.client.read(case.goal)["lifecycle"] == "cancelled"
+
+        # Both controllers recover durable owner intent, rather than inferring remote stop.
+        fixture.docker("restart", "--time", "1", base.service_container)
+        wait_for_service_ready(fixture, base.agent_settings, base.service_container)
+        restored = GoalWorkTracker(
+            GoalWorkStore(case.goals),
+            {e.client.provider: e.client},
+            roots={case.goals.agent: e.units},
+        )
+        with pytest.raises(ServiceFault):
+            restored.reconcile(case.goal, request_id)
+        assert case.client.work(case.goal)["items"][0]["cancellationState"] == "unconfirmed"
+        fixture.docker("restart", "--time", "1", e.container)
+        wait_for_service_ready(fixture, e.settings, e.container)
+        until = time.monotonic() + 20
+        snapshot = unavailable
+        while time.monotonic() < until:
+            restored.reconcile(case.goal, request_id)
+            snapshot = case.client.work(case.goal)["items"][0]
+            if snapshot["cancellationState"] == "confirmed":
+                break
+            time.sleep(0.1)
+        assert snapshot["cancellationState"] == "confirmed", snapshot
+        assert snapshot["availability"] == "available"
+        assert case.client.read(case.goal)["lifecycle"] == "cancelled"
+        assert case.client.read(case.goal)["workBudget"]["requestsUsed"] == 1
+    finally:
         case.client.close()
         case.credentials.close()

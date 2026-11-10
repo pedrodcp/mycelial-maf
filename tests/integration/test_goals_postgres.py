@@ -648,6 +648,7 @@ def test_owner_goal_cli_uses_real_mfa_for_submission_and_budget(
         source.write_text(json.dumps(body))
         record = run("submit", "--body", str(source))
         assert run("show", "--goal-id", body["goalId"]) == record
+        assert run("work", "--goal-id", body["goalId"])["items"] == []
         increased = run(
             "budget",
             "--goal-id",
