@@ -40,7 +40,9 @@ pytestmark = [
 ]
 
 
-@pytest.mark.parametrize("work_environment", [{"acceptance": 90, "planner": 10}], indirect=True)
+@pytest.mark.parametrize(
+    "work_environment", [{"acceptance": 90, "candidates": 3, "planner": 10}], indirect=True
+)
 def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     work_environment: WorkEnvironment,
 ) -> None:
