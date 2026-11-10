@@ -485,6 +485,11 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
             owner_client.children(parent_id, limit=101)
         assert e.client.task(parent_id)["cancellation"]["childrenStopState"] == "unconfirmed"
         fixture.docker("stop", "--time", "1", base.service_container)
+        held_while_offline = AllocationStore(goals, base.gate).outstanding(root_owner, goal_id)
+        # An earlier retry attempt may already be authoritatively finished. The
+        # parent and newly accepted child must still be held across this outage.
+        assert 2 <= held_while_offline <= units_used
+
         if stop_trigger in {"owner", "retry"}:
             owner_client.cancel(
                 parent_id, owner_client.task(parent_id)["revision"], command_id=uuid4()
@@ -504,7 +509,9 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
             time.sleep(0.1)
         assert observed["cancellation"]["state"] == "unconfirmed"
         assert observed["cancellation"]["childrenStopState"] == "unconfirmed"
-        assert AllocationStore(goals, base.gate).outstanding(root_owner, goal_id) == units_used
+        assert (
+            AllocationStore(goals, base.gate).outstanding(root_owner, goal_id) == held_while_offline
+        )
         with pytest.raises(ServiceFault):
             restore().start(opaque, content.artifact_id, "echo")
         # Restart the delegating service while its child is unreachable. No new
@@ -540,7 +547,10 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
         assert observed["cancellation"]["childrenStopState"] == "confirmed"
         assert owner_client.children(parent_id)["children"][0]["state"] == "finished"
         e.units.reconcile(UUID(parent["acceptedTerms"]["requestUnitRef"]["allocationId"]))
-        assert AllocationStore(goals, base.gate).outstanding(root_owner, goal_id) == 0
+        until = time.monotonic() + 5
+        while AllocationStore(goals, base.gate).outstanding(root_owner, goal_id) != 0:
+            assert time.monotonic() < until, "root_reservations_not_reconciled"
+            time.sleep(0.2)
         assert goals.read(root_owner, goal_id)["workBudget"]["requestsUsed"] == units_used
     finally:
         # Restore a deliberately stopped fixture service even when an assertion

@@ -92,7 +92,9 @@ charged request units.
 ## Installation and validation boundary
 
 Apply `0014_delegation` with the operator migrator and update explicit runtime grants
-before deploying the matching runtime/SDK. Keep root, provider and original-authority
+before deploying the matching runtime/SDK. This includes SELECT/INSERT/UPDATE on
+`control.publication_usage` for agent withdrawal accounting; migration alone does
+not update an existing runtime role. Keep root, provider and original-authority
 endpoints and least-privilege peer scopes provisioned explicitly. Do not remove
 lineage, spent units, historical stop messages or uncertain reservations on rollback.
 Downgrades that discard this evidence are unsupported.
