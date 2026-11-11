@@ -1379,6 +1379,13 @@ def test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
             assert result["state"] == "accepted", result
             assert result["taskRef"]["agentId"] == e.settings.instance_id
             assert result["candidateCount"] == result["requestCount"] == 2
+        from mycelial.services.performance import PerformanceStore
+
+        with base.authority.store.pools.ordinary.begin() as connection:
+            cursor, _ = PerformanceStore(base.authority.store).rotation(connection, "echo")
+        assert str(cursor) == (
+            e.settings.instance_id if e.candidate_limit > 1 else settings.instance_id
+        )
         resumed = restore().advance(opaque)
         assert resumed == result
         assert restore().start(opaque, content.artifact_id, "echo") == result

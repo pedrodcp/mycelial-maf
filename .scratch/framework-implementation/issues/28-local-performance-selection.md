@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 27
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementation in progress.
+Updated: 2026-11-11
 
 **What to build:** A requester rotates among eligible collaborators by default and can optionally rank them using bounded local capability-specific evidence.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-11: Claimed after PR #28 merged ticket 27 at `cd114da`. User authorises remaining tickets and confirms durable installed compatibility, owner API/SDK/CLI and local Linux validation seams. Review base: `cd114da`.
