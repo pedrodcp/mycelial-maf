@@ -564,9 +564,15 @@ class ArtifactReader:
             if not data and not self.complete:
                 raise ServiceFault("artifact_storage_unavailable")
             self.digest.update(data)
-            self.position += len(data)
-            if self.complete and self.digest.hexdigest() != self.row["content_sha256"]:
+            next_position = self.position + len(data)
+            if (
+                next_position == self.row["size_bytes"]
+                and self.digest.hexdigest() != self.row["content_sha256"]
+            ):
                 raise ServiceFault("artifact_digest_mismatch", 409)
+            # A withheld final chunk is not byte handoff, even if a transport
+            # handles the error and returns normally to the broker.
+            self.position = next_position
             self.last = time.monotonic()
             return data
         except OSError:

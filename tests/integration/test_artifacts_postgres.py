@@ -510,11 +510,19 @@ def test_complete_file_disclosure_is_verified_and_never_replays(
     with base.authority.store.pools.control.begin() as connection:
         content = e.origins.describe(connection, artifact)
     observed: list[bytes] = []
+    failures: list[tuple[int, bool]] = []
 
     def deliver(offer: Any, stream: Any) -> None:
         recipient.verify(offer)
-        while chunk := stream.read():
-            observed.append(chunk)
+        try:
+            while chunk := stream.read():
+                observed.append(chunk)
+        except ServiceFault as error:
+            if error.code != "artifact_digest_mismatch":
+                raise
+            # A normal transport aborts its receiver and returns after a read
+            # failure. A withheld chunk must never count as delivered bytes.
+            failures.append((stream.position, stream.complete))
 
     sender, session, recipient = broker(e, content, deliver)
     sender.artifacts = artifacts
@@ -528,6 +536,15 @@ def test_complete_file_disclosure_is_verified_and_never_replays(
         observed.clear()
         assert sender.dispatch(session, action) == receipt
         assert observed == []
+        # Same-length disk corruption survives the open-time length check.
+        next(root.glob("*.blob")).write_bytes(b"x" * len(data))
+        corrupt_action = uuid4()
+        corrupt_offer = sender.prepare(session, corrupt_action, uuid4(), artifact, purpose="work")
+        recipient.claim(corrupt_offer)
+        corrupt_receipt = sender.dispatch(session, corrupt_action)
+        assert corrupt_receipt.outcome == "unknown"
+        assert failures == [(65536, False)]
+        assert sum(map(len, observed)) == 65536
     finally:
         artifacts.close()
 
