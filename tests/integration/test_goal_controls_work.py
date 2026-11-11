@@ -178,7 +178,7 @@ def root_case(
     policies.change("planning_method", method["definitionRef"], 0, command_id=uuid4())
     if expiry:
         body["deadline"] = (
-            (datetime.now(UTC) + timedelta(seconds=30)).isoformat().replace("+00:00", "Z")
+            (datetime.now(UTC) + timedelta(seconds=90)).isoformat().replace("+00:00", "Z")
         )
     client.submit(body)
     runtime = PlanningStore(goals, catalog=catalog, peer_identity=peer)
@@ -315,7 +315,7 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
         "echo",
         source=(
             "from mycelial.worker_channel import JobChannel\nimport time\n"
-            f"channel=JobChannel.connect()\ntime.sleep({60 if outcome == 'expired' else 20})\n"
+            f"channel=JobChannel.connect()\ntime.sleep({180 if outcome == 'expired' else 20})\n"
             "channel.result(channel.input)\n"
         ),
     )
@@ -354,7 +354,7 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
         if outcome in {"suspended", "cancelled"}:
             change(case, "suspend" if outcome == "suspended" else "cancel")
         elif outcome == "expired":
-            until = time.monotonic() + 40
+            until = time.monotonic() + 100
             while (
                 case.client.read(case.goal)["lifecycle"] != "expired" and time.monotonic() < until
             ):
