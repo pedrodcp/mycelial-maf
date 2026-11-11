@@ -201,6 +201,8 @@ class ControlStore:
                         ('payload.origin_contents',ARRAY['SELECT','INSERT']),
                         ('control.disclosure_decisions',ARRAY['SELECT','INSERT','UPDATE']),
                         ('payload.disclosure_decisions',ARRAY['SELECT','INSERT']),
+                        ('control.result_validations',ARRAY['SELECT','INSERT']),
+                        ('payload.result_validations',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.work_capacity',ARRAY['SELECT','UPDATE']),
                         ('control.work_searches',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.work_attempts',ARRAY['SELECT','INSERT','UPDATE']),

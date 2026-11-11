@@ -36,6 +36,7 @@ from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicyStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
+from mycelial.services.validation import ValidationStore
 from mycelial.services.wire import capability_path_parts, definition_path_parts, error_body
 from mycelial.services.work import WorkStore
 from mycelial.services.workers import WorkerStore
@@ -259,7 +260,15 @@ class BoundedIngress:
                 scope.get("method") == "GET"
                 and path.startswith("/v1/owner/agents/")
                 and path.endswith(
-                    ("/activations", "/approvals", "/goals", "/children", "/work", "/observations")
+                    (
+                        "/activations",
+                        "/approvals",
+                        "/goals",
+                        "/children",
+                        "/work",
+                        "/observations",
+                        "/validations",
+                    )
                 )
             )
             request_lookup = (
@@ -373,6 +382,7 @@ def create_app(
     approvals: ApprovalStore | None = None,
     goals: GoalStore | None = None,
     knowledge: KnowledgeReader | None = None,
+    validations: ValidationStore | None = None,
     allocations: AllocationStore | None = None,
     disclosures: DisclosureStore | None = None,
     disclosure_inbox: DisclosureInbox | None = None,
@@ -627,6 +637,30 @@ def create_app(
                     knowledge.read,
                     identity,
                     approval_identifier(observation_id),
+                )
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/validations")
+        async def list_validations(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if validations is None:
+                raise ServiceFault("validations_unavailable")
+            return JSONResponse(
+                await shared.run(validations.page, identity, request.scope["state"]["page"])
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/validations/{validation_id}")
+        async def read_validation(
+            request: Request, agent_id: str, validation_id: str
+        ) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if validations is None:
+                raise ServiceFault("validations_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    validations.read,
+                    identity,
+                    approval_identifier(validation_id),
                 )
             )
 

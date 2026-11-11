@@ -23,6 +23,7 @@ from mycelial.services import (
     knowledge_cli,
     network_cli,
     policy_cli,
+    validation_cli,
     worker_cli,
 )
 from mycelial.services.approval_client import ApprovalClient
@@ -39,6 +40,7 @@ from mycelial.services.settings import (
     load_database_settings,
     load_settings,
 )
+from mycelial.services.validation_client import ValidationClient
 from mycelial.services.worker_client import WorkerClient
 
 
@@ -105,6 +107,7 @@ def main() -> int:
     approval_cli.register(commands)
     goal_cli.register(commands)
     knowledge_cli.register(commands)
+    validation_cli.register(commands)
     worker_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
@@ -203,6 +206,15 @@ def main() -> int:
                 print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
             finally:
                 knowledge_client.close()
+        elif args.command == "validation":
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            validation_client = ValidationClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                value = validation_cli.execute(args, validation_client)
+                print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
+            finally:
+                validation_client.close()
         elif args.command == "goal":
             if isinstance(credentials, EphemeralCredentials):
                 browser_login(login)

@@ -578,5 +578,25 @@
     "requestSchema": "GoalWorkCommand",
     "responseSchema": "GoalWorkRecord",
     "status": 202
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/validations/{validationId}",
+    "operationId": "readValidation",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "RequesterValidationView",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/validations",
+    "operationId": "listOwnerValidations",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "RequesterValidationPage",
+    "status": 200
   }
 ]

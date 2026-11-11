@@ -287,6 +287,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT,UPDATE ON control.goal_renewal_policies TO {role}",
         f"GRANT SELECT,INSERT ON control.goal_renewals TO {role}",
         f"GRANT SELECT,INSERT ON control.observations TO {role}",
+        f"GRANT SELECT,INSERT ON control.result_validations TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON payload.result_validations TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.artifacts,payload.artifacts TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.artifact_streams TO {role}",
         f"GRANT SELECT,INSERT ON control.worker_history TO {role}",

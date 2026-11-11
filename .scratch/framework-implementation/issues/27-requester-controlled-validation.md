@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 25, 26
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementation in progress.
+Updated: 2026-11-11
 
 **What to build:** A requester sees provider completion and its own pinned validation outcome separately, and dependent work advances only on the required trusted evidence.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-11: Claimed from develop `7f9f731` after PR #27 merged ticket 26. User authorises recommended boundaries: installed bounded validator execution, durable requester validation/dependency compatibility seam, and owner API/SDK/CLI inspection. No peer-supplied trusted evidence or production adapter activation. Review base: `7f9f731`.
