@@ -216,3 +216,47 @@ def test_generic_outbox_cannot_store_unbound_work_content(delivery_fixture: Serv
     finally:
         pools.close()
         operator.dispose()
+
+
+def test_shorter_knowledge_policy_expires_observation_without_expiring_input_source(
+    retained_owner: Environment,
+) -> None:
+    import time
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from mycelial.services.knowledge import FactType, KnowledgeStore
+    from mycelial.services.origins import OriginStore
+    from mycelial.services.store import ControlStore
+
+    e = retained_owner
+    originals = OriginStore(e.store.store)
+    content = originals.register_original(
+        e.identity,
+        uuid4(),
+        b"true",
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=10),
+        allow_minimal_control=True,
+    )
+    fact = FactType("retained-fact-" + uuid4().hex, "1", b'{"type":"boolean"}', ("check",))
+    record = KnowledgeStore(e.store.store).record(
+        e.identity,
+        uuid4(),
+        content.artifact_id,
+        fact,
+        subject="opaque",
+        context="scope",
+        source="check",
+        checked=True,
+        observed_at=datetime.now(UTC),
+    )
+    shorter = KnowledgeStore(
+        ControlStore(e.pools, e.settings.model_copy(update={"knowledge_retention_seconds": 1}))
+    )
+    time.sleep(1.1)
+    assert originals.read(e.identity, content.artifact_id).data == b"true"
+    assert shorter.read(e.identity, UUID(record["observationId"]))["contentState"] == "expired"
+    with pytest.raises(ServiceFault, match="knowledge_evidence_missing"):
+        with e.pools.ordinary.begin() as connection:
+            shorter.require_decision(connection, fact, "opaque", "scope")

@@ -187,3 +187,13 @@ exception text into ordinary records.
 This slice implements registration, binding, access denial and quarantine guards.
 Physical cleanup authoring remains blocked pending explicit user approval; it is
 not reported as completed or verified erasure.
+
+Safe completion metadata is independent of private content retention. The control
+row retains a schema-validated receipt and observed HTTP response status; expiry,
+quarantine or a missing private body cannot erase the spent dispatch claim. An
+expired response is discarded before JSON/schema processing and has an unknown
+contract/effect outcome even when its transport status was 2xx. It is never treated
+as confirmed non-execution. Inspection and duplicate submissions can return a
+minimal control summary with `content_available=False`, no private action key,
+no parameters and no raw result. That summary is not a reconstructed ActionIntent.
+`response_status` records transport observation separately from receipt semantics.

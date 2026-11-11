@@ -23,7 +23,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         operation.add_argument("--ca-file", type=Path)
         operation.add_argument("--json", action="store_true")
         operation.add_argument("--ephemeral", action="store_true")
-        if name == "list":
+        if name in {"list", "preview"}:
             operation.add_argument("--limit", type=int, default=25)
             operation.add_argument("--cursor")
         if name == "show":
@@ -35,7 +35,7 @@ def execute(args: argparse.Namespace, client: RetentionClient) -> dict[str, Any]
     if args.operation == "status":
         return client.status()
     if args.operation == "preview":
-        return client.preview()
+        return client.preview(PageRequest(args.limit, args.cursor))
     if args.operation == "list":
         return client.reports(PageRequest(args.limit, args.cursor))
     return client.read(args.report_id)

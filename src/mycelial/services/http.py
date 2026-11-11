@@ -272,6 +272,7 @@ class BoundedIngress:
                         "/performance",
                         "/validations",
                         "/deletions",
+                        "/preview",
                     )
                 )
             )
@@ -667,7 +668,9 @@ def create_app(
             identity = await owner_identity(request, agent_id)
             if retention is None:
                 raise ServiceFault("retention_unavailable")
-            return JSONResponse(await shared.run(retention.preview, identity))
+            return JSONResponse(
+                await shared.run(retention.preview, identity, request.scope["state"]["page"])
+            )
 
         @app.get("/v1/owner/agents/{agent_id}/deletions")
         async def deletion_reports(request: Request, agent_id: str) -> JSONResponse:

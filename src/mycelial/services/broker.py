@@ -63,12 +63,18 @@ class BrokerContext:
 
 @dataclass(frozen=True)
 class BrokerRecord:
-    """Expose durable intent and separately observed response/effect evidence."""
+    """Separate safe outcome metadata from retained private intent/result content.
+
+    When content_available is false, intent is only a minimal control summary;
+    it is not a reconstructed ActionIntent and contains no private action key.
+    """
 
     intent: dict[str, Any]
     receipt: dict[str, Any] | None = None
     result: Any = field(default=None, repr=False)
     result_available: bool = False
+    content_available: bool = True
+    response_status: int | None = None
 
 
 ContextAuthority = Callable[[Connection, object], BrokerContext]
@@ -237,7 +243,63 @@ class ProtectedBroker:
             self.authority.assert_current(connection, permit)
         return deadline, snapshot, limits["approvalSeconds"]
 
+    def _control_row(self, connection: Connection, action_id: UUID) -> dict[str, Any]:
+        row = (
+            connection.execute(
+                text("SELECT * FROM control.broker_actions WHERE action_id=:id FOR UPDATE"),
+                {"id": action_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ServiceFault("not_found", 404)
+        return dict(row)
+
+    def _control_record(self, row: dict[str, Any], content_state: str) -> BrokerRecord:
+        """Expose minimal immutable safety identity, never reconstruct private intent fields."""
+        receipt = row.get("receipt")
+        if receipt is not None:
+            validate_record("ActionReceipt", receipt)
+            if receipt["actionId"] != str(row["action_id"]) or receipt["agentId"] != str(
+                self.agent
+            ):
+                raise ServiceFault("action_result_unavailable")
+        summary = dict(
+            actionId=str(row["action_id"]),
+            agentId=str(self.agent),
+            jobId=str(row["job_id"]),
+            generation=row["generation"],
+            taskRef=dict(agentId=str(self.agent), taskId=str(row["task_id"])),
+            operationId=str(row["operation_id"]),
+            state=row["state"],
+            contentState=content_state,
+        )
+        if row["claimed_at"] is not None:
+            summary["dispatchedAt"] = (
+                row["claimed_at"].astimezone(UTC).isoformat().replace("+00:00", "Z")
+            )
+        return BrokerRecord(
+            summary, receipt, content_available=False, response_status=row.get("response_status")
+        )
+
     def _read(
+        self, connection: Connection, action_id: UUID
+    ) -> tuple[BrokerRecord, dict[str, Any], Any]:
+        try:
+            return self._read_private(connection, action_id)
+        except ServiceFault as error:
+            states = {
+                "content_expired": "expired",
+                "content_quarantined": "quarantined",
+                "source_evidence_missing": "source_missing",
+            }
+            if error.code not in states:
+                raise
+            row = self._control_row(connection, action_id)
+            return self._control_record(row, states[error.code]), {}, row
+
+    def _read_private(
         self, connection: Connection, action_id: UUID
     ) -> tuple[BrokerRecord, dict[str, Any], Any]:
         # Check only retained control metadata before fetching private body/result
@@ -306,7 +368,9 @@ class ProtectedBroker:
             raise ServiceFault("action_result_unavailable")
         if row["result_sha256"] is None:
             result = None
-        if result is not None and result.get("value") is not None:
+        if result is not None and (
+            result.get("value") is not None or result.get("contentRef") is not None
+        ):
             require_journal(self.store, connection, "broker_result", action_id)
             if not isinstance(result.get("contentRef"), dict):
                 raise ServiceFault("content_quarantined", 409)
@@ -317,7 +381,11 @@ class ProtectedBroker:
                 expected=result["value"],
                 check_value=True,
             )
-        receipt = result["receipt"] if result is not None else None
+        receipt = (
+            row["receipt"]
+            if row["receipt"] is not None
+            else (result["receipt"] if result is not None else None)
+        )
         if receipt is not None:
             validate_record("ActionReceipt", receipt)
             if receipt["actionId"] != str(action_id) or receipt["agentId"] != intent["agentId"]:
@@ -331,6 +399,7 @@ class ProtectedBroker:
                 receipt,
                 result["value"] if result else None,
                 bool(result and result.get("contentRef")),
+                response_status=row["response_status"],
             ),
             body,
             row,
@@ -578,13 +647,19 @@ class ProtectedBroker:
     ) -> BrokerRecord:
         claim: UUID | None = None
         committed = False
+        response_status = None
         try:
             permit = self._permit(body)
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
                 record, body, row = self._read(connection, identifier)
-                if row["claim_id"] is not None or row["result_sha256"] is not None:
+                if (
+                    not record.content_available
+                    or row["claim_id"] is not None
+                    or row["receipt"] is not None
+                    or row["result_sha256"] is not None
+                ):
                     return record
                 deadline, _, approval_seconds = self._guard(
                     connection, context, body, permit, phase="claim"
@@ -624,11 +699,37 @@ class ProtectedBroker:
                 deadline,
                 lambda: self._before_send(session, identifier, claim, body, manifest),
             )
+            if type(response.status) is not int or not 100 <= response.status <= 599:
+                raise ServiceFault("invalid_transport_response")
+            response_status = response.status
+            try:
+                with self.store.pools.ordinary.begin() as connection:
+                    self._lock(connection)
+                    require_journal(self.store, connection, "broker_action", identifier)
+            except ServiceFault:
+                # A response can arrive after expiry/quarantine. Status is safe
+                # observed metadata; expired bytes must not be decoded or retained.
+                return self._finish(
+                    identifier, claim, "unknown", "unknown", None, response_status=response_status
+                )
             outcome = "failed"
             value = None
             if 200 <= response.status < 300:
                 value = decode_value(response.content)
                 validate_instance(manifest.output_schema, value)
+                try:
+                    with self.store.pools.ordinary.begin() as connection:
+                        self._lock(connection)
+                        require_journal(self.store, connection, "broker_action", identifier)
+                except ServiceFault:
+                    return self._finish(
+                        identifier,
+                        claim,
+                        "unknown",
+                        "unknown",
+                        None,
+                        response_status=response_status,
+                    )
                 outcome = "succeeded"
             result_ref = None
             if outcome == "succeeded" and self.retain_result is not None:
@@ -656,13 +757,23 @@ class ProtectedBroker:
                 value = None
             # HTTP success alone does not prove a business effect. Reconciliation
             # requires separate authoritative evidence in the recovery boundary.
-            return self._finish(identifier, claim, outcome, "unknown", value, result_ref=result_ref)
+            return self._finish(
+                identifier,
+                claim,
+                outcome,
+                "unknown",
+                value,
+                result_ref=result_ref,
+                response_status=response_status,
+            )
         except DispatchDenied:
             return self._finish(identifier, claim, "failed", "confirmed_not_applied", None)
         except ServiceFault, ValueError, TypeError:
             if not committed:
                 return self._finish(identifier, None, "failed", "confirmed_not_applied", None)
-            return self._finish(identifier, claim, "unknown", "unknown", None)
+            return self._finish(
+                identifier, claim, "unknown", "unknown", None, response_status=response_status
+            )
 
     def _before_send(
         self,
@@ -690,6 +801,7 @@ class ProtectedBroker:
                 or row["claim_id"] != claim
                 or row["state"] != "uncertain"
                 or row["result_sha256"] is not None
+                or row["receipt"] is not None
             ):
                 raise ServiceFault("dispatch_claim_unavailable", 403)
             check_disk(connection, dispatch=True)
@@ -704,56 +816,93 @@ class ProtectedBroker:
         value: Any,
         *,
         result_ref: dict[str, Any] | None = None,
+        response_status: int | None = None,
     ) -> BrokerRecord:
+        """Record safe observed outcome independently of private payload availability.
+
+        The claim remains spent even when content expires, is quarantined, or a
+        retainer fails. Only fresh registered bytes may enter the private result
+        journal. No missing payload can establish absence of an external effect.
+        """
         with self.store.pools.ordinary.begin() as connection:
             self._lock(connection)
-            record, body, row = self._read(connection, identifier)
-            if row["claim_id"] != claim or row["result_sha256"] is not None:
-                return record
-            receipt = {
-                "receiptId": str(uuid4()),
-                "agentId": str(self.agent),
-                "actionId": str(identifier),
-                "observedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-                "outcome": outcome,
-                "effectState": effect,
-                "evidenceRefs": [],
-            }
+            row = self._control_row(connection, identifier)
+            if (
+                row["claim_id"] != claim
+                or row["receipt"] is not None
+                or row["result_sha256"] is not None
+            ):
+                try:
+                    return self._read(connection, identifier)[0]
+                except ServiceFault:
+                    return self._control_record(row, "unavailable")
+            receipt = dict(
+                receiptId=str(uuid4()),
+                agentId=str(self.agent),
+                actionId=str(identifier),
+                observedAt=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                outcome=outcome,
+                effectState=effect,
+                evidenceRefs=[],
+            )
             validate_record("ActionReceipt", receipt)
-            result: dict[str, Any] = {"receipt": receipt, "value": value}
+            result_sha = None
             if result_ref is not None:
-                source = registered_content(self.store, connection, body["intent"]["parametersRef"])
-                retained = registered_content(
-                    self.store,
-                    connection,
-                    result_ref,
-                    expected=value,
-                    check_value=True,
-                    sources=(source,),
-                )
-                bind_journal(self.store, connection, "broker_result", identifier, (retained,))
-                result["contentRef"] = result_ref
-            encoded = rfc8785.dumps(result)
-            if len(encoded) > 1048576 + 4096:
-                raise ServiceFault("action_result_unavailable")
+                try:
+                    # This optional path may read fresh private data. Its failure
+                    # never prevents the independent control receipt below.
+                    _, body, _ = self._read_private(connection, identifier)
+                    source = registered_content(
+                        self.store, connection, body["intent"]["parametersRef"]
+                    )
+                    retained = registered_content(
+                        self.store,
+                        connection,
+                        result_ref,
+                        expected=value,
+                        check_value=True,
+                        sources=(source,),
+                    )
+                    result = {"receipt": receipt, "value": value, "contentRef": result_ref}
+                    encoded = rfc8785.dumps(result)
+                    if len(encoded) > 1048576 + 4096:
+                        raise ServiceFault("action_result_unavailable")
+                    bind_journal(self.store, connection, "broker_result", identifier, (retained,))
+                    written = connection.execute(
+                        text(
+                            "UPDATE payload.broker_actions SET result=CAST(:result AS jsonb) "
+                            "WHERE action_id=:id AND EXISTS (SELECT 1 "
+                            "FROM control.retention_bindings "
+                            "WHERE kind='broker_result' AND record_key=CAST(:id AS text) "
+                            "AND delete_by>clock_timestamp())"
+                        ),
+                        {"id": identifier, "result": encoded.decode()},
+                    )
+                    if written.rowcount == 1:
+                        result_sha = hashlib.sha256(encoded).hexdigest()
+                except ServiceFault, ValueError, TypeError:
+                    # Drop unusable response bytes, preserving actual observed
+                    # outcome/effect metadata and the original dispatch fence.
+                    pass
+            if response_status is not None and (
+                type(response_status) is not int or not 100 <= response_status <= 599
+            ):
+                response_status = None
             connection.execute(
                 text(
-                    "UPDATE payload.broker_actions SET result=CAST(:result AS jsonb) "
-                    "WHERE action_id=:id"
+                    "UPDATE control.broker_actions SET receipt=CAST(:receipt AS jsonb),"
+                    "response_status=:status,result_sha256=:sha,state=:state WHERE action_id=:id"
                 ),
-                {"id": identifier, "result": encoded.decode()},
-            )
-            connection.execute(
-                text(
-                    "UPDATE control.broker_actions SET result_sha256=:sha,state=:state "
-                    "WHERE action_id=:id"
+                dict(
+                    id=identifier,
+                    receipt=rfc8785.dumps(receipt).decode(),
+                    status=response_status,
+                    sha=result_sha,
+                    state="settled" if effect != "unknown" and claim is not None else row["state"],
                 ),
-                {
-                    "id": identifier,
-                    "sha": hashlib.sha256(encoded).hexdigest(),
-                    "state": "settled"
-                    if effect != "unknown" and claim is not None
-                    else row["state"],
-                },
             )
-            return self._read(connection, identifier)[0]
+            current = self._control_row(connection, identifier)
+            try:
+                return self._read(connection, identifier)[0]
+            except ServiceFault:
+                return self._control_record(current, "unavailable")

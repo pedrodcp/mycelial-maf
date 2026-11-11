@@ -2,48 +2,149 @@
   "RetentionStatus": {
     "type": "object",
     "properties": {
-      "agentId": {"$ref": "#/$defs/Id"},
-      "state": {"enum": ["not_checked", "cleanup_approval_required", "cleanup_failed", "policy_sync_required", "provenance_quarantined"]},
-      "checkedAt": {"type": ["string", "null"], "format": "date-time"},
-      "cleaned": {"type": "integer", "minimum": 0},
-      "failures": {"type": "integer", "minimum": 0},
-      "pending": {"type": "integer", "minimum": 0},
-      "quarantined": {"type": "integer", "minimum": 0},
-      "requiresApproval": {"const": true}
+      "agentId": {
+        "$ref": "#/$defs/Id"
+      },
+      "state": {
+        "enum": [
+          "not_checked",
+          "cleanup_approval_required",
+          "cleanup_failed",
+          "policy_sync_required",
+          "provenance_quarantined"
+        ]
+      },
+      "checkedAt": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "format": "date-time"
+      },
+      "cleaned": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "failures": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "pending": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "Number observed in the last bounded maintenance batch, not a global total."
+      },
+      "quarantined": {
+        "type": "integer",
+        "minimum": 0
+      },
+      "requiresApproval": {
+        "const": true
+      },
+      "pendingTruncated": {
+        "type": "boolean"
+      }
     },
-    "required": ["agentId", "state", "checkedAt", "cleaned", "failures", "pending", "quarantined", "requiresApproval"],
+    "required": [
+      "agentId",
+      "state",
+      "checkedAt",
+      "cleaned",
+      "failures",
+      "pending",
+      "quarantined",
+      "requiresApproval",
+      "pendingTruncated"
+    ],
     "additionalProperties": false
   },
   "RetentionPreview": {
     "type": "object",
     "properties": {
-      "agentId": {"$ref": "#/$defs/Id"},
-      "generatedAt": {"$ref": "#/$defs/Time"},
-      "state": {"const": "cleanup_approval_required"},
-      "truncated": {"type": "boolean"},
-      "items": {"type": "array", "maxItems": 64, "items": {
-        "type": "object",
-        "properties": {
-          "kind": {"type": "string", "maxLength": 64},
-          "recordKey": {"type": "string", "maxLength": 256},
-          "deleteBy": {"type": ["string", "null"], "format": "date-time"},
-          "sourceKnown": {"type": "boolean"},
-          "removalBlocked": {"const": true}
-        },
-        "required": ["kind", "recordKey", "deleteBy", "sourceKnown", "removalBlocked"],
-        "additionalProperties": false
-      }}
+      "agentId": {
+        "$ref": "#/$defs/Id"
+      },
+      "generatedAt": {
+        "$ref": "#/$defs/Time"
+      },
+      "state": {
+        "const": "cleanup_approval_required"
+      },
+      "truncated": {
+        "type": "boolean"
+      },
+      "items": {
+        "type": "array",
+        "maxItems": 64,
+        "items": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "maxLength": 64
+            },
+            "recordKey": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "deleteBy": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "date-time"
+            },
+            "sourceKnown": {
+              "type": "boolean"
+            },
+            "removalBlocked": {
+              "const": true
+            }
+          },
+          "required": [
+            "kind",
+            "recordKey",
+            "deleteBy",
+            "sourceKnown",
+            "removalBlocked"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "nextCursor": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
     },
-    "required": ["agentId", "generatedAt", "state", "truncated", "items"],
+    "required": [
+      "agentId",
+      "generatedAt",
+      "state",
+      "truncated",
+      "items"
+    ],
     "additionalProperties": false
   },
   "DeletionReportPage": {
     "type": "object",
     "properties": {
-      "items": {"type": "array", "maxItems": 100, "items": {"$ref": "#/$defs/DeletionReport"}},
-      "nextCursor": {"type": "string", "minLength": 1, "maxLength": 512}
+      "items": {
+        "type": "array",
+        "maxItems": 100,
+        "items": {
+          "$ref": "#/$defs/DeletionReport"
+        }
+      },
+      "nextCursor": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      }
     },
-    "required": ["items"],
+    "required": [
+      "items"
+    ],
     "additionalProperties": false
   }
 }

@@ -530,7 +530,14 @@ class WorkerStore:
             proposal["parameters"],
             parameters_ref=proposal["parametersRef"],
         )
-        return {"intent": result.intent, "receipt": result.receipt, "result": result.result}
+        return {
+            "intent": result.intent,
+            "receipt": result.receipt,
+            "result": result.result,
+            "resultAvailable": result.result_available,
+            "contentAvailable": result.content_available,
+            "responseStatus": result.response_status,
+        }
 
     def execute(self, task_id: UUID) -> None:
         """Run one prepared task; failures never turn into an automatic second attempt."""

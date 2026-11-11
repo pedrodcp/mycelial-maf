@@ -46,7 +46,9 @@ def upgrade() -> None:
         checked_at timestamptz, observing_since timestamptz NOT NULL DEFAULT clock_timestamp(),
         state varchar(32) NOT NULL DEFAULT 'not_checked',
         cleaned bigint NOT NULL DEFAULT 0, failures integer NOT NULL DEFAULT 0,
-        quarantined integer NOT NULL DEFAULT 0, pending integer NOT NULL DEFAULT 0
+        quarantined integer NOT NULL DEFAULT 0, pending integer NOT NULL DEFAULT 0,
+        pending_truncated boolean NOT NULL DEFAULT false,
+        cursor_kind varchar(64) NOT NULL DEFAULT '', cursor_key varchar(256) NOT NULL DEFAULT ''
     );
     INSERT INTO control.retention_health DEFAULT VALUES;
     CREATE FUNCTION control.record_retained_origin() RETURNS trigger
@@ -115,6 +117,9 @@ def upgrade() -> None:
         FROM payload.plan_bodies p;
     -- Old mutable due_at is not a collection clock. New intents receive an
     -- independent server timestamp; legacy raw bodies remain quarantined.
+    ALTER TABLE control.broker_actions ADD COLUMN receipt jsonb;
+    ALTER TABLE control.broker_actions ADD COLUMN response_status smallint
+        CHECK(response_status BETWEEN 100 AND 599);
     ALTER TABLE control.outbox ADD COLUMN collected_at timestamptz;
     ALTER TABLE control.outbox ALTER COLUMN collected_at SET DEFAULT clock_timestamp();
     ALTER TABLE payload.deliveries ALTER COLUMN body DROP NOT NULL;
@@ -161,13 +166,18 @@ WHERE t.record->'executionObservation'->>'state'='completed'
   AND t.record->'resultRef'->>'artifactId'=j.result_id::text
   AND t.record->'resultRef'->>'sha256'=encode(sha256(r.content),'hex')
   AND (t.record->'executionObservation'->>'observedAt')::timestamptz<j.delete_by
+  AND j.job->'inputRefs'='[]'::jsonb
   AND NOT EXISTS(SELECT 1 FROM control.broker_actions a WHERE a.task_id=t.task_id);
 ALTER TABLE control.worker_checkpoints ADD COLUMN source_ids uuid[] NOT NULL DEFAULT '{}'
     CHECK(cardinality(source_ids)<=64);
 INSERT INTO control.retention_quarantine(kind,record_key,reason)
     SELECT 'worker_checkpoints',c.checkpoint_id::text,'unbound_legacy_content'
     FROM control.worker_checkpoints c WHERE EXISTS(
-        SELECT 1 FROM control.broker_actions a WHERE a.task_id=c.task_id);
+        SELECT 1 FROM control.broker_actions a WHERE a.task_id=c.task_id)
+        OR NOT EXISTS(SELECT 1 FROM control.worker_jobs j WHERE j.job_id=c.job_id
+            AND j.task_id=c.task_id AND j.job->'inputRefs'='[]'::jsonb
+            UNION ALL SELECT 1 FROM control.worker_history h WHERE h.job_id=c.job_id
+            AND h.task_id=c.task_id AND h.job->'inputRefs'='[]'::jsonb);
 ALTER TABLE control.performance_samples ALTER COLUMN record DROP NOT NULL;
 
     INSERT INTO control.retention_quarantine(kind,record_key,reason)

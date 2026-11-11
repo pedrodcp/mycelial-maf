@@ -11,12 +11,12 @@ cleanup is blocked by automatic approval review pending explicit authorization o
 the fixed expiry-only operations in the ticket follow-up. No data or volume files
 are removed, no physical quota is released, and no report claims successful erasure.
 
-Owners can inspect status, at most 64 metadata-only dry-run candidates and bounded
+Owners can inspect status, bounded metadata-only dry-run pages and
 logical deletion observations through API/SDK/CLI:
 
 ```sh
 mycelial retention status --profile owner.toml --url https://agent.example/ --agent-id UUID
-mycelial retention preview --profile owner.toml --url https://agent.example/ --agent-id UUID
+mycelial retention preview --profile owner.toml --url https://agent.example/ --agent-id UUID --limit 25
 mycelial retention list --profile owner.toml --url https://agent.example/ --agent-id UUID --limit 25
 mycelial retention show --profile owner.toml --url https://agent.example/ --agent-id UUID --report-id UUID
 ```
@@ -24,8 +24,15 @@ mycelial retention show --profile owner.toml --url https://agent.example/ --agen
 `RetentionClient.status`, `.preview`, `.reports` and `.read` use current owner
 records authority. IDs/cursors do not grant access. Preview values are opaque
 record IDs, known expiry times and whether source proof is available; raw values,
-criteria and private errors are excluded. Counts are observations from the bounded
-last preview, not a complete inventory when preview `truncated` is true.
+criteria and private errors are excluded. Owner preview pages default to 25 and
+allow at most 64 items; `nextCursor` advances independently of maintenance. Cursors
+bind the compound kind/key position to the current principal and agent, and each
+page rechecks owner authority. Maintenance persists its own compound cursor and
+wraps after the last key, so retained quarantine rows cannot starve later reports.
+
+Status `pending` counts observations in the last bounded maintenance batch, not a
+global total; `pendingTruncated` says more items followed that batch. Owner preview
+`truncated` and `nextCursor` indicate another readable page.
 
 Status always exposes `requiresApproval=true` and never reports cleanup complete.
 Expired inline content is observed as still present; unavailable file-removal

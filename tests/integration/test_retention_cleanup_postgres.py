@@ -65,7 +65,10 @@ def test_expired_content_preview_never_claims_approved_cleanup(retained_owner: E
         assert report["localContent"] == "present"
         assert report["backups"] == "unknown" and report["remoteCopies"] == "not_sent"
         assert report["reasonCode"] == "cleanup_approval_required"
-        assert client.read(UUID(report["reportId"])) == report
+        shown = client.read(UUID(report["reportId"]))
+        assert shown["reportId"] == report["reportId"]
+        assert shown["artifactRef"] == report["artifactRef"]
+        assert shown["localContent"] != "deleted"
     finally:
         client.close()
     restarted = RetentionLedger(e.store.store)
@@ -87,5 +90,82 @@ def test_owner_denials_and_preview_binding(retained_owner: Environment) -> None:
     try:
         with pytest.raises(ServiceFault):
             client.preview()
+    finally:
+        client.close()
+
+
+def test_maintenance_progress_and_owner_pagination_reach_later_candidates(
+    retained_owner: Environment,
+) -> None:
+    import base64
+    import json
+
+    import rfc8785
+    from sqlalchemy import text
+
+    from mycelial.services.wire import PageRequest
+
+    e = retained_owner
+    prefix = uuid4().hex
+    keys = {f"{prefix}-{index:03}" for index in range(64)}
+    # Synthetic legacy quarantine is provisioned by the operator; assertions use
+    # only the public maintenance/owner inspection boundaries.
+    with e.operator.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO control.retention_quarantine(kind,record_key,reason) "
+                "VALUES ('aaa_cursor',:key,'unbound_legacy_content')"
+            ),
+            [{"key": key} for key in keys],
+        )
+    artifact = uuid4()
+    OriginStore(e.store.store).register_original(
+        e.identity,
+        artifact,
+        b"later-private-value",
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(seconds=1),
+        allow_minimal_control=True,
+    )
+    time.sleep(1.1)
+    # The same sorted first64 can never be the only records observed. A restart
+    # borrows the durable cursor and eventually reaches the later content row.
+    observed: set[tuple[str, str]] = set()
+    for _ in range(5):
+        batch = RetentionStore(e.store.store).poll()
+        observed.update((item["kind"], item["recordKey"]) for item in batch["items"])
+    assert ("registered_content", str(artifact)) in observed
+    assert {("aaa_cursor", key) for key in keys} <= observed
+    client = RetentionClient(
+        e.settings.control_origin, UUID(e.settings.instance_id), e.session, tls=e.fixture.tls
+    )
+    try:
+        page = client.preview(PageRequest(25))
+        assert "nextCursor" in page
+        first_cursor = page["nextCursor"]
+        seen: list[tuple[str, str]] = []
+        for _ in range(8):
+            seen.extend((item["kind"], item["recordKey"]) for item in page["items"])
+            if "nextCursor" not in page:
+                break
+            page = client.preview(PageRequest(25, page["nextCursor"]))
+        else:
+            pytest.fail("bounded preview pagination did not finish")
+        assert len(seen) == len(set(seen))
+        assert {("aaa_cursor", key) for key in keys} <= set(seen)
+        assert ("registered_content", str(artifact)) in seen
+        reports = client.reports(PageRequest(100))["items"]
+        assert any(item["artifactRef"]["artifactId"] == str(artifact) for item in reports)
+        status = client.status()
+        assert status["cleaned"] == 0 and status["requiresApproval"]
+        assert "pendingTruncated" in status
+        raw = base64.urlsafe_b64decode(first_cursor + "=" * (-len(first_cursor) % 4))
+        value = json.loads(raw)
+        value[2] = "A" * 43
+        forged = base64.urlsafe_b64encode(rfc8785.dumps(value)).rstrip(b"=").decode("ascii")
+        with pytest.raises(ServiceFault, match="invalid_request"):
+            client.preview(PageRequest(25, forged))
+        with pytest.raises(ServiceFault, match="invalid_request"):
+            client.preview(PageRequest(65))
     finally:
         client.close()

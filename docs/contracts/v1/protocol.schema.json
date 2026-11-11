@@ -8406,7 +8406,8 @@
         },
         "pending": {
           "type": "integer",
-          "minimum": 0
+          "minimum": 0,
+          "description": "Number observed in the last bounded maintenance batch, not a global total."
         },
         "quarantined": {
           "type": "integer",
@@ -8414,6 +8415,9 @@
         },
         "requiresApproval": {
           "const": true
+        },
+        "pendingTruncated": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -8424,7 +8428,8 @@
         "failures",
         "pending",
         "quarantined",
-        "requiresApproval"
+        "requiresApproval",
+        "pendingTruncated"
       ],
       "additionalProperties": false
     },
@@ -8480,6 +8485,11 @@
             ],
             "additionalProperties": false
           }
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
         }
       },
       "required": [

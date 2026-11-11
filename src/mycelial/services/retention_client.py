@@ -68,9 +68,14 @@ class RetentionClient:
             raise ServiceFault("invalid_service_response")
         return result
 
-    def preview(self) -> dict[str, Any]:
-        """Read at most 64 metadata-only candidates; no content is removed."""
-        result = self._request("/preview", "RetentionPreview")
+    def preview(self, page: PageRequest | None = None) -> dict[str, Any]:
+        """Read a bounded metadata-only page without waiting for maintenance."""
+        selected = page or PageRequest()
+        if selected.limit > 64:
+            raise ServiceFault("invalid_request", 400)
+        result = self._request(
+            "/preview?" + PageQuery(selected).query_string(directory=False), "RetentionPreview"
+        )
         if result["agentId"] != str(self.agent_id):
             raise ServiceFault("invalid_service_response")
         return result

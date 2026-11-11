@@ -934,3 +934,109 @@ def test_registered_reference_does_not_grant_an_unrelated_job_access(
             parameters_ref=reference,
         )
     assert e.destination.effects == before
+
+
+def test_expired_parameters_after_https_preserve_safe_receipt_and_spent_claim(
+    environment: Environment,
+) -> None:
+    import time
+    from collections.abc import Callable
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from mycelial.broker_http import BrokerResponse, SendAuthority
+
+    class ResponseGate(BrokerHttp):
+        """Hold an actual received HTTPS response, without delaying its authorised send."""
+
+        def __init__(self) -> None:
+            super().__init__(tls=environment.destination.tls)
+            self.received, self.release = Event(), Event()
+
+        def send(
+            self,
+            manifest: OperationManifest,
+            path: str,
+            content: bytes,
+            authority_ends: datetime,
+            before_send: Callable[[], SendAuthority],
+        ) -> BrokerResponse:
+            response = super().send(manifest, path, content, authority_ends, before_send)
+            self.received.set()
+            if not self.release.wait(12):
+                raise ServiceFault("fixture_response_timeout")
+            return response
+
+    e = environment
+    http = ResponseGate()
+    broker = make_broker(e, http)
+    owner = AuthenticatedIdentity(
+        UUID(int=301), UUID(e.authority.agent_settings.instance_id), "harness", "fresh"
+    )
+    expires = datetime.now(UTC) + timedelta(seconds=6)
+    source = OriginStore(e.authority.authority.store).register_original(
+        owner,
+        uuid4(),
+        b'{"amount":779}',
+        classification="internal",
+        delete_by=expires,
+        allow_minimal_control=True,
+    )
+    source_ref = dict(
+        ownerAgentId=e.authority.agent_settings.instance_id,
+        artifactId=str(source.artifact_id),
+        sha256=source.origin_ref["sha256"],
+    )
+    with e.authority.operator.begin() as connection:
+        row = connection.execute(
+            text(
+                "SELECT record FROM payload.compatibility_broker_jobs "
+                "WHERE session_sha256=:sha FOR UPDATE"
+            ),
+            {"sha": hashlib.sha256(e.session.encode()).hexdigest()},
+        ).scalar_one()
+        row.setdefault("allowedContentRefs", []).append(source_ref)
+        connection.execute(
+            text(
+                "UPDATE payload.compatibility_broker_jobs SET record=CAST(:record AS jsonb) "
+                "WHERE session_sha256=:sha"
+            ),
+            {"sha": hashlib.sha256(e.session.encode()).hexdigest(), "record": json.dumps(row)},
+        )
+    key = uuid4().hex
+    adapter = definition_reference(e.manifest.model_dump(mode="json"))
+    before = list(e.destination.effects)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(
+                broker.execute,
+                e.session,
+                key,
+                adapter,
+                "/effects/add",
+                {"amount": 779},
+                parameters_ref=source_ref,
+            )
+            try:
+                assert http.received.wait(10)
+                assert e.destination.effects == before + [{"amount": 779}]
+                remaining = (expires - datetime.now(UTC)).total_seconds()
+                if remaining > 0:
+                    time.sleep(remaining + 0.05)
+            finally:
+                http.release.set()
+            finished = pending.result(timeout=15)
+        assert not finished.content_available and not finished.result_available
+        assert finished.result is None and finished.response_status == 200
+        assert finished.receipt is not None
+        assert finished.receipt["outcome"] == finished.receipt["effectState"] == "unknown"
+        assert finished.intent["state"] == "uncertain" and "dispatchedAt" in finished.intent
+        assert "actionKey" not in finished.intent and "parametersRef" not in finished.intent
+        identifier = UUID(finished.intent["actionId"])
+        inspected = broker.inspect(e.session, identifier)
+        duplicate = broker.execute(e.session, key, adapter, "/effects/add", {"amount": 779})
+        assert inspected == duplicate == finished
+        assert e.destination.effects == before + [{"amount": 779}]
+    finally:
+        http.release.set()
+        http.close()

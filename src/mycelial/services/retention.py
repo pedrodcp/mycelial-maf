@@ -7,6 +7,9 @@ of the expiry-only cleanup operations recorded in the ticket's follow-up.
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import re
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -21,6 +24,7 @@ from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
+from mycelial.services.wire import PageRequest, decode_value
 
 # These fixed metadata queries never return payload values, criteria or errors.
 # Expiry comes from the operator profile and authenticated first-collection clocks.
@@ -87,18 +91,26 @@ WITH candidates AS (
  UNION ALL
  SELECT q.kind,q.record_key,NULL::timestamptz,false FROM control.retention_quarantine q
 )
-SELECT c.kind,c.record_key,c.delete_by,
+ , evaluated AS (
+ SELECT c.kind,c.record_key,c.delete_by,
     c.source_known AND NOT EXISTS(SELECT 1 FROM control.retention_quarantine q
         WHERE q.record_key=c.record_key AND q.kind=CASE c.kind
         WHEN 'checkpoint' THEN 'worker_checkpoints'
         WHEN 'worker_result' THEN 'worker_results' ELSE c.kind END) AS source_known
-FROM candidates c
-WHERE NOT c.source_known OR c.delete_by<=clock_timestamp()
+ FROM candidates c
+ WHERE NOT c.source_known OR c.delete_by<=clock_timestamp()
     OR EXISTS(SELECT 1 FROM control.retention_quarantine q
         WHERE q.record_key=c.record_key AND q.kind=CASE c.kind
         WHEN 'checkpoint' THEN 'worker_checkpoints'
         WHEN 'worker_result' THEN 'worker_results' ELSE c.kind END)
-ORDER BY c.kind,c.record_key LIMIT 65
+), grouped AS (
+ SELECT kind,record_key,min(delete_by) AS delete_by,bool_and(source_known) AS source_known
+ FROM evaluated GROUP BY kind,record_key
+)
+SELECT kind,record_key,delete_by,source_known FROM grouped
+WHERE (kind,record_key)>(:after_kind,:after_key)
+ORDER BY kind,record_key LIMIT :limit
+
 """
 
 
@@ -109,8 +121,19 @@ class RetentionStore:
         """Bind observations to one private agent and its operator-managed periods."""
         self.store, self.goals = store, GoalStore(store)
 
-    def _preview(self, connection: Connection) -> dict[str, Any]:
-        rows = list(connection.execute(text(PREVIEW_SQL)).mappings())
+    def _preview(
+        self,
+        connection: Connection,
+        after: tuple[str, str] = ("", ""),
+        *,
+        limit: int = 64,
+    ) -> dict[str, Any]:
+        rows = list(
+            connection.execute(
+                text(PREVIEW_SQL),
+                {"after_kind": after[0], "after_key": after[1], "limit": limit + 1},
+            ).mappings()
+        )
         items = [
             dict(
                 kind=row["kind"],
@@ -119,17 +142,70 @@ class RetentionStore:
                 sourceKnown=row["source_known"],
                 removalBlocked=True,
             )
-            for row in rows[:64]
+            for row in rows[:limit]
         ]
         result = dict(
             agentId=self.store.settings.instance_id,
             generatedAt=timestamp(datetime.now(UTC)),
             state="cleanup_approval_required",
-            truncated=len(rows) > 64,
+            truncated=len(rows) > limit,
             items=items,
         )
-        validate_record("RetentionPreview", result)
         return result
+
+    def _preview_context(self, identity: AuthenticatedIdentity) -> str:
+        digest = hashlib.sha256(
+            rfc8785.dumps(
+                [
+                    str(identity.principal_id),
+                    self.store.settings.instance_id,
+                    "retention-preview-v1",
+                ]
+            )
+        ).digest()
+        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+    @staticmethod
+    def _valid_preview_key(kind: str, key: str) -> bool:
+        return bool(
+            re.fullmatch(r"[a-z][a-z0-9_]{0,63}", kind)
+            and re.fullmatch(r"[A-Za-z0-9_:.@/-]{1,256}", key)
+        )
+
+    def _preview_cursor(self, identity: AuthenticatedIdentity, kind: str, key: str) -> str:
+        if not self._valid_preview_key(kind, key):
+            raise ServiceFault("invalid_request", 400)
+        token = (
+            base64.urlsafe_b64encode(rfc8785.dumps([kind, key, self._preview_context(identity)]))
+            .rstrip(b"=")
+            .decode("ascii")
+        )
+        if len(token) > 512:
+            raise ServiceFault("invalid_request", 400)
+        return token
+
+    def _preview_after(self, identity: AuthenticatedIdentity, query: PageQuery) -> tuple[str, str]:
+        if query.page.limit > 64 or query.filters.parameters():
+            raise ServiceFault("invalid_request", 400)
+        token = query.page.cursor
+        if token is None:
+            return "", ""
+        try:
+            raw = base64.b64decode(token + "=" * (-len(token) % 4), altchars=b"-_", validate=True)
+            value = decode_value(raw, max_bytes=512)
+            if (
+                not isinstance(value, list)
+                or len(value) != 3
+                or any(not isinstance(item, str) for item in value)
+                or not self._valid_preview_key(value[0], value[1])
+                or value[2] != self._preview_context(identity)
+                or rfc8785.dumps(value) != raw
+                or self._preview_cursor(identity, value[0], value[1]) != token
+            ):
+                raise ValueError
+            return value[0], value[1]
+        except ValueError, TypeError, UnicodeError, ServiceFault:
+            raise ServiceFault("invalid_request", 400) from None
 
     def _observe(self, connection: Connection, artifact: UUID, until: datetime) -> None:
         row = (
@@ -197,15 +273,37 @@ class RetentionStore:
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self.goals.lock(connection)
-                preview = self._preview(connection)
+                health = (
+                    connection.execute(
+                        text(
+                            "SELECT cursor_kind,cursor_key FROM control.retention_health "
+                            "WHERE singleton FOR UPDATE"
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                after = (health["cursor_kind"], health["cursor_key"])
+                preview = self._preview(connection, after)
+                if not preview["items"] and after != ("", ""):
+                    preview = self._preview(connection)
+                last = (
+                    (preview["items"][-1]["kind"], preview["items"][-1]["recordKey"])
+                    if preview["items"]
+                    else ("", "")
+                )
                 for item in preview["items"]:
                     if not item["sourceKnown"]:
+                        quarantine_kind = {
+                            "checkpoint": "worker_checkpoints",
+                            "worker_result": "worker_results",
+                        }.get(item["kind"], item["kind"])
                         exists = connection.execute(
                             text(
                                 "SELECT 1 FROM control.retention_quarantine WHERE "
                                 "kind=:kind AND record_key=:key"
                             ),
-                            {"kind": item["kind"], "key": item["recordKey"]},
+                            {"kind": quarantine_kind, "key": item["recordKey"]},
                         ).scalar_one_or_none()
                         if exists is None:
                             charge(connection, 1024, 0, safety=True, admission=False)
@@ -215,7 +313,7 @@ class RetentionStore:
                                     "(kind,record_key,reason) "
                                     "VALUES (:kind,:key,'source_evidence_missing')"
                                 ),
-                                {"kind": item["kind"], "key": item["recordKey"]},
+                                {"kind": quarantine_kind, "key": item["recordKey"]},
                             )
                     if item["kind"] == "registered_content" and item["sourceKnown"]:
                         self._observe(
@@ -266,24 +364,42 @@ class RetentionStore:
                         "UPDATE control.retention_health "
                         "SET checked_at=clock_timestamp(),state=:state,"
                         "cleaned=0,failures=:failures,quarantined=:quarantine,"
-                        "pending=:pending WHERE singleton"
+                        "pending=:pending,pending_truncated=:truncated,"
+                        "cursor_kind=:cursor_kind,cursor_key=:cursor_key WHERE singleton"
                     ),
                     {
                         "state": state,
                         "failures": overdue,
                         "quarantine": quarantined,
                         "pending": len(preview["items"]),
+                        "truncated": preview["truncated"],
+                        "cursor_kind": last[0],
+                        "cursor_key": last[1],
                     },
                 )
+                validate_record("RetentionPreview", preview)
                 return preview
         except SQLAlchemyError:
             raise ServiceFault("retention_unavailable") from None
 
-    def preview(self, identity: AuthenticatedIdentity) -> dict[str, Any]:
-        """Read at most 64 metadata-only candidates after current owner authorisation."""
+    def preview(
+        self,
+        identity: AuthenticatedIdentity,
+        query: PageQuery | None = None,
+    ) -> dict[str, Any]:
+        """Read one bounded compound-key page after current owner authorisation."""
+        query = query or PageQuery(PageRequest())
         with self.store.pools.ordinary.begin() as connection:
             self.goals._owner(connection, identity)
-            return self._preview(connection)
+            after = self._preview_after(identity, query)
+            result = self._preview(connection, after, limit=query.page.limit)
+            if result["truncated"]:
+                last = result["items"][-1]
+                result["nextCursor"] = self._preview_cursor(
+                    identity, last["kind"], last["recordKey"]
+                )
+            validate_record("RetentionPreview", result)
+            return result
 
     def status(self, identity: AuthenticatedIdentity) -> dict[str, Any]:
         """Expose blocked/unknown maintenance without a fabricated successful cleanup gate."""
@@ -310,6 +426,7 @@ class RetentionStore:
                 cleaned=0,
                 failures=row["failures"],
                 pending=row["pending"],
+                pendingTruncated=row["pending_truncated"],
                 quarantined=row["quarantined"],
                 requiresApproval=True,
             )

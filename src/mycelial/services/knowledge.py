@@ -344,7 +344,14 @@ class KnowledgeStore:
             except ServiceFault:
                 state = "missing"
             else:
-                if now >= min(datetime.fromisoformat(record["retention"]["deleteBy"]), effective):
+                knowledge_ends = datetime.fromisoformat(record["receivedAt"]) + timedelta(
+                    seconds=self.store.settings.knowledge_retention_seconds
+                )
+                if now >= min(
+                    datetime.fromisoformat(record["retention"]["deleteBy"]),
+                    effective,
+                    knowledge_ends,
+                ):
                     state = "expired"
             contents[record["observationId"]] = state, row["content_sha256"]
         current = [
