@@ -50,6 +50,10 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
 ) -> None:
     e = work_environment
     base, goals, owner, peer, _, _ = e.disclosure.case
+    # This composite harness shares PostgreSQL across issuer/network/agent DBs.
+    # Its 256 MiB fixture cap killed a backend during concurrent decision guards;
+    # use an explicit bounded component profile, not a release-capacity claim.
+    base.fixture.docker("update", "--memory", "512m", base.fixture.containers[0])
     policies = e.disclosure.policies
     checker = installed(
         base.fixture.directory, "goal_check", "{'outcome': 'matched', 'reasonCode': 'ok'}"
