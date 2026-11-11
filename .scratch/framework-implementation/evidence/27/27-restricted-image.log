@@ -1,0 +1,43 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+Building wheel...
+Successfully built dist/mycelial_maf-0.1.0.dev0-py3-none-any.whl
+#0 building with "default" instance using docker driver
+
+#1 [internal] load build definition from Dockerfile
+#1 transferring dockerfile: 455B done
+#1 DONE 0.0s
+
+#2 [internal] load metadata for docker.io/library/mycelial-frozen-base:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115
+#2 DONE 0.0s
+
+#3 [internal] load .dockerignore
+#3 transferring context: 2B done
+#3 DONE 0.0s
+
+#4 [1/4] FROM docker.io/library/mycelial-frozen-base:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115@sha256:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115
+#4 resolve docker.io/library/mycelial-frozen-base:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115@sha256:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115 0.0s done
+#4 DONE 0.0s
+
+#5 [internal] load build context
+#5 transferring context: 387.36kB done
+#5 DONE 0.0s
+
+#6 [3/4] RUN mv /wheel.whl /mycelial_maf-0.1.0.dev0-py3-none-any.whl && python -m pip install --no-index --no-deps --force-reinstall /mycelial_maf-0.1.0.dev0-py3-none-any.whl && rm /mycelial_maf-0.1.0.dev0-py3-none-any.whl
+#6 CACHED
+
+#7 [2/4] COPY mycelial_maf-0.1.0.dev0-py3-none-any.whl /wheel.whl
+#7 CACHED
+
+#8 [4/4] COPY fixture.py /fixture.py
+#8 CACHED
+
+#9 exporting to image
+#9 exporting layers done
+#9 exporting manifest sha256:01ef04b7c83264fe649e0bd0c2354ee25900140ca8a0177a592c318dec92a628 done
+#9 exporting config sha256:2eb5a75e38c042c86c76e931c1983302fe58f99ce24707a7b86d99abde61ba49 done
+#9 exporting attestation manifest sha256:01de7e896f2f8616d778649abea8a67d84e2aa3b305659082f3ead8c7ff24530 done
+#9 exporting manifest list sha256:cd2897ee85c6c05cc47dc5014f660623beb220757cc2f0a7d77f37159ea1c782 done
+#9 naming to docker.io/library/mycelial-restricted-compat:local done
+#9 unpacking to docker.io/library/mycelial-restricted-compat:local done
+#9 DONE 0.0s
+sha256:cd2897ee85c6c05cc47dc5014f660623beb220757cc2f0a7d77f37159ea1c782

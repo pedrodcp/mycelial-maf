@@ -1,0 +1,10 @@
+{
+  "pre-rootless-linux.log": {
+    "rawSha256": "acd899940018c45e2c4efbaebe718bf006ad6672a1e698560e9348f0a377c959",
+    "rawFile": "pre-rootless-linux.raw.log.gz"
+  },
+  "rootless-cold-readiness.log": {
+    "rawSha256": "eddda79ee32ffa564548652458b66bd19cddecc6d2e1d6b29daf10fedf59262b",
+    "rawFile": "rootless-cold-readiness.raw.log.gz"
+  }
+}

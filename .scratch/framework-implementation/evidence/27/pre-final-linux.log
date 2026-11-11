@@ -1,0 +1,41 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 15 items
+
+tests/integration/test_validation_postgres.py::test_pinned_pass_owner_sdk_cli_and_restart PASSED [  6%]
+tests/integration/test_validation_postgres.py::test_rejection_absence_schema_and_invalid_output_are_distinct[{'state':'failed','reasonCode':'private_reason'}-None-failed-rejected] PASSED [ 13%]
+tests/integration/test_validation_postgres.py::test_rejection_absence_schema_and_invalid_output_are_distinct[None-None-unverified-no_validator] PASSED [ 20%]
+tests/integration/test_validation_postgres.py::test_rejection_absence_schema_and_invalid_output_are_distinct[None-schema2-unverified-schema_invalid] PASSED [ 26%]
+tests/integration/test_validation_postgres.py::test_rejection_absence_schema_and_invalid_output_are_distinct[{'state':'passed','unknown':'secret'}-None-unverified-invalid_output] PASSED [ 33%]
+tests/integration/test_validation_postgres.py::test_crash_has_one_explicit_error_retry_and_restart_retains_outcomes PASSED [ 40%]
+tests/integration/test_validation_postgres.py::test_changed_evidence_or_authority_blocks_previously_passing_dependency[missing] PASSED [ 46%]
+tests/integration/test_validation_postgres.py::test_changed_evidence_or_authority_blocks_previously_passing_dependency[corrupt] PASSED [ 53%]
+tests/integration/test_validation_postgres.py::test_changed_evidence_or_authority_blocks_previously_passing_dependency[revoked] PASSED [ 60%]
+tests/integration/test_validation_postgres.py::test_changed_evidence_or_authority_blocks_previously_passing_dependency[terminal] PASSED [ 66%]
+tests/integration/test_validation_postgres.py::test_concurrent_calls_launch_once PASSED [ 73%]
+tests/integration/test_validation_postgres.py::test_exact_binding_retry_and_changed_criteria_conflict PASSED [ 80%]
+tests/integration/test_validation_postgres.py::test_evidence_expiry_blocks_consumption_without_reopening_goal PASSED [ 86%]
+tests/integration/test_validation_postgres.py::test_revocation_during_real_worker_cannot_publish_pass PASSED [ 93%]
+tests/integration/test_validation_postgres.py::test_owner_scope_withdrawal_denies_api_read FAILED [100%]
+QUALIFICATION FAILURE: tests/integration/test_validation_postgres.py::test_owner_scope_withdrawal_denies_api_read
+tests/integration/test_validation_postgres.py:325: in test_owner_scope_withdrawal_denies_api_read
+    with pytest.raises(ServiceFault):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+
+
+=================================== FAILURES ===================================
+_________________ test_owner_scope_withdrawal_denies_api_read __________________
+tests/integration/test_validation_postgres.py:325: in test_owner_scope_withdrawal_denies_api_read
+    with pytest.raises(ServiceFault):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/27-components.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_validation_postgres.py::test_owner_scope_withdrawal_denies_api_read
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 14 passed in 107.19s (0:01:47) ===================

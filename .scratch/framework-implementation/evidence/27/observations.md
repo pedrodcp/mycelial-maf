@@ -29,3 +29,16 @@
   the short launch window. It now invokes `launcher.ready()` before creating the
   bounded attempt, following the existing decision harness. No timer or resource
   ceiling was widened. `rootless-cold-readiness.log` preserves the focused result.
+
+Readable log copies remove trailing whitespace only. Where necessary, exact raw
+bytes are retained as `.raw.log.gz` / `.raw.xml.gz`; `raw-observations.json` records their SHA-256.
+The completed native rerun passes 231 tests with 359 explicit opt-in skips. The
+final Linux component matrix passes 30 cases, including all 18 new validation
+cases and 12 existing decision-runtime regressions. The rootless fixture image's
+wheel hash matches the native wheel; final Linux package parity is checked
+separately by `summarize.py`.
+
+Final Linux full quality passes 231 tests / 359 explicit skips. The final package
+summary confirms all 140 installed source/resource entries and wheel hashes
+match across native/Linux and the restricted fixture image. These results remain
+component compatibility, not deployment, isolation or release qualification.

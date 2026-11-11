@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–25 integrated (ticket 25 via PR #26 at `d0026a4`). Ticket 26 is implemented and independently reviewed; local component verification is complete (42-case Linux matrix plus final-source corruption regression; final native/Linux quality each 229 passed, 341 explicit skips). This run creates a feature PR into `develop` and stops without merging. No hosted Actions were used.
+Status: tickets 01–26 integrated (ticket 26 via PR #27 at `7f9f731`). Ticket 27 is implemented and independently reviewed: native/Linux full quality each 231 passed / 359 explicit skips; 30 Linux component cases pass. This run stops at feature PR creation into `develop`, without merging. No hosted Actions were used.
 
 ## Source and working rules
 
@@ -480,3 +480,29 @@ merging. Tickets 27/29 retain their integration dependencies. Production artifac
 transport/input acknowledgement/derived-file adapters, physical storage and
 scheduled cleanup, supported topologies, isolation, applications, workloads,
 soak and release gates remain independent. No hosted Actions were dispatched.
+
+
+## Ticket 27 qualification and stopping point
+
+[Requester-controlled validation](issues/27-requester-controlled-validation.md)
+pins the exact result, task, contract, criteria, validator and evidence identities
+before dependent wiring. Schema conformance, provider completion, each rejection,
+pass and unverified error remain separate. Bounded isolated decision execution
+and current evidence/authority rechecks cannot create free external work, change
+pinned criteria or reopen a terminal goal. Owner API/SDK/CLI inspect safe metadata.
+
+**30 real Linux component cases pass**, including 18 validation cases, real
+rootless launcher execution and 12 existing decision regressions. Native/Linux
+full quality each passes **231 tests / 359 explicit opt-in skips**. All **140**
+installed source/resource entries and wheel hashes match. Independent Standards
+and Spec reviews finish with zero findings. Exact commands, configuration and
+contributing A14/A37/A38/A74 mapping are in [PR evidence](27-pr.md),
+[qualification](evidence/27/qualification.json),
+[acceptance mapping](evidence/27/acceptance-mapping.json),
+[review](reviews/27-code-review.md) and [observations](evidence/27/observations.md).
+
+PR #27 integrated ticket 26, superseding its historical stopping snapshot above.
+This run stops at ticket 27 feature PR creation against `develop`, without merging.
+Production result/evidence adapters and dependency wiring, physical cleanup,
+supported topologies, hostile isolation, applications, workloads, soak and release
+qualification remain independent gates. No hosted Actions were dispatched.
