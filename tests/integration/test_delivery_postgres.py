@@ -734,6 +734,25 @@ def test_peer_envelope_receipt_binding_and_owner_read(delivery_fixture: ServiceF
                     store.receive_message(
                         connection, identity, rfc8785.dumps({**body, field: str(uuid4())})
                     )
+        # Even a correctly scoped peer cannot bypass WorkStore provenance by
+        # sending content through the generic receipt boundary.
+        import json
+
+        examples = json.loads(Path("docs/contracts/v1/examples.json").read_text())
+        work = next(
+            case["data"]
+            for case in examples["valid"]
+            if case["schema"] == "ProtocolMessage" and case["data"]["kind"] == "work.request"
+        )
+        work = {
+            **work,
+            "senderAgentId": str(sender),
+            "networkId": settings.network_id,
+            "recipientAgentId": settings.instance_id,
+        }
+        with pytest.raises(ServiceFault, match="content_reference_required"):
+            with pools.ordinary.begin() as connection:
+                store.receive_message(connection, identity, rfc8785.dumps(work))
         assert store.read_owner_receipt(owner, UUID(body["messageId"])) == receipt
         with pytest.raises(ServiceFault, match="not_found"):
             store.read_owner_receipt(owner, uuid4())

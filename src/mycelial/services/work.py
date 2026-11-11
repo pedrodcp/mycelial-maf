@@ -278,7 +278,7 @@ class WorkStore:
         *,
         safety: bool = False,
     ) -> dict[str, Any]:
-        receipt = self.delivery.receive_message(connection, identity, content, safety=safety)
+        receipt = self.delivery._receive_work_message(connection, identity, content, safety=safety)
         processed = connection.execute(
             text(
                 "UPDATE control.inbox SET state='processed' WHERE receipt_id=:id AND "

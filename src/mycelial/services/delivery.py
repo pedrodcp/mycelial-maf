@@ -161,12 +161,36 @@ class DeliveryStore:
         *,
         safety: bool = False,
     ) -> dict[str, Any]:
-        """Persist a peer envelope inside a trusted caller's authorised transaction.
+        """Retain control-only envelopes; generic delivery cannot admit unbound work content."""
+        return self._receive_peer_message(connection, identity, content, safety=safety)
 
-        Compatibility harness only until 07/13: callers must verify fresh DPoP,
-        live membership, kind-specific scopes and request relationships before use.
-        Production HTTP deliberately does not expose this lower-level boundary.
+    def _receive_work_message(
+        self,
+        connection: Connection,
+        identity: AuthenticatedIdentity,
+        content: bytes,
+        *,
+        safety: bool = False,
+    ) -> dict[str, Any]:
+        """Record WorkStore's validated transaction without exposing a generic wire bypass.
+
+        Content-bearing kinds additionally require the exact immutable request
+        payload/disclosure association or input-transfer binding written by WorkStore
+        in this transaction. This method does not create acceptance or authority.
         """
+        return self._receive_peer_message(
+            connection, identity, content, safety=safety, validated_work=True
+        )
+
+    def _receive_peer_message(
+        self,
+        connection: Connection,
+        identity: AuthenticatedIdentity,
+        content: bytes,
+        *,
+        safety: bool = False,
+        validated_work: bool = False,
+    ) -> dict[str, Any]:
         body = decode_body(content)
         validate_record("ProtocolMessage", body)
         principal = (
@@ -199,9 +223,43 @@ class DeliveryStore:
             raise ServiceFault("forbidden", 403)
         require_schema(connection, runtime=True)
         if body["kind"] not in {"work.withdraw", "task.cancel"}:
-            # Content-bearing work uses the higher provenance-checked work API.
-            # This lower compatibility channel may retain only control IDs.
-            raise ServiceFault("content_reference_required", 403)
+            if not validated_work:
+                raise ServiceFault("content_reference_required", 403)
+            if body["kind"] == "work.request":
+                proof = connection.execute(
+                    text(
+                        "SELECT 1 FROM control.work_requests r JOIN control.disclosure_offers o "
+                        "ON o.receipt_id=r.disclosure_receipt_id AND o.sender_id=r.requester_id "
+                        "WHERE r.requester_id=:sender AND r.request_id=:request "
+                        "AND r.request_sha256=:digest"
+                    ),
+                    {
+                        "sender": UUID(body["senderAgentId"]),
+                        "request": UUID(body["payload"]["requestId"]),
+                        "digest": hashlib.sha256(rfc8785.dumps(body["payload"])).hexdigest(),
+                    },
+                ).scalar_one_or_none()
+            elif body["kind"] == "task.input":
+                proof = connection.execute(
+                    text(
+                        "SELECT 1 FROM control.work_tasks t JOIN payload.work_tasks p "
+                        "USING(task_id) WHERE t.requester_id=:sender AND t.task_id=:task "
+                        "AND t.input_received AND t.input_sha256=:digest AND "
+                        "p.provenance->'input'->>'transferId'=:message"
+                    ),
+                    {
+                        "sender": UUID(body["senderAgentId"]),
+                        "task": UUID(body["payload"]["taskRef"]["taskId"]),
+                        "digest": hashlib.sha256(
+                            rfc8785.dumps(body["payload"]["delivery"])
+                        ).hexdigest(),
+                        "message": body["messageId"],
+                    },
+                ).scalar_one_or_none()
+            else:
+                proof = None
+            if proof is None:
+                raise ServiceFault("content_reference_required", 403)
         return self._receive(
             connection,
             identity,
