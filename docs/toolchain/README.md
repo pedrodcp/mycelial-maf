@@ -144,3 +144,6 @@ fail inspection without printing their content.
 These slices do not mark A81, A85, M0 or the private release as fully passed.
 The local audit found no known Python dependency vulnerabilities in its checked
 profile on 2026-11-05; advisory absence is not a claim of exploit-free software.
+
+The [requester validation guide](validation.md) covers immutable result/check pins,
+bounded attempts, independent outcomes, dependency eligibility and owner inspection.

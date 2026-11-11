@@ -18,10 +18,13 @@ from mycelial.services.validation import ValidationStore
 from mycelial.services.validation_client import ValidationClient
 from tests.integration.test_decisions_postgres import decisions, register
 from tests.integration.test_policy_postgres import Environment, activate, environment, policy
+from tests.integration.test_restricted_workers import environment as restricted_environment
+from tools.human_fixture import AUTOMATION_SUBJECT
 
 __all__ = [
     "environment",
     "decisions",
+    "restricted_environment",
 ]
 pytestmark = [
     pytest.mark.acceptance("A14", "A37", "A38", "A74"),
@@ -75,7 +78,7 @@ def pin(
         e.identity,
         uuid4(),
         context=context,
-        task_ref={"agentId": str(uuid4()), "taskId": str(uuid4())},
+        task_ref={"agentId": e.settings.instance_id, "taskId": str(uuid4())},
         contract_ref={
             "providerAgentId": e.settings.instance_id,
             "name": "answer",
@@ -316,7 +319,7 @@ def test_owner_scope_withdrawal_denies_api_read(environment: Environment, checks
                 "UPDATE control.principals SET scopes=array_remove(scopes,"
                 "'owner:records:read') WHERE principal_id=:id"
             ),
-            {"id": e.identity.principal_id},
+            {"id": UUID(AUTOMATION_SUBJECT)},
         )
     client = ValidationClient(
         e.settings.control_origin, UUID(e.settings.instance_id), e.session, tls=e.fixture.tls
@@ -332,5 +335,98 @@ def test_owner_scope_withdrawal_denies_api_read(environment: Environment, checks
                     "UPDATE control.principals SET scopes=array_append(scopes,"
                     "'owner:records:read') WHERE principal_id=:id"
                 ),
-                {"id": e.identity.principal_id},
+                {"id": UUID(AUTOMATION_SUBJECT)},
             )
+
+
+def test_schema_helper_failure_stays_unverified(
+    environment: Environment,
+    checks: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mycelial.services.validation as module
+
+    store, _ = checks
+    record, _ = pin(environment, checks)
+
+    def unavailable(*args: Any, **kwargs: Any) -> None:
+        raise ServiceFault("rate_limited", 429)
+
+    monkeypatch.setattr(module, "validate_instance", unavailable)
+    result = store.execute(UUID(record["validationId"]))
+    assert result["attempts"][-1]["schemaState"] == "unverified"
+    assert result["attempts"][-1]["reason"] == "schema_error"
+    assert not consume(store, record).application_passed
+
+
+def test_controller_failure_after_worker_stopping_retains_spent_attempt(
+    environment: Environment,
+    checks: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, _ = checks
+    record, _ = pin(environment, checks)
+    execute = store.decisions.execute
+
+    def interrupted(*args: Any, **kwargs: Any) -> Any:
+        execute(*args, **kwargs)
+        raise OSError("synthetic controller loss after independent worker stop")
+
+    monkeypatch.setattr(store.decisions, "execute", interrupted)
+    with pytest.raises(OSError):
+        store.execute(UUID(record["validationId"]))
+    restarted = ValidationStore(environment.store.store, store.decisions)
+    view = restarted.read(environment.identity, UUID(record["validationId"]))
+    assert view["attempts"][-1]["reason"] == "interrupted"
+    assert not consume(restarted, record).application_passed
+    with pytest.raises(ServiceFault, match="attempt_limit"):
+        restarted.execute(UUID(record["validationId"]))
+
+
+def test_pinned_check_runs_in_real_restricted_launcher(
+    environment: Environment,
+    checks: Any,
+    restricted_environment: dict[str, Any],
+) -> None:
+    from mycelial.services.decisions import DecisionStore
+    from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
+
+    e, (store, context) = environment, checks
+    rootless = restricted_environment
+    handler = rootless["decisions"]["result_validator"]
+    ref = handler.registration["handlerRef"]
+    e.client.register("custom_handler", handler.registration, command_id=uuid4())
+    e.client.change("custom_handler", ref, 0, command_id=uuid4())
+    catalog = WorkerCatalog(None, restricted=True)
+    catalog.decisions[ref["sha256"]] = WorkerHandler(handler.registration, handler, ())
+    certificate = next(
+        key for key, value in rootless["server"].agents.items() if value == rootless["agent"]
+    )
+    rootless["server"].agents[certificate] = e.settings.instance_id
+    try:
+        runtime = DecisionStore(
+            e.store, catalog, store.decisions.context_guard, launcher=rootless["client"]
+        )
+        restricted = ValidationStore(e.store.store, runtime)
+        original, content = pin(e, checks, expression=None)
+        binding = original["binding"]
+        record = restricted.pin(
+            e.identity,
+            uuid4(),
+            context=context,
+            task_ref=binding["taskRef"],
+            contract_ref=binding["contractRef"],
+            output_schema=binding["outputSchema"],
+            criteria=binding["criteria"],
+            validator_ref=ref,
+            result=content,
+            authority_ends_at=datetime.fromisoformat(binding["authorityEndsAt"]),
+            execution_completed=True,
+            settled=True,
+        )
+        result = restricted.execute(UUID(record["validationId"]))
+        assert result["attempts"][-1]["state"] == "passed"
+        assert consume(restricted, record).application_passed
+        assert result["attempts"][-1]["checkReason"] == "fixture_checked"
+    finally:
+        rootless["server"].agents[certificate] = rootless["agent"]

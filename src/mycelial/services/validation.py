@@ -137,6 +137,8 @@ class ValidationStore:
         validate_record("ExecutionContext", context)
         validate_record("TaskRef", task_ref)
         validate_record("ContractRef", contract_ref)
+        if contract_ref["providerAgentId"] != task_ref["agentId"]:
+            raise ServiceFault("validation_contract_mismatch", 409)
         validate_schemas([output_schema])
         criteria = bounded_model(criteria)
         criteria_ref = definition_reference(criteria)
