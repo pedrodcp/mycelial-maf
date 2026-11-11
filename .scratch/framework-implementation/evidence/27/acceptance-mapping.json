@@ -1,0 +1,12 @@
+{
+  "ticket": 27,
+  "scope": "Installed requester-validation component seam and owner inspection; contributing slices only",
+  "acceptance": {
+    "A14": ["test_pinned_pass_owner_sdk_cli_and_restart", "test_rejection_absence_schema_and_invalid_output_are_distinct"],
+    "A37": ["test_rejection_absence_schema_and_invalid_output_are_distinct", "test_changed_evidence_or_authority_blocks_previously_passing_dependency", "test_revocation_during_real_worker_cannot_publish_pass"],
+    "A38": ["test_crash_has_one_explicit_error_retry_and_restart_retains_outcomes", "test_schema_helper_failure_stays_unverified", "test_controller_failure_after_worker_stopping_retains_spent_attempt"],
+    "A74": ["test_exact_binding_retry_and_changed_criteria_conflict", "test_evidence_expiry_blocks_consumption_without_reopening_goal", "test_concurrent_calls_launch_once", "test_pinned_check_runs_in_real_restricted_launcher"]
+  },
+  "unchangedAuthorities": "PlanningStore/WorkRequester enforce external retry safety, policy, deadlines and budgets; the validation store never dispatches replacement work or changes goal lifecycle.",
+  "remainingGates": ["production requester result/evidence adapters and dependency wiring", "integrated plan/recovery qualification", "physical retention cleanup", "supported topologies", "hostile Linux isolation qualification", "reference applications", "50-agent workloads", "soak", "release qualification"]
+}

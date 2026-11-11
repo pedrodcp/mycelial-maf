@@ -8048,6 +8048,289 @@
         "command"
       ],
       "additionalProperties": false
+    },
+    "ValidationContentRef": {
+      "type": "object",
+      "properties": {
+        "ownerAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "artifactId": {
+          "$ref": "#/$defs/Id"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Digest"
+        }
+      },
+      "required": [
+        "ownerAgentId",
+        "artifactId",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "RequesterValidationCheck": {
+      "type": "object",
+      "properties": {
+        "invocationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "startedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "finishedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "schemaState": {
+          "enum": [
+            "passed",
+            "failed",
+            "unverified"
+          ]
+        },
+        "state": {
+          "enum": [
+            "passed",
+            "failed",
+            "unverified"
+          ]
+        },
+        "reason": {
+          "enum": [
+            "checked",
+            "rejected",
+            "execution_error",
+            "schema_invalid",
+            "no_validator",
+            "invalid_output",
+            "interrupted",
+            "authority_or_evidence_changed",
+            "check_unverified",
+            "schema_error"
+          ]
+        },
+        "retryable": {
+          "type": "boolean"
+        },
+        "checkReason": {
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[a-z][a-z0-9_]*$"
+        }
+      },
+      "required": [
+        "invocationId",
+        "startedAt",
+        "schemaState",
+        "state",
+        "reason",
+        "retryable"
+      ],
+      "additionalProperties": false
+    },
+    "RequesterValidationBinding": {
+      "type": "object",
+      "properties": {
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "contractRef": {
+          "$ref": "#/$defs/ContractRef"
+        },
+        "criteriaRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "validatorRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefinitionRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {
+          "$ref": "#/$defs/ValidationContentRef"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ValidationContentRef"
+          },
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "authorityEndsAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "evidenceDeleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "executionCompleted": {
+          "type": "boolean"
+        },
+        "settled": {
+          "type": "boolean"
+        },
+        "context": {
+          "$ref": "#/$defs/ExecutionContext"
+        },
+        "outputSchema": {
+          "type": "object"
+        },
+        "criteria": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "taskRef",
+        "contractRef",
+        "criteriaRef",
+        "validatorRef",
+        "result",
+        "evidence",
+        "authorityEndsAt",
+        "evidenceDeleteBy",
+        "executionCompleted",
+        "settled",
+        "context",
+        "outputSchema",
+        "criteria"
+      ],
+      "additionalProperties": false
+    },
+    "RequesterValidationRecord": {
+      "type": "object",
+      "properties": {
+        "validationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "bindingSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "attempts": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/RequesterValidationCheck"
+          }
+        },
+        "binding": {
+          "$ref": "#/$defs/RequesterValidationBinding"
+        }
+      },
+      "required": [
+        "validationId",
+        "agentId",
+        "bindingSha256",
+        "attempts",
+        "binding"
+      ],
+      "additionalProperties": false
+    },
+    "RequesterValidationView": {
+      "type": "object",
+      "properties": {
+        "validationId": {
+          "$ref": "#/$defs/Id"
+        },
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "bindingSha256": {
+          "$ref": "#/$defs/Digest"
+        },
+        "attempts": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "$ref": "#/$defs/RequesterValidationCheck"
+          }
+        },
+        "taskRef": {
+          "$ref": "#/$defs/TaskRef"
+        },
+        "contractRef": {
+          "$ref": "#/$defs/ContractRef"
+        },
+        "criteriaRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "validatorRef": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DefinitionRef"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "result": {
+          "$ref": "#/$defs/ValidationContentRef"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ValidationContentRef"
+          },
+          "maxItems": 16,
+          "uniqueItems": true
+        },
+        "authorityEndsAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "evidenceDeleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "executionCompleted": {
+          "type": "boolean"
+        },
+        "settled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "validationId",
+        "agentId",
+        "bindingSha256",
+        "attempts",
+        "taskRef",
+        "contractRef",
+        "criteriaRef",
+        "validatorRef",
+        "result",
+        "evidence",
+        "authorityEndsAt",
+        "evidenceDeleteBy",
+        "executionCompleted",
+        "settled"
+      ],
+      "additionalProperties": false
+    },
+    "RequesterValidationPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/RequesterValidationView"
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "maxLength": 4096
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
     }
   }
 }

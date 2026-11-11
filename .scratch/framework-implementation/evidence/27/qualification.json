@@ -1,0 +1,101 @@
+{
+  "ticket": 27,
+  "date": "2026-11-11",
+  "sourceCommit": "42e05e2",
+  "reviewBase": "7f9f731c8d6b05507fc34117a8a828405b86764c",
+  "scope": "Installed requester-validation compatibility and owner inspection; not release qualification",
+  "configuration": {
+    "python": "3.14.7",
+    "uv": "0.13.7",
+    "vm": "Ubuntu 24.04.5 ARM64",
+    "cpus": 4,
+    "memoryGiB": 6,
+    "diskGiB": 32,
+    "postgres": "17.11",
+    "keycloak": "26.8.1",
+    "serviceImage": "mycelial-validation-compat:local",
+    "validatorSeconds": 2,
+    "additionalAttempts": 1,
+    "decisionWorkerLimit": 2,
+    "metadataBytes": 65536,
+    "restrictedImage": {
+      "baseImage": "sha256:d0b922e18ac90b019b2fd0682d4398c42780afea0891fd23e6192998767a3115",
+      "image": "sha256:cd2897ee85c6c05cc47dc5014f660623beb220757cc2f0a7d77f37159ea1c782",
+      "wheelSha256": "50264fc100225e258f7777425f52230fc566b12e40f75d1036efc6c2e4686e27",
+      "handlerSha256": "b406b5f092d02e5c18937343870a7310623ae6689a144aa597175581a759497a"
+    }
+  },
+  "nativeQuality": {
+    "tests": 590,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 359,
+    "passed": 231
+  },
+  "linuxQuality": {
+    "tests": 590,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 359,
+    "passed": 231
+  },
+  "linuxComponents": {
+    "tests": 30,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 30
+  },
+  "componentCases": [
+    "tests.integration.test_validation_postgres::test_pinned_pass_owner_sdk_cli_and_restart",
+    "tests.integration.test_validation_postgres::test_rejection_absence_schema_and_invalid_output_are_distinct[{'state':'failed','reasonCode':'private_reason'}-None-failed-rejected]",
+    "tests.integration.test_validation_postgres::test_rejection_absence_schema_and_invalid_output_are_distinct[None-None-unverified-no_validator]",
+    "tests.integration.test_validation_postgres::test_rejection_absence_schema_and_invalid_output_are_distinct[None-schema2-unverified-schema_invalid]",
+    "tests.integration.test_validation_postgres::test_rejection_absence_schema_and_invalid_output_are_distinct[{'state':'passed','unknown':'secret'}-None-unverified-invalid_output]",
+    "tests.integration.test_validation_postgres::test_crash_has_one_explicit_error_retry_and_restart_retains_outcomes",
+    "tests.integration.test_validation_postgres::test_changed_evidence_or_authority_blocks_previously_passing_dependency[missing]",
+    "tests.integration.test_validation_postgres::test_changed_evidence_or_authority_blocks_previously_passing_dependency[corrupt]",
+    "tests.integration.test_validation_postgres::test_changed_evidence_or_authority_blocks_previously_passing_dependency[revoked]",
+    "tests.integration.test_validation_postgres::test_changed_evidence_or_authority_blocks_previously_passing_dependency[terminal]",
+    "tests.integration.test_validation_postgres::test_concurrent_calls_launch_once",
+    "tests.integration.test_validation_postgres::test_exact_binding_retry_and_changed_criteria_conflict",
+    "tests.integration.test_validation_postgres::test_evidence_expiry_blocks_consumption_without_reopening_goal",
+    "tests.integration.test_validation_postgres::test_revocation_during_real_worker_cannot_publish_pass",
+    "tests.integration.test_validation_postgres::test_owner_scope_withdrawal_denies_api_read",
+    "tests.integration.test_validation_postgres::test_schema_helper_failure_stays_unverified",
+    "tests.integration.test_validation_postgres::test_controller_failure_after_worker_stopping_retains_spent_attempt",
+    "tests.integration.test_validation_postgres::test_pinned_check_runs_in_real_restricted_launcher",
+    "tests.integration.test_decisions_postgres::test_registration_does_not_activate_and_revocation_blocks_fresh_use",
+    "tests.integration.test_decisions_postgres::test_restart_preserves_two_uncertain_slots_and_rejects_stale_sessions",
+    "tests.integration.test_decisions_postgres::test_concurrent_preparations_cannot_borrow_control_capacity",
+    "tests.integration.test_decisions_postgres::test_context_substitution_and_wrong_role_cannot_supply_policy_permission",
+    "tests.integration.test_decisions_postgres::test_successful_check_cannot_override_policy_precedence[allow-allow-allow]",
+    "tests.integration.test_decisions_postgres::test_successful_check_cannot_override_policy_precedence[deny-allow-deny]",
+    "tests.integration.test_decisions_postgres::test_successful_check_cannot_override_policy_precedence[require_approval-allow-require_approval]",
+    "tests.integration.test_decisions_postgres::test_successful_check_cannot_override_policy_precedence[allow-require_approval-require_approval]",
+    "tests.integration.test_decisions_postgres::test_successful_check_cannot_override_policy_precedence[allow-deny-deny]",
+    "tests.integration.test_decisions_postgres::test_real_owner_revocation_invalidates_inflight_ranker",
+    "tests.integration.test_decisions_postgres::test_reconciliation_uses_independent_launcher_evidence_and_preserves_spent_id[False]",
+    "tests.integration.test_decisions_postgres::test_reconciliation_uses_independent_launcher_evidence_and_preserves_spent_id[True]"
+  ],
+  "installedSourceAndResourceEntries": 140,
+  "nativeLinuxInstalledEntriesMatch": true,
+  "wheelSha256": "50264fc100225e258f7777425f52230fc566b12e40f75d1036efc6c2e4686e27",
+  "nativeLinuxWheelsMatch": true,
+  "independentReview": {
+    "standardsFindings": 0,
+    "specFindings": 0
+  },
+  "hostedActionsDispatched": false,
+  "remainingGates": [
+    "production requester result/evidence adapters and dependency wiring",
+    "integrated plan/recovery qualification",
+    "physical retention cleanup",
+    "supported topologies",
+    "hostile Linux isolation qualification",
+    "reference applications",
+    "50-agent workloads",
+    "soak",
+    "release qualification"
+  ]
+}

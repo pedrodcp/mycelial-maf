@@ -1,0 +1,41 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 30 items
+
+tests/integration/test_validation_postgres.py::test_pinned_pass_owner_sdk_cli_and_restart PASSED [  3%]
+tests/integration/test_validation_postgres.py::test_rejection_absence_schema_and_invalid_output_are_distinct[{'state':'failed','reasonCode':'private_reason'}-None-failed-rejected] PASSED [  6%]
+tests/integration/test_validation_postgres.py::test_rejection_absence_schema_and_invalid_output_are_distinct[None-None-unverified-no_validator] PASSED [ 10%]
+tests/integration/test_validation_postgres.py::test_rejection_absence_schema_and_invalid_output_are_distinct[None-schema2-unverified-schema_invalid] PASSED [ 13%]
+tests/integration/test_validation_postgres.py::test_rejection_absence_schema_and_invalid_output_are_distinct[{'state':'passed','unknown':'secret'}-None-unverified-invalid_output] PASSED [ 16%]
+tests/integration/test_validation_postgres.py::test_crash_has_one_explicit_error_retry_and_restart_retains_outcomes PASSED [ 20%]
+tests/integration/test_validation_postgres.py::test_changed_evidence_or_authority_blocks_previously_passing_dependency[missing] PASSED [ 23%]
+tests/integration/test_validation_postgres.py::test_changed_evidence_or_authority_blocks_previously_passing_dependency[corrupt] PASSED [ 26%]
+tests/integration/test_validation_postgres.py::test_changed_evidence_or_authority_blocks_previously_passing_dependency[revoked] PASSED [ 30%]
+tests/integration/test_validation_postgres.py::test_changed_evidence_or_authority_blocks_previously_passing_dependency[terminal] PASSED [ 33%]
+tests/integration/test_validation_postgres.py::test_concurrent_calls_launch_once PASSED [ 36%]
+tests/integration/test_validation_postgres.py::test_exact_binding_retry_and_changed_criteria_conflict PASSED [ 40%]
+tests/integration/test_validation_postgres.py::test_evidence_expiry_blocks_consumption_without_reopening_goal PASSED [ 43%]
+tests/integration/test_validation_postgres.py::test_revocation_during_real_worker_cannot_publish_pass PASSED [ 46%]
+tests/integration/test_validation_postgres.py::test_owner_scope_withdrawal_denies_api_read PASSED [ 50%]
+tests/integration/test_validation_postgres.py::test_schema_helper_failure_stays_unverified PASSED [ 53%]
+tests/integration/test_validation_postgres.py::test_controller_failure_after_worker_stopping_retains_spent_attempt PASSED [ 56%]
+tests/integration/test_validation_postgres.py::test_pinned_check_runs_in_real_restricted_launcher PASSED [ 60%]
+tests/integration/test_decisions_postgres.py::test_registration_does_not_activate_and_revocation_blocks_fresh_use PASSED [ 63%]
+tests/integration/test_decisions_postgres.py::test_restart_preserves_two_uncertain_slots_and_rejects_stale_sessions PASSED [ 66%]
+tests/integration/test_decisions_postgres.py::test_concurrent_preparations_cannot_borrow_control_capacity PASSED [ 70%]
+tests/integration/test_decisions_postgres.py::test_context_substitution_and_wrong_role_cannot_supply_policy_permission PASSED [ 73%]
+tests/integration/test_decisions_postgres.py::test_successful_check_cannot_override_policy_precedence[allow-allow-allow] PASSED [ 76%]
+tests/integration/test_decisions_postgres.py::test_successful_check_cannot_override_policy_precedence[deny-allow-deny] PASSED [ 80%]
+tests/integration/test_decisions_postgres.py::test_successful_check_cannot_override_policy_precedence[require_approval-allow-require_approval] PASSED [ 83%]
+tests/integration/test_decisions_postgres.py::test_successful_check_cannot_override_policy_precedence[allow-require_approval-require_approval] PASSED [ 86%]
+tests/integration/test_decisions_postgres.py::test_successful_check_cannot_override_policy_precedence[allow-deny-deny] PASSED [ 90%]
+tests/integration/test_decisions_postgres.py::test_real_owner_revocation_invalidates_inflight_ranker PASSED [ 93%]
+tests/integration/test_decisions_postgres.py::test_reconciliation_uses_independent_launcher_evidence_and_preserves_spent_id[False] PASSED [ 96%]
+tests/integration/test_decisions_postgres.py::test_reconciliation_uses_independent_launcher_evidence_and_preserves_spent_id[True] PASSED [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/27-components.xml -
+======================== 30 passed in 227.76s (0:03:47) ========================

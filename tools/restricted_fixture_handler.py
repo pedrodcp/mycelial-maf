@@ -17,7 +17,17 @@ def main() -> None:
     """Exercise observable denial/stream behavior inside a fresh restricted worker."""
     channel = JobChannel.connect()
     mode = channel.input.get("mode", "plain_echo")
-    if mode == "plain_echo":
+    if "criteria" in channel.input and "result" in channel.input:
+        # Synthetic exact-value check for the requester-validation component seam.
+        channel.result(
+            {
+                "state": "passed"
+                if channel.input["result"] == channel.input["criteria"].get("expected")
+                else "failed",
+                "reasonCode": "fixture_checked",
+            }
+        )
+    elif mode == "plain_echo":
         channel.result(channel.input)
     elif mode == "checkpoint":
         channel.result(

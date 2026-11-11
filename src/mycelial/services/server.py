@@ -42,6 +42,7 @@ from mycelial.services.policy import PolicyStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
+from mycelial.services.validation import ValidationStore
 from mycelial.services.work import WorkStore
 from mycelial.services.work_contracts import WorkContracts
 from mycelial.services.worker_catalog import WorkerCatalog
@@ -422,6 +423,7 @@ def serve(settings: ServiceSettings) -> None:
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
                 knowledge=KnowledgeStore(store) if settings.kind == "agent" else None,
+                validations=ValidationStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
                 work=work,
                 workers=workers,
@@ -443,6 +445,7 @@ def serve(settings: ServiceSettings) -> None:
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
                 knowledge=KnowledgeStore(store) if settings.kind == "agent" else None,
+                validations=ValidationStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
                 work=work,
                 workers=workers,

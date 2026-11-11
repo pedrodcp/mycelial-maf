@@ -232,12 +232,16 @@ class DecisionStore:
             raise ServiceFault("job_authority_unavailable", 403)
         return dict(row)
 
-    def guard(self, session: DecisionSession) -> None:
+    def guard(
+        self, session: DecisionSession, guard: Callable[[Connection], None] | None = None
+    ) -> None:
         """Reject old streams, changed/revoked handlers and expired or unavailable contexts."""
         with self.store.pools.ordinary.begin() as connection:
             self.policy._lock_authority(connection)
             row = self._session(connection, session)
             job = row["job"]
+            if guard is not None:
+                guard(connection)
             if datetime.now(UTC) >= datetime.fromisoformat(job["completeBy"]):
                 raise ServiceFault("authority_expired", 403)
             self.context_guard(connection, job["context"])
@@ -252,11 +256,13 @@ class DecisionStore:
         context: dict[str, Any],
         value: Any,
         complete_by: datetime,
+        *,
+        guard: Callable[[Connection], None] | None = None,
     ) -> DecisionResult:
         """Execute one reserved job; uncertain stopping keeps its durable slot occupied."""
         session, job, normal = self.prepare(invocation, reference, context, value, complete_by)
         result = self.runner.run(
-            self.catalog.decision(reference), job, normal, guard=lambda: self.guard(session)
+            self.catalog.decision(reference), job, normal, guard=lambda: self.guard(session, guard)
         )
         with self.store.pools.ordinary.begin() as connection:
             self.policy._lock_authority(connection)
@@ -264,6 +270,8 @@ class DecisionStore:
             # Recheck activation/context in the same serialisation order as
             # revocation before admitting the result to its installed consumer.
             try:
+                if guard is not None:
+                    guard(connection)
                 self.context_guard(connection, job["context"])
                 self.policy.require_definition(connection, "custom_handler", reference)
                 if datetime.now(UTC) >= datetime.fromisoformat(job["completeBy"]):
