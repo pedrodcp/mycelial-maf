@@ -596,11 +596,14 @@ class PlanningStore:
         condition_inputs: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Commit a validated expansion atomically with its goal reference; no wire proposals."""
+        # Retention runs outside the transaction. Keep the originally observed
+        # pins independent of both the caller's mapping and the reloaded run.
+        observed_conditions = dict(condition_inputs or {})
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             run = self._attempt(connection, attempt)
             validate_graph(graph.steps)
-            run["condition_inputs"] = condition_inputs or {}
+            run["condition_inputs"] = observed_conditions
             self._approved(connection, run, graph)
             if not graph.method_refs:
                 raise ServiceFault("unapproved_plan", 403)
@@ -666,6 +669,7 @@ class PlanningStore:
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             run = self._attempt(connection, attempt)
+            run["condition_inputs"] = observed_conditions
             self._approved(connection, run, graph)
             row = self._goal(connection, run["goal_id"])
             _, current_input_refs = self._input_content(connection, row)

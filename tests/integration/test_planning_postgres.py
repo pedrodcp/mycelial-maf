@@ -298,9 +298,14 @@ def close_test_goals(environment: Environment) -> Any:
 
 
 @pytest.mark.usefixtures("condition_window")
+@pytest.mark.parametrize("change_during_retention", [False, True])
 def test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch(
     environment: Environment,
+    change_during_retention: bool,
 ) -> None:
+    from datetime import datetime
+
+    from mycelial.services.origins import OriginStore
     from mycelial.services.planning import PlanningStore
     from mycelial.services.worker_catalog import WorkerCatalog
 
@@ -327,16 +332,54 @@ def test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_
     catalog = WorkerCatalog(None)
     catalog.decisions[ref["sha256"]] = handler
     permitted = registered_value(e, {"available": True})
+    changed = registered_value(e, {"available": False})
+
+    def retain_and_change(
+        encoded: bytes, references: tuple[dict[str, Any], ...], until: datetime
+    ) -> dict[str, Any]:
+        content = OriginStore(e.store.store).register_derived(
+            e.identity,
+            uuid4(),
+            encoded,
+            sources=tuple(UUID(reference["artifactId"]) for reference in references),
+            classification="internal",
+            delete_by=until,
+            allow_minimal_control=True,
+        )
+        permitted.clear()
+        permitted.update(changed)
+        return dict(
+            ownerAgentId=e.settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+
     runtime = PlanningStore(
         GoalStore(e.store.store),
         catalog=catalog,
         condition_input=lambda connection, goal, check: dict(permitted),
+        retain_plan=retain_and_change if change_during_retention else None,
     )
+    if change_during_retention:
+        with pytest.raises(ServiceFault, match="planning_unavailable"):
+            runtime.plan(e.identity, identifier)
+        with e.pools.control.begin() as connection:
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM control.plan_runs "
+                        "WHERE goal_id=:goal AND state='active'"
+                    ),
+                    {"goal": identifier},
+                ).scalar_one()
+                == 0
+            )
+        return
     plan = runtime.plan(e.identity, identifier)
     assert plan["methodRefs"] == [method["definitionRef"]]
     assert runtime.ready(e.identity, identifier) == ["observe"]
     permitted.clear()
-    permitted.update(registered_value(e, {"available": False}))
+    permitted.update(changed)
     with pytest.raises(ServiceFault, match="condition_evidence_changed"):
         runtime.ready(e.identity, identifier)
 
