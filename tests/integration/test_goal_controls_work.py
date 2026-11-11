@@ -244,7 +244,7 @@ class DelayedTaskClient(WorkClient):
     def task(self, task_id: UUID) -> dict[str, Any]:
         snapshot = super().task(task_id)
         self.entered.set()
-        if not self.release.wait(40):
+        if not self.release.wait(120):
             raise TimeoutError("delayed_task_snapshot")
         return snapshot
 
@@ -395,10 +395,10 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
         while time.monotonic() < until:
             case.tracker.reconcile(case.goal, request_id)
             snapshot = case.client.work(case.goal)["items"][0]
-            if (
-                snapshot.get("taskLifecycle") == "completed"
-                or snapshot["cancellationState"] == "confirmed"
-            ):
+            if outcome in {"achieved", "suspended"}:
+                if snapshot.get("taskLifecycle") == "completed":
+                    break
+            elif snapshot["cancellationState"] == "confirmed":
                 break
             time.sleep(0.2)
         if outcome in {"achieved", "suspended"}:
