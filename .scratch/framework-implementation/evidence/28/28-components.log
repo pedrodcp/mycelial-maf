@@ -1,0 +1,22 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 11 items
+
+tests/integration/test_performance_postgres.py::test_rotation_survives_restart_and_membership_changes PASSED [  9%]
+tests/integration/test_performance_postgres.py::test_transport_retries_deduplicate_but_distinct_requests_do_not PASSED [ 18%]
+tests/integration/test_performance_postgres.py::test_ranker_cannot_add_or_drop_candidates PASSED [ 27%]
+tests/integration/test_performance_postgres.py::test_stale_concurrent_selection_cannot_advance_twice PASSED [ 36%]
+tests/integration/test_performance_postgres.py::test_owner_http_sdk_cli_and_denial PASSED [ 45%]
+tests/integration/test_performance_postgres.py::test_failed_intent_rolls_back_cursor PASSED [ 54%]
+tests/integration/test_performance_postgres.py::test_local_checks_remain_separate_from_provider_completion[{'state':'passed','reasonCode':'ok'}-completed_validated] PASSED [ 63%]
+tests/integration/test_performance_postgres.py::test_local_checks_remain_separate_from_provider_completion[{'state':'failed','reasonCode':'reject'}-rejected_result] PASSED [ 72%]
+tests/integration/test_performance_postgres.py::test_local_checks_remain_separate_from_provider_completion[None-completed_unverified] PASSED [ 81%]
+tests/integration/test_performance_postgres.py::test_policy_decline_and_network_uncertainty_are_not_provider_failures PASSED [ 90%]
+tests/integration/test_performance_postgres.py::test_validation_retries_keep_distinct_attempts_without_recounting_transport PASSED [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/28-components.xml -
+======================== 11 passed in 78.47s (0:01:18) =========================

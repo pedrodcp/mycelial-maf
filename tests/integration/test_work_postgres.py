@@ -1359,6 +1359,15 @@ def test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
         )
 
     try:
+        from mycelial.services.performance import PerformanceStore
+
+        # This shared fixture may retain a cursor from an earlier operation.
+        # Establish that the other provider was last used, so the local declining
+        # provider is the next candidate in both bounded fallback scenarios.
+        performance = PerformanceStore(base.authority.store)
+        with base.authority.store.pools.ordinary.begin() as connection:
+            cursor, _ = performance.rotation(connection, "echo")
+            performance.used(connection, "echo", UUID(e.settings.instance_id), expected=cursor)
         requester = restore()
         requester.start(opaque, content.artifact_id, "echo")
         until = time.monotonic() + 25
@@ -1379,6 +1388,11 @@ def test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
             assert result["state"] == "accepted", result
             assert result["taskRef"]["agentId"] == e.settings.instance_id
             assert result["candidateCount"] == result["requestCount"] == 2
+        with base.authority.store.pools.ordinary.begin() as connection:
+            cursor, _ = performance.rotation(connection, "echo")
+        assert str(cursor) == (
+            e.settings.instance_id if e.candidate_limit > 1 else settings.instance_id
+        )
         resumed = restore().advance(opaque)
         assert resumed == result
         assert restore().start(opaque, content.artifact_id, "echo") == result

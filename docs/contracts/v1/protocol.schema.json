@@ -6103,6 +6103,33 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "providerState": {
+          "enum": [
+            "declined",
+            "completed",
+            "failed",
+            "cancelled",
+            "expired",
+            "unknown"
+          ]
+        },
+        "schemaValidation": {
+          "enum": [
+            "passed",
+            "failed",
+            "unverified"
+          ]
+        },
+        "applicationValidation": {
+          "enum": [
+            "passed",
+            "failed",
+            "unverified"
+          ]
+        },
+        "validationAttemptId": {
+          "$ref": "#/$defs/Id"
         }
       },
       "required": [
@@ -7307,6 +7334,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "sampleCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "censored": {
+          "type": "boolean"
         }
       },
       "required": [

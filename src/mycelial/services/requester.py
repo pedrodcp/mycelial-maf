@@ -39,6 +39,7 @@ from mycelial.services.network_client import NetworkClient
 from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.peer_access import require_peer
+from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
@@ -169,6 +170,7 @@ class WorkRequester:
             PolicyStore(store),
         )
         self.approvals = ApprovalStore(store)
+        self.performance = PerformanceStore(store)
 
     def _scope(
         self,
@@ -574,10 +576,15 @@ class WorkRequester:
                     current["record"].update(state="unfulfilled", reason="candidate_limit")
                     self._save(connection, current)
                     return self._view(current)
+            with self.store.pools.ordinary.begin() as connection:
+                self._scope(connection, session, dispatch=True)
+                selection_cursor, candidate_order = self.performance.rotation(
+                    connection, name, tuple(self.peers)
+                )
             selected = None
             # Exact per-agent queries avoid silently ignoring configured providers
             # beyond a directory page. Configuration bounds this search to 64 peers.
-            for candidate in sorted(self.peers, key=str):
+            for candidate in candidate_order:
                 if (retry_provider is not None and str(candidate) != retry_provider) or (
                     retry_provider is None and str(candidate) in tried
                 ):
@@ -782,6 +789,7 @@ class WorkRequester:
                 ):
                     raise ServiceFault("candidate_limit", 409)
                 self._guard(connection, scope, search, attempt)
+                self.performance.used(connection, name, provider, expected=selection_cursor)
                 charge(
                     connection,
                     32768,
@@ -1026,6 +1034,22 @@ class WorkRequester:
                     if current["record"].pop("attemptCharged", False):
                         current_search["record"]["attemptsUsed"] -= 1
                     current["record"]["state"] = "declined"
+                    if decision["decision"] == "declined" and datetime.now(UTC) < (
+                        datetime.fromisoformat(current["message"]["sentAt"]) + timedelta(days=30)
+                    ):
+                        # The authenticated peer establishes a decline, not fault
+                        # attribution. Never import a peer-selected score/reason.
+                        requested = datetime.fromisoformat(current["message"]["sentAt"])
+                        self.performance.observe(
+                            connection,
+                            contract=current["message"]["payload"]["capabilityRef"],
+                            request=current["request_id"],
+                            provider_state="declined",
+                            attribution="unknown",
+                            reason_code=decision["decline"]["code"],
+                            requested_at=requested,
+                            delete_by=requested + timedelta(days=30),
+                        )
                 else:
                     current_search["record"].update(state="uncertain")
                 self._save(connection, current, attempt=True)

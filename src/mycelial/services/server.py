@@ -38,6 +38,7 @@ from mycelial.services.membership_publisher import MembershipPublisher, load_pub
 from mycelial.services.network import NetworkStore
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.peer_configuration import PeerAuthorityClients
+from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -423,6 +424,7 @@ def serve(settings: ServiceSettings) -> None:
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
                 knowledge=KnowledgeStore(store) if settings.kind == "agent" else None,
+                performance=PerformanceStore(store) if settings.kind == "agent" else None,
                 validations=ValidationStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
                 work=work,
@@ -445,6 +447,7 @@ def serve(settings: ServiceSettings) -> None:
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
                 knowledge=KnowledgeStore(store) if settings.kind == "agent" else None,
+                performance=PerformanceStore(store) if settings.kind == "agent" else None,
                 validations=ValidationStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
                 work=work,

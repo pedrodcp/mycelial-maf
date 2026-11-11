@@ -1,0 +1,15 @@
+usage: mycelial performance list [-h] --profile PROFILE --url URL
+                                 --agent-id AGENT_ID [--ca-file CA_FILE]
+                                 [--json] [--ephemeral] [--limit LIMIT]
+                                 [--cursor CURSOR]
+
+options:
+  -h, --help           show this help message and exit
+  --profile PROFILE
+  --url URL
+  --agent-id AGENT_ID
+  --ca-file CA_FILE
+  --json
+  --ephemeral
+  --limit LIMIT
+  --cursor CURSOR

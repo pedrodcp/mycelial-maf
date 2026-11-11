@@ -33,6 +33,7 @@ from mycelial.services.goals import GoalStore
 from mycelial.services.knowledge import KnowledgeReader
 from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
+from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
@@ -267,6 +268,7 @@ class BoundedIngress:
                         "/children",
                         "/work",
                         "/observations",
+                        "/performance",
                         "/validations",
                     )
                 )
@@ -382,6 +384,7 @@ def create_app(
     approvals: ApprovalStore | None = None,
     goals: GoalStore | None = None,
     knowledge: KnowledgeReader | None = None,
+    performance: PerformanceStore | None = None,
     validations: ValidationStore | None = None,
     allocations: AllocationStore | None = None,
     disclosures: DisclosureStore | None = None,
@@ -614,6 +617,15 @@ def create_app(
                     approval_identifier(approval_id),
                     await request.body(),
                 )
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/performance")
+        async def list_performance(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if performance is None:
+                raise ServiceFault("performance_unavailable")
+            return JSONResponse(
+                await shared.run(performance.page, identity, request.scope["state"]["page"])
             )
 
         @app.get("/v1/owner/agents/{agent_id}/observations")

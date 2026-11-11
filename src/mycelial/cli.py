@@ -22,6 +22,7 @@ from mycelial.services import (
     goal_cli,
     knowledge_cli,
     network_cli,
+    performance_cli,
     policy_cli,
     validation_cli,
     worker_cli,
@@ -32,6 +33,7 @@ from mycelial.services.database import migrate
 from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.goal_client import GoalClient
 from mycelial.services.knowledge_client import KnowledgeClient
+from mycelial.services.performance_client import PerformanceClient
 from mycelial.services.policy_client import PolicyClient
 from mycelial.services.server import serve
 from mycelial.services.settings import (
@@ -107,6 +109,7 @@ def main() -> int:
     approval_cli.register(commands)
     goal_cli.register(commands)
     knowledge_cli.register(commands)
+    performance_cli.register(commands)
     validation_cli.register(commands)
     worker_cli.register(commands)
     args = parser.parse_args()
@@ -197,6 +200,15 @@ def main() -> int:
                 print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
             finally:
                 policy_client.close()
+        elif args.command == "performance":
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            performance_client = PerformanceClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                value = performance_cli.execute(args, performance_client)
+                print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
+            finally:
+                performance_client.close()
         elif args.command == "knowledge":
             if isinstance(credentials, EphemeralCredentials):
                 browser_login(login)
