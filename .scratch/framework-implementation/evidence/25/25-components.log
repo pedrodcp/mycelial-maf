@@ -1,0 +1,47 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 36 items
+
+tests/integration/test_knowledge_postgres.py::test_owner_sdk_reads_provenance_without_values_and_restart_survives PASSED [  2%]
+tests/integration/test_knowledge_postgres.py::test_racing_duplicate_receipt_is_immutable PASSED [  5%]
+tests/integration/test_knowledge_postgres.py::test_conflict_blocks_and_only_explicit_trusted_supersession_resolves PASSED [  8%]
+tests/integration/test_knowledge_postgres.py::test_explicit_source_precedence_resolves_without_erasing_conflict PASSED [ 11%]
+tests/integration/test_knowledge_postgres.py::test_unverified_future_and_stale_evidence_block_dependent_use[peer_report-True-0] PASSED [ 13%]
+tests/integration/test_knowledge_postgres.py::test_unverified_future_and_stale_evidence_block_dependent_use[local_check-False-0] PASSED [ 16%]
+tests/integration/test_knowledge_postgres.py::test_unverified_future_and_stale_evidence_block_dependent_use[external_adapter-True--60] PASSED [ 19%]
+tests/integration/test_knowledge_postgres.py::test_unverified_future_and_stale_evidence_block_dependent_use[local_check-True-301] PASSED [ 22%]
+tests/integration/test_knowledge_postgres.py::test_freshness_expires_before_retention PASSED [ 25%]
+tests/integration/test_knowledge_postgres.py::test_expired_and_missing_values_remain_explicit PASSED [ 27%]
+tests/integration/test_knowledge_postgres.py::test_schema_and_owner_denials_prevent_ingestion PASSED [ 30%]
+tests/integration/test_knowledge_postgres.py::test_http_agent_denial_and_cursor_binding PASSED [ 33%]
+tests/integration/test_knowledge_postgres.py::test_storage_failure_does_not_acknowledge_observation PASSED [ 36%]
+tests/integration/test_knowledge_postgres.py::test_missing_correction_does_not_resurrect_superseded_evidence PASSED [ 38%]
+tests/integration/test_knowledge_postgres.py::test_missing_and_ambiguous_knowledge_block_real_planning PASSED [ 41%]
+tests/integration/test_policy_postgres.py::test_http_registration_is_immutable_reviewable_and_never_autoactivates PASSED [ 44%]
+tests/integration/test_policy_postgres.py::test_http_cas_race_changes_one_current_policy_and_keeps_history PASSED [ 47%]
+tests/integration/test_policy_postgres.py::test_changed_policy_invalidates_unconsumed_evidence PASSED [ 50%]
+tests/integration/test_policy_postgres.py::test_revocation_and_missing_payload_survive_restart_without_restoring_permission PASSED [ 52%]
+tests/integration/test_policy_postgres.py::test_owner_scope_relationship_and_peer_claims_cannot_manage_policy PASSED [ 55%]
+tests/integration/test_policy_postgres.py::test_limit_defaults_constraints_and_unavailable_physical_overrides PASSED [ 58%]
+tests/integration/test_policy_postgres.py::test_storage_fault_rolls_back_activation_and_revocation_uses_safety_lane PASSED [ 61%]
+tests/integration/test_policy_postgres.py::test_policy_management_cli_uses_real_mfa_owner_and_exact_receipt PASSED [ 63%]
+tests/integration/test_policy_postgres.py::test_token_role_cannot_promote_peer_or_administrator_to_owner[agent] PASSED [ 66%]
+tests/integration/test_policy_postgres.py::test_token_role_cannot_promote_peer_or_administrator_to_owner[network_admin] PASSED [ 69%]
+tests/integration/test_policy_postgres.py::test_guard_and_revocation_serialize_and_new_decisions_remain_denied PASSED [ 72%]
+tests/integration/test_policy_postgres.py::test_method_and_handler_activation_pin_exact_identity_without_executing_code PASSED [ 75%]
+tests/integration/test_policy_postgres.py::test_authoritative_registry_and_unavailable_checks_fail_closed PASSED [ 77%]
+tests/integration/test_policy_postgres.py::test_mismatched_restored_body_never_becomes_current_authority PASSED [ 80%]
+tests/integration/test_disclosure_postgres.py::test_owner_registers_exact_content_and_control_retention_consent_is_separate PASSED [ 83%]
+tests/integration/test_disclosure_postgres.py::test_public_original_authority_decision_and_recipient_claim_are_exact PASSED [ 86%]
+tests/integration/test_disclosure_postgres.py::test_owner_approval_is_consumed_by_one_exact_origin_claim PASSED [ 88%]
+tests/integration/test_disclosure_postgres.py::test_sender_cannot_supply_consent_or_change_original_authority_identity PASSED [ 91%]
+tests/integration/test_disclosure_postgres.py::test_policy_change_and_expiry_never_refresh_retained_disclosure PASSED [ 94%]
+tests/integration/test_disclosure_postgres.py::test_derived_content_preserves_all_origins_and_earliest_source_deletion PASSED [ 97%]
+tests/integration/test_disclosure_postgres.py::test_authenticated_preflight_claims_all_sources_and_binds_later_delivery PASSED [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/25-components.xml -
+======================== 36 passed in 274.94s (0:04:34) ========================

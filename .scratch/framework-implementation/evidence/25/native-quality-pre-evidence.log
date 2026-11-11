@@ -1,0 +1,35 @@
+Checking: python -m uv lock --check --offline
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+Resolved 111 packages in 18ms
+Checking: python -m ruff format --check .
+200 files already formatted
+Checking: python -m ruff check .
+All checks passed!
+Checking: python -m mypy
+Success: no issues found in 200 source files
+Checking: python tools/check_imports.py
+Checking: python docs/contracts/v1/verify_spec.py
+Schema bundle: 134 definitions checked; references remain local.
+Examples: 32 valid, 39 invalid, 6 invalid JSON; 77 outcomes checked.
+Transitions: 37 rules; 35 guard examples checked.
+These are contract checks, not runtime, authentication, fault, or capacity tests.
+Q2 examples: 18 valid, 29 invalid; 5 capacity transitions checked.
+Q2 transitions: 18 rules and 21 guard examples checked.
+These are design checks; worker isolation and distributed recovery are not implemented.
+Q3 design verified: 13 valid records, 27 invalid records, 11 declared guard examples.
+Q4 design verified: 19 valid records, 26 invalid records, 7 precedence examples, 9 declared dispatch examples; reference limits and TOML examples checked.
+Q5 design verified: 15 valid records, 23 invalid records, 2 lineage, 9 declared transfer and 2 restore examples.
+Q6/Q7 design verified: OpenAPI 3.1, 58 API operations, 11 valid and 13 invalid API records; two reference capability contracts and deterministic fixtures. No runtime tests run.
+Handoff verified: 107 requirements, 85 acceptance checks, 9 planned test families, seven unstarted milestones; no open design decisions.
+Traceback (most recent call last):
+  File "/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/docs/contracts/v1/verify_spec.py", line 173, in <module>
+    main()
+    ~~~~^^
+  File "/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/docs/contracts/v1/verify_spec.py", line 166, in main
+    check()
+    ~~~~~^^
+  File "/Users/pepinhei/Documents/ChatGPT/multi-agent-framework/docs/contracts/v1/verify_spec.py", line 147, in verify_documents
+    raise ValueError(
+        f"Broken local link: {path.relative_to(ROOT)}: {target}"
+    )
+ValueError: Broken local link: docs/toolchain/knowledge.md: ../../.scratch/framework-implementation/25-pr.md

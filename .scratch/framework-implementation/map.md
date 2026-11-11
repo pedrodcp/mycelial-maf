@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–23 integrated. Ticket 24 is implemented and independently reviewed; local component verification is complete (65 distinct real Linux cases with passing latest outcomes; native/Linux full quality each 225 passed, 310 explicit skips). This run publishes a feature PR into `develop` and stops at creation without merging. No GitHub Actions were used.
+Status: tickets 01–24 integrated (ticket 24 via PR #25 at `e3f04c1`). Ticket 25 is implemented and independently reviewed; local component verification is complete (36 real Linux cases; native/Linux full quality each 227 passed, 325 explicit skips). This run creates a feature PR into `develop` and stops without merging. No hosted Actions were used.
 
 ## Source and working rules
 
@@ -425,7 +425,31 @@ match. Both independent review axes have zero residual findings. See the
 [review](reviews/24-code-review.md) and
 [original observations](follow-ups/24-local-qualification-observations.md).
 
-Ticket 23's PR #24 is merged. Ticket 24 targets a feature PR into `develop` and
-stops at creation, without integration. Tickets 25 and 26 remain blocked on that
-integration. No hosted Actions were dispatched. Component verification does not
-complete supported topology, isolation, workload, soak or release gates.
+Ticket 23's PR #24 and ticket 24's PR #25 are now merged. Ticket 25 proceeds
+from `e3f04c1`; ticket 26 remains unstarted. No hosted Actions were dispatched.
+Component verification does not complete supported topology, isolation, workload,
+soak or release gates.
+
+
+## Ticket 25 qualification and stopping point
+
+[Observation provenance and freshness](issues/25-observation-provenance-and-freshness.md)
+implements owner-private API/SDK/CLI metadata inspection and installed typed
+observation ingestion/decision seams. Source-time freshness remains separate from
+retention. Conflicting, unverified, stale or missing evidence blocks dependent
+planning unless explicit approved source ordering or newer trusted correction
+resolves it. A missing correction cannot resurrect superseded evidence.
+
+**36 distinct real Linux component cases pass** (15 observation cases + 21 existing
+policy/disclosure regressions). Native/Linux full quality each passes **227 tests /
+325 explicit opt-in skips**. All 131 installed source/resource entries and wheel
+hashes match. Both independent review axes have zero findings. See
+[PR evidence](25-pr.md), [qualification](evidence/25/qualification.json),
+[acceptance mapping](evidence/25/acceptance-mapping.json),
+[review](reviews/25-code-review.md) and [observations](evidence/25/observations.md).
+
+This run stops at feature PR creation into `develop`, without merging. Tickets 27
+and 29 still require their listed dependencies to integrate; ticket 26 remains
+unstarted. Production source adapters, streaming, validation, cleanup/backups,
+supported topologies, Linux isolation, workloads, soak and release gates remain
+separate. No hosted Actions were dispatched.
