@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–24 integrated (ticket 24 via PR #25 at `e3f04c1`). Ticket 25 is implemented and independently reviewed; local component verification is complete (36 real Linux cases; native/Linux full quality each 227 passed, 325 explicit skips). This run creates a feature PR into `develop` and stops without merging. No hosted Actions were used.
+Status: tickets 01–25 integrated (ticket 25 via PR #26 at `d0026a4`). Ticket 26 is implemented and independently reviewed; local component verification is complete (42-case Linux matrix plus final-source corruption regression; final native/Linux quality each 229 passed, 341 explicit skips). This run creates a feature PR into `develop` and stops without merging. No hosted Actions were used.
 
 ## Source and working rules
 
@@ -453,3 +453,30 @@ and 29 still require their listed dependencies to integrate; ticket 26 remains
 unstarted. Production source adapters, streaming, validation, cleanup/backups,
 supported topologies, Linux isolation, workloads, soak and release gates remain
 separate. No hosted Actions were dispatched.
+
+
+## Ticket 26 qualification and stopping point
+
+[Bounded retained artifacts](issues/26-bounded-artifact-streaming.md) implements
+private file staging, atomic quota/stream reservations, durable verified manifest
+commit and installed owner CLI put/get. The existing exact-action disclosure
+broker now streams file-backed content under current original-authority,
+membership, policy/context, retention and per-chunk guards. No path, symlink,
+media label or peer URL selects host resources.
+
+The **42-case Linux matrix passes** at `e79bf5a`. Final correction `e1f6b7d`
+separately passes the extended corruption regression and native/Linux full
+quality (**229 passed / 341 explicit opt-in skips** each). All 135 installed
+source/resource entries and wheel hashes match. Both independent review axes
+finish with zero findings. Exact source/run bindings, original observations,
+commands and A19/A72/A73/A80 contribution mapping are in
+[PR evidence](26-pr.md), [qualification](evidence/26/qualification.json),
+[acceptance mapping](evidence/26/acceptance-mapping.json),
+[review](reviews/26-code-review.md) and [observations](evidence/26/observations.md).
+
+PR #26 integrated ticket 25; this supersedes its historical stopping snapshot
+above. This run stops at ticket 26 feature PR creation into `develop`, without
+merging. Tickets 27/29 retain their integration dependencies. Production artifact
+transport/input acknowledgement/derived-file adapters, physical storage and
+scheduled cleanup, supported topologies, isolation, applications, workloads,
+soak and release gates remain independent. No hosted Actions were dispatched.

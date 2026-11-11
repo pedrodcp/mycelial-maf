@@ -1,0 +1,54 @@
+{
+  "scope": "Ticket 26 contributions only; no whole acceptance or release gate declared complete",
+  "A19": {
+    "boundary": "Private opaque file storage, explicit owner upload, excluded manifests/provenance, original-authority disclosure",
+    "cases": [
+      "test_private_volume_rejects_symlink_root_and_public_permissions",
+      "test_explicit_owner_cli_commit_and_restart",
+      "test_expiry_stops_open_stream_and_symlink_object_never_selects_host_file",
+      "test_file_backed_disclosure_uses_current_original_authority_and_consumed_action"
+    ]
+  },
+  "A72": {
+    "boundary": "Atomic quota/stream reservations, verified durable manifest commit, immutable retries, inaccessible partial data and restart fencing",
+    "cases": [
+      "test_partial_and_digest_mismatch_never_publish_and_release_quota",
+      "test_incomplete_upload_is_inaccessible_and_concurrent_reservations_are_bounded",
+      "test_declared_storage_quota_and_immutable_identity",
+      "test_disk_full_and_rename_crash_never_acknowledge",
+      "test_real_database_commit_failure_removes_renamed_object",
+      "test_disk_full_during_write_releases_failed_reservation",
+      "test_abrupt_process_exit_reconciles_partial_after_fixed_deadline",
+      "test_tightened_chunk_bound_preserves_default_read_cli_and_identical_retry"
+    ]
+  },
+  "A73": {
+    "boundary": "Reuse exact-action online original-authority decisions, current memberships/policy/context and non-replayable dispatch claims before each file chunk",
+    "cases": [
+      "test_file_backed_disclosure_uses_current_original_authority_and_consumed_action",
+      "test_complete_file_disclosure_is_verified_and_never_replays",
+      "test_owner_scope_withdrawal_stops_existing_reader",
+      "tests/integration/test_disclosure_broker_postgres.py",
+      "tests/integration/test_disclosure_postgres.py",
+      "tests/integration/test_policy_postgres.py"
+    ]
+  },
+  "A80": {
+    "boundary": "Object/agent/stream/chunk/idle/total bounds, separate ordinary database lane, safe disk/SQL fault outcomes",
+    "cases": [
+      "test_limits_may_tighten_but_never_expand_reference_bounds",
+      "test_object_and_actual_chunk_limits_are_enforced_before_writing",
+      "test_idle_deadline_and_owner_revocation_stop_further_bytes",
+      "test_abrupt_process_exit_reconciles_partial_after_fixed_deadline",
+      "test_real_database_commit_failure_removes_renamed_object"
+    ]
+  },
+  "remaining": [
+    "production authenticated artifact ingress and receiver input acknowledgement",
+    "provenance-aware derived-file ingestion adapters",
+    "physical encryption and device crash durability qualification",
+    "scheduled retention cleanup and deletion reporting",
+    "restricted parsing and hostile isolation qualification",
+    "supported deployment topologies, reference applications, workloads, soak and release gates"
+  ]
+}

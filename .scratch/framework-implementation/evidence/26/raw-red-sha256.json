@@ -1,0 +1,10 @@
+{
+  "26-corruption-red.log": {
+    "sha256": "acffa5dfe84d16dae07ec736191b5ac6e60bb32249471433088bc2823693b314",
+    "originalBytes": "26-corruption-red.raw.log.gz"
+  },
+  "26-corruption-red.xml": {
+    "sha256": "d36568eab4609362a10ef7eeb5eacb052e79ffe873bd277aabb3ce531d549aae",
+    "originalBytes": "26-corruption-red.raw.xml.gz"
+  }
+}

@@ -35,10 +35,22 @@ class RegisteredContent:
     """Expose immutable retained bytes and independent metadata copies, never a permission."""
 
     artifact_id: UUID
-    data: bytes = field(repr=False)
+    _data: bytes | None = field(repr=False)
     _metadata: bytes = field(repr=False)
     revision: int
     control_retention_allowed: bool
+
+    @property
+    def data(self) -> bytes:
+        """Never substitute empty bytes for a file-backed object at an inline consumer."""
+        if self._data is None:
+            raise ServiceFault("artifact_stream_required", 409)
+        return self._data
+
+    @property
+    def external(self) -> bool:
+        """Select only the installed file transport, never a peer-supplied path."""
+        return self._data is None
 
     @property
     def origin_ref(self) -> dict[str, Any]:
@@ -73,6 +85,13 @@ class OriginStore:
         self.store.assert_identity_current(connection, identity)
 
     def load(self, connection: Connection, artifact: UUID) -> RegisteredContent:
+        """Load inline content; large objects cannot silently become empty input values."""
+        content = self.describe(connection, artifact)
+        if content.external:
+            raise ServiceFault("artifact_stream_required", 409)
+        return content
+
+    def describe(self, connection: Connection, artifact: UUID) -> RegisteredContent:
         """Resolve private bytes; a surviving control reference cannot authorise missing content."""
         row = (
             connection.execute(
@@ -87,15 +106,25 @@ class OriginStore:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
-        if row["metadata"] is None or row["data"] is None:
+        if row["metadata"] is None:
             raise ServiceFault("content_expired", 410)
         metadata = rfc8785.dumps(row["metadata"])
-        data = bytes(row["data"])
+        data = bytes(row["data"]) if row["data"] is not None else None
+        if data is None:
+            external = connection.execute(
+                text(
+                    "SELECT 1 FROM control.artifacts WHERE artifact_id=:id AND state='available' "
+                    "AND delete_by>clock_timestamp() AND content_sha256=:digest"
+                ),
+                {"id": artifact, "digest": row["content_sha256"]},
+            ).scalar()
+            if external is None:
+                raise ServiceFault("content_expired", 410)
         if (
             len(metadata) > ORIGIN_METADATA_BYTES
-            or len(data) > INLINE_CONTENT_BYTES
+            or (data is not None and len(data) > INLINE_CONTENT_BYTES)
             or hashlib.sha256(metadata).hexdigest() != row["metadata_sha256"]
-            or hashlib.sha256(data).hexdigest() != row["content_sha256"]
+            or (data is not None and hashlib.sha256(data).hexdigest() != row["content_sha256"])
         ):
             raise ServiceFault("origin_unavailable")
         body = row["metadata"]
