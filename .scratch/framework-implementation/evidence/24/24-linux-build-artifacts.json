@@ -1,0 +1,14 @@
+[
+  {
+    "name": ".gitignore",
+    "sha256": "684888c0ebb17f374298b65ee2807526c066094c701bcc7ebbe1c1095f494fc1"
+  },
+  {
+    "name": "mycelial_maf-0.1.0.dev0-py3-none-any.whl",
+    "sha256": "3f282e7f225a0ff337c0d3879cbdfaa4ed54727c86e3731eca6df0fd37cfe79e"
+  },
+  {
+    "name": "mycelial_maf-0.1.0.dev0.tar.gz",
+    "sha256": "fbb63cda9306fdbe1c93c3896fd8ea17a1cf77001fe611b87ff87abfa5764b62"
+  }
+]

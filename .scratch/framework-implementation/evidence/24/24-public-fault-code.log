@@ -1,0 +1,36 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 13 items
+
+tests/integration/test_standing_goals_postgres.py::test_disabled_by_default_and_concurrent_latest_interval_is_durable PASSED [  7%]
+tests/integration/test_standing_goals_postgres.py::test_satisfied_standing_goal_observes_changes_before_planning PASSED [ 15%]
+tests/integration/test_standing_goals_postgres.py::test_renewal_preserves_manual_ceiling_and_separate_revision_spending PASSED [ 23%]
+tests/integration/test_standing_goals_postgres.py::test_stopped_roots_never_receive_due_renewal[suspend] PASSED [ 30%]
+tests/integration/test_standing_goals_postgres.py::test_stopped_roots_never_receive_due_renewal[cancel] PASSED [ 38%]
+tests/integration/test_standing_goals_postgres.py::test_finite_goal_activation_and_revoked_policy_are_denied FAILED [ 46%]
+QUALIFICATION FAILURE: tests/integration/test_standing_goals_postgres.py::test_finite_goal_activation_and_revoked_policy_are_denied
+tests/integration/test_standing_goals_postgres.py:210: in test_finite_goal_activation_and_revoked_policy_are_denied
+    with pytest.raises(ServiceFault, match="renewal_requires_standing_goal"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'renewal_requires_standing_goal'
+E     Actual message: 'conflict'
+
+
+=================================== FAILURES ===================================
+__________ test_finite_goal_activation_and_revoked_policy_are_denied ___________
+tests/integration/test_standing_goals_postgres.py:210: in test_finite_goal_activation_and_revoked_policy_are_denied
+    with pytest.raises(ServiceFault, match="renewal_requires_standing_goal"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'renewal_requires_standing_goal'
+E     Actual message: 'conflict'
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_standing_goals_postgres.py::test_finite_goal_activation_and_revoked_policy_are_denied
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 5 passed in 143.51s (0:02:23) ====================

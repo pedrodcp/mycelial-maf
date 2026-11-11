@@ -1,0 +1,91 @@
+{
+  "ticket": 24,
+  "date": "2026-11-11",
+  "sourceCommit": "ac70c87",
+  "reviewBase": "cdd20334d8fde622ddda9e4f1441de617df42370",
+  "scope": "Trusted-process, PostgreSQL and Keycloak component compatibility; not release qualification",
+  "configuration": {
+    "python": "3.14.7",
+    "uv": "0.13.7",
+    "vm": "Ubuntu 24.04.5 LTS ARM64",
+    "cpus": 4,
+    "memoryGiB": 6,
+    "diskGiB": 32,
+    "serviceImage": "mycelial-outcomes-compat:local",
+    "imageLock": "docs/toolchain/images.lock.json",
+    "postgres": "17.11",
+    "keycloak": "26.8.1",
+    "explicitFixturePlannerSeconds": 10,
+    "productionPlannerSeconds": 2
+  },
+  "nativeQuality": {
+    "passed": 225,
+    "skipped": 310,
+    "failed": 0
+  },
+  "linuxQuality": {
+    "passed": 225,
+    "skipped": 310,
+    "failed": 0
+  },
+  "linuxCommands": [
+    {
+      "name": "quality",
+      "command": [
+        ".venv/bin/python",
+        "tools/check.py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "build",
+      "command": [
+        ".venv/bin/python",
+        "-m",
+        "uv",
+        "build",
+        "--no-build-isolation"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "manifest",
+      "command": [
+        ".venv/bin/python",
+        ".scratch/framework-implementation/evidence/19/runtime-manifest.py"
+      ],
+      "exitCode": 0
+    }
+  ],
+  "realLinuxComponents": {
+    "distinct": 65,
+    "latestPassing": 65,
+    "latestFailing": 0,
+    "ticketSpecific": 13,
+    "regressions": 52
+  },
+  "installedManifestComparison": {
+    "nativeMatchesInstalled": true,
+    "linuxMatchesInstalled": true,
+    "installedSourceAndResourcesMatch": true,
+    "entries": 127,
+    "wheelHashesMatch": true
+  },
+  "reviews": {
+    "standardsResidual": 0,
+    "specResidual": 0
+  },
+  "nativeSandboxAttempt": {
+    "passed": 220,
+    "skipped": 310,
+    "failed": 5
+  },
+  "nativeSandboxFailureReason": "Five existing tests could not open sockets; full native rerun with loopback permission passed.",
+  "hostedActionsDispatched": false,
+  "dependenciesChanged": false,
+  "skipped": [
+    "310 explicit integration opt-in skips in each full quality run; 65 real cases executed separately",
+    "Fresh dependency advisory audit (unchanged lock/dependencies)",
+    "Supported topology, Linux isolation, reference applications, workload, soak and release gates"
+  ]
+}

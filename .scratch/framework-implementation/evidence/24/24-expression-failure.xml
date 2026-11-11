@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="64.302" timestamp="2026-11-11T10:43:39.266238+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_standing_goals_postgres" name="test_disabled_by_default_and_concurrent_latest_interval_is_durable" time="58.711" /><testcase classname="tests.integration.test_standing_goals_postgres" name="test_satisfied_standing_goal_observes_changes_before_planning" time="4.554"><failure message="AssertionError: assert ('active' == 'active'&#10;  &#10;    active and 'unknown' == 'satisfied'&#10;  &#10;  - satisfied&#10;  + unknown)">tests/integration/test_standing_goals_postgres.py:102: in test_satisfied_standing_goal_observes_changes_before_planning
+    assert record["lifecycle"] == "active" and record["satisfaction"]["state"] == "satisfied"
+E   AssertionError: assert ('active' == 'active'
+E
+E       active and 'unknown' == 'satisfied'
+E
+E     - satisfied
+E     + unknown)</failure></testcase></testsuite></testsuites>

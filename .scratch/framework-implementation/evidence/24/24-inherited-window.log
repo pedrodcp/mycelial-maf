@@ -1,0 +1,31 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_standing_allocations.py::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units FAILED [100%]
+QUALIFICATION FAILURE: tests/integration/test_standing_allocations.py::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
+tests/integration/test_standing_allocations.py:101: in test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
+    assert outcomes.evaluate(owner, identifier)["satisfaction"]["state"] == "unsatisfied"
+E   AssertionError: assert 'unknown' == 'unsatisfied'
+E
+E     - unsatisfied
+E     + unknown
+
+
+=================================== FAILURES ===================================
+__ test_declines_release_concurrency_but_only_renewal_replenishes_spent_units __
+tests/integration/test_standing_allocations.py:101: in test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
+    assert outcomes.evaluate(owner, identifier)["satisfaction"]["state"] == "unsatisfied"
+E   AssertionError: assert 'unknown' == 'unsatisfied'
+E
+E     - unsatisfied
+E     + unknown
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-allocations-final.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_standing_allocations.py::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 56.98s ==============================

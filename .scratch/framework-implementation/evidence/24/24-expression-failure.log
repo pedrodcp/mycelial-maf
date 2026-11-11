@@ -1,0 +1,36 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_standing_goals_postgres.py::test_disabled_by_default_and_concurrent_latest_interval_is_durable PASSED [ 16%]
+tests/integration/test_standing_goals_postgres.py::test_satisfied_standing_goal_observes_changes_before_planning FAILED [ 33%]
+QUALIFICATION FAILURE: tests/integration/test_standing_goals_postgres.py::test_satisfied_standing_goal_observes_changes_before_planning
+tests/integration/test_standing_goals_postgres.py:102: in test_satisfied_standing_goal_observes_changes_before_planning
+    assert record["lifecycle"] == "active" and record["satisfaction"]["state"] == "satisfied"
+E   AssertionError: assert ('active' == 'active'
+E
+E       active and 'unknown' == 'satisfied'
+E
+E     - satisfied
+E     + unknown)
+
+
+=================================== FAILURES ===================================
+________ test_satisfied_standing_goal_observes_changes_before_planning _________
+tests/integration/test_standing_goals_postgres.py:102: in test_satisfied_standing_goal_observes_changes_before_planning
+    assert record["lifecycle"] == "active" and record["satisfaction"]["state"] == "satisfied"
+E   AssertionError: assert ('active' == 'active'
+E
+E       active and 'unknown' == 'satisfied'
+E
+E     - satisfied
+E     + unknown)
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_standing_goals_postgres.py::test_satisfied_standing_goal_observes_changes_before_planning
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+==================== 1 failed, 1 passed in 64.30s (0:01:04) ====================

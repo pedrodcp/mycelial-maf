@@ -1,0 +1,8 @@
+usage: mycelial goal [-h]
+                     {submit,list,show,plan,work,cancel-task,suspend,resume,cancel,budget} ...
+
+positional arguments:
+  {submit,list,show,plan,work,cancel-task,suspend,resume,cancel,budget}
+
+options:
+  -h, --help            show this help message and exit

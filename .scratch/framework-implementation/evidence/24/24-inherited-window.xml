@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="56.981" timestamp="2026-11-11T10:57:45.060434+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_standing_allocations" name="test_declines_release_concurrency_but_only_renewal_replenishes_spent_units" time="55.980"><failure message="AssertionError: assert 'unknown' == 'unsatisfied'&#10;  &#10;  - unsatisfied&#10;  + unknown">tests/integration/test_standing_allocations.py:101: in test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
+    assert outcomes.evaluate(owner, identifier)["satisfaction"]["state"] == "unsatisfied"
+E   AssertionError: assert 'unknown' == 'unsatisfied'
+E
+E     - unsatisfied
+E     + unknown</failure></testcase></testsuite></testsuites>
