@@ -110,7 +110,7 @@ def publisher(e: Environment) -> tuple[AuthenticatedIdentity, str]:
             ),
             {"id": identifier, "subject": str(identifier), "owner": e.identity.principal_id},
         )
-    register_event_source(e.operator, identifier, source, "changed", "1", {"type": "integer"})
+    register_event_source(e.operator, identifier, source, "changed", "1", {"enum": [1, 2]})
     return AuthenticatedIdentity(
         identifier, e.identity.receiver_id, "explicit-harness", "fresh"
     ), source

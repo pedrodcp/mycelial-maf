@@ -189,3 +189,20 @@ finish before a PR is opened. Only safe JUnit/public manifests are uploaded.
 Exact results and acceptance contributions belong in the ticket Answer. This
 harness does not establish production topology, cancellation/execution,
 retention/restore, benchmark or whole-release qualification.
+
+## Retention-safe custom events
+
+The ticket 29 retention boundary limits custom event payloads to finite,
+operator-registered non-sensitive signals. Source schemas use a top-level `enum`
+or `const`; open-ended string/object/number content schemas are rejected at
+registration and receive time, including previously installed broad grants.
+The source owner must choose non-sensitive constants. This is an explicit
+signal catalogue, not automatic detection of secrets hidden in signal labels.
+
+`EventSubmission.contentRefs` can carry at most 16 opaque artifact references.
+An event reference never grants content access, disclosure, execution or fresh
+knowledge authority. Consumers must resolve retained bytes through the ordinary
+current-authority and original-owner disclosure boundaries before use. Raw values
+belong in retained content, with authenticated provenance and absolute expiry.
+Existing publishers with open-ended grants must register a new finite source/type
+binding; immutable source grants are not silently reinterpreted.

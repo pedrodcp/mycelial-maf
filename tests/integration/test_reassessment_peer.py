@@ -41,7 +41,7 @@ def test_peer_event_uses_exact_registered_scope_and_cannot_manage_goals(
     fixture = e.disclosure.case[0].fixture
     source = uuid4().hex
     register_event_source(
-        e.operator, UUID(fixture.agent_principal_id), source, "changed", "1", {"type": "integer"}
+        e.operator, UUID(fixture.agent_principal_id), source, "changed", "1", {"enum": [1, 2]}
     )
     client = DeliveryClient(
         e.settings.public_origin, UUID(e.settings.instance_id), e.requester, tls=fixture.tls

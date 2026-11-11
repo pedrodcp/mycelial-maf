@@ -54,7 +54,7 @@ def prepare(
         )
     from mycelial.services.operator import register_event_source
 
-    register_event_source(operator, UUID(int=301), "source", "changed", "1", {"type": "integer"})
+    register_event_source(operator, UUID(int=301), "source", "changed", "1", {"enum": [1, 2]})
     pools = DatabasePools(settings.database, "agent")
     store = DeliveryStore(ControlStore(pools, settings))
     identity = AuthenticatedIdentity(UUID(int=301), UUID(settings.instance_id), "harness", "fresh")

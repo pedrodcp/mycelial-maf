@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 25, 26
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; retention-boundary implementation in progress.
+Updated: 2026-11-11
 
 **What to build:** Content becomes unusable at its permitted expiry, cleanup preserves only authorised safety/history records, and owners receive accurate deletion outcomes.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-11: User confirms durable compatibility, owner API/SDK/CLI and local Linux test seams for remaining tickets. Custom events are limited to non-sensitive signals and authorised content references; no content-bearing arbitrary JSON without retained provenance. Claimed from develop `cd114da` in an isolated checkout while ticket 28 validation finishes.

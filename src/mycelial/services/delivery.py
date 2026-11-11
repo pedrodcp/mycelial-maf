@@ -112,6 +112,9 @@ class DeliveryStore:
                 if grant is None:
                     raise ServiceFault("forbidden", 403)
             # Expensive validation is outside the transaction and bounded separately.
+            from mycelial.services.signal_events import validate_signal_source
+
+            validate_signal_source(grant)
             validate_instance(grant, event.body["payload"])
             permit = (
                 authority.verify(sender, UUID(self.store.settings.instance_id))

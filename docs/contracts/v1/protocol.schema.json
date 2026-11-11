@@ -2158,6 +2158,14 @@
         },
         "correlationId": {
           "$ref": "#/$defs/Id"
+        },
+        "contentRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "maxItems": 16,
+          "uniqueItems": true
         }
       },
       "required": [

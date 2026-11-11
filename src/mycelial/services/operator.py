@@ -368,6 +368,9 @@ def register_event_source(
         for value in (source_id, type_name, type_version)
     ):
         raise ServiceFault("invalid_event_source", 400)
+    from mycelial.services.signal_events import validate_signal_source
+
+    validate_signal_source(payload_schema)
     validate_schemas([payload_schema])
     values: dict[str, Any] = {
         "principal": principal_id,
