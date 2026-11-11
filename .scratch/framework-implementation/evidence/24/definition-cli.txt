@@ -1,0 +1,7 @@
+usage: mycelial definition [-h] {register,read,activate,revoke,list} ...
+
+positional arguments:
+  {register,read,activate,revoke,list}
+
+options:
+  -h, --help            show this help message and exit

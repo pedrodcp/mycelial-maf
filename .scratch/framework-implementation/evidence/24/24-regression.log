@@ -1,0 +1,63 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 52 items
+
+tests/integration/test_goal_outcomes_postgres.py::test_missing_evidence_blocks_and_never_claims_achievement PASSED [  1%]
+tests/integration/test_goal_outcomes_postgres.py::test_declared_check_confirms_finite_achievement_without_spending_work PASSED [  3%]
+tests/integration/test_goal_outcomes_postgres.py::test_rejection_is_retained_without_refreshing_its_check_time PASSED [  5%]
+tests/integration/test_goal_outcomes_postgres.py::test_changed_current_evidence_clears_a_blocker_but_cannot_resume_suspension PASSED [  7%]
+tests/integration/test_goal_outcomes_postgres.py::test_satisfaction_during_suspension_never_resumes_dispatch[finite-achieved] PASSED [  9%]
+tests/integration/test_goal_outcomes_postgres.py::test_satisfaction_during_suspension_never_resumes_dispatch[standing-suspended] PASSED [ 11%]
+tests/integration/test_goal_outcomes_postgres.py::test_declared_terminal_failure_is_independent_of_satisfaction[False] PASSED [ 13%]
+tests/integration/test_goal_outcomes_postgres.py::test_declared_terminal_failure_is_independent_of_satisfaction[True] PASSED [ 15%]
+tests/integration/test_goal_outcomes_postgres.py::test_late_evidence_never_reopens_a_terminal_goal[cancelled] PASSED [ 17%]
+tests/integration/test_goal_outcomes_postgres.py::test_late_evidence_never_reopens_a_terminal_goal[expired] PASSED [ 19%]
+tests/integration/test_goal_outcomes_postgres.py::test_event_controller_checks_criteria_before_attempting_another_plan PASSED [ 21%]
+tests/integration/test_goal_outcomes_postgres.py::test_revoked_check_cannot_be_replaced_by_provider_completion PASSED [ 23%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[cancel] PASSED [ 25%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[suspend] PASSED [ 26%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[evidence] PASSED [ 28%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[deadline] PASSED [ 30%]
+tests/integration/test_planning_postgres.py::test_plan_is_atomic_durable_and_parallel_without_implying_goal_satisfaction PASSED [ 32%]
+tests/integration/test_planning_postgres.py::test_missing_method_is_a_durable_obstacle_and_repeated_invocation_cannot_reset_usage PASSED [ 34%]
+tests/integration/test_planning_postgres.py::test_concurrent_planning_activates_one_revision PASSED [ 36%]
+tests/integration/test_planning_postgres.py::test_interrupted_attempt_stays_spent_and_stale_runtime_cannot_activate PASSED [ 38%]
+tests/integration/test_planning_postgres.py::test_exact_revocation_and_opt_out_block_plan_work PASSED [ 40%]
+tests/integration/test_planning_postgres.py::test_revision_exhaustion_and_suspension_cannot_be_bypassed_by_fresh_attempts PASSED [ 42%]
+tests/integration/test_planning_postgres.py::test_owner_api_inspects_the_same_plan_and_rejects_foreign_goal PASSED [ 44%]
+tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch PASSED [ 46%]
+tests/integration/test_planning_postgres.py::test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds PASSED [ 48%]
+tests/integration/test_planning_postgres.py::test_activation_cannot_substitute_another_approved_goal_types_method PASSED [ 50%]
+tests/integration/test_reassessment_postgres.py::test_monitoring_wakeup_retains_plan_and_allowances_after_restart PASSED [ 51%]
+tests/integration/test_reassessment_postgres.py::test_required_revision_is_charged_once_and_changes_only_unstarted_work PASSED [ 53%]
+tests/integration/test_reassessment_postgres.py::test_individual_events_coalesce_and_lost_ack_cannot_create_a_revision PASSED [ 55%]
+tests/integration/test_reassessment_postgres.py::test_events_and_periodic_checks_cannot_resume_stopped_goals[suspend] PASSED [ 57%]
+tests/integration/test_reassessment_postgres.py::test_events_and_periodic_checks_cannot_resume_stopped_goals[cancel] PASSED [ 59%]
+tests/integration/test_reassessment_postgres.py::test_assessment_fault_rolls_back_pending_evaluation PASSED [ 61%]
+tests/integration/test_reassessment_postgres.py::test_concurrent_evaluators_charge_one_attempt PASSED [ 63%]
+tests/integration/test_reassessment_postgres.py::test_periodic_check_recovers_a_relevant_planning_blocker PASSED [ 65%]
+tests/integration/test_reassessment_postgres.py::test_crash_after_spending_cannot_charge_the_event_again PASSED [ 67%]
+tests/integration/test_reassessment_postgres.py::test_expired_and_unsubscribed_events_cannot_trigger_work PASSED [ 69%]
+tests/integration/test_reassessment_postgres.py::test_reassessment_cannot_exceed_the_owner_revision_allowance PASSED [ 71%]
+tests/integration/test_goals_postgres.py::test_owner_submission_is_durable_deduplicated_and_budget_controls_preserve_usage PASSED [ 73%]
+tests/integration/test_goals_postgres.py::test_final_request_unit_race_and_retransmission_do_not_refund_or_repurpose PASSED [ 75%]
+tests/integration/test_goals_postgres.py::test_provider_claim_is_exact_and_separate_from_durable_acceptance PASSED [ 76%]
+tests/integration/test_goals_postgres.py::test_retained_parent_observation_cannot_replace_online_authority PASSED [ 78%]
+tests/integration/test_goals_postgres.py::test_claimed_uncertainty_holds_outstanding_capacity_and_units_stay_charged PASSED [ 80%]
+tests/integration/test_goals_postgres.py::test_owner_commands_reject_changed_intent_stale_revision_and_terminal_reactivation PASSED [ 82%]
+tests/integration/test_goals_postgres.py::test_budget_exhaustion_notification_and_explicit_increase_preserve_charges PASSED [ 84%]
+tests/integration/test_goals_postgres.py::test_owner_goal_cli_uses_real_mfa_for_submission_and_budget PASSED [ 86%]
+tests/integration/test_goals_postgres.py::test_owner_role_scope_and_foreign_ownership_denials_preserve_no_creation PASSED [ 88%]
+tests/integration/test_goals_postgres.py::test_unclaimed_expiry_releases_capacity_without_refunding_issued_units PASSED [ 90%]
+tests/integration/test_goals_postgres.py::test_unavailable_or_revoked_allocation_authority_cannot_issue_new_units PASSED [ 92%]
+tests/integration/test_goals_postgres.py::test_public_peer_sdk_uses_exact_audience_and_online_provider_claim PASSED [ 94%]
+tests/integration/test_goals_postgres.py::test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[suspended] PASSED [ 96%]
+tests/integration/test_goals_postgres.py::test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[achieved] PASSED [ 98%]
+tests/integration/test_goals_postgres.py::test_resume_never_reopens_closed_units_or_acceptance_during_suspension PASSED [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-regression.xml -
+======================== 52 passed in 453.11s (0:07:33) ========================

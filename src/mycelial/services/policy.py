@@ -33,6 +33,7 @@ from mycelial.schema_validation import validate_schemas
 from mycelial.services.commands import CommandLedger, CommandTarget
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.goal_client import strict_integers
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy_client import definition_path
 from mycelial.services.settings import ServiceFault
@@ -71,6 +72,13 @@ class PolicyStore:
     def _validate(
         self, registration: dict[str, Any], *, check_schemas: bool = True
     ) -> dict[str, str]:
+        if registration.get("kind") == "renewal_policy" and isinstance(
+            registration.get("body"), dict
+        ):
+            strict_integers(
+                registration["body"],
+                ("intervalSeconds", "targetRequestRemaining", "targetRevisionRemaining"),
+            )
         registration = bounded_model(registration)
         validate_record("DefinitionRegistration", registration)
         kind, body = registration["kind"], registration["body"]
@@ -238,9 +246,14 @@ class PolicyStore:
                         for name in LOCAL_FIELDS | {"replayRetentionSeconds"}
                     ):
                         raise ServiceFault("local_limit_reconfiguration_unavailable", 400)
-                # Renewal root/goal authority and execution belong to ticket 24.
+                # Bind renewal to the original root under this same authority transaction.
                 if kind == "renewal_policy":
-                    raise ServiceFault("renewal_policy_unavailable")
+                    from mycelial.services.goals import GoalStore
+                    from mycelial.services.renewal import RenewalStore
+
+                    RenewalStore(GoalStore(self.store)).activate(
+                        connection, registered["body"], reference
+                    )
             now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             if (
                 previous is not None
@@ -368,7 +381,7 @@ class PolicyStore:
         This establishes owner activation only. Installed image/profile checks,
         context authority and worker isolation remain independently mandatory.
         """
-        if kind not in {"planning_method", "custom_handler", "goal_type"}:
+        if kind not in {"planning_method", "custom_handler", "goal_type", "renewal_policy"}:
             raise ServiceFault("definition_unavailable", 403)
         validate_record("DefinitionRef", reference)
         self._lock_authority(connection)

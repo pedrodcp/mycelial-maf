@@ -77,6 +77,42 @@ class GoalStore:
         result["record"] = record
         return result
 
+    def require_standing_work(self, connection: Connection, row: dict[str, Any]) -> None:
+        """Standing pursuit needs a fresh trusted rejection of its satisfaction criteria.
+
+        A satisfied goal stays active for observation. Unknown, errored or expired
+        checks cannot authorise new tasks; accepted tasks retain their own limits.
+        """
+        record = row["record"]
+        if record["kind"] != "standing":
+            return
+        satisfaction = record["satisfaction"]
+        checked = satisfaction.get("checkedAt")
+        if (
+            satisfaction["state"] != "unsatisfied"
+            or checked is None
+            or "goal_no_progress" in record.get("blockers", [])
+            or (
+                "deadline" in record
+                and datetime.now(UTC) >= datetime.fromisoformat(record["deadline"])
+            )
+        ):
+            raise ServiceFault("standing_work_not_required", 409)
+        valid = connection.execute(
+            text(
+                "SELECT 1 FROM control.goal_check_runs WHERE goal_id=:goal "
+                "AND state='complete' AND checked_at=:checked AND valid_until>clock_timestamp() "
+                "LIMIT 1"
+            ),
+            {"goal": row["goal_id"], "checked": datetime.fromisoformat(checked)},
+        ).scalar_one_or_none()
+        if valid is None:
+            raise ServiceFault("standing_work_not_required", 409)
+        for reference in record["satisfactionCheckRefs"] + record.get(
+            "terminalFailureCheckRefs", []
+        ):
+            self.policy.require_definition(connection, "custom_handler", reference, pinned=True)
+
     def save(
         self,
         connection: Connection,
@@ -396,9 +432,9 @@ class GoalStore:
             command = body["command"]
             if command == "increase_request_limit":
                 ceiling = body["newRequestLimit"]
-                if (
-                    ceiling <= record["workBudget"]["requestLimit"]
-                    or ceiling > self.policy.limits(connection)["goalRequestUnits"]
+                if ceiling <= record["workBudget"]["requestLimit"] or (
+                    record["kind"] != "standing"
+                    and ceiling > self.policy.limits(connection)["goalRequestUnits"]
                 ):
                     raise ServiceFault("conflict", 409)
                 record["workBudget"]["requestLimit"] = ceiling

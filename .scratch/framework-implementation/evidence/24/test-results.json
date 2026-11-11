@@ -1,0 +1,730 @@
+{
+  "scope": "Linux PostgreSQL/Keycloak compatibility components; not integrated release qualification",
+  "distinctCases": 65,
+  "latestPassing": 65,
+  "latestFailing": 0,
+  "history": [
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_disabled_by_default_and_concurrent_latest_interval_is_durable",
+      "report": "24-first-green.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_disabled_by_default_and_concurrent_latest_interval_is_durable",
+      "report": "24-expression-failure.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_satisfied_standing_goal_observes_changes_before_planning",
+      "report": "24-expression-failure.xml",
+      "status": "failed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_disabled_by_default_and_concurrent_latest_interval_is_durable",
+      "report": "24-blocker-failure.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_satisfied_standing_goal_observes_changes_before_planning",
+      "report": "24-blocker-failure.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_renewal_preserves_manual_ceiling_and_separate_revision_spending",
+      "report": "24-blocker-failure.xml",
+      "status": "failed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_disabled_by_default_and_concurrent_latest_interval_is_durable",
+      "report": "24-public-fault-code.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_satisfied_standing_goal_observes_changes_before_planning",
+      "report": "24-public-fault-code.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_renewal_preserves_manual_ceiling_and_separate_revision_spending",
+      "report": "24-public-fault-code.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_stopped_roots_never_receive_due_renewal[suspend]",
+      "report": "24-public-fault-code.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_stopped_roots_never_receive_due_renewal[cancel]",
+      "report": "24-public-fault-code.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_finite_goal_activation_and_revoked_policy_are_denied",
+      "report": "24-public-fault-code.xml",
+      "status": "failed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_disabled_by_default_and_concurrent_latest_interval_is_durable",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_satisfied_standing_goal_observes_changes_before_planning",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_renewal_preserves_manual_ceiling_and_separate_revision_spending",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_stopped_roots_never_receive_due_renewal[suspend]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_stopped_roots_never_receive_due_renewal[cancel]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_finite_goal_activation_and_revoked_policy_are_denied",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_storage_fault_rolls_back_topup_and_preserves_recovery",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_standing_work_requires_fresh_evidence_and_a_permitted_path[missing]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_standing_work_requires_fresh_evidence_and_a_permitted_path[stale]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_standing_work_requires_fresh_evidence_and_a_permitted_path[no_progress]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_disabled_policy_and_elapsed_deadline_never_top_up",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_downtime_uses_latest_interval_without_accumulating_unused_allowance",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_allocations::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units",
+      "report": "24-standing.xml",
+      "status": "failed"
+    },
+    {
+      "case": "tests.integration.test_standing_allocations::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units",
+      "report": "24-inherited-window.xml",
+      "status": "failed"
+    },
+    {
+      "case": "tests.integration.test_standing_allocations::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units",
+      "report": "24-allocations-final.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_missing_evidence_blocks_and_never_claims_achievement",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_declared_check_confirms_finite_achievement_without_spending_work",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_rejection_is_retained_without_refreshing_its_check_time",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_changed_current_evidence_clears_a_blocker_but_cannot_resume_suspension",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_satisfaction_during_suspension_never_resumes_dispatch[finite-achieved]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_satisfaction_during_suspension_never_resumes_dispatch[standing-suspended]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_declared_terminal_failure_is_independent_of_satisfaction[False]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_declared_terminal_failure_is_independent_of_satisfaction[True]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_late_evidence_never_reopens_a_terminal_goal[cancelled]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_late_evidence_never_reopens_a_terminal_goal[expired]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_event_controller_checks_criteria_before_attempting_another_plan",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_revoked_check_cannot_be_replaced_by_provider_completion",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[cancel]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[suspend]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[evidence]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[deadline]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_plan_is_atomic_durable_and_parallel_without_implying_goal_satisfaction",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_missing_method_is_a_durable_obstacle_and_repeated_invocation_cannot_reset_usage",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_concurrent_planning_activates_one_revision",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_interrupted_attempt_stays_spent_and_stale_runtime_cannot_activate",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_exact_revocation_and_opt_out_block_plan_work",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_revision_exhaustion_and_suspension_cannot_be_bypassed_by_fresh_attempts",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_owner_api_inspects_the_same_plan_and_rejects_foreign_goal",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_activation_cannot_substitute_another_approved_goal_types_method",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_monitoring_wakeup_retains_plan_and_allowances_after_restart",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_required_revision_is_charged_once_and_changes_only_unstarted_work",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_individual_events_coalesce_and_lost_ack_cannot_create_a_revision",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_events_and_periodic_checks_cannot_resume_stopped_goals[suspend]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_events_and_periodic_checks_cannot_resume_stopped_goals[cancel]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_assessment_fault_rolls_back_pending_evaluation",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_concurrent_evaluators_charge_one_attempt",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_periodic_check_recovers_a_relevant_planning_blocker",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_crash_after_spending_cannot_charge_the_event_again",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_expired_and_unsubscribed_events_cannot_trigger_work",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_reassessment_cannot_exceed_the_owner_revision_allowance",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_owner_submission_is_durable_deduplicated_and_budget_controls_preserve_usage",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_final_request_unit_race_and_retransmission_do_not_refund_or_repurpose",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_provider_claim_is_exact_and_separate_from_durable_acceptance",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_retained_parent_observation_cannot_replace_online_authority",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_claimed_uncertainty_holds_outstanding_capacity_and_units_stay_charged",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_owner_commands_reject_changed_intent_stale_revision_and_terminal_reactivation",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_budget_exhaustion_notification_and_explicit_increase_preserve_charges",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_owner_goal_cli_uses_real_mfa_for_submission_and_budget",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_owner_role_scope_and_foreign_ownership_denials_preserve_no_creation",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_unclaimed_expiry_releases_capacity_without_refunding_issued_units",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_unavailable_or_revoked_allocation_authority_cannot_issue_new_units",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_public_peer_sdk_uses_exact_audience_and_online_provider_claim",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[suspended]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[achieved]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_resume_never_reopens_closed_units_or_acceptance_during_suspension",
+      "report": "24-regression.xml",
+      "status": "passed"
+    }
+  ],
+  "latest": [
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_disabled_by_default_and_concurrent_latest_interval_is_durable",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_satisfied_standing_goal_observes_changes_before_planning",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_renewal_preserves_manual_ceiling_and_separate_revision_spending",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_stopped_roots_never_receive_due_renewal[suspend]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_stopped_roots_never_receive_due_renewal[cancel]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_finite_goal_activation_and_revoked_policy_are_denied",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_storage_fault_rolls_back_topup_and_preserves_recovery",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_standing_work_requires_fresh_evidence_and_a_permitted_path[missing]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_standing_work_requires_fresh_evidence_and_a_permitted_path[stale]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_standing_work_requires_fresh_evidence_and_a_permitted_path[no_progress]",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_disabled_policy_and_elapsed_deadline_never_top_up",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_goals_postgres::test_downtime_uses_latest_interval_without_accumulating_unused_allowance",
+      "report": "24-standing.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_standing_allocations::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units",
+      "report": "24-allocations-final.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_missing_evidence_blocks_and_never_claims_achievement",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_declared_check_confirms_finite_achievement_without_spending_work",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_rejection_is_retained_without_refreshing_its_check_time",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_changed_current_evidence_clears_a_blocker_but_cannot_resume_suspension",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_satisfaction_during_suspension_never_resumes_dispatch[finite-achieved]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_satisfaction_during_suspension_never_resumes_dispatch[standing-suspended]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_declared_terminal_failure_is_independent_of_satisfaction[False]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_declared_terminal_failure_is_independent_of_satisfaction[True]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_late_evidence_never_reopens_a_terminal_goal[cancelled]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_late_evidence_never_reopens_a_terminal_goal[expired]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_event_controller_checks_criteria_before_attempting_another_plan",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_revoked_check_cannot_be_replaced_by_provider_completion",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[cancel]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[suspend]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[evidence]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goal_outcomes_postgres::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[deadline]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_plan_is_atomic_durable_and_parallel_without_implying_goal_satisfaction",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_missing_method_is_a_durable_obstacle_and_repeated_invocation_cannot_reset_usage",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_concurrent_planning_activates_one_revision",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_interrupted_attempt_stays_spent_and_stale_runtime_cannot_activate",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_exact_revocation_and_opt_out_block_plan_work",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_revision_exhaustion_and_suspension_cannot_be_bypassed_by_fresh_attempts",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_owner_api_inspects_the_same_plan_and_rejects_foreign_goal",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_planning_postgres::test_activation_cannot_substitute_another_approved_goal_types_method",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_monitoring_wakeup_retains_plan_and_allowances_after_restart",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_required_revision_is_charged_once_and_changes_only_unstarted_work",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_individual_events_coalesce_and_lost_ack_cannot_create_a_revision",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_events_and_periodic_checks_cannot_resume_stopped_goals[suspend]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_events_and_periodic_checks_cannot_resume_stopped_goals[cancel]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_assessment_fault_rolls_back_pending_evaluation",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_concurrent_evaluators_charge_one_attempt",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_periodic_check_recovers_a_relevant_planning_blocker",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_crash_after_spending_cannot_charge_the_event_again",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_expired_and_unsubscribed_events_cannot_trigger_work",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_reassessment_postgres::test_reassessment_cannot_exceed_the_owner_revision_allowance",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_owner_submission_is_durable_deduplicated_and_budget_controls_preserve_usage",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_final_request_unit_race_and_retransmission_do_not_refund_or_repurpose",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_provider_claim_is_exact_and_separate_from_durable_acceptance",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_retained_parent_observation_cannot_replace_online_authority",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_claimed_uncertainty_holds_outstanding_capacity_and_units_stay_charged",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_owner_commands_reject_changed_intent_stale_revision_and_terminal_reactivation",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_budget_exhaustion_notification_and_explicit_increase_preserve_charges",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_owner_goal_cli_uses_real_mfa_for_submission_and_budget",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_owner_role_scope_and_foreign_ownership_denials_preserve_no_creation",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_unclaimed_expiry_releases_capacity_without_refunding_issued_units",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_unavailable_or_revoked_allocation_authority_cannot_issue_new_units",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_public_peer_sdk_uses_exact_audience_and_online_provider_claim",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[suspended]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_budget_increase_preserves_stopped_root_and_cannot_replace_online_parent[achieved]",
+      "report": "24-regression.xml",
+      "status": "passed"
+    },
+    {
+      "case": "tests.integration.test_goals_postgres::test_resume_never_reopens_closed_units_or_acceptance_during_suspension",
+      "report": "24-regression.xml",
+      "status": "passed"
+    }
+  ]
+}

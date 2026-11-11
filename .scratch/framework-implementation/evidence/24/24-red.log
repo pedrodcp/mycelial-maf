@@ -1,0 +1,15 @@
+F
+QUALIFICATION FAILURE: tests/integration/test_standing_goals_postgres.py::test_disabled_by_default_and_concurrent_latest_interval_is_durable
+tests/integration/test_standing_goals_postgres.py:54: in test_disabled_by_default_and_concurrent_latest_interval_is_durable
+    from mycelial.services.renewal import RenewalStore
+E   ModuleNotFoundError: No module named 'mycelial.services.renewal'
+
+=================================== FAILURES ===================================
+______ test_disabled_by_default_and_concurrent_latest_interval_is_durable ______
+tests/integration/test_standing_goals_postgres.py:54: in test_disabled_by_default_and_concurrent_latest_interval_is_durable
+    from mycelial.services.renewal import RenewalStore
+E   ModuleNotFoundError: No module named 'mycelial.services.renewal'
+=========================== short test summary info ============================
+FAILED tests/integration/test_standing_goals_postgres.py::test_disabled_by_default_and_concurrent_latest_interval_is_durable
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 47.63s

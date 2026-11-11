@@ -1,0 +1,19 @@
+usage: mycelial goal budget [-h] --profile PROFILE --url URL
+                            --agent-id AGENT_ID [--ca-file CA_FILE] [--json]
+                            [--ephemeral] --goal-id GOAL_ID
+                            --expected-revision EXPECTED_REVISION
+                            --command-id COMMAND_ID
+                            --new-request-limit NEW_REQUEST_LIMIT
+
+options:
+  -h, --help            show this help message and exit
+  --profile PROFILE
+  --url URL
+  --agent-id AGENT_ID
+  --ca-file CA_FILE
+  --json
+  --ephemeral
+  --goal-id GOAL_ID
+  --expected-revision EXPECTED_REVISION
+  --command-id COMMAND_ID
+  --new-request-limit NEW_REQUEST_LIMIT

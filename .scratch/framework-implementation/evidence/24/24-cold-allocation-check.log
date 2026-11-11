@@ -1,0 +1,55 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 13 items
+
+tests/integration/test_standing_goals_postgres.py::test_disabled_by_default_and_concurrent_latest_interval_is_durable PASSED [  7%]
+tests/integration/test_standing_goals_postgres.py::test_satisfied_standing_goal_observes_changes_before_planning PASSED [ 15%]
+tests/integration/test_standing_goals_postgres.py::test_renewal_preserves_manual_ceiling_and_separate_revision_spending PASSED [ 23%]
+tests/integration/test_standing_goals_postgres.py::test_stopped_roots_never_receive_due_renewal[suspend] PASSED [ 30%]
+tests/integration/test_standing_goals_postgres.py::test_stopped_roots_never_receive_due_renewal[cancel] PASSED [ 38%]
+tests/integration/test_standing_goals_postgres.py::test_finite_goal_activation_and_revoked_policy_are_denied PASSED [ 46%]
+tests/integration/test_standing_goals_postgres.py::test_storage_fault_rolls_back_topup_and_preserves_recovery PASSED [ 53%]
+tests/integration/test_standing_goals_postgres.py::test_standing_work_requires_fresh_evidence_and_a_permitted_path[missing] PASSED [ 61%]
+tests/integration/test_standing_goals_postgres.py::test_standing_work_requires_fresh_evidence_and_a_permitted_path[stale] PASSED [ 69%]
+tests/integration/test_standing_goals_postgres.py::test_standing_work_requires_fresh_evidence_and_a_permitted_path[no_progress] PASSED [ 76%]
+tests/integration/test_standing_goals_postgres.py::test_disabled_policy_and_elapsed_deadline_never_top_up PASSED [ 84%]
+tests/integration/test_standing_goals_postgres.py::test_downtime_uses_latest_interval_without_accumulating_unused_allowance PASSED [ 92%]
+tests/integration/test_standing_allocations.py::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units FAILED [100%]
+QUALIFICATION FAILURE: tests/integration/test_standing_allocations.py::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
+tests/integration/test_standing_allocations.py:113: in test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
+    spend()
+tests/integration/test_standing_allocations.py:99: in spend
+    unit = allocations.allocate(peer, rfc8785.dumps(dict(binding=request_binding(e, goal))))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocations.py:416: in allocate
+    limits, depth = self._scope(
+.venv/lib/python3.14/site-packages/mycelial/services/allocations.py:170: in _scope
+    self.goals.require_standing_work(connection, row)
+.venv/lib/python3.14/site-packages/mycelial/services/goals.py:100: in require_standing_work
+    raise ServiceFault("standing_work_not_required", 409)
+E   mycelial.services.settings.ServiceFault: standing_work_not_required
+
+
+=================================== FAILURES ===================================
+__ test_declines_release_concurrency_but_only_renewal_replenishes_spent_units __
+tests/integration/test_standing_allocations.py:113: in test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
+    spend()
+tests/integration/test_standing_allocations.py:99: in spend
+    unit = allocations.allocate(peer, rfc8785.dumps(dict(binding=request_binding(e, goal))))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocations.py:416: in allocate
+    limits, depth = self._scope(
+.venv/lib/python3.14/site-packages/mycelial/services/allocations.py:170: in _scope
+    self.goals.require_standing_work(connection, row)
+.venv/lib/python3.14/site-packages/mycelial/services/goals.py:100: in require_standing_work
+    raise ServiceFault("standing_work_not_required", 409)
+E   mycelial.services.settings.ServiceFault: standing_work_not_required
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_standing_allocations.py::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 12 passed in 267.61s (0:04:27) ===================

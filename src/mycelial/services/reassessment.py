@@ -237,6 +237,9 @@ class GoalController:
             )
             if due is None:
                 return False
+        from mycelial.services.renewal import RenewalStore
+
+        RenewalStore(self.goals).process(self.identity, due["goal_id"])
         try:
             self.outcomes.evaluate(self.identity, due["goal_id"], evaluation=due["evaluation_id"])
         except ServiceFault as error:
@@ -316,6 +319,11 @@ class GoalController:
                 return True
             if row["record"]["lifecycle"] not in {"active", "blocked"}:
                 outcome = "goal_stopped"
+            elif (
+                row["record"]["kind"] == "standing"
+                and row["record"]["satisfaction"]["state"] != "unsatisfied"
+            ):
+                outcome = "unchanged"
             else:
                 required = (
                     self.needs_revision(connection, goal, plan)

@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–22 integrated. Ticket 23 is implemented and independently reviewed; local component verification is complete (79 distinct real Linux cases with passing latest outcomes; native/Linux full quality each 225 passed, 297 explicit skips). This run targets a feature PR into `develop` and stops at PR creation without merging. No GitHub Actions were used.
+Status: tickets 01–23 integrated. Ticket 24 is implemented and independently reviewed; local component verification is complete (65 distinct real Linux cases with passing latest outcomes; native/Linux full quality each 225 passed, 310 explicit skips). This run publishes a feature PR into `develop` and stops at creation without merging. No GitHub Actions were used.
 
 ## Source and working rules
 
@@ -410,3 +410,22 @@ rootless deployment, workload, soak or release qualification. No Actions were us
 - 2026-11-10 — Claimed and implemented [21 — Plan structured goals through approved methods](issues/21-structured-goal-planning.md) from integrated ticket 20 (`cefbad9`). Runtime `e859556` has zero remaining Standards/Spec findings. Native/Linux full quality each passes 215 tests with 259 explicit integration skips; 11 new and 20 existing real Linux component cases have passing latest outcomes. Builds/wheel hashes match and 120 source/resource entries match both installed packages. Composite tests explicitly activate a ten-second owner planning window and ninety-second acceptance window on the small ARM64 VM; default two-second composite performance remains unqualified. [PR evidence](21-pr.md), [review](reviews/21-code-review.md), [qualification](evidence/21/qualification.json) and [acceptance mapping](evidence/21/acceptance-mapping.json) retain exact commands, source phases, original failures and remaining gates. Stop at feature PR creation; do not merge or claim 22.
 
 - 2026-11-10 — GitHub confirmed ticket 21 / PR #22 integrated at `38a1e8f`. Implemented [22 — Reassess goals from durable events](issues/22-event-driven-reassessment.md) at runtime `4956386`, with final fixture `9117533` and zero residual independent Standards/Spec findings. Native/Linux full quality each passes 220 tests with 271 explicit opt-in skips; 49 distinct real Linux component cases pass, builds/wheel hashes and all 122 installed source/resource entries match. [PR evidence](22-pr.md), [qualification](evidence/22/qualification.json), [acceptance mapping](evidence/22/acceptance-mapping.json), [review](reviews/22-code-review.md) and [original observations](follow-ups/22-local-qualification-observations.md) retain exact commands, source phases, original failures and boundaries. Controller/relevance/evidence adapters remain explicitly installed compatibility code; root outcomes, standing renewal, production validation, full topology/Linux security/workloads/soak/release qualification remain pending. Stop at feature PR creation into `develop`, without merging or claiming ticket 23.
+
+
+## Ticket 24 qualification and stopping point
+
+[Standing goals and explicit renewal](issues/24-standing-goals-and-renewal.md)
+implements owner-activated interval top-ups, durable cumulative accounting and
+fresh-evidence gates for new standing work. **65 distinct real Linux component
+cases have passing latest outcomes**, including 13 ticket-specific cases and 52
+existing regressions. Native/Linux full quality each passes **225 tests / 310
+explicit opt-in skips**; 127 installed source/resource entries and wheel hashes
+match. Both independent review axes have zero residual findings. See the
+[PR evidence](24-pr.md), [qualification](evidence/24/qualification.json),
+[review](reviews/24-code-review.md) and
+[original observations](follow-ups/24-local-qualification-observations.md).
+
+Ticket 23's PR #24 is merged. Ticket 24 targets a feature PR into `develop` and
+stops at creation, without integration. Tickets 25 and 26 remain blocked on that
+integration. No hosted Actions were dispatched. Component verification does not
+complete supported topology, isolation, workload, soak or release gates.

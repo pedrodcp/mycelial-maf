@@ -1,0 +1,25 @@
+{
+  "scope": "Ticket 24 component contribution; whole acceptance and release gates remain pending.",
+  "cases": {
+    "A10": [
+      "test_satisfied_standing_goal_observes_changes_before_planning",
+      "test_standing_work_requires_fresh_evidence_and_a_permitted_path"
+    ],
+    "A31": [
+      "test_renewal_preserves_manual_ceiling_and_separate_revision_spending",
+      "test_declines_release_concurrency_but_only_renewal_replenishes_spent_units",
+      "test_downtime_uses_latest_interval_without_accumulating_unused_allowance"
+    ],
+    "A47": [
+      "test_declines_release_concurrency_but_only_renewal_replenishes_spent_units",
+      "test_stopped_roots_never_receive_due_renewal",
+      "test_disabled_policy_and_elapsed_deadline_never_top_up"
+    ],
+    "A69": [
+      "test_disabled_by_default_and_concurrent_latest_interval_is_durable",
+      "test_finite_goal_activation_and_revoked_policy_are_denied",
+      "test_storage_fault_rolls_back_topup_and_preserves_recovery",
+      "test_downtime_uses_latest_interval_without_accumulating_unused_allowance"
+    ]
+  }
+}

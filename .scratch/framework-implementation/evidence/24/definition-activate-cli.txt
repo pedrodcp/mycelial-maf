@@ -1,0 +1,22 @@
+usage: mycelial definition activate [-h] --profile PROFILE --url URL
+                                    --agent-id AGENT_ID [--ca-file CA_FILE]
+                                    [--json] [--ephemeral]
+                                    --kind {policy,limits,planning_method,custom_handler,goal_type,renewal_policy}
+                                    --command-id COMMAND_ID --name NAME
+                                    --version VERSION --sha256 SHA256
+                                    --expected-revision EXPECTED_REVISION
+
+options:
+  -h, --help            show this help message and exit
+  --profile PROFILE
+  --url URL
+  --agent-id AGENT_ID
+  --ca-file CA_FILE
+  --json
+  --ephemeral
+  --kind {policy,limits,planning_method,custom_handler,goal_type,renewal_policy}
+  --command-id COMMAND_ID
+  --name NAME
+  --version VERSION
+  --sha256 SHA256
+  --expected-revision EXPECTED_REVISION

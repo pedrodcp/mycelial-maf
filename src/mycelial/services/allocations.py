@@ -166,6 +166,8 @@ class AllocationStore:
             connection, "goal_type", record["goalTypeRef"], pinned=True
         )
         if binding["scope"] == "goal_plan":
+            if new:
+                self.goals.require_standing_work(connection, row)
             if binding["requesterAgentId"] != self.store.settings.instance_id:
                 raise ServiceFault("forbidden", 403)
             if record["lifecycle"] not in {"active", "blocked"}:
@@ -415,9 +417,12 @@ class AllocationStore:
                     connection, row, binding, new=True, parent_state=parent_state
                 )
                 budget = row["record"]["workBudget"]
-                if budget["requestsUsed"] >= min(
-                    budget["requestLimit"], limits["goalRequestUnits"]
-                ):
+                ceiling = budget["requestLimit"]
+                # Explicit renewal grows only the original standing root ceiling.
+                # Accepted descendants retain their own tighter inherited bound.
+                if row["record"]["kind"] != "standing" or binding["scope"] != "goal_plan":
+                    ceiling = min(ceiling, limits["goalRequestUnits"])
+                if budget["requestsUsed"] >= ceiling:
                     record = row["record"]
                     record.update(
                         lifecycle="blocked"
@@ -531,6 +536,8 @@ class AllocationStore:
                 }:
                     raise ServiceFault("conflict", 409)
                 if record["state"] == "issued":
+                    if binding["scope"] == "goal_plan":
+                        self.goals.require_standing_work(connection, goal)
                     record.update(
                         state="claimed",
                         claimedByAgentId=binding["recipientAgentId"],

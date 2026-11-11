@@ -22,6 +22,7 @@ from mycelial.policy import (
     verify_definition,
 )
 from mycelial.services.contracts import validate_record
+from mycelial.services.goal_client import strict_integers
 from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 from mycelial.services.transport import authenticated_request
@@ -77,6 +78,10 @@ class PolicyClient:
             validate_policy(body)
         if kind == "limits":
             validate_limits(body)
+        if kind == "renewal_policy":
+            strict_integers(
+                body, ("intervalSeconds", "targetRequestRemaining", "targetRevisionRemaining")
+            )
         encoded = rfc8785.dumps(registration)
         reference = definition_reference(body)
         result = self._request("POST", "definitions", "ApiReceipt", 201, encoded)

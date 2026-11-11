@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="94.424" timestamp="2026-11-11T10:46:08.612814+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_standing_goals_postgres" name="test_disabled_by_default_and_concurrent_latest_interval_is_durable" time="59.921" /><testcase classname="tests.integration.test_standing_goals_postgres" name="test_satisfied_standing_goal_observes_changes_before_planning" time="10.172" /><testcase classname="tests.integration.test_standing_goals_postgres" name="test_renewal_preserves_manual_ceiling_and_separate_revision_spending" time="23.262"><failure message="mycelial.services.settings.ServiceFault: invalid_request">tests/integration/test_standing_goals_postgres.py:143: in test_renewal_preserves_manual_ceiling_and_separate_revision_spending
+    first = renewal.process(e.identity, goal)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/renewal.py:160: in process
+    if not self.goals.save(connection, row, unexpired=True):
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/goals.py:125: in save
+    validate_record("GoalRecord", record)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase></testsuite></testsuites>

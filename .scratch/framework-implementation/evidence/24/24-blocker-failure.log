@@ -1,0 +1,43 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 10 items
+
+tests/integration/test_standing_goals_postgres.py::test_disabled_by_default_and_concurrent_latest_interval_is_durable PASSED [ 10%]
+tests/integration/test_standing_goals_postgres.py::test_satisfied_standing_goal_observes_changes_before_planning PASSED [ 20%]
+tests/integration/test_standing_goals_postgres.py::test_renewal_preserves_manual_ceiling_and_separate_revision_spending FAILED [ 30%]
+QUALIFICATION FAILURE: tests/integration/test_standing_goals_postgres.py::test_renewal_preserves_manual_ceiling_and_separate_revision_spending
+tests/integration/test_standing_goals_postgres.py:143: in test_renewal_preserves_manual_ceiling_and_separate_revision_spending
+    first = renewal.process(e.identity, goal)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/renewal.py:160: in process
+    if not self.goals.save(connection, row, unexpired=True):
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/goals.py:125: in save
+    validate_record("GoalRecord", record)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+
+
+=================================== FAILURES ===================================
+_____ test_renewal_preserves_manual_ceiling_and_separate_revision_spending _____
+tests/integration/test_standing_goals_postgres.py:143: in test_renewal_preserves_manual_ceiling_and_separate_revision_spending
+    first = renewal.process(e.identity, goal)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/renewal.py:160: in process
+    if not self.goals.save(connection, row, unexpired=True):
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/goals.py:125: in save
+    validate_record("GoalRecord", record)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/24-standing.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_standing_goals_postgres.py::test_renewal_preserves_manual_ceiling_and_separate_revision_spending
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+==================== 1 failed, 2 passed in 94.42s (0:01:34) ====================
