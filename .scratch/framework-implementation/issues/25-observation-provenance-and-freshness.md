@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 24
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/25-observation-provenance`; implementation in progress.
+Updated: 2026-11-11
 
 **What to build:** An owner can inspect persistent agent-scoped observations and use only evidence sufficiently fresh and unambiguous for the decision being made.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-11: GitHub confirms ticket 24 integrated via PR #25 at `e3f04c1`. Claimed ticket 25 at the user-authorised recommended seams: owner observation API/SDK/CLI and installed typed ingestion/decision adapters. Existing original-content authority and retention remain mandatory. Review base: `e3f04c1`; stop at PR creation.

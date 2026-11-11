@@ -2,8 +2,10 @@
 
 Approved: 2026-11-05. Updated: 2026-11-05.
 The [approved package](../../../.scratch/framework/knowledge-and-retention-proposal.md)
-defines the full semantics. These are specification records, not an implemented
-knowledge/transfer/deletion service. Source evidence never grants authority.
+defines the full semantics. [Ticket 25 observation runtime](../../toolchain/knowledge.md)
+implements owner inspection and installed ingestion/decision seams. Transfer,
+validation, deletion and backup services retain their separate implementation
+gates. Source evidence never grants authority.
 
 ## Record catalogue
 

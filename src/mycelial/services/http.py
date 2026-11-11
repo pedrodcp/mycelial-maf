@@ -30,6 +30,7 @@ from mycelial.services.disclosure_offers import DisclosureInbox
 from mycelial.services.disclosures import DisclosureStore
 from mycelial.services.goal_work import GoalWorkStore
 from mycelial.services.goals import GoalStore
+from mycelial.services.knowledge import KnowledgeReader
 from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicyStore
@@ -257,7 +258,9 @@ class BoundedIngress:
             activation_page = (
                 scope.get("method") == "GET"
                 and path.startswith("/v1/owner/agents/")
-                and path.endswith(("/activations", "/approvals", "/goals", "/children", "/work"))
+                and path.endswith(
+                    ("/activations", "/approvals", "/goals", "/children", "/work", "/observations")
+                )
             )
             request_lookup = (
                 scope.get("method") == "GET"
@@ -369,6 +372,7 @@ def create_app(
     policy: PolicyStore | None = None,
     approvals: ApprovalStore | None = None,
     goals: GoalStore | None = None,
+    knowledge: KnowledgeReader | None = None,
     allocations: AllocationStore | None = None,
     disclosures: DisclosureStore | None = None,
     disclosure_inbox: DisclosureInbox | None = None,
@@ -599,6 +603,30 @@ def create_app(
                     identity,
                     approval_identifier(approval_id),
                     await request.body(),
+                )
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/observations")
+        async def list_observations(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if knowledge is None:
+                raise ServiceFault("knowledge_unavailable")
+            return JSONResponse(
+                await shared.run(knowledge.page, identity, request.scope["state"]["page"])
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/observations/{observation_id}")
+        async def read_observation(
+            request: Request, agent_id: str, observation_id: str
+        ) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if knowledge is None:
+                raise ServiceFault("knowledge_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    knowledge.read,
+                    identity,
+                    approval_identifier(observation_id),
                 )
             )
 

@@ -33,6 +33,7 @@ from mycelial.services.disclosures import DisclosureStore
 from mycelial.services.goal_work import GoalWorkStore, GoalWorkTracker
 from mycelial.services.goals import GoalStore
 from mycelial.services.http import BoundedIngress, IngressCapacity, create_app
+from mycelial.services.knowledge import KnowledgeStore
 from mycelial.services.membership_publisher import MembershipPublisher, load_publisher_profile
 from mycelial.services.network import NetworkStore
 from mycelial.services.network_client import NetworkClient
@@ -420,6 +421,7 @@ def serve(settings: ServiceSettings) -> None:
                 policy=PolicyStore(store) if settings.kind == "agent" else None,
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
+                knowledge=KnowledgeStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
                 work=work,
                 workers=workers,
@@ -440,6 +442,7 @@ def serve(settings: ServiceSettings) -> None:
                 policy=PolicyStore(store) if settings.kind == "agent" else None,
                 approvals=ApprovalStore(store) if settings.kind == "agent" else None,
                 goals=GoalStore(store) if settings.kind == "agent" else None,
+                knowledge=KnowledgeStore(store) if settings.kind == "agent" else None,
                 disclosure_inbox=disclosure_inbox,
                 work=work,
                 workers=workers,

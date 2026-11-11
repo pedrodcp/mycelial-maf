@@ -5669,6 +5669,13 @@
         "supersedesObservationId": {
           "$ref": "#/$defs/Id"
         },
+        "contentState": {
+          "enum": [
+            "available",
+            "expired",
+            "missing"
+          ]
+        },
         "decisionView": {
           "enum": [
             "eligible",
