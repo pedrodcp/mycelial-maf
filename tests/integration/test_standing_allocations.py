@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 import rfc8785
 
+from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference
 from mycelial.services.allocations import AllocationStore
 from mycelial.services.goal_outcomes import GoalEvidence, GoalOutcomeStore
@@ -61,6 +62,11 @@ def test_declines_release_concurrency_but_only_renewal_replenishes_spent_units(
         )
         return reference
 
+    # Cold trusted workers in this 4-CPU compatibility VM use an explicit owner
+    # fixture window, as in the planning/outcome component cohorts.
+    profile = reference_limits()
+    profile.update(name="standing-spending-window", version="1", plannerSeconds=10)
+    activate("limits", profile)
     handler = installed(
         e.fixture.directory,
         "goal_check",
@@ -92,7 +98,7 @@ def test_declines_release_concurrency_but_only_renewal_replenishes_spent_units(
     catalog.decisions[handler.registration["handlerRef"]["sha256"]] = handler
     evidence = GoalEvidence({"needed": True}, (), datetime.now(UTC) + timedelta(minutes=5), True)
     outcomes = GoalOutcomeStore(PlanningStore(goals, catalog=catalog), evidence=lambda *_: evidence)
-    outcomes.evaluate(owner, identifier)
+    assert outcomes.evaluate(owner, identifier)["satisfaction"]["state"] == "unsatisfied"
     allocations = AllocationStore(goals, e.gate)
 
     def spend() -> dict[str, Any]:

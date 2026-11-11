@@ -4,7 +4,7 @@ Ticket 24 connects the existing `RenewalPolicy` / `RenewalRecord` contract to
 owner definition activation and the installed root controller. Renewal remains
 disabled unless an owner registers and explicitly activates an exact policy.
 Registration alone grants nothing. Use the existing policy HTTP API, `PolicyClient`
-and `mycelial policy register` / `activate` / `revoke` commands. A policy must name
+and `mycelial definition register` / `activate` / `revoke` commands. A policy must name
 the owning agent, owner and an existing standing goal. Finite and foreign goals
 are rejected. Selecting another policy for the same goal replaces the controller's
 selected reference; older activation history remains visible, but is not a
