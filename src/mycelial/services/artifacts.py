@@ -1,0 +1,590 @@
+"""Transfer opaque retained files at an explicitly installed compatibility boundary.
+
+No peer route installs this object. Owner upload adapters authenticate the owner;
+peer transports must use the existing exact-action DisclosureBroker. File bytes
+never enter PostgreSQL, a control message, parser, log, or worker interpreter.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, BinaryIO, cast
+from uuid import UUID, uuid4
+
+import rfc8785
+from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.services.artifact_volume import ArtifactLimits, PrivateVolume
+from mycelial.services.contracts import validate_record
+from mycelial.services.origins import ORIGIN_METADATA_BYTES, OriginStore
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import ControlStore, charge
+
+__all__ = ["ArtifactLimits", "ArtifactStore", "PrivateVolume"]
+
+
+def stamp(value: datetime) -> str:
+    """Serialize an absolute UTC boundary without granting clock leeway."""
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+class ArtifactStore:
+    """Journal reservations and make only verified, durably committed files readable."""
+
+    def __init__(
+        self, store: ControlStore, root: Path, *, limits: ArtifactLimits | None = None
+    ) -> None:
+        """Bind one private volume exclusively to one agent database; never auto-provision it."""
+        self.store, self.limits = store, limits or ArtifactLimits()
+        self.origins = OriginStore(store)
+        self.volume = PrivateVolume(root)
+
+    def close(self) -> None:
+        """Close the volume after all installed transfer adapters have drained."""
+        self.volume.close()
+
+    def _lock(self, connection: Connection) -> None:
+        self.origins.lock(connection)
+        # All stores sharing this DB serialize quota, stream admission and cleanup.
+        connection.execute(
+            text("DELETE FROM control.artifact_streams WHERE due_by<=clock_timestamp()")
+        )
+
+    def _row(self, connection: Connection, artifact: UUID) -> dict[str, Any]:
+        if type(artifact) is not UUID:
+            raise ServiceFault("invalid_request", 400)
+        row = (
+            connection.execute(
+                text(
+                    "SELECT a.*,p.manifest,p.origin_metadata FROM control.artifacts a "
+                    "LEFT JOIN payload.artifacts p USING(artifact_id) WHERE artifact_id=:id"
+                ),
+                {"id": artifact},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ServiceFault("not_found", 404)
+        if row["manifest"] is None:
+            raise ServiceFault("content_expired", 410)
+        return dict(row)
+
+    def _available(self, connection: Connection, artifact: UUID) -> dict[str, Any]:
+        row = self._row(connection, artifact)
+        if datetime.now(UTC) >= row["delete_by"]:
+            raise ServiceFault("content_expired", 410)
+        if row["state"] != "available":
+            raise ServiceFault("not_found", 404)
+        validate_record("ArtifactManifest", row["manifest"])
+        manifest = row["manifest"]
+        immutable = dict(manifest, state="receiving")
+        immutable.pop("availableAt", None)
+        metadata = row["origin_metadata"]
+        binding = hashlib.sha256(
+            rfc8785.dumps([immutable, metadata["initialControlRetentionAllowed"]])
+        ).hexdigest()
+        if (
+            binding != row["binding_sha256"]
+            or metadata["retention"] != manifest["retention"]
+            or manifest["artifactRef"].get("sha256") != row["content_sha256"]
+            or manifest["artifactRef"]["artifactId"] != str(artifact)
+            or manifest["artifactRef"]["ownerAgentId"] != self.store.settings.instance_id
+            or manifest["sizeBytes"] != row["size_bytes"]
+            or manifest["contentSha256"] != row["content_sha256"]
+            or manifest["state"] != "available"
+            or datetime.fromisoformat(manifest["retention"]["deleteBy"]) != row["delete_by"]
+        ):
+            raise ServiceFault("artifact_storage_unavailable")
+        return row
+
+    def _slot(self, connection: Connection, ends: datetime) -> UUID:
+        count = connection.execute(
+            text("SELECT count(*) FROM control.artifact_streams")
+        ).scalar_one()
+        if count >= self.limits.concurrent:
+            raise ServiceFault("artifact_capacity", 429)
+        stream = uuid4()
+        connection.execute(
+            text("INSERT INTO control.artifact_streams VALUES (:id,:ends)"),
+            {"id": stream, "ends": ends},
+        )
+        return stream
+
+    def _release(self, stream: UUID) -> None:
+        with self.store.pools.ordinary.begin() as connection:
+            self._lock(connection)
+            connection.execute(
+                text("DELETE FROM control.artifact_streams WHERE stream_id=:id"), {"id": stream}
+            )
+
+    def reconcile(self, identity: AuthenticatedIdentity) -> int:
+        """Remove expired/failed staging phases before releasing their physical quota.
+
+        A live writer is never reclaimed early on process restart. Its fixed
+        deadline fences later commit even if it resumes after cleanup.
+        """
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                self.origins._owner(connection, identity)
+                self._lock(connection)
+                rows = connection.execute(
+                    text(
+                        "SELECT artifact_id,token FROM control.artifacts WHERE "
+                        "(state='failed' AND reserved_bytes>0) OR "
+                        "(state='receiving' AND due_by<=clock_timestamp()) LIMIT 64"
+                    )
+                ).mappings()
+                cleaned = 0
+                for row in rows:
+                    self.volume.remove(row["token"])
+                    connection.execute(
+                        text(
+                            "UPDATE control.artifacts SET state='failed',reserved_bytes=0 "
+                            "WHERE artifact_id=:id"
+                        ),
+                        {"id": row["artifact_id"]},
+                    )
+                    cleaned += 1
+                return cleaned
+        except OSError, SQLAlchemyError:
+            raise ServiceFault("artifact_storage_unavailable") from None
+
+    def _reservation(
+        self,
+        identity: AuthenticatedIdentity,
+        artifact: UUID,
+        size: int,
+        digest: str,
+        media_type: str,
+        classification: str,
+        context: dict[str, Any],
+        delete_by: datetime,
+        consent: bool,
+    ) -> tuple[dict[str, Any], UUID | None]:
+        if (
+            type(artifact) is not UUID
+            or type(size) is not int
+            or not 0 <= size <= self.limits.object_bytes
+            or type(consent) is not bool
+            or delete_by.tzinfo is None
+            or datetime.now(UTC) >= delete_by
+        ):
+            raise ServiceFault("invalid_request", 400)
+        now = datetime.now(UTC)
+        with self.store.pools.ordinary.begin() as connection:
+            self.origins._owner(connection, identity)
+            self._lock(connection)
+            policy, _ = self.origins.policy.current(connection, "policy")
+            prior = connection.execute(
+                text("SELECT artifact_id FROM control.artifacts WHERE artifact_id=:id"),
+                {"id": artifact},
+            ).scalar()
+            old = self._row(connection, artifact) if prior else None
+            retained = old["manifest"]["retention"] if old else None
+            retention = {
+                "originalOwnerId": self.store.settings.owner_id,
+                "collectedAt": retained["collectedAt"] if retained else stamp(now),
+                "deleteBy": stamp(delete_by),
+                "classification": classification,
+                "sourceRefs": [],
+                "sourceDeleteBy": [],
+                "originRefs": [
+                    {
+                        "authorityAgentId": self.store.settings.instance_id,
+                        "artifactId": str(artifact),
+                        "sha256": digest,
+                        "originalOwnerId": self.store.settings.owner_id,
+                    }
+                ],
+                "policyRef": retained["policyRef"] if retained else policy["definitionRef"],
+            }
+            manifest = {
+                "artifactRef": {
+                    "ownerAgentId": self.store.settings.instance_id,
+                    "artifactId": str(artifact),
+                    "sha256": digest,
+                },
+                "sizeBytes": size,
+                "contentSha256": digest,
+                "mediaType": media_type,
+                "context": context,
+                "state": "receiving",
+                "retention": retention,
+                "createdAt": old["manifest"]["createdAt"] if old else stamp(now),
+                "revision": 1,
+            }
+            validate_record("ArtifactManifest", manifest)
+            metadata = {
+                "originRef": retention["originRefs"][0],
+                "retention": retention,
+                "initialControlRetentionAllowed": consent,
+            }
+            encoded = rfc8785.dumps(metadata)
+            binding = hashlib.sha256(rfc8785.dumps([manifest, consent])).hexdigest()
+            if len(encoded) > ORIGIN_METADATA_BYTES or len(rfc8785.dumps(manifest)) > 16384:
+                raise ServiceFault("payload_too_large", 413)
+            if old:
+                if old["binding_sha256"] != binding:
+                    raise ServiceFault("conflict", 409)
+                if old["state"] == "available":
+                    return self._available(connection, artifact), None
+                if old["reserved_bytes"] or old["state"] == "receiving":
+                    raise ServiceFault("artifact_busy", 409)
+            elif connection.execute(
+                text("SELECT 1 FROM control.origin_contents WHERE artifact_id=:id"),
+                {"id": artifact},
+            ).scalar():
+                raise ServiceFault("conflict", 409)
+            used = connection.execute(
+                text("SELECT coalesce(sum(reserved_bytes),0) FROM control.artifacts")
+            ).scalar_one()
+            if used + size > self.limits.agent_bytes:
+                raise ServiceFault("artifact_quota", 429)
+            ends = min(delete_by, now + timedelta(seconds=self.limits.total_seconds))
+            slot = self._slot(connection, ends)
+            token = uuid4()
+            if old:
+                connection.execute(
+                    text(
+                        "UPDATE control.artifacts SET token=:token,state='receiving',"
+                        "reserved_bytes=:size,due_by=:ends WHERE artifact_id=:id"
+                    ),
+                    {"token": token, "size": size, "ends": ends, "id": artifact},
+                )
+            else:
+                charge(connection, 4096, len(encoded) + len(rfc8785.dumps(manifest)))
+                connection.execute(
+                    text(
+                        "INSERT INTO control.artifacts VALUES "
+                        "(:id,:token,:size,:digest,:binding,'receiving',:ends,:delete_by,:size)"
+                    ),
+                    {
+                        "id": artifact,
+                        "token": token,
+                        "size": size,
+                        "digest": digest,
+                        "binding": binding,
+                        "ends": ends,
+                        "delete_by": delete_by,
+                    },
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO payload.artifacts VALUES "
+                        "(:id,CAST(:manifest AS jsonb),CAST(:metadata AS jsonb))"
+                    ),
+                    {
+                        "id": artifact,
+                        "manifest": rfc8785.dumps(manifest).decode(),
+                        "metadata": encoded.decode(),
+                    },
+                )
+            return self._row(connection, artifact), slot
+
+    def put(
+        self,
+        identity: AuthenticatedIdentity,
+        artifact: UUID,
+        source: BinaryIO,
+        *,
+        size: int,
+        sha256: str,
+        media_type: str,
+        classification: str,
+        context: dict[str, Any],
+        delete_by: datetime,
+        allow_minimal_control: bool = False,
+    ) -> dict[str, Any]:
+        """Explicit owner upload from an installed bounded reader; never fetch a URL.
+
+        The adapter must bound blocking source reads (local regular files or a
+        deadline-aware transport). Reads here request at most one fixed chunk.
+        Owner context is a label, not authority to execute or disclose work.
+        """
+        row: dict[str, Any] | None = None
+        slot: UUID | None = None
+        descriptor = -1
+        try:
+            self.reconcile(identity)
+            row, slot = self._reservation(
+                identity,
+                artifact,
+                size,
+                sha256,
+                media_type,
+                classification,
+                context,
+                delete_by,
+                allow_minimal_control,
+            )
+            if slot is None:
+                # A restored manifest without its file cannot acknowledge an
+                # upload. Verify the retained copy within the same stream bounds.
+                with self.open(identity, artifact) as retained:
+                    while retained.read():
+                        pass
+                return cast(dict[str, Any], row["manifest"])
+            descriptor = self.volume.create(row["token"])
+            last, started = time.monotonic(), time.monotonic()
+            received, digest = 0, hashlib.sha256()
+            while True:
+                self._upload_guard(identity, row, started, last)
+                data = source.read(min(self.limits.chunk_bytes, size - received + 1))
+                self._upload_guard(identity, row, started, last)
+                if type(data) is not bytes or len(data) > self.limits.chunk_bytes:
+                    raise ServiceFault("invalid_artifact_chunk", 400)
+                if not data:
+                    break
+                received += len(data)
+                if received > size:
+                    raise ServiceFault("artifact_length_mismatch", 400)
+                digest.update(data)
+                view = memoryview(data)
+                while view:
+                    written = os.write(descriptor, view)
+                    if written <= 0:
+                        raise OSError("short_write")
+                    view = view[written:]
+                last = time.monotonic()
+            if received != size or digest.hexdigest() != sha256:
+                raise ServiceFault("artifact_digest_mismatch", 400)
+            os.fsync(descriptor)
+            self._upload_guard(identity, row, started, last)
+            self.volume.publish(row["token"])
+            with self.store.pools.ordinary.begin() as connection:
+                self.origins._owner(connection, identity)
+                self._lock(connection)
+                current = self._row(connection, artifact)
+                self._receiving(current, row)
+                manifest = current["manifest"]
+                manifest.update(state="available", availableAt=stamp(datetime.now(UTC)))
+                validate_record("ArtifactManifest", manifest)
+                metadata = rfc8785.dumps(current["origin_metadata"])
+                connection.execute(
+                    text(
+                        "INSERT INTO control.origin_contents VALUES "
+                        "(:id,:digest,:metadata,1,:consent)"
+                    ),
+                    {
+                        "id": artifact,
+                        "digest": sha256,
+                        "metadata": hashlib.sha256(metadata).hexdigest(),
+                        "consent": allow_minimal_control,
+                    },
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO payload.origin_contents VALUES "
+                        "(:id,CAST(:metadata AS jsonb),NULL)"
+                    ),
+                    {"id": artifact, "metadata": metadata.decode()},
+                )
+                connection.execute(
+                    text(
+                        "UPDATE payload.artifacts SET manifest=CAST(:manifest AS jsonb)"
+                        " WHERE artifact_id=:id"
+                    ),
+                    {"id": artifact, "manifest": rfc8785.dumps(manifest).decode()},
+                )
+                connection.execute(
+                    text("UPDATE control.artifacts SET state='available' WHERE artifact_id=:id"),
+                    {"id": artifact},
+                )
+                # Account origin identity and its separately excluded provenance.
+                charge(connection, 2048, len(metadata))
+            return cast(dict[str, Any], manifest)
+        except OSError, SQLAlchemyError:
+            raise ServiceFault("artifact_storage_unavailable") from None
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+            if slot is not None and row is not None:
+                # If commit acknowledgement was lost, re-read before removing: an
+                # available manifest always wins over speculative local rollback.
+                self._finish(row, slot)
+
+    @staticmethod
+    def _receiving(current: dict[str, Any], original: dict[str, Any]) -> None:
+        if (
+            current["token"] != original["token"]
+            or current["state"] != "receiving"
+            or datetime.now(UTC) >= current["due_by"]
+            or datetime.now(UTC) >= current["delete_by"]
+        ):
+            raise ServiceFault("artifact_expired", 410)
+
+    def _upload_guard(
+        self, identity: AuthenticatedIdentity, row: dict[str, Any], started: float, last: float
+    ) -> None:
+        if (
+            time.monotonic() - started >= self.limits.total_seconds
+            or time.monotonic() - last >= self.limits.idle_seconds
+        ):
+            raise ServiceFault("artifact_expired", 410)
+        with self.store.pools.ordinary.begin() as connection:
+            self.origins._owner(connection, identity)
+            self._receiving(self._row(connection, row["artifact_id"]), row)
+            self.origins.policy.current(connection, "policy")
+
+    def _finish(self, row: dict[str, Any], slot: UUID) -> None:
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                current = self._row(connection, row["artifact_id"])
+                if current["token"] == row["token"] and current["state"] != "available":
+                    self.volume.remove(row["token"])
+                    connection.execute(
+                        text(
+                            "UPDATE control.artifacts SET state='failed',"
+                            "reserved_bytes=0 WHERE artifact_id=:id"
+                        ),
+                        {"id": row["artifact_id"]},
+                    )
+                connection.execute(
+                    text("DELETE FROM control.artifact_streams WHERE stream_id=:id"), {"id": slot}
+                )
+        except OSError, SQLAlchemyError:
+            # Preserve reservation on uncertain cleanup; reconcile after fixed expiry.
+            raise ServiceFault("artifact_storage_unavailable") from None
+
+    def manifest(self, identity: AuthenticatedIdentity, artifact: UUID) -> dict[str, Any]:
+        """Inspect only a committed owner-private manifest, including after runtime restart."""
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                self.origins._owner(connection, identity)
+                return cast(dict[str, Any], self._available(connection, artifact)["manifest"])
+        except SQLAlchemyError:
+            raise ServiceFault("artifact_storage_unavailable") from None
+
+    def open(self, identity: AuthenticatedIdentity, artifact: UUID) -> ArtifactReader:
+        """Return a bounded owner stream which reauthenticates at every read boundary."""
+
+        def guard() -> None:
+            self.manifest(identity, artifact)
+
+        return self.open_disclosure(artifact, guard)
+
+    def open_disclosure(self, artifact: UUID, guard: Callable[[], None]) -> ArtifactReader:
+        """Installed broker-only seam; guard must enforce its durable exact dispatch claim.
+
+        This callable is trusted installed code, never a received worker/peer
+        assertion. The application does not expose it through HTTP or a public URL.
+        """
+        slot = None
+        try:
+            guard()
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                row = self._available(connection, artifact)
+                ends = min(
+                    row["delete_by"],
+                    datetime.now(UTC) + timedelta(seconds=self.limits.total_seconds),
+                )
+                slot = self._slot(connection, ends)
+            descriptor = self.volume.open(row["token"])
+            if os.fstat(descriptor).st_size != row["size_bytes"]:
+                os.close(descriptor)
+                raise OSError("length_changed")
+            return ArtifactReader(self, row, slot, descriptor, ends, guard)
+        except OSError, SQLAlchemyError:
+            if slot:
+                self._release(slot)
+            raise ServiceFault("artifact_storage_unavailable") from None
+
+
+class ArtifactReader:
+    """Release a bounded chunk only after current guard checks on both sides of disk I/O."""
+
+    def __init__(
+        self,
+        store: ArtifactStore,
+        row: dict[str, Any],
+        slot: UUID,
+        descriptor: int,
+        ends: datetime,
+        guard: Callable[[], None],
+    ) -> None:
+        """Own a single pool slot and descriptor until completion or explicit close."""
+        self.store, self.row, self.slot, self.fd = store, row, slot, descriptor
+        self.ends, self.guard = ends, guard
+        self.position = 0
+        self.last = time.monotonic()
+        self.started = self.last
+        self.digest = hashlib.sha256()
+
+    @property
+    def retention(self) -> dict[str, Any]:
+        """Guard private provenance like content bytes."""
+        self._guard()
+        return cast(dict[str, Any], dict(self.row["manifest"]["retention"]))
+
+    @property
+    def complete(self) -> bool:
+        """Report byte handoff only, separately from remote input acknowledgement."""
+        return self.position == int(self.row["size_bytes"])
+
+    def _guard(self) -> None:
+        if (
+            self.fd < 0
+            or datetime.now(UTC) >= self.ends
+            or time.monotonic() - self.last >= self.store.limits.idle_seconds
+            or time.monotonic() - self.started >= self.store.limits.total_seconds
+        ):
+            raise ServiceFault("artifact_expired", 410)
+        started = time.monotonic()
+        self.guard()
+        with self.store.store.pools.ordinary.begin() as connection:
+            self.store._available(connection, self.row["artifact_id"])
+        if (
+            time.monotonic() - started >= 5
+            or datetime.now(UTC) >= self.ends
+            or time.monotonic() - self.last >= self.store.limits.idle_seconds
+            or time.monotonic() - self.started >= self.store.limits.total_seconds
+        ):
+            raise ServiceFault("authority_expired", 403)
+
+    def read(self, size: int = 65536) -> bytes:
+        """Never return a byte after known expiry, consent withdrawal or membership change."""
+        if type(size) is not int or not 1 <= size <= self.store.limits.chunk_bytes:
+            raise ServiceFault("invalid_request", 400)
+        try:
+            self._guard()
+            data = os.read(self.fd, min(size, self.row["size_bytes"] - self.position))
+            self._guard()
+            if not data and not self.complete:
+                raise ServiceFault("artifact_storage_unavailable")
+            self.digest.update(data)
+            self.position += len(data)
+            if self.complete and self.digest.hexdigest() != self.row["content_sha256"]:
+                raise ServiceFault("artifact_digest_mismatch", 409)
+            self.last = time.monotonic()
+            return data
+        except OSError:
+            self.close()
+            raise ServiceFault("artifact_storage_unavailable") from None
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """Release stream capacity; persisted objects retain their storage charge."""
+        if self.fd >= 0:
+            os.close(self.fd)
+            self.fd = -1
+            self.store._release(self.slot)
+
+    def __enter__(self) -> ArtifactReader:
+        """Make cleanup explicit even when an adapter stops reading early."""
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        """Close without treating partial handoff as delivery."""
+        self.close()

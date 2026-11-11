@@ -197,7 +197,7 @@ class DisclosureStore:
         if now >= row["expires_at"]:
             row["state"] = "expired"
         else:
-            source = self.origins.load(connection, row["origin_artifact_id"])
+            source = self.origins.describe(connection, row["origin_artifact_id"])
             if (
                 not source.control_retention_allowed
                 or source.revision != row["origin_revision"]
@@ -278,7 +278,7 @@ class DisclosureStore:
                     retained = self._load(connection, existing["disclosure_id"])
                     self._advance(connection, retained)
                     return self._record(retained)
-                source = self.origins.load(connection, UUID(origin["artifactId"]))
+                source = self.origins.describe(connection, UUID(origin["artifactId"]))
                 if source.origin_ref != origin or not source.control_retention_allowed:
                     raise ServiceFault("retention_not_authorised", 403)
                 now = datetime.now(UTC)

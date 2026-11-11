@@ -1,0 +1,129 @@
+# Bounded retained artifacts
+
+Ticket [26](../../.scratch/framework-implementation/issues/26-bounded-artifact-streaming.md)
+implements an installed storage/transfer compatibility seam. An application must
+explicitly install `ArtifactStore` for one private agent volume and database.
+There are no public artifact HTTP routes, public URLs, remote URL fetching, or
+native-login artifact transport in this slice. The installed `artifact_cli.execute`
+adapter exercises explicit owner `put/get` file operations without exporting or
+forwarding agent credentials. Production adapters and integrated deployments
+remain qualification work.
+
+## Private upload and read
+
+The operator creates an existing directory owned by the runtime UID with mode
+0700 on its private encrypted storage. `PrivateVolume` pins that directory by file
+descriptor and refuses a symlink root. Operators must dedicate it to the same
+agent database across restarts; changing it does not recover missing objects.
+Mode/UID checks do not establish physical encryption or device durability.
+
+`ArtifactStore.put` authenticates the current owner with
+`owner:artifact:manage`, requires an active owner policy, and registers original
+opaque bytes under that owner. The execution context is a validated label, not
+permission to execute work. Only original local uploads are supported by this
+adapter. Derived data must use its installed provenance-aware ingestion adapter;
+peers cannot assert original ownership or choose retention through this API.
+The separate `allow_minimal_control` consent defaults to false, preventing peer
+disclosure until the original authority permits its control-retention terms.
+
+```text
+reserve declared bytes + transfer slot under the database admission lock
+  → exclusively create private generated staging object
+  → accept bounded opaque chunks under current owner and fixed deadlines
+  → verify exact length and SHA-256; fsync file
+  → rename and fsync directory
+  → durably commit manifest + original identity/provenance
+  → allow guarded reads
+```
+
+An exact existing identity is idempotent; changed bytes, size, context, media
+type, classification, retention or initial consent conflict. Retries never
+refresh collection time. Incomplete objects return not-found. Expired content
+returns expired even if its file remains. Missing/unsafe storage returns a safe
+unavailable outcome. No upload acknowledgement marks a task input delivered or
+makes a task ready automatically.
+
+`ArtifactStore.open/manifest` require the current owner. `OriginStore.describe`
+can resolve large-object provenance for original-authority decisions without
+loading bytes. Inline consumers still use `OriginStore.load`, which refuses
+file-backed objects rather than substituting empty input. Manifests and origin
+provenance remain in excluded payload tables; control tables retain only safe
+identity, digest, quota and lifecycle markers.
+
+## Disclosure
+
+An installed `DisclosureBroker` may receive `artifacts=ArtifactStore(...)`.
+Its existing authenticated context adapter still defines the exact permissible
+artifact, action, recipient, purpose and original task/goal authority. It prepares
+and claims original decisions using pinned TLS/DPoP clients and persists a
+non-reclaimable local dispatch claim before opening the file. There is no new
+portable permission or caller-selected endpoint.
+
+Every read rechecks all original authorities, memberships, current policy,
+consent, context, action claim, retention and task/input/disclosure deadline.
+A guard older than five seconds cannot release bytes. Checks run before and
+after local file I/O, including on a slow guard. No bytes are released while idle;
+the next read rechecks authority and idle/total deadlines. Known withdrawal
+blocks the next byte. Previous bytes cannot be recalled.
+
+The installed target transport uses the recipient's original-authority claim and
+verification interface. Recipient claims alone cannot replay a consumed sender
+action. A partial or uncertain dispatch requires ordinary current retry authority
+and a fresh action/disclosure decision; the object identity may remain stable.
+A delivered sender receipt describes byte handoff, not remote durable commit,
+input delivery, execution, or deletion. The target transport must verify and
+commit its own received object before acknowledging durable input.
+
+## Bounds, faults and restart
+
+`ArtifactLimits` defaults to the approved data profile and allows tighter
+installed bounds only:
+
+| Bound | Default maximum |
+| --- | --- |
+| Object | 64 MiB |
+| Agent reserved + retained bytes | 1 GiB |
+| Upload + download streams together | 2 |
+| Chunk | 64 KiB |
+| Idle / total transfer | 30 / 120 seconds |
+
+Database reservations coordinate independent store instances. Transfers use the
+ordinary bounded database pool, leaving the control pool available. Transport
+adapters must bound blocking source reads; the compatibility CLI reads only
+explicit local regular files and bounds its preliminary hash pass too.
+No content parsing, archive extraction, code/serialized-object loading or
+automatic execution occurs here. Opaque file tokens are generated by the
+runtime, not derived from artifact IDs, labels or media types. No-follow,
+regular-file, UID, link-count and mode checks prevent symlink/device selection.
+
+A failed transfer removes both possible filesystem phases before releasing byte
+quota. Uncertain database/storage failure retains reservations. Owner-authorised
+`reconcile` removes up to 64 expired/failed staging objects per call, preserving
+live writers until their fixed deadline. Restart does not extend that deadline.
+A writer whose object was reclaimed cannot later commit. The 120-second
+reservation expiry is within the 900-second partial-cleanup reference bound when
+the installed operator invokes reconciliation. It is not a background cleanup
+service. Available expired objects keep their storage charge until the later
+retention service observes physical removal (ticket 29).
+
+Operator migration `0021_artifacts` adds the journal, excluded manifests and
+bounded stream slots, plus nullable inline bytes for registered external
+objects. Existing runtime roles need the explicit updated operator grants.
+Old binaries fail the schema probe. Migrations do not downgrade or silently
+remove retained data.
+
+## Verification and remaining gates
+
+The acceptance mapping and exact results live in
+[evidence/26](../../.scratch/framework-implementation/evidence/26/qualification.json).
+The public installed seams exercise original-owner upload/read/CLI, bounded
+concurrent reservations, incomplete-object denial, immutable identities,
+file-backed broker handoff, live withdrawal, disk/SQL faults and abrupt process
+exit/restart. Existing disclosure and policy regressions retain their independent
+TLS/DPoP/role/authority coverage.
+
+This is local component compatibility evidence. Production artifact ingress,
+receiver input acknowledgement, provenance-aware derived-file ingestion, physical
+encryption, restricted parsing, cleanup scheduling, supported topologies,
+hostile isolation, workloads, soak and release gates remain independently
+required; no result here establishes those gates.

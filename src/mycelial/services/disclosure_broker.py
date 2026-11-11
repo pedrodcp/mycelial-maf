@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import Any, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, cast
 from uuid import UUID, uuid4
 
 import rfc8785
@@ -35,6 +35,9 @@ from mycelial.services.peer_access import require_peer
 from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
+
+if TYPE_CHECKING:
+    from mycelial.services.artifacts import ArtifactStore
 
 DECISION_RESERVE_BYTES = 65536
 SEND_CONTROL_BYTES = 8192
@@ -225,7 +228,31 @@ class DisclosureRecipient:
         return ends
 
 
-class DisclosureStream:
+class DisclosureStream(Protocol):
+    """Expose only bounded guarded bytes/provenance to an installed recipient transport."""
+
+    position: int
+
+    @property
+    def retention(self) -> dict[str, Any]:
+        """Return guarded original-authority provenance."""
+        ...
+
+    @property
+    def complete(self) -> bool:
+        """Report whether every declared byte was handed off."""
+        ...
+
+    def read(self, size: int = CHUNK_BYTES) -> bytes:
+        """Return at most one chunk after fresh authority checks."""
+        ...
+
+    def close(self) -> None:
+        """Release transport resources without granting another dispatch."""
+        ...
+
+
+class InlineDisclosureStream:
     """Hand off bounded immutable bytes only after a fresh guard at each read boundary."""
 
     def __init__(self, data: bytes, retention: dict[str, Any], guard: Callable[[], None]) -> None:
@@ -252,6 +279,9 @@ class DisclosureStream:
         data = self._data[self.position : self.position + size]
         self.position += len(data)
         return data
+
+    def close(self) -> None:
+        """Inline streams own no descriptors or transfer-pool reservations."""
 
 
 @dataclass(frozen=True)
@@ -285,9 +315,11 @@ class DisclosureBroker:
         authority: LiveAuthority | None = None,
         context_authority: ContextAuthority | None = None,
         compatibility_only: bool = False,
+        artifacts: ArtifactStore | None = None,
     ) -> None:
         """Remain closed until an installed caller supplies authenticated current context."""
         self.store, self.target, self.authority = store, target, authority
+        self.artifacts = artifacts
         self.context_authority, self.compatibility_only = context_authority, compatibility_only
         self.authorities = AuthorityClients(clients)
         self.origins, self.policy, self.approvals = (
@@ -411,13 +443,13 @@ class DisclosureBroker:
             check_disk(connection, dispatch=True)
         if row["artifact_id"] not in scope.artifact_ids or body["purpose"] not in scope.purposes:
             raise ServiceFault("context_unavailable", 403)
-        source = self.origins.load(connection, row["artifact_id"])
+        source = self.origins.describe(connection, row["artifact_id"])
         if (
             body["purpose"] not in scope.purposes
             or body["context"] != scope.context
             or body["authorityStartedAt"] != _timestamp(scope.started_at)
             or body["recipientAgentId"] != str(scope.recipient_agent_id)
-            or body["dataSha256"] != hashlib.sha256(source.data).hexdigest()
+            or body["dataSha256"] != source.origin_ref["sha256"]
             or body["retentionSha256"] != _digest(source.retention)
             or not source.control_retention_allowed
         ):
@@ -482,7 +514,7 @@ class DisclosureBroker:
                 scope = self._scope(connection, session)
                 if artifact not in scope.artifact_ids or purpose not in scope.purposes:
                     raise ServiceFault("context_unavailable", 403)
-                source = self.origins.load(connection, artifact)
+                source = self.origins.describe(connection, artifact)
                 existing = connection.execute(
                     text("SELECT action_id FROM control.disclosure_sends WHERE action_id=:id"),
                     {"id": action},
@@ -506,7 +538,7 @@ class DisclosureBroker:
                     "recipientAgentId": str(scope.recipient_agent_id),
                     "context": bounded_model(scope.context),
                     "authorityStartedAt": _timestamp(scope.started_at),
-                    "dataSha256": hashlib.sha256(source.data).hexdigest(),
+                    "dataSha256": source.origin_ref["sha256"],
                     "retentionSha256": _digest(source.retention),
                     "purpose": purpose,
                     "deleteBy": source.retention["deleteBy"],
@@ -696,8 +728,16 @@ class DisclosureBroker:
                     if datetime.now(UTC) >= min(ends, remote_ends.expires_at, local_ends):
                         raise ServiceFault("authority_expired", 403)
 
-            stream = DisclosureStream(content.data, content.retention, guard)
+            # Claim and guard construction precede file I/O. Stream-open failure
+            # is a failed consumed dispatch, never permission to retry this action.
+            stream: DisclosureStream | None = None
             try:
+                if content.external:
+                    if self.artifacts is None:
+                        raise ServiceFault("artifact_stream_unavailable", 403)
+                    stream = self.artifacts.open_disclosure(content.artifact_id, guard)
+                else:
+                    stream = InlineDisclosureStream(content.data, content.retention, guard)
                 guard()
                 if self.target is None:
                     raise ServiceFault("execution_boundary_unavailable", 403)
@@ -705,7 +745,10 @@ class DisclosureBroker:
                 outcome = "delivered" if stream.complete else "unknown"
             except Exception:
                 # No exception or untrusted/private payload escapes through receipts.
-                outcome = "not_sent" if stream.position == 0 else "unknown"
+                outcome = "not_sent" if stream is None or stream.position == 0 else "unknown"
+            finally:
+                if stream is not None:
+                    stream.close()
             with self.store.pools.ordinary.begin() as connection:
                 self.origins.lock(connection)
                 connection.execute(

@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 24
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed; implementation in progress on `codex/26-bounded-artifact-streaming`.
+Updated: 2026-11-11
 
 **What to build:** An authorised caller can upload, disclose and retrieve identified retained artifacts through bounded streams without exposing incomplete content or selecting host resources.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-11: Claimed after tickets 24/25 integrated. User authorised recommended boundaries and stop at PR creation. Seams: installed owner storage/CLI adapter and existing exact-action disclosure broker with private file-backed streams; real PostgreSQL/Keycloak compatibility qualification. Production HTTP artifact routes, remote native-login CLI transport, physical encryption qualification and later retention/release gates remain separate. Review base: `d0026a4`.
