@@ -266,3 +266,40 @@ def test_policy_decline_and_network_uncertainty_are_not_provider_failures(
                 delete_by=now + timedelta(minutes=1),
             )
         assert sample["outcome"] == state and sample["attribution"] == expected
+
+
+def test_validation_retries_keep_distinct_attempts_without_recounting_transport(
+    environment: Environment, checks: Any
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from tests.integration.test_validation_postgres import pin
+
+    e, now = environment, datetime.now(UTC)
+    journal, _ = pin(e, checks, expression="1/0")
+    identifier, request = UUID(journal["validationId"]), uuid4()
+    binding = journal["binding"]
+    parameters: dict[str, Any] = dict(
+        contract=binding["contractRef"],
+        request=request,
+        provider_state="completed",
+        attribution="unknown",
+        task=binding["taskRef"],
+        requested_at=now - timedelta(seconds=2),
+        accepted_at=now - timedelta(seconds=1),
+        settled_at=now,
+        delete_by=now + timedelta(days=1),
+        validation=identifier,
+    )
+    performance = PerformanceStore(e.store.store)
+    samples = []
+    for _ in range(2):
+        checks[0].execute(identifier)
+        with e.pools.ordinary.begin() as connection:
+            sample = performance.observe(connection, **parameters)
+            assert performance.observe(connection, **parameters) == sample
+            samples.append(sample)
+    assert samples[0]["sampleId"] != samples[1]["sampleId"]
+    assert samples[0]["validationAttemptId"] != samples[1]["validationAttemptId"]
+    assert all(s["reasonCode"] == "execution_error" for s in samples)

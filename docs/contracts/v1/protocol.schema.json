@@ -6127,6 +6127,9 @@
             "failed",
             "unverified"
           ]
+        },
+        "validationAttemptId": {
+          "$ref": "#/$defs/Id"
         }
       },
       "required": [

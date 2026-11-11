@@ -96,6 +96,7 @@ class PerformanceStore:
         accepted_at: datetime | None = None,
         settled_at: datetime | None = None,
         validation: UUID | None = None,
+        reason_code: str | None = None,
     ) -> dict[str, Any]:
         """Record installed authenticated observations, never accept peer-supplied scores.
 
@@ -129,6 +130,8 @@ class PerformanceStore:
                 raise ServiceFault("performance_contract_mismatch", 409)
         self.goals.lock(connection)
         schema, application = "unverified", "unverified"
+        validation_attempt = None
+        check_reason = None
         if validation is not None:
             from mycelial.services.validation import ValidationStore
 
@@ -139,6 +142,8 @@ class PerformanceStore:
             latest = journal["attempts"][-1] if journal["attempts"] else {}
             schema = latest.get("schemaState", "unverified")
             application = latest.get("state", "unverified")
+            validation_attempt = latest.get("invocationId")
+            check_reason = latest.get("reason")
         # Uncertain transport and requester checks cannot establish provider fault.
         if provider_state == "unknown":
             attribution = "unknown"
@@ -151,6 +156,33 @@ class PerformanceStore:
                 if schema == "failed" or application == "failed"
                 else "completed_unverified"
             )
+        reason = reason_code or check_reason or outcome
+        if reason not in {
+            "declined",
+            "completed_validated",
+            "completed_unverified",
+            "rejected_result",
+            "failed",
+            "cancelled",
+            "expired",
+            "unknown",
+            "busy",
+            "contract_unavailable",
+            "policy_denied",
+            "deadline_elapsed",
+            "invalid_request",
+            "checked",
+            "rejected",
+            "schema_invalid",
+            "schema_error",
+            "no_validator",
+            "execution_error",
+            "invalid_output",
+            "check_unverified",
+            "interrupted",
+            "authority_or_evidence_changed",
+        }:
+            raise ServiceFault("invalid_request", 400)
         binding_record: dict[str, Any] = dict(
             observerAgentId=self.store.settings.instance_id,
             contractRef=contract,
@@ -163,18 +195,27 @@ class PerformanceStore:
             requestedAt=timestamp(requested_at),
             # Preserve the supplied bound in the fingerprint; retries do not refresh it.
             deleteBy=timestamp(delete_by),
-            reasonCode=outcome,
+            reasonCode=reason,
         )
         for key, value in (
             ("taskRef", task),
             ("acceptedAt", timestamp(accepted_at) if accepted_at else None),
             ("settledAt", timestamp(settled_at) if settled_at else None),
             ("validationId", str(validation) if validation else None),
+            ("validationAttemptId", validation_attempt),
         ):
             if value is not None:
                 binding_record[key] = value
         lineage = hashlib.sha256(
-            rfc8785.dumps([contract, str(request), task, str(validation) if validation else None])
+            rfc8785.dumps(
+                [
+                    contract,
+                    str(request),
+                    task,
+                    str(validation) if validation else None,
+                    validation_attempt,
+                ]
+            )
         ).hexdigest()
         fingerprint = hashlib.sha256(rfc8785.dumps(binding_record)).hexdigest()
         existing = (

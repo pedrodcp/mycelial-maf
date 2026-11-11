@@ -23,12 +23,13 @@ provider failure. The observer supplies attributed failures only from trusted
 causal evidence; peer reason strings never become attribution.
 
 Samples are immutable, scoped to exact provider/capability/contract and deduplicated
-by request/task/validation lineage. Record settled observations once; transport
+by request/task/validation lineage, including the actual validator invocation. Record settled observations once; transport
 retries return the same sample. Different requests remain distinct attempts. A
 changed observation with the same lineage is a conflict. The first receipt clamps
 history to 30 days or the caller's earlier permitted bound; retries cannot refresh
 it. Expired samples are excluded from reads and ranking. Physical cleanup belongs
-to ticket 29. Safe metadata contains no raw results, private criteria or errors.
+to ticket 29. Safe metadata contains no raw results, private criteria or errors. Structured safe reasons remain distinct from causal
+attribution; free-form peer messages and private check details are excluded.
 
 `PerformanceStore.rank` is an optional installed proposal boundary. The caller
 supplies at most three already eligible exact contracts and a live authority guard.

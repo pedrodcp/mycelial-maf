@@ -1046,6 +1046,7 @@ class WorkRequester:
                             request=current["request_id"],
                             provider_state="declined",
                             attribution="unknown",
+                            reason_code=decision["decline"]["code"],
                             requested_at=requested,
                             delete_by=requested + timedelta(days=30),
                         )
