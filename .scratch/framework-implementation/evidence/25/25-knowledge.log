@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 13 items
+
+tests/integration/test_knowledge_postgres.py::test_owner_sdk_reads_provenance_without_values_and_restart_survives PASSED [  7%]
+tests/integration/test_knowledge_postgres.py::test_racing_duplicate_receipt_is_immutable PASSED [ 15%]
+tests/integration/test_knowledge_postgres.py::test_conflict_blocks_and_only_explicit_trusted_supersession_resolves PASSED [ 23%]
+tests/integration/test_knowledge_postgres.py::test_explicit_source_precedence_resolves_without_erasing_conflict PASSED [ 30%]
+tests/integration/test_knowledge_postgres.py::test_unverified_future_and_stale_evidence_block_dependent_use[peer_report-True-0] PASSED [ 38%]
+tests/integration/test_knowledge_postgres.py::test_unverified_future_and_stale_evidence_block_dependent_use[local_check-False-0] PASSED [ 46%]
+tests/integration/test_knowledge_postgres.py::test_unverified_future_and_stale_evidence_block_dependent_use[external_adapter-True--60] PASSED [ 53%]
+tests/integration/test_knowledge_postgres.py::test_unverified_future_and_stale_evidence_block_dependent_use[local_check-True-301] PASSED [ 61%]
+tests/integration/test_knowledge_postgres.py::test_freshness_expires_before_retention PASSED [ 69%]
+tests/integration/test_knowledge_postgres.py::test_expired_and_missing_values_remain_explicit PASSED [ 76%]
+tests/integration/test_knowledge_postgres.py::test_schema_and_owner_denials_prevent_ingestion PASSED [ 84%]
+tests/integration/test_knowledge_postgres.py::test_http_agent_denial_and_cursor_binding PASSED [ 92%]
+tests/integration/test_knowledge_postgres.py::test_storage_failure_does_not_acknowledge_observation PASSED [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/25-knowledge.xml -
+======================== 13 passed in 65.29s (0:01:05) =========================

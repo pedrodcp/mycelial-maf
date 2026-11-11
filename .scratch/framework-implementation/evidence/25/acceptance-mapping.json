@@ -1,0 +1,37 @@
+{
+  "ticket": 25,
+  "acceptanceIds": {
+    "A15": {
+      "scope": "Owner/agent-scoped persistent observation provenance, authenticated bounded inspection and separately retained values behind a replaceable reader/decision interface",
+      "tests": [
+        "tests/test_knowledge.py::test_sdk_rejects_observations_from_another_agent_or_requested_identity",
+        "tests/integration/test_knowledge_postgres.py::test_owner_sdk_reads_provenance_without_values_and_restart_survives",
+        "tests/integration/test_knowledge_postgres.py::test_http_agent_denial_and_cursor_binding",
+        "tests/integration/test_knowledge_postgres.py::test_schema_and_owner_denials_prevent_ingestion",
+        "tests/integration/test_knowledge_postgres.py::test_racing_duplicate_receipt_is_immutable",
+        "tests/integration/test_knowledge_postgres.py::test_storage_failure_does_not_acknowledge_observation"
+      ]
+    },
+    "A71": {
+      "scope": "Source-time freshness distinct from retention, peer claims remain unverified, explicit source precedence/trusted correction, unresolved or missing evidence blocks dependent planning",
+      "tests": [
+        "tests/test_knowledge.py::test_old_receipt_and_future_source_time_cannot_refresh_evidence",
+        "tests/integration/test_knowledge_postgres.py::test_conflict_blocks_and_only_explicit_trusted_supersession_resolves",
+        "tests/integration/test_knowledge_postgres.py::test_explicit_source_precedence_resolves_without_erasing_conflict",
+        "tests/integration/test_knowledge_postgres.py::test_unverified_future_and_stale_evidence_block_dependent_use",
+        "tests/integration/test_knowledge_postgres.py::test_freshness_expires_before_retention",
+        "tests/integration/test_knowledge_postgres.py::test_expired_and_missing_values_remain_explicit",
+        "tests/integration/test_knowledge_postgres.py::test_missing_correction_does_not_resurrect_superseded_evidence",
+        "tests/integration/test_knowledge_postgres.py::test_missing_and_ambiguous_knowledge_block_real_planning"
+      ]
+    }
+  },
+  "boundaries": [
+    "Installed owner-approved fact types and trusted adapters; no production domain source adapter is automatically installed",
+    "Observation evidence cannot replace live identity, policy, disclosure, provider validation or authoritative external-system checks",
+    "Metadata-only owner inspection; artifact streaming and requester-controlled validation belong to tickets 26/27",
+    "Immediate expiry denies use; physical cleanup/deletion reporting/backups remain tickets 29-31",
+    "Restart case reconstructs stores against retained PostgreSQL state; it does not qualify host restart or topology recovery",
+    "Local Linux component compatibility is not supported-topology, sandbox, workload, soak or release qualification"
+  ]
+}
