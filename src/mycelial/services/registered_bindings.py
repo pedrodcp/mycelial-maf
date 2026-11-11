@@ -7,7 +7,7 @@ transaction. An identifier alone never grants read, disclosure or task authority
 from __future__ import annotations
 
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -20,6 +20,31 @@ from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
+
+
+def _role(kind: str) -> str:
+    roles = {"broker_action": "input", "broker_result": "result", "plan_body": "input"}
+    if kind not in roles:
+        raise ServiceFault("registered_content_required", 403)
+    return roles[kind]
+
+
+def _role_bound(
+    store: ControlStore, connection: Connection, role: str, collected: datetime
+) -> datetime:
+    seconds = connection.execute(
+        text(
+            "SELECT CASE WHEN :role='input' THEN input_seconds ELSE result_seconds END "
+            "FROM control.retention_policy WHERE singleton"
+        ),
+        {"role": role},
+    ).scalar_one()
+    local = (
+        store.settings.input_retention_seconds
+        if role == "input"
+        else store.settings.result_retention_seconds
+    )
+    return collected + timedelta(seconds=min(local, int(seconds)))
 
 
 def registered_content(
@@ -72,11 +97,14 @@ def bind_journal(
     kind: str,
     key: UUID,
     contents: tuple[RegisteredContent, ...],
+    *,
+    first_collected_at: datetime,
 ) -> None:
     """Bind once; adding registered evidence may tighten but never extend a journal."""
     if not contents or len(contents) > 64:
         raise ServiceFault("registered_content_required", 403)
     identifiers = list(dict.fromkeys(content.artifact_id for content in contents))
+    role = _role(kind)
     until = min(RetentionLedger(store).bound(connection, identifier) for identifier in identifiers)
     previous = (
         connection.execute(
@@ -87,19 +115,33 @@ def bind_journal(
         .one_or_none()
     )
     if previous is not None:
+        if previous["first_collected_at"] is None or previous["content_role"] != role:
+            raise ServiceFault("content_quarantined", 409)
+        first_collected_at = previous["first_collected_at"]
         identifiers = list(dict.fromkeys([*previous["content_ids"], *identifiers]))
         until = min(until, previous["delete_by"])
         if len(identifiers) > 64:
             raise ServiceFault("retention_binding_limit", 429)
     else:
         charge(connection, 3072, 0)
+    until = min(until, _role_bound(store, connection, role, first_collected_at))
+    if until <= datetime.now(UTC):
+        raise ServiceFault("content_expired", 410)
     connection.execute(
         text(
-            "INSERT INTO control.retention_bindings VALUES (:kind,:key,:ids,:until) "
+            "INSERT INTO control.retention_bindings(kind,record_key,content_ids,delete_by,"
+            "first_collected_at,content_role) VALUES (:kind,:key,:ids,:until,:collected,:role) "
             "ON CONFLICT(kind,record_key) DO UPDATE SET content_ids=EXCLUDED.content_ids, "
             "delete_by=least(control.retention_bindings.delete_by,EXCLUDED.delete_by)"
         ),
-        {"kind": kind, "key": str(key), "ids": identifiers, "until": until},
+        {
+            "kind": kind,
+            "key": str(key),
+            "ids": identifiers,
+            "until": until,
+            "collected": first_collected_at,
+            "role": role,
+        },
     )
 
 
@@ -119,10 +161,17 @@ def require_journal(
         .mappings()
         .one_or_none()
     )
-    if quarantined is not None or row is None or not row["content_ids"]:
+    if (
+        quarantined is not None
+        or row is None
+        or not row["content_ids"]
+        or row["first_collected_at"] is None
+        or row["content_role"] != _role(kind)
+    ):
         raise ServiceFault("content_quarantined", 409)
     if min(
         row["delete_by"],
+        _role_bound(store, connection, row["content_role"], row["first_collected_at"]),
         *(
             RetentionLedger(store).bound(connection, identifier)
             for identifier in row["content_ids"]

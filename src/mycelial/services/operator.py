@@ -311,6 +311,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT,UPDATE ON control.deletion_reports TO {role}",
         f"GRANT SELECT,UPDATE ON control.retention_health TO {role}",
         f"GRANT EXECUTE ON FUNCTION control.retention_bound(uuid) TO {role}",
+        f"GRANT SELECT ON control.retention_removals,control.delivery_tombstones TO {role}",
+        f"GRANT EXECUTE ON FUNCTION control.retention_history_bound(timestamptz),"
+        f"control.retention_candidates(),control.cleanup_expired_payloads(integer),"
+        f"control.finish_artifact_cleanup(uuid,uuid) TO {role}",
         f"GRANT SELECT,INSERT ON control.observations TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.selection_cursors TO {role}",
         f"GRANT SELECT,INSERT ON control.result_validations TO {role}",

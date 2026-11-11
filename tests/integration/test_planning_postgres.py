@@ -626,3 +626,60 @@ def test_input_resolver_can_materialise_the_same_digest_and_ignore_media_labels(
     )
     planner.plan(e.identity, identifier)
     assert planner.ready(e.identity, identifier) == ["bounded"]
+
+
+def test_plan_journal_input_role_expires_despite_registered_knowledge_retainer(
+    environment: Environment,
+) -> None:
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.services.origins import OriginStore
+    from mycelial.services.planning import PlanningStore
+    from mycelial.services.store import ControlStore
+
+    e = environment
+    identifier, definition = goal(e)
+    activate_method(e, definition, [step("role_bound")])
+
+    def retain_as_knowledge(
+        encoded: bytes, references: tuple[dict[str, Any], ...], until: datetime
+    ) -> dict[str, Any]:
+        assert not references
+        content = OriginStore(e.store.store).register_original(
+            e.identity,
+            uuid4(),
+            encoded,
+            classification="internal",
+            content_class="knowledge",
+            delete_by=datetime.now(UTC) + timedelta(seconds=30),
+            allow_minimal_control=True,
+        )
+        return dict(
+            ownerAgentId=e.settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+
+    configured = ControlStore(e.pools, e.settings.model_copy(update={"input_retention_seconds": 3}))
+    planner = PlanningStore(GoalStore(configured), retain_plan=retain_as_knowledge)
+    planner.plan(e.identity, identifier)
+    assert planner.ready(e.identity, identifier) == ["role_bound"]
+    used = planner.goals.read(e.identity, identifier)["workBudget"]["revisionsUsed"]
+    time.sleep(3.1)
+    with pytest.raises(ServiceFault, match="content_expired"):
+        PlanningStore(GoalStore(e.store.store)).ready(e.identity, identifier)
+    assert planner.goals.read(e.identity, identifier)["workBudget"]["revisionsUsed"] == used
+    with e.pools.ordinary.begin() as connection:
+        assert (
+            connection.execute(
+                text(
+                    "SELECT bool_and(source_known AND delete_by<=clock_timestamp()) "
+                    "FROM control.retention_candidates() WHERE kind='plan_body' "
+                    "AND record_key=(SELECT attempt_id::text FROM control.plan_runs "
+                    "WHERE goal_id=:goal AND state='active')"
+                ),
+                {"goal": identifier},
+            ).scalar_one()
+            is True
+        )

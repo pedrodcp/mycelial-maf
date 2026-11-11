@@ -103,8 +103,9 @@ def test_owner_pending_cancel_is_revision_bound_and_never_reopens(
         cmd = uuid4()
         requested = client.cancel(identifier, before["revision"], command_id=cmd)
         assert requested["cancellation"]["state"] == "requested"
+        assert requested["cancellation"]["reason"] == "owner_cancelled"
         assert client.cancel(identifier, before["revision"], command_id=cmd) == requested
-        with pytest.raises(ServiceFault, match="conflict"):
+        with pytest.raises(ServiceFault, match="invalid_request"):
             client.cancel(identifier, before["revision"], command_id=cmd, reason="changed")
         with pytest.raises(ServiceFault, match="conflict"):
             client.cancel(identifier, before["revision"], command_id=uuid4())
@@ -135,6 +136,11 @@ def test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop(
     template["payload"] = {
         "taskRef": {"agentId": e.settings.instance_id, "taskId": str(identifier)}
     }
+    # Requester labels cannot forge provider deadline evidence.
+    template["payload"]["reason"] = "deadline_elapsed"
+    with pytest.raises(ServiceFault, match="invalid_request"):
+        e.client.deliver(template)
+    template["payload"]["reason"] = "requester_cancelled"
     receipt = e.client.deliver(template)
     assert receipt["state"] == "recorded"
     assert e.client.deliver(template) == receipt
@@ -149,6 +155,8 @@ def test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop(
             break
         time.sleep(0.5)
     assert view["cancellation"]["state"] == "confirmed"
+    assert view["cancellation"]["reason"] == "requester_cancelled"
+    assert view["lifecycle"] == "cancelled"
 
 
 @pytest.mark.parametrize("work_environment", [60], indirect=True)

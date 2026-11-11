@@ -213,8 +213,8 @@ class WorkStore:
         if row is None:
             raise ServiceFault("not_found", 404)
         result = dict(row)
-        result["delete_by"] = content_expiry(
-            self.store.settings, "input", result["received_at"], result["delete_by"]
+        result["delete_by"] = self._content_expiry(
+            connection, "input", result["received_at"], result["delete_by"]
         )
         if datetime.now(UTC) >= result["delete_by"]:
             # Retain the accepted/non-accepted decision independently; expired
@@ -357,16 +357,40 @@ class WorkStore:
             },
         )
 
-    def input_expiry(self, row: dict[str, Any]) -> datetime | None:
+    def _content_expiry(
+        self, connection: Connection, content_class: str, collected: datetime, until: datetime
+    ) -> datetime:
+        """Clamp runtime policy to the current trusted operator profile and original clock."""
+        profile = (
+            connection.execute(
+                text(
+                    "SELECT input_seconds,result_seconds,knowledge_seconds "
+                    "FROM control.retention_policy"
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if profile is None or content_class not in {"input", "result", "knowledge"}:
+            raise ServiceFault("retention_unavailable")
+        seconds = profile[content_class + "_seconds"]
+        if type(seconds) is not int or seconds <= 0:
+            raise ServiceFault("retention_unavailable")
+        return min(
+            content_expiry(self.store.settings, content_class, collected, until),
+            collected + timedelta(seconds=seconds),
+        )
+
+    def input_expiry(self, connection: Connection, row: dict[str, Any]) -> datetime | None:
         """Recheck first-receipt local retention without resetting inherited source bounds."""
         until, collected = row["input_delete_by"], row["input_collected_at"]
         if until is None or collected is None:
             return None
-        return content_expiry(self.store.settings, "input", collected, until)
+        return self._content_expiry(connection, "input", collected, until)
 
     def _advance_task(self, connection: Connection, row: dict[str, Any]) -> None:
         view, now = row["record"], datetime.now(UTC)
-        until = self.input_expiry(row)
+        until = self.input_expiry(connection, row)
         if until is not None:
             row["input_delete_by"] = until
         if view["lifecycle"] != "open":
@@ -462,7 +486,8 @@ class WorkStore:
                 self.store, connection, identity, "peer:task:cancel", agent=message["senderAgentId"]
             )
             row = self._task_row(connection, sender, UUID(payload["taskRef"]["taskId"]))
-            self.cancellation.request(connection, row, payload.get("reason", "requester_cancelled"))
+            # Wire labels cannot establish provider expiry or retain private explanations.
+            self.cancellation.request(connection, row, "requester_cancelled")
             return self._receipt(connection, identity, content, safety=True)
 
     def _receive_withdrawal(
@@ -607,8 +632,8 @@ class WorkStore:
             # Receipt expiry limits transfer, not already-retained input use.
             # Preserve the earliest actual content-retention bound instead.
             collected = datetime.now(UTC)
-            deletion = content_expiry(
-                self.store.settings,
+            deletion = self._content_expiry(
+                connection,
                 "input",
                 collected,
                 min(
@@ -764,8 +789,8 @@ class WorkStore:
                         "disclosure_receipt_id": receipt,
                         "received_at": now,
                         "accept_ends_at": ends,
-                        "delete_by": content_expiry(
-                            self.store.settings,
+                        "delete_by": self._content_expiry(
+                            connection,
                             "input",
                             now,
                             datetime.fromisoformat(permission.offer.binding["deleteBy"]),

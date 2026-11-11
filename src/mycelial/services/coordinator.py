@@ -12,6 +12,7 @@ import hashlib
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -23,6 +24,7 @@ from mycelial.services.authority import LiveAuthority
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.delivery import DeliveryStore, reserve_queue
+from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
@@ -141,13 +143,24 @@ class DeliveryCoordinator:
                             "SELECT i.receipt_id,i.principal_id,p.body FROM control.inbox i "
                             "JOIN payload.deliveries p ON p.id=i.receipt_id WHERE "
                             "i.state='pending' AND p.body IS NOT NULL "
+                            "AND i.history_delete_by IS NOT NULL AND "
+                            "coalesce(i.receipt->>'receivedAt',i.receipt->>'recordedAt') "
+                            "IS NOT NULL AND "
+                            "least(i.history_delete_by,control.retention_history_bound("
+                            "coalesce(i.receipt->>'receivedAt',i.receipt->>'recordedAt')::timestamptz),"
+                            "coalesce(i.receipt->>'receivedAt',i.receipt->>'recordedAt')::timestamptz"
+                            "+:history*interval '1 second')"
+                            ">clock_timestamp() "
                             "AND NOT EXISTS(SELECT 1 FROM control.retention_quarantine q "
                             "WHERE q.kind='delivery' AND q.record_key=p.id::text) "
                             "AND (i.claim_generation<>:generation OR "
                             "i.claim_until<=clock_timestamp()) "
                             "ORDER BY i.sequence LIMIT 1 FOR UPDATE OF i SKIP LOCKED"
                         ),
-                        {"generation": self.generation},
+                        {
+                            "generation": self.generation,
+                            "history": self.delivery.store.settings.history_retention_seconds,
+                        },
                     )
                     .mappings()
                     .one_or_none()
@@ -208,6 +221,7 @@ class DeliveryCoordinator:
             if existing["body_sha256"] != digest or existing["principal_id"] != intent.principal_id:
                 raise ServiceFault("conflict", 409)
             return
+        collected = datetime.now(UTC)
         reserve_queue(connection, intent.principal_id, "outbox")
         # Includes bounded future claim/effect/receipt metadata, independent of payload bytes.
         charge(connection, 2048, len(encoded))
@@ -217,10 +231,19 @@ class DeliveryCoordinator:
         )
         connection.execute(
             text(
-                "INSERT INTO control.outbox(intent_id,principal_id,body_sha256) VALUES "
-                "(:id,:principal,:digest)"
+                "INSERT INTO control.outbox(intent_id,principal_id,body_sha256,"
+                "collected_at,history_delete_by) "
+                "VALUES (:id,:principal,:digest,:collected,:history_until)"
             ),
-            {"id": intent.intent_id, "principal": intent.principal_id, "digest": digest},
+            {
+                "id": intent.intent_id,
+                "principal": intent.principal_id,
+                "digest": digest,
+                "collected": collected,
+                "history_until": pin_history(
+                    connection, collected, self.delivery.store.settings.history_retention_seconds
+                ),
+            },
         )
         connection.execute(text("SELECT pg_notify('mycelial_delivery','')"))
 
@@ -274,6 +297,10 @@ class DeliveryCoordinator:
                                 "payload.deliveries p "
                                 "ON p.id=o.intent_id WHERE o.state<>'recorded' "
                                 "AND p.body IS NOT NULL "
+                                "AND o.history_delete_by IS NOT NULL AND "
+                                "o.collected_at IS NOT NULL AND "
+                                "least(o.history_delete_by,control.retention_history_bound(o.collected_at),"
+                                "o.collected_at+:history*interval '1 second')>clock_timestamp() "
                                 "AND NOT EXISTS(SELECT 1 FROM control.retention_quarantine q "
                                 "WHERE q.kind='delivery' AND q.record_key=p.id::text) AND "
                                 "o.due_at<=clock_timestamp() AND "
@@ -281,7 +308,10 @@ class DeliveryCoordinator:
                                 "o.claim_until<=clock_timestamp()) "
                                 "ORDER BY o.due_at,o.intent_id LIMIT 1"
                             ),
-                            {"generation": self.generation},
+                            {
+                                "generation": self.generation,
+                                "history": self.delivery.store.settings.history_retention_seconds,
+                            },
                         )
                         .mappings()
                         .one_or_none()
@@ -303,10 +333,15 @@ class DeliveryCoordinator:
                 row = (
                     connection.execute(
                         text(
-                            "SELECT o.intent_id,o.body_sha256,o.attempt_generation,p.body "
+                            "SELECT o.intent_id,o.body_sha256,o.attempt_generation,o.collected_at,"
+                            "o.history_delete_by,p.body "
                             "FROM control.outbox o JOIN payload.deliveries p "
                             "ON p.id=o.intent_id "
                             "WHERE o.state<>'recorded' AND p.body IS NOT NULL "
+                            "AND o.history_delete_by IS NOT NULL AND "
+                            "o.collected_at IS NOT NULL AND "
+                            "least(o.history_delete_by,control.retention_history_bound(o.collected_at),"
+                            "o.collected_at+:history*interval '1 second')>clock_timestamp() "
                             "AND NOT EXISTS(SELECT 1 FROM control.retention_quarantine q "
                             "WHERE q.kind='delivery' AND q.record_key=p.id::text) "
                             "AND o.due_at<=clock_timestamp() "
@@ -314,7 +349,10 @@ class DeliveryCoordinator:
                             "o.claim_until<=clock_timestamp()) "
                             "ORDER BY o.due_at,o.intent_id LIMIT 1 FOR UPDATE OF o SKIP LOCKED"
                         ),
-                        {"generation": self.generation},
+                        {
+                            "generation": self.generation,
+                            "history": self.delivery.store.settings.history_retention_seconds,
+                        },
                     )
                     .mappings()
                     .one_or_none()
@@ -342,6 +380,13 @@ class DeliveryCoordinator:
             # A slow commit cannot outlive the conservative monotonic lease.
             if time.monotonic() >= self._valid_until:
                 raise ServiceFault("coordinator_fenced")
+            with self.delivery.store.pools.ordinary.begin() as connection:
+                require_history(
+                    connection,
+                    row["collected_at"],
+                    pinned=row["history_delete_by"],
+                    local_seconds=self.delivery.store.settings.history_retention_seconds,
+                )
             receipt = transport(dict(row["body"]))
             validate_record("ApiReceipt", receipt)
             if len(rfc8785.dumps(receipt)) > 1024:

@@ -534,15 +534,16 @@ class PlanningStore:
                     revision=budget["revisionsUsed"],
                     complete_by=complete,
                     evaluation_id=evaluation,
+                    created_at=datetime.now(UTC),
                 )
                 charge(connection, 4096, 0)
                 connection.execute(
                     text(
                         "INSERT INTO "
                         "control.plan_runs(attempt_id,goal_id,holder,state,plan_id,"
-                        "revision,complete_by,evaluation_id) "
+                        "revision,complete_by,evaluation_id,created_at) "
                         "VALUES (:attempt_id,:goal_id,:holder,:state,:plan_id,"
-                        ":revision,:complete_by,:evaluation_id)"
+                        ":revision,:complete_by,:evaluation_id,:created_at)"
                     ),
                     run,
                 )
@@ -570,6 +571,8 @@ class PlanningStore:
             or datetime.now(UTC) >= row["complete_by"]
         ):
             raise ServiceFault("planning_authority_unavailable", 403)
+        if row["created_at"] is None:
+            raise ServiceFault("content_quarantined", 409)
         self._goal(connection, row["goal_id"])
         return dict(row)
 
@@ -646,7 +649,7 @@ class PlanningStore:
             sources = tuple(registered_content(self.store, connection, ref) for ref in references)
             until = min(
                 [
-                    datetime.now(UTC)
+                    run["created_at"]
                     + timedelta(seconds=self.store.settings.input_retention_seconds),
                     *(
                         RetentionLedger(self.store).bound(connection, source.artifact_id)
@@ -686,7 +689,14 @@ class PlanningStore:
                 check_value=True,
                 sources=current_sources,
             )
-            bind_journal(self.store, connection, "plan_body", attempt, (content,))
+            bind_journal(
+                self.store,
+                connection,
+                "plan_body",
+                attempt,
+                (content,),
+                first_collected_at=run["created_at"],
+            )
             charge(connection, 4096, len(encoded))
             connection.execute(
                 text("INSERT INTO payload.plan_bodies VALUES (:id,CAST(:body AS jsonb))"),

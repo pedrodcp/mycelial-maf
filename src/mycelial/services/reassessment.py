@@ -147,10 +147,11 @@ class GoalController:
             row = (
                 connection.execute(
                     text(
-                        "SELECT i.receipt_id,i.principal_id,i.source_id,p.body "
-                        "FROM control.inbox i JOIN payload.deliveries p "
+                        "SELECT i.receipt_id,i.principal_id,i.source_id,i.receipt,"
+                        "i.history_delete_by,p.body "
+                        "FROM control.inbox i LEFT JOIN payload.deliveries p "
                         "ON p.id=i.receipt_id WHERE i.channel='event' AND i.state='pending' "
-                        "ORDER BY i.sequence LIMIT 1"
+                        "ORDER BY i.sequence LIMIT 1 FOR UPDATE OF i SKIP LOCKED"
                     )
                 )
                 .mappings()
@@ -159,9 +160,21 @@ class GoalController:
             if row is None:
                 return False
             body = row["body"]
-            expired = "expiresAt" in body and datetime.fromisoformat(
-                body["expiresAt"]
-            ) <= datetime.now(UTC)
+            from mycelial.services.history_retention import history_available
+
+            expired = (
+                body is None
+                or not history_available(
+                    connection,
+                    datetime.fromisoformat(row["receipt"]["receivedAt"]),
+                    pinned=row["history_delete_by"],
+                    local_seconds=self.store.settings.history_retention_seconds,
+                )
+                or (
+                    "expiresAt" in body
+                    and datetime.fromisoformat(body["expiresAt"]) <= datetime.now(UTC)
+                )
+            )
             if not expired:
                 targets = list(
                     connection.execute(
@@ -188,8 +201,12 @@ class GoalController:
                         dict(receipt=row["receipt_id"], goal=goal, evaluation=evaluation),
                     )
             connection.execute(
-                text("UPDATE control.inbox SET state='processed' WHERE receipt_id=:id"),
-                {"id": row["receipt_id"]},
+                text(
+                    "UPDATE control.inbox SET state='processed',disposition="
+                    "CASE WHEN :expired THEN 'expired_content' ELSE disposition END "
+                    "WHERE receipt_id=:id AND state='pending'"
+                ),
+                {"id": row["receipt_id"], "expired": expired},
             )
             DeliveryCoordinator._release(connection, row["principal_id"], "inbox")
             return True

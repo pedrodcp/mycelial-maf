@@ -1,4 +1,4 @@
-"""Qualify non-destructive owner retention preview while cleanup is blocked."""
+"""Qualify bounded cleanup and truthful owner reports through installed public seams."""
 
 from __future__ import annotations
 
@@ -29,7 +29,9 @@ pytestmark = [
 ]
 
 
-def test_expired_content_preview_never_claims_approved_cleanup(retained_owner: Environment) -> None:
+def test_expired_content_cleanup_reports_logical_removal_without_physical_erasure_claims(
+    retained_owner: Environment,
+) -> None:
     e = retained_owner
     origins = OriginStore(e.store.store)
     artifact = uuid4()
@@ -48,7 +50,8 @@ def test_expired_content_preview_never_claims_approved_cleanup(retained_owner: E
     retention = RetentionStore(e.store.store)
     preview = retention.poll()
     assert any(
-        item["recordKey"] == str(artifact) and item["removalBlocked"] for item in preview["items"]
+        item["recordKey"] == str(artifact) and not item["removalBlocked"]
+        for item in preview["items"]
     )
     assert all("value" not in item and "data" not in item for item in preview["items"])
     client = RetentionClient(
@@ -56,19 +59,19 @@ def test_expired_content_preview_never_claims_approved_cleanup(retained_owner: E
     )
     try:
         status = client.status()
-        assert status["requiresApproval"] and status["cleaned"] == 0
-        assert status["state"] != "healthy"
+        assert not status["requiresApproval"] and status["cleaned"] >= 1
+        assert status["state"] == "healthy"
         reports = client.reports()["items"]
         report = next(
             item for item in reports if item["artifactRef"]["artifactId"] == str(artifact)
         )
-        assert report["localContent"] == "present"
+        assert report["localContent"] == "deleted"
         assert report["backups"] == "unknown" and report["remoteCopies"] == "not_sent"
-        assert report["reasonCode"] == "cleanup_approval_required"
+        assert report["reasonCode"] == "logical_local_removal"
         shown = client.read(UUID(report["reportId"]))
         assert shown["reportId"] == report["reportId"]
         assert shown["artifactRef"] == report["artifactRef"]
-        assert shown["localContent"] != "deleted"
+        assert shown["localContent"] == "deleted"
     finally:
         client.close()
     restarted = RetentionLedger(e.store.store)
@@ -134,7 +137,6 @@ def test_maintenance_progress_and_owner_pagination_reach_later_candidates(
     for _ in range(5):
         batch = RetentionStore(e.store.store).poll()
         observed.update((item["kind"], item["recordKey"]) for item in batch["items"])
-    assert ("registered_content", str(artifact)) in observed
     assert {("aaa_cursor", key) for key in keys} <= observed
     client = RetentionClient(
         e.settings.control_origin, UUID(e.settings.instance_id), e.session, tls=e.fixture.tls
@@ -153,11 +155,14 @@ def test_maintenance_progress_and_owner_pagination_reach_later_candidates(
             pytest.fail("bounded preview pagination did not finish")
         assert len(seen) == len(set(seen))
         assert {("aaa_cursor", key) for key in keys} <= set(seen)
-        assert ("registered_content", str(artifact)) in seen
+        assert ("registered_content", str(artifact)) not in seen
         reports = client.reports(PageRequest(100))["items"]
-        assert any(item["artifactRef"]["artifactId"] == str(artifact) for item in reports)
+        report = next(
+            item for item in reports if item["artifactRef"]["artifactId"] == str(artifact)
+        )
+        assert report["localContent"] == "deleted"
         status = client.status()
-        assert status["cleaned"] == 0 and status["requiresApproval"]
+        assert status["cleaned"] >= 1 and not status["requiresApproval"]
         assert "pendingTruncated" in status
         raw = base64.urlsafe_b64decode(first_cursor + "=" * (-len(first_cursor) % 4))
         value = json.loads(raw)

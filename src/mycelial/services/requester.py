@@ -35,6 +35,7 @@ from mycelial.services.disclosure_broker import (
 )
 from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.goals import GoalStore
+from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.pagination import DirectoryFilters
@@ -325,13 +326,15 @@ class WorkRequester:
             raise ServiceFault("context_unavailable", 403)
         return {**dict(row), "record": record}
 
-    @staticmethod
-    def _attempt(connection: Connection, action: UUID) -> dict[str, Any]:
+    def _attempt(self, connection: Connection, action: UUID) -> dict[str, Any]:
         row = (
             connection.execute(
                 text(
-                    "SELECT a.*,p.message,p.contract FROM control.work_attempts a LEFT JOIN "
-                    "payload.work_attempts p USING(action_id) WHERE action_id=:action"
+                    "SELECT a.*,p.message,p.contract,s.artifact_id AS source_id "
+                    "FROM control.work_attempts a LEFT JOIN "
+                    "payload.work_attempts p USING(action_id) "
+                    "JOIN control.work_searches s USING(goal_id,operation_id) "
+                    "WHERE action_id=:action"
                 ),
                 {"action": action},
             )
@@ -340,6 +343,15 @@ class WorkRequester:
         )
         if row is None:
             raise ServiceFault("context_unavailable", 403)
+        require_history(
+            connection,
+            row["created_at"],
+            pinned=row["history_delete_by"],
+            local_seconds=self.store.settings.history_retention_seconds,
+            origin=row["source_id"],
+        )
+        if row["message"] is None or row["contract"] is None:
+            raise ServiceFault("content_expired", 410)
         return {**dict(row), "record": dict(row["record"])}
 
     @staticmethod
@@ -811,10 +823,16 @@ class WorkRequester:
                     )
                 else:
                     self._save(connection, search)
+                created_at = datetime.now(UTC)
+                history_delete_by = pin_history(
+                    connection, created_at, self.store.settings.history_retention_seconds
+                )
                 connection.execute(
                     text(
-                        "INSERT INTO control.work_attempts VALUES "
-                        "(:action,:goal,:operation,:provider,:request,CAST(:record AS jsonb))"
+                        "INSERT INTO control.work_attempts(action_id,goal_id,operation_id,"
+                        "provider_id,request_id,record,created_at,history_delete_by) VALUES "
+                        "(:action,:goal,:operation,:provider,:request,CAST(:record AS jsonb),"
+                        ":created,:deadline)"
                     ),
                     {
                         **self._key(scope),
@@ -822,6 +840,8 @@ class WorkRequester:
                         "provider": provider,
                         "request": request,
                         "record": rfc8785.dumps(record).decode(),
+                        "created": created_at,
+                        "deadline": history_delete_by,
                     },
                 )
                 connection.execute(

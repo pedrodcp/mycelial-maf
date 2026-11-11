@@ -101,7 +101,7 @@ class ArtifactStore:
             or manifest["sizeBytes"] != row["size_bytes"]
             or manifest["contentSha256"] != row["content_sha256"]
             or manifest["state"] != "available"
-            or datetime.fromisoformat(manifest["retention"]["deleteBy"]) != row["delete_by"]
+            or datetime.fromisoformat(manifest["retention"]["deleteBy"]) < row["delete_by"]
         ):
             raise ServiceFault("artifact_storage_unavailable")
         # Recheck the current local class policy and immutable original metadata;
@@ -203,6 +203,10 @@ class ArtifactStore:
                 datetime.fromisoformat(retained["collectedAt"]) if retained else now,
                 delete_by,
             )
+            if old:
+                # A failed/retried admission preserves every previously pinned
+                # local ceiling, even after the operator increases its profile.
+                delete_by = min(delete_by, old["delete_by"])
             retention = {
                 "originalOwnerId": self.store.settings.owner_id,
                 "collectedAt": retained["collectedAt"] if retained else stamp(now),
@@ -385,7 +389,19 @@ class ArtifactStore:
                 manifest = current["manifest"]
                 manifest.update(state="available", availableAt=stamp(datetime.now(UTC)))
                 validate_record("ArtifactManifest", manifest)
-                metadata = rfc8785.dumps(current["origin_metadata"])
+                # The upload's exact binding remains immutable. Its separately
+                # registered local origin must inherit any staging-time policy
+                # shortening, including a decrease followed by an increase.
+                local_metadata = dict(current["origin_metadata"])
+                local_retention = dict(local_metadata["retention"])
+                local_retention["deleteBy"] = stamp(
+                    min(
+                        current["delete_by"],
+                        datetime.fromisoformat(local_retention["deleteBy"]),
+                    )
+                )
+                local_metadata["retention"] = local_retention
+                metadata = rfc8785.dumps(local_metadata)
                 connection.execute(
                     text(
                         "INSERT INTO control.origin_contents VALUES "

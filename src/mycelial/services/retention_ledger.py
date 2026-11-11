@@ -60,9 +60,15 @@ class RetentionLedger:
             raise ServiceFault("source_evidence_missing", 409)
         if any(row["metadata_sha256"] != row["registered_digest"] for row in rows):
             raise ServiceFault("source_evidence_missing", 409)
-        return min(
+        operator_bound = connection.execute(
+            text("SELECT control.retention_bound(:id)"), {"id": artifact}
+        ).scalar_one_or_none()
+        if not isinstance(operator_bound, datetime):
+            raise ServiceFault("source_evidence_missing", 409)
+        runtime_bound = min(
             content_expiry(
                 self.store.settings, row["content_class"], row["collected_at"], row["delete_by"]
             )
             for row in rows
         )
+        return min(runtime_bound, operator_bound)

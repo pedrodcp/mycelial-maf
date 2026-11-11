@@ -314,6 +314,13 @@ class ExecutionRecovery:
         self, connection: Connection, task: dict[str, Any], mode: str, reason: str, **fields: Any
     ) -> dict[str, Any]:
         """Retain a bounded decision without changing task terms or observations."""
+        # These controls outlive private explanations; installed callers may
+        # select only a fixed observation rather than retain arbitrary content.
+        if (mode, reason) not in {
+            ("wait_for_evidence", "checkpoint_required"),
+            ("continue_checkpoint", "validated_continuation"),
+        }:
+            raise ServiceFault("invalid_request", 400)
         terms = task["record"]["acceptedTerms"]
         now = datetime.now(UTC)
         record = dict(

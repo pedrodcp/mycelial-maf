@@ -22,6 +22,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.history_retention import pin_history
 from mycelial.services.peer_access import require_peer
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -307,7 +308,8 @@ class DeliveryStore:
                 raise ServiceFault("conflict", 409)
             return dict(existing["receipt"])
         receipt_id = uuid4()
-        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        collected = datetime.now(UTC)
+        now = collected.isoformat().replace("+00:00", "Z")
         sequence = connection.execute(
             text(
                 "UPDATE control.delivery_usage SET receipt_sequence=receipt_sequence+1 "
@@ -347,12 +349,35 @@ class DeliveryStore:
             text("INSERT INTO payload.deliveries VALUES (:id,CAST(:body AS jsonb))"),
             {"id": receipt_id, "body": encoded.decode()},
         )
+        history_until = pin_history(
+            connection, collected, self.store.settings.history_retention_seconds
+        )
+        if channel == "event" and body.get("expiresAt"):
+            history_until = min(history_until, datetime.fromisoformat(body["expiresAt"]))
+        if channel == "message" and body["kind"] == "work.request":
+            source_until = connection.execute(
+                text(
+                    "SELECT delete_by FROM control.work_requests WHERE requester_id=:sender "
+                    "AND request_id=:request"
+                ),
+                {
+                    "sender": UUID(body["senderAgentId"]),
+                    "request": UUID(body["payload"]["requestId"]),
+                },
+            ).scalar_one()
+            history_until = min(history_until, source_until)
+        elif channel == "message" and body["kind"] == "task.input":
+            source_until = connection.execute(
+                text("SELECT input_delete_by FROM control.work_tasks WHERE task_id=:task"),
+                {"task": UUID(body["payload"]["taskRef"]["taskId"])},
+            ).scalar_one()
+            history_until = min(history_until, source_until)
         connection.execute(
             text(
                 "INSERT INTO control.inbox(receipt_id,principal_id,channel,source_id,external_id,"
-                "body_sha256,receipt,sequence,state) "
+                "body_sha256,receipt,sequence,state,history_delete_by) "
                 "VALUES (:id,:principal,:channel,:source,:external,"
-                ":digest,CAST(:receipt AS jsonb),:sequence,:state)"
+                ":digest,CAST(:receipt AS jsonb),:sequence,:state,:history_until)"
             ),
             {
                 **key,
@@ -360,6 +385,7 @@ class DeliveryStore:
                 "digest": digest,
                 "receipt": rfc8785.dumps(receipt).decode(),
                 "sequence": sequence,
+                "history_until": history_until,
                 "state": "processed" if safety else "pending",
             },
         )

@@ -306,12 +306,16 @@ def test_validation_retries_keep_distinct_attempts_without_recounting_transport(
     assert all(s["reasonCode"] == "execution_error" for s in samples)
 
 
+@pytest.mark.parametrize("policy_source", ["runtime", "operator"])
 def test_shorter_history_policy_hides_samples_without_refreshing_their_clocks(
     environment: Environment,
+    policy_source: str,
 ) -> None:
     import time
     from datetime import UTC, datetime, timedelta
     from uuid import uuid4
+
+    from sqlalchemy import text
 
     from mycelial.services.pagination import PageQuery
     from mycelial.services.settings import ServiceFault
@@ -330,11 +334,96 @@ def test_shorter_history_policy_hides_samples_without_refreshing_their_clocks(
     with e.pools.ordinary.begin() as connection:
         original = PerformanceStore(e.store.store).observe(connection, **parameters)
     shorter = PerformanceStore(
-        ControlStore(e.pools, e.settings.model_copy(update={"history_retention_seconds": 1}))
+        ControlStore(
+            e.pools,
+            e.settings.model_copy(update={"history_retention_seconds": 1})
+            if policy_source == "runtime"
+            else e.settings,
+        )
     )
-    time.sleep(1.1)
-    page = shorter.page(e.identity, PageQuery(PageRequest(100)))
-    assert original["sampleId"] not in {item["sampleId"] for item in page["items"]}
+    with e.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT history_seconds FROM control.retention_policy WHERE singleton")
+        ).scalar_one()
+        if policy_source == "operator":
+            connection.execute(
+                text("UPDATE control.retention_policy SET history_seconds=1 WHERE singleton")
+            )
+    try:
+        time.sleep(1.1)
+        page = shorter.page(e.identity, PageQuery(PageRequest(100)))
+        assert original["sampleId"] not in {item["sampleId"] for item in page["items"]}
+        with pytest.raises(ServiceFault, match="content_expired"):
+            with e.pools.ordinary.begin() as connection:
+                shorter.observe(connection, **parameters)
+    finally:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.retention_policy SET history_seconds=:seconds WHERE singleton"
+                ),
+                {"seconds": previous},
+            )
+    if policy_source == "operator":
+        page = shorter.page(e.identity, PageQuery(PageRequest(100)))
+        assert original["sampleId"] not in {item["sampleId"] for item in page["items"]}
+        with pytest.raises(ServiceFault, match="content_expired"):
+            with e.pools.ordinary.begin() as connection:
+                shorter.observe(connection, **parameters)
+
+
+def test_original_operator_history_ceiling_survives_raise_without_recreating_sample(
+    environment: Environment,
+) -> None:
+    import time
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from sqlalchemy import text
+
+    from mycelial.services.pagination import PageQuery
+    from mycelial.services.settings import ServiceFault
+    from mycelial.services.wire import PageRequest
+
+    e, now = environment, datetime.now(UTC)
+    performance = PerformanceStore(e.store.store)
+    parameters: dict[str, Any] = dict(
+        contract=dict(
+            providerAgentId=str(uuid4()), name="pinned-history", version="1", sha256="f" * 64
+        ),
+        request=uuid4(),
+        provider_state="unknown",
+        attribution="unknown",
+        requested_at=now,
+        delete_by=now + timedelta(hours=1),
+    )
+    with e.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT history_seconds FROM control.retention_policy WHERE singleton")
+        ).scalar_one()
+        connection.execute(
+            text("UPDATE control.retention_policy SET history_seconds=2 WHERE singleton")
+        )
+    try:
+        with e.pools.ordinary.begin() as connection:
+            sample = performance.observe(connection, **parameters)
+    finally:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.retention_policy SET history_seconds=:seconds WHERE singleton"
+                ),
+                {"seconds": previous},
+            )
+    assert sample["sampleId"] in {
+        item["sampleId"]
+        for item in performance.page(e.identity, PageQuery(PageRequest(100)))["items"]
+    }
+    time.sleep(2.1)
+    assert sample["sampleId"] not in {
+        item["sampleId"]
+        for item in performance.page(e.identity, PageQuery(PageRequest(100)))["items"]
+    }
     with pytest.raises(ServiceFault, match="content_expired"):
         with e.pools.ordinary.begin() as connection:
-            shorter.observe(connection, **parameters)
+            performance.observe(connection, **parameters)

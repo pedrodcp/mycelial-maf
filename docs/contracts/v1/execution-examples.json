@@ -524,7 +524,7 @@
           "version": "1",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "reason": "Local supervisor and action receipts allow safe continuation."
+        "reason": "validated_continuation"
       },
       "compareRequest": false
     },
@@ -555,7 +555,7 @@
           "version": "1",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "reason": "validated_new_attempt",
         "newRequestId": "00000000-0000-4000-8000-00000000006e",
         "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000001",
         "newRequestUnitRef": {
@@ -1423,7 +1423,7 @@
           "version": "1",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "reason": "Local supervisor and action receipts allow safe continuation."
+        "reason": "validated_continuation"
       },
       "expectedError": "shape",
       "compareRequest": false
@@ -1459,7 +1459,7 @@
           "version": "1",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "reason": "Local supervisor and action receipts allow safe continuation."
+        "reason": "validated_continuation"
       },
       "expectedError": "shape",
       "compareRequest": false
@@ -1491,7 +1491,7 @@
           "version": "1",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "reason": "validated_new_attempt",
         "newRequestId": "00000000-0000-4000-8000-00000000000d",
         "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000001",
         "newRequestUnitRef": {
@@ -1531,7 +1531,7 @@
           "version": "1",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "reason": "validated_new_attempt",
         "newRequestId": "00000000-0000-4000-8000-00000000006e",
         "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000001",
         "newRequestUnitRef": {
@@ -1571,7 +1571,7 @@
           "version": "1",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "reason": "validated_new_attempt",
         "newRequestId": "00000000-0000-4000-8000-00000000006e",
         "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000001",
         "newRequestUnitRef": {
@@ -1611,7 +1611,7 @@
           "version": "1",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         },
-        "reason": "Local supervisor and action receipts allow safe continuation.",
+        "reason": "validated_new_attempt",
         "newRequestId": "00000000-0000-4000-8000-00000000006e",
         "newRequestSenderAgentId": "00000000-0000-4000-8000-000000000002",
         "newRequestUnitRef": {

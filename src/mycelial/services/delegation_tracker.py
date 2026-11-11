@@ -13,6 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import task_settled, task_stopped
+from mycelial.services.history_retention import history_available
 from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 
@@ -250,8 +251,12 @@ class DelegationTracker:
                 client.deliver(record["stopMessage"])
             child_view = client.task(UUID(task_ref["taskId"]))
             child_state = "finished" if task_stopped(child_view) else "accepted"
-        unit = message["payload"].get("requestUnitRef")
-        root_reconciled = unit is None
+        # The accepted bounded terms survive private request erasure. Missing
+        # raw content alone cannot establish that no allocation ever existed.
+        unit = record.get("terms", {}).get("requestUnitRef")
+        if unit is None and message is not None:
+            unit = message["payload"].get("requestUnitRef")
+        root_reconciled = unit is None and message is not None
         if unit is not None:
             root = self.work.roots.get(UUID(unit["authorityAgentId"]))
             if root is not None:
@@ -318,13 +323,12 @@ class DelegationTracker:
             {"action": action, "record": rfc8785.dumps(record).decode()},
         )
 
-    @staticmethod
-    def _load(connection: Connection, parent: UUID, action: UUID) -> dict[str, Any]:
+    def _load(self, connection: Connection, parent: UUID, action: UUID) -> dict[str, Any]:
         row = (
             connection.execute(
                 text(
-                    "SELECT a.*,p.message FROM control.work_attempts a "
-                    "JOIN payload.work_attempts p USING(action_id) "
+                    "SELECT a.*,p.message,s.artifact_id AS source_id FROM control.work_attempts a "
+                    "LEFT JOIN payload.work_attempts p USING(action_id) "
                     "JOIN control.work_searches s USING(goal_id,operation_id) "
                     "WHERE a.action_id=:action "
                     "AND s.record->'parentTaskRef'->>'taskId'=:parent"
@@ -336,4 +340,13 @@ class DelegationTracker:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
-        return dict(row)
+        result = dict(row)
+        if not history_available(
+            connection,
+            row["created_at"],
+            pinned=row["history_delete_by"],
+            local_seconds=self.store.settings.history_retention_seconds,
+            origin=row["source_id"],
+        ):
+            result["message"] = None
+        return result

@@ -27,6 +27,6 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
         if name == "cancel":
             command.add_argument("--expected-revision", type=int, required=True)
             command.add_argument("--command-id", type=UUID, required=True)
-            command.add_argument("--reason", default="owner_cancelled")
+            command.add_argument("--reason", choices=["owner_cancelled"], default="owner_cancelled")
         if name == "result":
             command.add_argument("--output", type=Path, required=True)

@@ -32,7 +32,6 @@ from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
 from mycelial.services.registered_bindings import require_journal
 from mycelial.services.retention_ledger import RetentionLedger
-from mycelial.services.retention_policy import content_expiry
 from mycelial.services.scheduling import WorkScheduler
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
@@ -244,11 +243,12 @@ class WorkerStore:
         source_ids: tuple[UUID, ...],
     ) -> datetime:
         """Recheck current local policy and inherited sources without renewing clocks."""
-        input_expiry = self.work.input_expiry(task)
+        input_expiry = self.work.input_expiry(connection, task)
         if input_expiry is None:
             raise ServiceFault("source_evidence_missing", 409)
         until = min(
-            input_expiry, content_expiry(self.store.settings, content_class, created_at, delete_by)
+            input_expiry,
+            self.work._content_expiry(connection, content_class, created_at, delete_by),
         )
         if len(source_ids) > 64:
             raise ServiceFault("source_evidence_missing", 409)

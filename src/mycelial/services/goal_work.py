@@ -24,6 +24,7 @@ from mycelial.services.commands import CommandLedger, CommandTarget
 from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import task_stopped
 from mycelial.services.goals import GoalStore, timestamp
+from mycelial.services.history_retention import history_available
 from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_body
@@ -38,13 +39,13 @@ class GoalWorkStore:
         """Use the original root authority and stored requester/provider identities."""
         self.goals, self.store = goals, goals.store
 
-    @staticmethod
-    def _attempt(connection: Connection, goal: UUID, request: UUID) -> dict[str, Any]:
+    def _attempt(self, connection: Connection, goal: UUID, request: UUID) -> dict[str, Any]:
         row = (
             connection.execute(
                 text(
-                    "SELECT a.*,p.message,s.record AS search FROM control.work_attempts a "
-                    "JOIN payload.work_attempts p USING(action_id) "
+                    "SELECT a.*,p.message,s.record AS search,s.artifact_id AS source_id "
+                    "FROM control.work_attempts a "
+                    "LEFT JOIN payload.work_attempts p USING(action_id) "
                     "JOIN control.work_searches s USING(goal_id,operation_id) "
                     "WHERE a.goal_id=:goal AND a.request_id=:request "
                     "AND NOT (s.record ? 'parentTaskRef')"
@@ -56,7 +57,16 @@ class GoalWorkStore:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
-        return dict(row)
+        result = dict(row)
+        if not history_available(
+            connection,
+            row["created_at"],
+            pinned=row["history_delete_by"],
+            local_seconds=self.store.settings.history_retention_seconds,
+            origin=row["source_id"],
+        ):
+            result["message"] = None
+        return result
 
     def _default(self, row: dict[str, Any]) -> dict[str, Any]:
         known = (
@@ -373,7 +383,7 @@ class GoalWorkTracker:
             self.goals.advance(connection, root)
             row = self.work._attempt(connection, goal, request)
             message = row["message"]
-            if (
+            if message is not None and (
                 message["senderAgentId"] != self.store.settings.instance_id
                 or message["payload"]["rootGoalRef"] != root["record"]["goalRef"]
             ):
@@ -442,7 +452,9 @@ class GoalWorkTracker:
                 else:
                     record["requestState"] = "uncertain"
                 self.work._save(connection, current["action_id"], record)
-            unit = message["payload"].get("requestUnitRef")
+            unit = row["record"].get("terms", {}).get("requestUnitRef")
+            if unit is None and message is not None:
+                unit = message["payload"].get("requestUnitRef")
             if unit and UUID(unit["authorityAgentId"]) in self.roots:
                 self.roots[UUID(unit["authorityAgentId"])].reconcile(UUID(unit["allocationId"]))
         except ServiceFault:

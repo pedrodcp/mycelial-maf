@@ -1,6 +1,8 @@
-# Ticket 29: explicit cleanup authorization is required
+# Ticket 29: approved expiry-only cleanup scope
 
-Updated: 2026-11-11. This records a concrete implementation blocker, not completed
+Updated: 2026-11-11. User explicitly approved implementing and testing this exact
+scope with “yes” after reviewing draft PR #30 and this record. The previous
+automatic-review blocker is lifted for this fixed scope only. This records a concrete implementation blocker, not completed
 retention or release qualification. No destructive cleanup routines or broad
 runtime deletion grants were installed by these attempted changes.
 
@@ -16,7 +18,8 @@ explicitly authorized in the trusted user request. Both commands were rejected
 before execution; neither batch changed the checkout or database.
 
 The second rejection explicitly prohibited an indirect workaround or retry.
-Destructive implementation is paused. The current code contains only retention
+The user has now authorised the fixed expiry-only implementation below. No broad
+DELETE grants are authorised. The historical pause ended with that approval. The current code contains only retention
 metadata, quarantine, read guards, owner status and metadata-only dry-run preview.
 Owner status says `cleanup_approval_required`; observations retain `present` or
 `failed`, report `cleaned=0`, and never claim physical removal or verified erasure.
@@ -62,3 +65,14 @@ known expiry, reachable-local cleanup/deadline failure, filesystem durability,
 quota release only after confirmed removal, race/fault/restart behavior, accurate
 owner reports and preservation of every safety/accounting marker. Ticket 29 and
 its dependent tickets remain incomplete until that work and review pass.
+
+## Additional approved control-reason boundary
+
+The user separately approved fixed control-reason codes and legacy cleanup on
+2026-11-11. Cancellation cannot copy free-form peer text into durable task
+controls or treat a peer-provided reason as proof of provider expiry. Explanations
+use opaque authorised-content references; references grant no access or action
+authority. Legacy text without a provable original lifetime moves to private
+quarantine with no new clock; control state, IDs, stopping evidence and usage
+remain intact. Unknown provenance is not an excuse to invent a new retention
+period or include raw values in default control-only backups.

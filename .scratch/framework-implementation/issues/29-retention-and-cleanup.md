@@ -1,10 +1,10 @@
 # 29: Enforce retention and report cleanup accurately
 
 Type: task
-Status: needs-info
+Status: ready-for-agent
 Blocked by: 25, 26
 Milestone: M5
-Execution: Partial non-destructive implementation; blocked on explicit cleanup authorisation.
+Execution: Implementing approved expiry-only cleanup; draft PR #30 remains unmerged.
 Updated: 2026-11-11
 
 **What to build:** Content becomes unusable at its permitted expiry, cleanup preserves only authorised safety/history records, and owners receive accurate deletion outcomes.
@@ -83,3 +83,5 @@ proofs pass. Ticket 29 and dependent tickets 30–40 are blocked on explicit
 
 Draft review checkpoint: [PR #30](https://github.com/pedrodcp/mycelial-maf/pull/30)
 targets `develop` and remains unmerged while cleanup authorization is blocked.
+
+- 2026-11-11: User explicitly approves implementing and testing the exact expiry-only cleanup scope in the linked approval record (reply: “yes”). Resume within that scope; no broad DELETE grants or unrelated erasure.

@@ -218,8 +218,10 @@ def test_generic_outbox_cannot_store_unbound_work_content(delivery_fixture: Serv
         operator.dispose()
 
 
+@pytest.mark.parametrize("policy_source", ["runtime", "operator"])
 def test_shorter_knowledge_policy_expires_observation_without_expiring_input_source(
     retained_owner: Environment,
+    policy_source: str,
 ) -> None:
     import time
     from datetime import UTC, datetime, timedelta
@@ -252,11 +254,113 @@ def test_shorter_knowledge_policy_expires_observation_without_expiring_input_sou
         observed_at=datetime.now(UTC),
     )
     shorter = KnowledgeStore(
-        ControlStore(e.pools, e.settings.model_copy(update={"knowledge_retention_seconds": 1}))
+        ControlStore(
+            e.pools,
+            e.settings.model_copy(update={"knowledge_retention_seconds": 1})
+            if policy_source == "runtime"
+            else e.settings,
+        )
     )
-    time.sleep(1.1)
-    assert originals.read(e.identity, content.artifact_id).data == b"true"
-    assert shorter.read(e.identity, UUID(record["observationId"]))["contentState"] == "expired"
+    from sqlalchemy import text
+
+    with e.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT knowledge_seconds FROM control.retention_policy WHERE singleton")
+        ).scalar_one()
+        if policy_source == "operator":
+            connection.execute(
+                text("UPDATE control.retention_policy SET knowledge_seconds=1 WHERE singleton")
+            )
+    try:
+        time.sleep(1.1)
+        assert originals.read(e.identity, content.artifact_id).data == b"true"
+        assert shorter.read(e.identity, UUID(record["observationId"]))["contentState"] == "expired"
+        with pytest.raises(ServiceFault, match="knowledge_evidence_missing"):
+            with e.pools.ordinary.begin() as connection:
+                shorter.require_decision(connection, fact, "opaque", "scope")
+    finally:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.retention_policy SET knowledge_seconds=:seconds WHERE singleton"
+                ),
+                {"seconds": previous},
+            )
+    if policy_source == "operator":
+        assert shorter.read(e.identity, UUID(record["observationId"]))["contentState"] == "expired"
+
+
+def test_original_operator_knowledge_ceiling_survives_policy_raise_and_repeated_receipt(
+    retained_owner: Environment,
+) -> None:
+    import time
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from sqlalchemy import text
+
+    from mycelial.services.knowledge import FactType, KnowledgeStore
+    from mycelial.services.origins import OriginStore
+
+    e = retained_owner
+    origins = OriginStore(e.store.store)
+    # This input-class source deliberately outlives the observation's own class.
+    source = origins.register_original(
+        e.identity,
+        uuid4(),
+        b"true",
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=10),
+        content_class="input",
+        allow_minimal_control=True,
+    )
+    knowledge = KnowledgeStore(e.store.store)
+    fact = FactType("operator-pin-" + uuid4().hex, "1", b'{"type":"boolean"}', ("check",))
+    observed = datetime.now(UTC)
+    observation = uuid4()
+    with e.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT knowledge_seconds FROM control.retention_policy WHERE singleton")
+        ).scalar_one()
+        connection.execute(
+            text("UPDATE control.retention_policy SET knowledge_seconds=2 WHERE singleton")
+        )
+    try:
+        first = knowledge.record(
+            e.identity,
+            observation,
+            source.artifact_id,
+            fact,
+            subject="opaque",
+            context="scope",
+            source="check",
+            checked=True,
+            observed_at=observed,
+        )
+    finally:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.retention_policy SET knowledge_seconds=:seconds WHERE singleton"
+                ),
+                {"seconds": previous},
+            )
+    time.sleep(2.1)
+    assert origins.read(e.identity, source.artifact_id).data == b"true"
+    assert knowledge.read(e.identity, observation)["contentState"] == "expired"
+    repeated = knowledge.record(
+        e.identity,
+        observation,
+        source.artifact_id,
+        fact,
+        subject="opaque",
+        context="scope",
+        source="check",
+        checked=True,
+        observed_at=observed,
+    )
+    assert repeated["receivedAt"] == first["receivedAt"]
+    assert repeated["contentState"] == "expired"
     with pytest.raises(ServiceFault, match="knowledge_evidence_missing"):
         with e.pools.ordinary.begin() as connection:
-            shorter.require_decision(connection, fact, "opaque", "scope")
+            knowledge.require_decision(connection, fact, "opaque", "scope")

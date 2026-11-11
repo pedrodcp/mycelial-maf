@@ -37,6 +37,13 @@ class TaskCancellation:
 
     def request(self, connection: Connection, task: dict[str, Any], reason: str) -> None:
         """Persist only intent; a 202 response cannot attest that execution stopped."""
+        if reason not in {
+            "owner_cancelled",
+            "requester_cancelled",
+            "goal_cancelled",
+            "security_restricted",
+        }:
+            raise ServiceFault("invalid_request", 400)
         self.work._advance_task(connection, task)
         view = task["record"]
         self.children_state(connection, task)
@@ -162,7 +169,7 @@ class TaskCancellation:
             return int(retained["record"]["revision"])
 
         def mutate(connection: Connection) -> dict[str, Any]:
-            self.request(connection, retained, body["reasonCode"])
+            self.request(connection, retained, "owner_cancelled")
             return self.view(connection, retained)
 
         return CommandLedger(self.store, safety=True).execute(

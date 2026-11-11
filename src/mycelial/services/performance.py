@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -19,6 +19,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.decisions import DecisionStore
 from mycelial.services.goals import GoalStore, timestamp
+from mycelial.services.history_retention import history_available, pin_history
 from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -230,21 +231,21 @@ class PerformanceStore:
             if existing["binding_sha256"] != fingerprint:
                 raise ServiceFault("performance_conflict", 409)
             previous = existing["record"]
-            if (
-                previous is None
-                or min(
-                    existing["delete_by"],
-                    datetime.fromisoformat(previous.get("settledAt", previous["requestedAt"]))
-                    + timedelta(seconds=self.store.settings.history_retention_seconds),
-                )
-                <= now
+            if previous is None or not history_available(
+                connection,
+                datetime.fromisoformat(previous.get("settledAt", previous["requestedAt"])),
+                pinned=existing["delete_by"],
+                local_seconds=self.store.settings.history_retention_seconds,
             ):
                 raise ServiceFault("content_expired", 410)
             return dict(existing["record"])
         history_ends = min(
             delete_by,
-            (settled_at or requested_at)
-            + timedelta(seconds=self.store.settings.history_retention_seconds),
+            pin_history(
+                connection,
+                settled_at or requested_at,
+                self.store.settings.history_retention_seconds,
+            ),
         )
         if history_ends <= now:
             raise ServiceFault("content_expired", 410)
@@ -268,6 +269,15 @@ class PerformanceStore:
         )
         return record
 
+    def _history_seconds(self, connection: Connection) -> int:
+        """Require the current operator ceiling before exposing private outcome history."""
+        seconds = connection.execute(
+            text("SELECT history_seconds FROM control.retention_policy WHERE singleton")
+        ).scalar_one_or_none()
+        if type(seconds) is not int or seconds < 1:
+            raise ServiceFault("retention_unavailable")
+        return min(seconds, self.store.settings.history_retention_seconds)
+
     def page(self, identity: AuthenticatedIdentity, query: PageQuery) -> dict[str, Any]:
         """Inspect one owner-private bounded page, excluding expired evidence."""
         with self.store.pools.control.begin() as connection:
@@ -275,6 +285,7 @@ class PerformanceStore:
             network = UUID(self.store.settings.network_id)
             kind = "performance:" + self.store.settings.instance_id
             after = query.after(identity.principal_id, network, kind)
+            history_seconds = self._history_seconds(connection)
             rows = list(
                 connection.execute(
                     text(
@@ -287,7 +298,7 @@ class PerformanceStore:
                     {
                         "after": after,
                         "limit": query.page.limit + 1,
-                        "history": self.store.settings.history_retention_seconds,
+                        "history": history_seconds,
                     },
                 ).mappings()
             )
@@ -303,7 +314,7 @@ class PerformanceStore:
                     "COALESCE(record->>'settledAt',record->>'requestedAt')::timestamptz "
                     "+ :history * interval '1 second'>now()"
                 ),
-                {"history": self.store.settings.history_retention_seconds},
+                {"history": history_seconds},
             ).scalar_one()
             result: dict[str, Any] = {
                 "items": items,
@@ -350,6 +361,7 @@ class PerformanceStore:
             if registration["role"] != "ranker":
                 raise ServiceFault("invalid_ranker", 403)
             samples = []
+            history_seconds = self._history_seconds(connection)
             for contract in contracts:
                 rows = list(
                     connection.execute(
@@ -364,7 +376,7 @@ class PerformanceStore:
                         ),
                         {
                             "contract": rfc8785.dumps(contract).decode(),
-                            "history": self.store.settings.history_retention_seconds,
+                            "history": history_seconds,
                         },
                     ).mappings()
                 )

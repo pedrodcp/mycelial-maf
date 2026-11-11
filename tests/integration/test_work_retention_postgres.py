@@ -73,24 +73,52 @@ def test_result_clock_survives_restart_and_expiry_preserves_task_history(
 
 
 @pytest.mark.parametrize("work_environment", [60], indirect=True)
+@pytest.mark.parametrize("policy_source", ["runtime", "operator"])
 def test_existing_input_cannot_run_after_owner_shortens_local_lifetime(
     work_environment: WorkEnvironment,
+    policy_source: str,
 ) -> None:
+    from sqlalchemy import text
+
     e = work_environment
     fixture = e.disclosure.case[0].fixture
     settings, registration = install_worker(e, "echo")
     identifier = task(e)
     e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
     fixture.docker("stop", "--time", "1", e.container)
-    settings = settings.model_copy(update={"input_retention_seconds": 1})
-    time.sleep(1.1)
-    with worker_harness(e, settings) as workers:
-        with pytest.raises(ServiceFault, match="task_stop_requested|job_authority_unavailable"):
-            workers.prepare(identifier)
-        state = workers.owner_read(owner(e), identifier)
-        assert state["lifecycle"] == "expired"
-        assert state["outcomeReason"] == "content_expired"
-        assert state["executionObservation"]["state"] == "not_started"
+    if policy_source == "runtime":
+        settings = settings.model_copy(update={"input_retention_seconds": 1})
+    with e.operator.begin() as connection:
+        previous = connection.execute(
+            text("SELECT input_seconds FROM control.retention_policy")
+        ).scalar_one()
+        if policy_source == "operator":
+            connection.execute(text("UPDATE control.retention_policy SET input_seconds=1"))
+    try:
+        time.sleep(1.1)
+        with worker_harness(e, settings) as workers:
+            with pytest.raises(ServiceFault, match="task_stop_requested|job_authority_unavailable"):
+                workers.prepare(identifier)
+            state = workers.owner_read(owner(e), identifier)
+            assert state["lifecycle"] == "expired"
+            assert state["outcomeReason"] == "content_expired"
+            assert state["executionObservation"]["state"] == "not_started"
+            if policy_source == "operator":
+                with e.operator.begin() as connection:
+                    connection.execute(
+                        text("UPDATE control.retention_policy SET input_seconds=:seconds"),
+                        {"seconds": previous},
+                    )
+                # Increasing policy cannot reopen the terminal intent or replay input.
+                assert workers.owner_read(owner(e), identifier)["lifecycle"] == "expired"
+                with pytest.raises(ServiceFault):
+                    workers.prepare(identifier)
+    finally:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.retention_policy SET input_seconds=:seconds"),
+                {"seconds": previous},
+            )
 
 
 @pytest.mark.parametrize("work_environment", [60], indirect=True)

@@ -537,7 +537,14 @@ class ProtectedBroker:
                         "body": hashlib.sha256(encoded).hexdigest(),
                     },
                 )
-                bind_journal(self.store, connection, "broker_action", identifier, (source,))
+                bind_journal(
+                    self.store,
+                    connection,
+                    "broker_action",
+                    identifier,
+                    (source,),
+                    first_collected_at=datetime.now(UTC),
+                )
                 if approval is not None:
                     self.approvals.propose(
                         connection,
@@ -699,6 +706,7 @@ class ProtectedBroker:
                 deadline,
                 lambda: self._before_send(session, identifier, claim, body, manifest),
             )
+            response_received_at = datetime.now(UTC)
             if type(response.status) is not int or not 100 <= response.status <= 599:
                 raise ServiceFault("invalid_transport_response")
             response_status = response.status
@@ -741,7 +749,7 @@ class ProtectedBroker:
                         )
                         retain_until = min(
                             RetentionLedger(self.store).bound(connection, source.artifact_id),
-                            datetime.now(UTC)
+                            response_received_at
                             + timedelta(seconds=self.store.settings.result_retention_seconds),
                         )
                     result_ref = snapshot_reference(
@@ -765,6 +773,7 @@ class ProtectedBroker:
                 value,
                 result_ref=result_ref,
                 response_status=response_status,
+                response_received_at=response_received_at,
             )
         except DispatchDenied:
             return self._finish(identifier, claim, "failed", "confirmed_not_applied", None)
@@ -817,6 +826,7 @@ class ProtectedBroker:
         *,
         result_ref: dict[str, Any] | None = None,
         response_status: int | None = None,
+        response_received_at: datetime | None = None,
     ) -> BrokerRecord:
         """Record safe observed outcome independently of private payload availability.
 
@@ -867,7 +877,16 @@ class ProtectedBroker:
                     encoded = rfc8785.dumps(result)
                     if len(encoded) > 1048576 + 4096:
                         raise ServiceFault("action_result_unavailable")
-                    bind_journal(self.store, connection, "broker_result", identifier, (retained,))
+                    if response_received_at is None:
+                        raise ServiceFault("content_quarantined", 409)
+                    bind_journal(
+                        self.store,
+                        connection,
+                        "broker_result",
+                        identifier,
+                        (retained,),
+                        first_collected_at=response_received_at,
+                    )
                     written = connection.execute(
                         text(
                             "UPDATE payload.broker_actions SET result=CAST(:result AS jsonb) "

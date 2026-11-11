@@ -744,8 +744,16 @@
           "$ref": "#/$defs/Time"
         },
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "owner_cancelled",
+            "requester_cancelled",
+            "goal_cancelled",
+            "security_restricted",
+            "input_missing",
+            "deadline_elapsed",
+            "content_expired",
+            "legacy_cancelled"
+          ]
         },
         "childrenStopState": {
           "enum": [
@@ -2266,8 +2274,16 @@
           "$ref": "#/$defs/Id"
         },
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "requester_withdrawn",
+            "goal_stopped",
+            "goal_cancelled",
+            "owner_cancelled"
+          ]
+        },
+        "reasonRef": {
+          "$ref": "#/$defs/ArtifactRef",
+          "description": "Opaque reference to an explanation. It grants no access and cancellation never dereferences it."
         }
       },
       "required": [
@@ -2282,8 +2298,16 @@
           "$ref": "#/$defs/TaskRef"
         },
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "requester_cancelled",
+            "goal_cancelled",
+            "owner_cancelled",
+            "security_restricted"
+          ]
+        },
+        "reasonRef": {
+          "$ref": "#/$defs/ArtifactRef",
+          "description": "Opaque reference to an explanation. It grants no access and cancellation never dereferences it."
         }
       },
       "required": [
@@ -3837,8 +3861,12 @@
           "$ref": "#/$defs/DefinitionRef"
         },
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "checkpoint_required",
+            "validated_continuation",
+            "legacy_recovery",
+            "validated_new_attempt"
+          ]
         }
       },
       "required": [
@@ -4252,6 +4280,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "reasonAvailable": {
+          "type": "boolean",
+          "description": "False when the retained control membership remains valid but its private reason is expired or unavailable."
         }
       },
       "required": [
@@ -6704,9 +6736,13 @@
           "const": "cancel"
         },
         "reasonCode": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512
+          "enum": [
+            "owner_cancelled"
+          ]
+        },
+        "reasonRef": {
+          "$ref": "#/$defs/ArtifactRef",
+          "description": "Opaque authorised-content reference retained only in the bounded private command body."
         }
       },
       "required": [
@@ -8386,7 +8422,9 @@
             "cleanup_approval_required",
             "cleanup_failed",
             "policy_sync_required",
-            "provenance_quarantined"
+            "provenance_quarantined",
+            "healthy",
+            "cleanup_pending"
           ]
         },
         "checkedAt": {
@@ -8414,7 +8452,7 @@
           "minimum": 0
         },
         "requiresApproval": {
-          "const": true
+          "const": false
         },
         "pendingTruncated": {
           "type": "boolean"
@@ -8443,7 +8481,10 @@
           "$ref": "#/$defs/Time"
         },
         "state": {
-          "const": "cleanup_approval_required"
+          "enum": [
+            "ready",
+            "policy_sync_required"
+          ]
         },
         "truncated": {
           "type": "boolean"
@@ -8473,7 +8514,7 @@
                 "type": "boolean"
               },
               "removalBlocked": {
-                "const": true
+                "type": "boolean"
               }
             },
             "required": [

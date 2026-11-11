@@ -25,6 +25,7 @@ from mycelial.services.broker import BrokerContext, BrokerRecord, ProtectedBroke
 from mycelial.services.origins import OriginStore
 from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
+from mycelial.services.store import ControlStore
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
 from tests.integration.test_live_authority import environment as _authority_environment
 from tools.broker_fixture import EffectLedger
@@ -409,10 +410,12 @@ def test_new_broker_and_replacement_job_return_retained_action_without_redispatc
             )
 
 
-def make_broker(e: Environment, http: BrokerHttp) -> ProtectedBroker:
+def make_broker(
+    e: Environment, http: BrokerHttp, *, store: ControlStore | None = None
+) -> ProtectedBroker:
     """Create a new installed broker with no retained per-action memory."""
     broker = RegisteredBrokerHarness(
-        e.authority.authority.store,
+        store or e.authority.authority.store,
         e.broker.registry,
         http,
         authority=e.authority.gate,
@@ -425,6 +428,80 @@ def make_broker(e: Environment, http: BrokerHttp) -> ProtectedBroker:
     )
     broker.owner_environment = e.authority
     return broker
+
+
+@pytest.mark.parametrize("delay_retention", [False, True])
+def test_result_journal_role_expires_even_when_retainer_registers_knowledge(
+    environment: Environment,
+    delay_retention: bool,
+) -> None:
+    import time
+
+    e = environment
+    original = e.authority.authority.store
+    configured = ControlStore(
+        original.pools, original.settings.model_copy(update={"result_retention_seconds": 3})
+    )
+    http = BrokerHttp(tls=e.destination.tls)
+    owner = AuthenticatedIdentity(
+        UUID(int=301), UUID(e.authority.agent_settings.instance_id), "harness", "fresh"
+    )
+
+    def retain_as_knowledge(
+        data: bytes, references: tuple[dict[str, Any], ...], until: datetime
+    ) -> dict[str, Any]:
+        if delay_retention:
+            time.sleep(3.1)
+        content = OriginStore(original).register_derived(
+            owner,
+            uuid4(),
+            data,
+            sources=tuple(UUID(ref["artifactId"]) for ref in references),
+            classification="internal",
+            content_class="knowledge",
+            delete_by=datetime.now(UTC) + timedelta(seconds=30),
+            allow_minimal_control=True,
+        )
+        return dict(
+            ownerAgentId=original.settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+
+    try:
+        broker = make_broker(e, http, store=configured)
+        broker.retain_result = retain_as_knowledge
+        key = "role-result-" + uuid4().hex
+        ref = definition_reference(e.manifest.model_dump(mode="json"))
+        before = len(e.destination.effects)
+        record = broker.execute(e.session, key, ref, "/effects/role", {"amount": 829})
+        assert record.result_available is not delay_retention
+        action = UUID(record.intent["actionId"])
+        if not delay_retention:
+            time.sleep(3.1)
+        restored = make_broker(e, http)
+        expired = restored.execute(e.session, key, ref, "/effects/role", {"amount": 829})
+        assert not expired.result_available
+        assert expired.receipt == record.receipt
+        assert len(e.destination.effects) == before + 1
+        if delay_retention:
+            return
+        with original.pools.ordinary.begin() as connection:
+            candidate = (
+                connection.execute(
+                    text(
+                        "SELECT source_known,delete_by<=clock_timestamp() AS expired "
+                        "FROM control.retention_candidates() "
+                        "WHERE kind='broker_action' AND record_key=:key"
+                    ),
+                    {"key": str(action)},
+                )
+                .mappings()
+                .one()
+            )
+            assert candidate["source_known"] and candidate["expired"]
+    finally:
+        http.close()
 
 
 def test_missing_or_substituted_restored_body_never_reopens_a_claim(

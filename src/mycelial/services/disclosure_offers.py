@@ -19,6 +19,7 @@ from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
 from mycelial.services.disclosure_broker import DisclosureOffer, DisclosureRecipient
 from mycelial.services.disclosure_client import DisclosureClient
+from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.peer_access import require_peer
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -95,6 +96,9 @@ class DisclosureInbox:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
+        require_history(
+            connection, row["received_at"], pinned=row["history_delete_by"], until=row["expires_at"]
+        )
         if row["offer"] is None:
             raise ServiceFault("content_expired", 410)
         if hashlib.sha256(rfc8785.dumps(row["offer"])).hexdigest() != row["offer_sha256"]:
@@ -177,6 +181,7 @@ class DisclosureInbox:
                     row = self._load(connection, existing["receipt_id"])
                     ends = min(ends, row["expires_at"])
                 else:
+                    received_at = datetime.now(UTC)
                     row = {
                         "receipt_id": uuid4(),
                         "sender_id": sender,
@@ -184,12 +189,18 @@ class DisclosureInbox:
                         "offer_sha256": digest,
                         "expires_at": ends,
                         "offer": {"binding": binding, "decisions": offer.decisions},
+                        "received_at": received_at,
+                        "history_delete_by": pin_history(
+                            connection, received_at, self.store.settings.history_retention_seconds
+                        ),
                     }
                     charge(connection, 2048, len(rfc8785.dumps(row["offer"])))
                     connection.execute(
                         text(
-                            "INSERT INTO control.disclosure_offers VALUES (:receipt_id,:sender_id,"
-                            ":action_id,:offer_sha256,:expires_at)"
+                            "INSERT INTO control.disclosure_offers(receipt_id,sender_id,action_id,"
+                            "offer_sha256,expires_at,received_at,history_delete_by) "
+                            "VALUES (:receipt_id,:sender_id,"
+                            ":action_id,:offer_sha256,:expires_at,:received_at,:history_delete_by)"
                         ),
                         row,
                     )

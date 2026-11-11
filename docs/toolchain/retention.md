@@ -1,4 +1,4 @@
-# Retention metadata and blocked cleanup
+# Retention and bounded local cleanup
 
 Ticket 29 currently enforces registered input/result/knowledge lifetimes and keeps
 immutable local source clocks separately from raw values. The ledger records the
@@ -6,12 +6,16 @@ first collection, original deletion bound, class, source IDs and metadata identi
 A retry cannot reset that clock. Missing original/source metadata denies fresh use;
 no missing row proves that work never happened or an allowance is unused.
 
-The current maintenance implementation is deliberately non-destructive. Physical
-cleanup is blocked by automatic approval review pending explicit authorization of
-the fixed expiry-only operations in the ticket follow-up. No data or volume files
-are removed, no physical quota is released, and no report claims successful erasure.
+The approved maintenance implementation exposes fixed expiry-verifying database
+functions owned by the migrator. Runtime receives EXECUTE permission, without
+DELETE rights on the retained payload tables. Each call removes at most 64 known,
+expired objects and records immutable removal evidence in the same transaction.
+Unknown original bounds remain quarantined; they are never assigned a new clock.
+Private artifact files require the explicit operator-selected volume, generated
+UUID names and observed unlink plus directory synchronization before metadata or
+physical reservations are released. File failure preserves the reservation.
 
-Owners can inspect status, bounded metadata-only dry-run pages and
+Owners can inspect status, bounded metadata-only preview pages and
 logical deletion observations through API/SDK/CLI:
 
 ```sh
@@ -34,9 +38,12 @@ Status `pending` counts observations in the last bounded maintenance batch, not 
 global total; `pendingTruncated` says more items followed that batch. Owner preview
 `truncated` and `nextCursor` indicate another readable page.
 
-Status always exposes `requiresApproval=true` and never reports cleanup complete.
-Expired inline content is observed as still present; unavailable file-removal
-proof or a missed 15-minute local cleanup bound is reported as failed. Backup
+Cleanup reports distinguish present content, failed local cleanup and observed
+logical removal. A missing raw row alone proves nothing: deletion reports require
+an immutable removal marker and verification that raw values/reservations are
+absent. Unavailable volume access or a missed 15-minute local cleanup bound is
+owner-visible failure. SQL removal and filesystem unlink do not prove physical
+erasure from storage media. Backup
 state remains unknown without independently verified backup evidence. Remote
 copy state covers recorded compliant transfers only and cannot prove all external
 copies absent or erased.
@@ -53,3 +60,20 @@ fresh collection times for legacy data. Registered ledger inserts are bounded by
 the ordinary control storage limit; cleanup/status observations use only the
 existing safety reserve. Control-only backup/restore must preserve this ledger,
 quarantine and deletion history independently of excluded payload values.
+
+Migration 0025 pins original history deadlines and persists operator period
+decreases into existing proven deadline metadata. Raising a later operator policy
+applies to new collections; it cannot revive older content or history. Observation
+and performance deadline pins remain separate from authenticated historical JSON.
+Live policy decreases can only shorten access and cleanup. It removes only the approved raw journals, retaining source identities,
+spent attempts, result hashes, dispatch claims, generations and stopping evidence.
+Expired pending stop messages are reduced to typed identifiers and a body hash;
+the pending/uncertain state and reservations remain unchanged. Expired finite
+signals can receive `expired_content` disposition and release their pending event
+queue slot exactly once, without invoking a handler. No cleanup establishes that
+an external effect did not occur or that a worker has stopped.
+
+Legacy cancellation text without a provable original lifetime moves to private
+quarantine. Its control record retains only `legacy_cancelled`; the task revision
+advances while cancellation state, timestamps and stopping evidence remain intact.
+The quarantine has no fabricated clock and stays excluded from control-only backups.
