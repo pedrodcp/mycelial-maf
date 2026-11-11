@@ -551,8 +551,10 @@ class ArtifactReader:
         ):
             raise ServiceFault("authority_expired", 403)
 
-    def read(self, size: int = 65536) -> bytes:
+    def read(self, size: int | None = None) -> bytes:
         """Never return a byte after known expiry, consent withdrawal or membership change."""
+        if size is None:
+            size = self.store.limits.chunk_bytes
         if type(size) is not int or not 1 <= size <= self.store.limits.chunk_bytes:
             raise ServiceFault("invalid_request", 400)
         try:

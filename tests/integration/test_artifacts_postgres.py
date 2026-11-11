@@ -530,3 +530,69 @@ def test_complete_file_disclosure_is_verified_and_never_replays(
         assert observed == []
     finally:
         artifacts.close()
+
+
+def test_object_and_actual_chunk_limits_are_enforced_before_writing(
+    prepared: Environment, tmp_path: Path
+) -> None:
+    e = prepared
+    artifacts = store(e, tmp_path / "volume")
+    try:
+        with pytest.raises(ServiceFault, match="invalid_request"):
+            put(e, artifacts, b"x", size=67108865)
+
+        class Oversized(io.BytesIO):
+            def read(self, size: int | None = -1) -> bytes:
+                return b"x" * 65537
+
+        with pytest.raises(ServiceFault, match="invalid_artifact_chunk"):
+            artifacts.put(
+                e.identity,
+                uuid4(),
+                Oversized(),
+                size=1,
+                sha256=hashlib.sha256(b"x").hexdigest(),
+                media_type="text/plain",
+                classification="internal",
+                context={
+                    "kind": "goal",
+                    "goalRef": {"agentId": e.settings.instance_id, "goalId": str(uuid4())},
+                },
+                delete_by=datetime.now(UTC) + timedelta(minutes=10),
+            )
+        assert not list((tmp_path / "volume").iterdir())
+    finally:
+        artifacts.close()
+
+
+def test_tightened_chunk_bound_preserves_default_read_cli_and_identical_retry(
+    prepared: Environment, tmp_path: Path
+) -> None:
+    e, artifact = prepared, uuid4()
+    artifacts = store(e, tmp_path / "volume", chunk_bytes=2)
+    context = {
+        "kind": "goal",
+        "goalRef": {"agentId": e.settings.instance_id, "goalId": str(uuid4())},
+    }
+    delete_by = datetime.now(UTC) + timedelta(minutes=10)
+    try:
+        first = put(
+            e, artifacts, b"abcdef", artifact=artifact, context=context, delete_by=delete_by
+        )
+        assert (
+            put(e, artifacts, b"abcdef", artifact=artifact, context=context, delete_by=delete_by)
+            == first
+        )
+        with artifacts.open(e.identity, artifact) as source:
+            assert source.read() == b"ab"
+            assert source.read() == b"cd"
+            assert source.read() == b"ef"
+        output = tmp_path / "out"
+        execute(
+            argparse.Namespace(operation="get", artifact_id=artifact, file=output),
+            artifacts,
+            e.identity,
+        )
+        assert output.read_bytes() == b"abcdef"
+    finally:
+        artifacts.close()
