@@ -107,10 +107,12 @@ def test_satisfied_standing_goal_observes_changes_before_planning(environment: E
     controller.wake(goal)
     assert controller.tick(goal)
     assert planner.ready(e.identity, goal) == ["check-again"]
+    retained_plan = planner.read(e.identity, goal)
     assert planner.goals.read(e.identity, goal)["workBudget"]["revisionsUsed"] == 1
     # A new satisfaction observation fences an already prepared plan's next dispatch.
     evidence = GoalEvidence({"ok": True}, (), datetime.now(UTC) + timedelta(minutes=2), True)
     outcomes.evaluate(e.identity, goal)
+    assert planner.read(e.identity, goal) == retained_plan
     with pytest.raises(ServiceFault, match="standing_work_not_required"):
         planner.ready(e.identity, goal)
 
@@ -170,18 +172,18 @@ def test_renewal_preserves_manual_ceiling_and_separate_revision_spending(
                 goalId=str(other),
                 command="increase_request_limit",
                 expectedRevision=initial["revision"],
-                newRequestLimit=19,
+                newRequestLimit=50,
             )
         ),
     )
-    assert increased["workBudget"]["requestLimit"] == 19
+    assert increased["workBudget"]["requestLimit"] == 50
     # A target smaller than the manual increase never reduces that ceiling.
     reference = activate(e, other, target_requests=10)
     topup = renewal.process(e.identity, other)
     assert topup is not None
-    assert topup["requestsAfter"] == {"ceiling": 19, "used": 0}
+    assert topup["requestsAfter"] == {"ceiling": 50, "used": 0}
     e.client.change("renewal_policy", reference, 1, command="revoke", command_id=uuid4())
-    assert planner.goals.read(e.identity, other)["workBudget"]["requestLimit"] == 19
+    assert planner.goals.read(e.identity, other)["workBudget"]["requestLimit"] == 50
 
 
 @pytest.mark.parametrize("command", ["suspend", "cancel"])

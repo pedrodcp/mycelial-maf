@@ -432,9 +432,9 @@ class GoalStore:
             command = body["command"]
             if command == "increase_request_limit":
                 ceiling = body["newRequestLimit"]
-                if (
-                    ceiling <= record["workBudget"]["requestLimit"]
-                    or ceiling > self.policy.limits(connection)["goalRequestUnits"]
+                if ceiling <= record["workBudget"]["requestLimit"] or (
+                    record["kind"] != "standing"
+                    and ceiling > self.policy.limits(connection)["goalRequestUnits"]
                 ):
                     raise ServiceFault("conflict", 409)
                 record["workBudget"]["requestLimit"] = ceiling

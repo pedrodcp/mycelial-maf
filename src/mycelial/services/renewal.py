@@ -156,6 +156,8 @@ class RenewalStore:
                 if budget[ceiling] > budget[used]:
                     blockers = [item for item in blockers if item != reason]
             record["blockers"] = blockers
+            if record["lifecycle"] == "blocked" and not blockers:
+                record["lifecycle"] = "active"
             record.update(revision=record["revision"] + 1, updatedAt=timestamp(now))
             if not self.goals.save(connection, row, unexpired=True):
                 raise ServiceFault("goal_stopped", 409)

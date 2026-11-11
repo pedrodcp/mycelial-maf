@@ -218,7 +218,6 @@ class PlanningStore:
         with self.store.pools.control.begin() as connection:
             self.goals._owner(connection, identity)
             self.goals.load(connection, goal)
-            self._goal(connection, goal)
             run = self._run(connection, goal, "active")
             if run is None:
                 raise ServiceFault("plan_unavailable", 404)

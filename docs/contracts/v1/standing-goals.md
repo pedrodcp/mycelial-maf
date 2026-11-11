@@ -47,6 +47,8 @@ tighter allowance profiles. Renewal never changes their deadlines, terms, reques
 identities, disclosure grants, execution permission or concurrency reservations.
 Declines/completion can release an outstanding place without refunding spent units.
 Manual increases remain separate owner commands and never get reduced by renewal.
+For standing goals they may explicitly raise the cumulative ceiling beyond the
+initial default, while finite-goal profile caps remain in force.
 Suspended and terminal goals receive no top-up; elapsed standing deadlines also
 deny renewal. Clearing an allowance blocker permits reassessment and does not
 clear other obstacles or restore revoked authority.

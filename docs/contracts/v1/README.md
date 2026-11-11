@@ -169,3 +169,5 @@ The [event reassessment profile](event-reassessment.md) records ticket 22's exac
 The [root outcome/control profile](goal-outcomes.md) records ticket 23's trusted
 criteria, durable root request closure, separate stopping observations and owner
 work inspection/cancellation surfaces.
+
+The [standing-goal runtime boundary](standing-goals.md) documents explicit owner renewal, durable accounting and evidence-gated task generation.
