@@ -277,7 +277,14 @@ class PerformanceStore:
                 validate_record("PerformanceSample", record)
                 if record["observerAgentId"] != self.store.settings.instance_id:
                     raise ServiceFault("performance_unavailable")
-            result: dict[str, Any] = {"items": items}
+            sample_count = connection.execute(
+                text("SELECT count(*) FROM control.performance_samples WHERE delete_by>now()")
+            ).scalar_one()
+            result: dict[str, Any] = {
+                "items": items,
+                "sampleCount": sample_count,
+                "censored": sample_count > len(items),
+            }
             if len(rows) > query.page.limit:
                 result["nextCursor"] = query.cursor(
                     rows[query.page.limit - 1]["sample_id"], identity.principal_id, network, kind

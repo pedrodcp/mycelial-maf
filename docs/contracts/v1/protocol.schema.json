@@ -7334,6 +7334,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 512
+        },
+        "sampleCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "censored": {
+          "type": "boolean"
         }
       },
       "required": [

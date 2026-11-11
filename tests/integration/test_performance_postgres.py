@@ -173,6 +173,7 @@ def test_owner_http_sdk_cli_and_denial(environment: Environment) -> None:
     try:
         page = execute(argparse.Namespace(limit=1, cursor=None), client)
         assert len(page["items"]) == 1 and "nextCursor" in page
+        assert page["sampleCount"] >= 2 and page["censored"]
         assert client.samples(PageRequest(1, page["nextCursor"]))["items"] != page["items"]
         with pytest.raises(ServiceFault):
             PerformanceStore(e.store.store).page(

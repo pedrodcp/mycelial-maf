@@ -50,6 +50,7 @@ mycelial performance list --profile owner.toml --url https://agent.example/ \
   --agent-id UUID --limit 25 --json
 ```
 
+Pages expose the retained sample count and whether the returned subset is censored.
 Each page rechecks owner authority; cursors are bound to observer, principal and
 query. No shared reputation service or scalar trust score is introduced. Migration
 `0023_performance` requires explicit operator migration and reprovisioning of the
