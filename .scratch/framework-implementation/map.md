@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-10. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–21 integrated. Ticket 22 is implemented and independently reviewed; local component verification is complete. This run targets a feature PR into `develop` and stops at PR creation without merging. No GitHub Actions were used.
+Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
+Status: tickets 01–22 integrated. Ticket 23 is implemented and independently reviewed; local component verification is complete (79 distinct real Linux cases with passing latest outcomes; native/Linux full quality each 225 passed, 297 explicit skips). This run targets a feature PR into `develop` and stops at PR creation without merging. No GitHub Actions were used.
 
 ## Source and working rules
 

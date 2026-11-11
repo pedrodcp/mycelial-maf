@@ -1,0 +1,185 @@
+{
+  "ticket": "23",
+  "date": "2026-11-11",
+  "base": "9c681801afd903fd8701967e78be96a6176617f3",
+  "runtimeSource": "711777bae23b61be3b4f40765fd119781388d428",
+  "finalFixtureSource": "711777b",
+  "results": {
+    "nativeQuality": {
+      "report": "native-quality.xml",
+      "tests": 522,
+      "passed": 225,
+      "failed": 0,
+      "skipped": 297
+    },
+    "linuxQuality": {
+      "report": "linux/23-linux-quality.xml",
+      "tests": 522,
+      "passed": 225,
+      "failed": 0,
+      "skipped": 297
+    },
+    "components": [
+      {
+        "report": "linux/45-race.xml",
+        "tests": 2,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "report": "linux/23-outcomes.xml",
+        "tests": 16,
+        "passed": 16,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "report": "linux/48-work-final.xml",
+        "tests": 6,
+        "passed": 5,
+        "failed": 1,
+        "skipped": 0
+      },
+      {
+        "report": "linux/23-expiry.xml",
+        "tests": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "report": "linux/23-faults-final.xml",
+        "tests": 2,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "report": "linux/23-regression.xml",
+        "tests": 13,
+        "passed": 12,
+        "failed": 1,
+        "skipped": 0
+      },
+      {
+        "report": "linux/23-regression-tail.xml",
+        "tests": 41,
+        "passed": 41,
+        "failed": 0,
+        "skipped": 0
+      },
+      {
+        "report": "linux/23-closed-request.xml",
+        "tests": 1,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0
+      }
+    ]
+  },
+  "distinctRealLinuxComponentPasses": 79,
+  "review": {
+    "standardsResidualFindings": 0,
+    "specResidualFindings": 0
+  },
+  "wheelSha256": "6c38d2e2c3f8e7e4fc1b213da0b74b4c40b1ecc8acf10ab6982b6d9ee00e21e4",
+  "matchingInstalledSourceResourceEntries": 125,
+  "linuxCommands": [
+    {
+      "name": "regression-tail",
+      "command": [
+        "bash",
+        ".scratch/framework-implementation/evidence/23/run-regression-tail.sh"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "closed-request",
+      "command": [
+        "bash",
+        ".scratch/framework-implementation/evidence/23/run-closed-request.sh"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "quality-build-manifest",
+      "command": [
+        ".venv/bin/python",
+        ".scratch/framework-implementation/evidence/23/qualify-linux.py"
+      ],
+      "exitCode": 0
+    }
+  ],
+  "originalFinalCohortCommands": [
+    {
+      "name": "outcomes",
+      "command": [
+        "bash",
+        ".scratch/framework-implementation/evidence/23/run-linux.sh"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "work-final",
+      "command": [
+        "bash",
+        ".scratch/framework-implementation/evidence/23/run-work-final.sh"
+      ],
+      "exitCode": 1
+    }
+  ],
+  "linuxQualityCommands": [
+    {
+      "name": "quality",
+      "command": [
+        ".venv/bin/python",
+        "tools/check.py"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "build",
+      "command": [
+        ".venv/bin/python",
+        "-m",
+        "uv",
+        "build",
+        "--no-build-isolation"
+      ],
+      "exitCode": 0
+    },
+    {
+      "name": "manifest",
+      "command": [
+        ".venv/bin/python",
+        ".scratch/framework-implementation/evidence/19/runtime-manifest.py"
+      ],
+      "exitCode": 0
+    }
+  ],
+  "configuration": {
+    "vm": "Existing Ubuntu ARM64 Lima; 4 CPUs / 6 GiB / 32 GiB",
+    "image": "mycelial-outcomes-compat:local",
+    "trustedEvidence": "Installed SQL-only synthetic evidence/check adapters; no peer-supplied outcomes",
+    "rootWork": "Actual independently owned provider, TLS/DPoP, trusted development process workers",
+    "compositeAssessmentSeconds": 10,
+    "rootWorkAcceptanceSeconds": 90,
+    "expiryGoalDeadlineSeconds": 90,
+    "expiryWorkerSleepSeconds": 180,
+    "ordinaryRootWorkerSleepSeconds": 20,
+    "delayedSnapshotHoldBoundSeconds": 120,
+    "goalCheckExecutionSeconds": 1,
+    "humanCli": "Real MFA with private DBus/Secret Service credential session"
+  },
+  "remainingGates": [
+    "Default production domain evidence/observation integrations",
+    "Standing renewal (24), remote artifact transfer (26), production requester validator selection (27)",
+    "Default composite-window and reference-hardware performance qualification",
+    "Supported topology, Linux security isolation, reference workload, soak and release qualification"
+  ],
+  "githubActionsDispatched": false,
+  "dependencyChanges": false,
+  "newNetworkAdvisoryAudit": false,
+  "stopBoundary": "Create feature PR into develop; do not merge or claim ticket 24"
+}

@@ -1,0 +1,2 @@
+tests/integration/test_goal_controls_work.py:47: error: "FixtureFunctionDefinition" has no attribute "__wrapped__"  [attr-defined]
+Found 1 error in 1 file (checked 190 source files)

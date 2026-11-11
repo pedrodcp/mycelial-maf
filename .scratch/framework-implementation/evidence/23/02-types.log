@@ -1,0 +1,3 @@
+tests/integration/test_goal_outcomes_postgres.py:76: error: Argument 2 to "change" of "PolicyClient" has incompatible type "Collection[str]"; expected "dict[str, str]"  [arg-type]
+tests/integration/test_goal_outcomes_postgres.py:93: error: Dict entry 2 has incompatible type "str": "Collection[str]"; expected "str": "int | float | Sequence[_Value] | Mapping[str, _Value] | None"  [dict-item]
+Found 2 errors in 1 file (checked 187 source files)

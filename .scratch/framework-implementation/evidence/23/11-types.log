@@ -1,0 +1,2 @@
+tests/integration/test_goal_outcomes_postgres.py:214: error: Name "ServiceFault" is not defined  [name-defined]
+Found 1 error in 1 file (checked 188 source files)

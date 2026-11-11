@@ -1,0 +1,65 @@
+{
+  "ticket": "23",
+  "scope": "Trusted installed root checks and independently authenticated root work controls; component slice only",
+  "acceptance": {
+    "A10": [
+      "test_declared_check_confirms_finite_achievement_without_spending_work",
+      "test_root_outcome_preserves_live_work_and_independent_stopping",
+      "test_suspension_with_lost_acceptance_reply_preserves_the_actual_task"
+    ],
+    "A26": [
+      "test_missing_evidence_blocks_and_never_claims_achievement",
+      "test_changed_current_evidence_clears_a_blocker_but_cannot_resume_suspension",
+      "test_event_controller_checks_criteria_before_attempting_another_plan",
+      "test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline"
+    ],
+    "A27": [
+      "test_satisfaction_during_suspension_never_resumes_dispatch",
+      "test_late_evidence_never_reopens_a_terminal_goal",
+      "test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it"
+    ],
+    "A28": [
+      "test_declared_terminal_failure_is_independent_of_satisfaction",
+      "test_revoked_check_cannot_be_replaced_by_provider_completion",
+      "test_root_outcome_preserves_live_work_and_independent_stopping"
+    ],
+    "A32": [
+      "test_root_outcome_preserves_live_work_and_independent_stopping",
+      "test_root_cancellation_survives_provider_outage_and_controller_restart"
+    ],
+    "A33": [
+      "test_root_outcome_preserves_live_work_and_independent_stopping",
+      "test_suspension_with_lost_acceptance_reply_preserves_the_actual_task"
+    ],
+    "A34": [
+      "test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it",
+      "test_root_cancellation_survives_provider_outage_and_controller_restart"
+    ],
+    "A35": [
+      "test_root_outcome_preserves_live_work_and_independent_stopping",
+      "test_suspension_with_lost_acceptance_reply_preserves_the_actual_task"
+    ],
+    "A50": [
+      "test_rejection_is_retained_without_refreshing_its_check_time",
+      "test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline",
+      "test_root_cancellation_survives_provider_outage_and_controller_restart"
+    ],
+    "A51": [
+      "test_root_outcome_preserves_live_work_and_independent_stopping",
+      "test_root_cancellation_survives_provider_outage_and_controller_restart"
+    ]
+  },
+  "boundaryNotes": [
+    "The explicit_cancel parametrization delays an actual earlier authenticated TaskView until after a newer confirmed stop; no stale observation may regress it.",
+    "Late result references remain visible on the root owner work page; actual result bytes are read through the already-authorized provider owner result API.",
+    "Outage/restart retains unconfirmed cancellation until actual provider observation. No assertion infers descendant stop or external-effect rollback from root lifecycle.",
+    "The actual MFA CLI regression additionally invokes goal work; SDK exercises positive and denial cancellation paths."
+  ],
+  "notQualified": [
+    "Standing renewal (24)",
+    "Remote artifact transfer (26)",
+    "Production requester validator selection (27)",
+    "Default production domain evidence/observation integrations",
+    "Full supported topology, Linux security isolation, reference hardware workload, soak and release qualification"
+  ]
+}

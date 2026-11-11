@@ -1,0 +1,61 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/outcomes
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/outcomes
+Prepared 1 package in 132ms
+Uninstalled 1 package in 8ms
+Installed 1 package in 3ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/outcomes)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 16 items
+
+tests/integration/test_goal_outcomes_postgres.py::test_missing_evidence_blocks_and_never_claims_achievement PASSED [  6%]
+tests/integration/test_goal_outcomes_postgres.py::test_declared_check_confirms_finite_achievement_without_spending_work PASSED [ 12%]
+tests/integration/test_goal_outcomes_postgres.py::test_rejection_is_retained_without_refreshing_its_check_time PASSED [ 18%]
+tests/integration/test_goal_outcomes_postgres.py::test_changed_current_evidence_clears_a_blocker_but_cannot_resume_suspension PASSED [ 25%]
+tests/integration/test_goal_outcomes_postgres.py::test_satisfaction_during_suspension_never_resumes_dispatch[finite-achieved] PASSED [ 31%]
+tests/integration/test_goal_outcomes_postgres.py::test_satisfaction_during_suspension_never_resumes_dispatch[standing-suspended] PASSED [ 37%]
+tests/integration/test_goal_outcomes_postgres.py::test_terminal_failure_is_declared_and_conflicting_checks_do_not_choose_a_terminal_state[False] PASSED [ 43%]
+tests/integration/test_goal_outcomes_postgres.py::test_terminal_failure_is_declared_and_conflicting_checks_do_not_choose_a_terminal_state[True] PASSED [ 50%]
+tests/integration/test_goal_outcomes_postgres.py::test_late_evidence_never_reopens_a_terminal_goal[cancelled] PASSED [ 56%]
+tests/integration/test_goal_outcomes_postgres.py::test_late_evidence_never_reopens_a_terminal_goal[expired] PASSED [ 62%]
+tests/integration/test_goal_outcomes_postgres.py::test_event_controller_checks_criteria_before_attempting_another_plan PASSED [ 68%]
+tests/integration/test_goal_outcomes_postgres.py::test_revoked_check_cannot_be_replaced_by_provider_completion PASSED [ 75%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[cancel] PASSED [ 81%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[suspend] PASSED [ 87%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[evidence] PASSED [ 93%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[deadline] PASSED [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/23-outcomes.xml -
+======================== 16 passed in 113.07s (0:01:53) ========================
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 7 items
+
+tests/integration/test_goal_controls_work.py::test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it[work_environment0] ERROR [ 14%]
+QUALIFICATION FAILURE: tests/integration/test_goal_controls_work.py::test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it[work_environment0]
+tests/integration/test_work_postgres.py:442: in work_environment
+    candidate_limit: int = configuration["candidates"] if isinstance(configuration, dict) else 3
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'candidates'
+
+
+==================================== ERRORS ====================================
+_ ERROR at setup of test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it[work_environment0] _
+tests/integration/test_work_postgres.py:442: in work_environment
+    candidate_limit: int = configuration["candidates"] if isinstance(configuration, dict) else 3
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'candidates'
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/23-work.xml -
+=========================== short test summary info ============================
+ERROR tests/integration/test_goal_controls_work.py::test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it[work_environment0]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 error in 64.43s (0:01:04) ==========================

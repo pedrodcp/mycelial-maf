@@ -1,0 +1,18 @@
+[
+  {
+    "name": "expiry",
+    "command": [
+      "bash",
+      ".scratch/framework-implementation/evidence/23/run-expiry.sh"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "faults-final",
+    "command": [
+      "bash",
+      ".scratch/framework-implementation/evidence/23/run-faults-final.sh"
+    ],
+    "exitCode": 1
+  }
+]

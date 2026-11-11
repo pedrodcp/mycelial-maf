@@ -1,0 +1,1 @@
+6c38d2e2c3f8e7e4fc1b213da0b74b4c40b1ecc8acf10ab6982b6d9ee00e21e4  dist/mycelial_maf-0.1.0.dev0-py3-none-any.whl

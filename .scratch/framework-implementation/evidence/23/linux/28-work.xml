@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="4" time="293.660" timestamp="2026-11-10T15:23:34.977658+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_goal_controls_work" name="test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it[work_environment0]" time="93.817" /><testcase classname="tests.integration.test_goal_controls_work" name="test_root_outcome_preserves_live_work_and_independent_stopping[achieved-work_environment0]" time="86.586" /><testcase classname="tests.integration.test_goal_controls_work" name="test_root_outcome_preserves_live_work_and_independent_stopping[suspended-work_environment0]" time="88.234" /><testcase classname="tests.integration.test_goal_controls_work" name="test_root_outcome_preserves_live_work_and_independent_stopping[failed-work_environment0]" time="23.958"><failure message="mycelial.services.settings.ServiceFault: busy">tests/integration/test_goal_controls_work.py:312: in test_root_outcome_preserves_live_work_and_independent_stopping
+    case = root_case(e, expiry=outcome == "expired")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_goal_controls_work.py:188: in root_case
+    plan_session = runtime.prepare_step(owner, identifier, "echo", artifact)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:824: in prepare_step
+    raise ServiceFault("busy", 429)
+E   mycelial.services.settings.ServiceFault: busy</failure></testcase></testsuite></testsuites>

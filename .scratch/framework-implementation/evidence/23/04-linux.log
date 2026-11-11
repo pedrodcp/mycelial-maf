@@ -1,0 +1,148 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+Using CPython 3.14.7
+Creating virtual environment at: .venv
+Installed 106 packages in 173ms
+ + alembic==1.20.1
+ + annotated-doc==0.0.5
+ + annotated-types==0.8.0
+ + anyio==4.16.0
+ + arrow==1.4.0
+ + ast-serialize==0.13.1
+ + attrs==26.1.0
+ + authlib==1.9.5
+ + boolean-py==5.0
+ + cachecontrol==0.14.4
+ + certifi==2026.10.23
+ + cffi==2.1.1
+ + chardet==7.7.0
+ + charset-normalizer==3.5.2
+ + click==8.5.0
+ + cryptography==50.0.2
+ + cyclonedx-bom==8.0.1
+ + cyclonedx-python-lib==11.12.0
+ + defusedxml==0.7.1
+ + fastapi==0.162.0
+ + filelock==4.2.9
+ + fqdn==1.6.0
+ + h11==0.16.0
+ + hatchling==1.33.0
+ + httpcore2==2.16.0
+ + httpx2==2.16.0
+ + idna==3.20
+ + iniconfig==2.3.1
+ + isoduration==20.11.0
+ + jaraco-classes==3.4.0
+ + jaraco-context==6.1.2
+ + jaraco-functools==4.6.0
+ + jeepney==0.9.0
+ + joserfc==1.8.0
+ + jsonpointer==3.8
+ + jsonschema==4.26.0
+ + jsonschema-path==0.5.0
+ + jsonschema-specifications==2025.9.1
+ + keyring==25.7.0
+ + lark==1.3.1
+ + lazy-object-proxy==1.13.0
+ + librt==0.16.0
+ + license-expression==30.4.4
+ + lxml==6.1.3
+ + mako==1.4.3
+ + markdown-it-py==4.2.0
+ + markupsafe==3.0.4
+ + mdurl==0.1.2
+ + more-itertools==11.2.1
+ + msgpack==1.2.4
+ + mypy==2.4.1
+ + mypy-extensions==1.2.0
+ + openapi-schema-validator==0.9.0
+ + openapi-spec-validator==0.9.0
+ + opentelemetry-api==1.45.2
+ + packageurl-python==0.17.6
+ + packaging==26.3
+ + pathable==0.6.0
+ + pathspec==1.1.1
+ + pip==26.3
+ + pip-api==0.0.35
+ + pip-audit==2.10.1
+ + pip-requirements-parser==32.0.1
+ + platformdirs==4.14.5
+ + pluggy==1.7.0
+ + psycopg==3.3.8
+ + psycopg-binary==3.3.8
+ + py-serializable==2.1.0
+ + pycparser==3.12
+ + pydantic==2.14.3
+ + pydantic-core==2.50.4
+ + pydantic-settings==2.16.2
+ + pygments==2.21.0
+ + pyparsing==3.3.3
+ + pytest==9.2.0
+ + python-dateutil==4.0.0
+ + python-dotenv==1.2.4
+ + pyyaml==6.0.3
+ + referencing==0.37.0
+ + requests==2.34.2
+ + rfc3339-validator==0.1.4
+ + rfc3986-validator==0.1.1
+ + rfc3987-syntax==1.1.0
+ + rfc8785==0.1.4
+ + rich==15.0.0
+ + rpds-py==2026.9.1
+ + ruff==0.17.3
+ + secretstorage==3.5.0
+ + six==1.17.0
+ + sortedcontainers==2.4.0
+ + sqlalchemy==2.1.8
+ + starlette==1.10.0
+ + tomli==2.5.0
+ + tomli-w==1.2.0
+ + tomlkit==0.15.2
+ + trove-classifiers==2026.9.21.13
+ + truststore==0.10.5
+ + types-jsonschema==4.26.0.20261006
+ + typing-extensions==4.16.0
+ + typing-inspection==0.4.5
+ + tzdata==2026.6
+ + uri-template==1.3.0
+ + urllib3==2.8.0
+ + uv==0.13.7
+ + uvicorn==0.54.0
+ + webcolors==25.10.0
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/outcomes
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/outcomes
+Prepared 1 package in 229ms
+Installed 1 package in 5ms
+ + mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/outcomes)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_goal_outcomes_postgres.py::test_missing_evidence_blocks_and_never_claims_achievement PASSED [ 50%]
+tests/integration/test_goal_outcomes_postgres.py::test_declared_check_confirms_finite_achievement_without_spending_work FAILED [100%]
+QUALIFICATION FAILURE: tests/integration/test_goal_outcomes_postgres.py::test_declared_check_confirms_finite_achievement_without_spending_work
+tests/integration/test_goal_outcomes_postgres.py:125: in test_declared_check_confirms_finite_achievement_without_spending_work
+    assert result["lifecycle"] == "achieved"
+E   AssertionError: assert 'blocked' == 'achieved'
+E
+E     - achieved
+E     + blocked
+
+
+=================================== FAILURES ===================================
+____ test_declared_check_confirms_finite_achievement_without_spending_work _____
+tests/integration/test_goal_outcomes_postgres.py:125: in test_declared_check_confirms_finite_achievement_without_spending_work
+    assert result["lifecycle"] == "achieved"
+E   AssertionError: assert 'blocked' == 'achieved'
+E
+E     - achieved
+E     + blocked
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/23-outcomes.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_goal_outcomes_postgres.py::test_declared_check_confirms_finite_achievement_without_spending_work
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed, 1 passed in 59.22s =========================

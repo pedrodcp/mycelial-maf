@@ -56,6 +56,12 @@ intent for unfinished accepted work. Goal transitions and local closure share th
 existing authority/storage fence. Each prepared root attempt is fenced, even if it
 has not allocated a request unit yet. Resume cannot revive an old closed request
 or allocate a new unit for it. No cumulative usage or spent approval is refunded.
+An observation created before dispatch is refreshed from the durable local claim
+before owner reads or closure decisions; an earlier `not_sent` snapshot cannot
+suppress cancellation of a subsequently dispatched, uncertain request.
+After owner resumption, a separately authorised retry may create a distinct
+request/unit under the existing safety, policy, approval, deadline and budget
+checks. That authorisation never reopens or resends the original closed request.
 
 `GoalWorkTracker` processes a rotating batch of at most four original attempts.
 The service installs it when its existing work/peer configuration is present;
