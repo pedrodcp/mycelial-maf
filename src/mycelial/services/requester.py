@@ -385,8 +385,11 @@ class WorkRequester:
             ),
             {"id": attempt["action_id"]},
         ).scalar_one_or_none()
-        if closed is not None:
+        if closed is not None and not repeating:
             raise ServiceFault("goal_request_closed", 403)
+        # Retry authorisation inspects the old attempt but creates a distinct
+        # request/unit. Its current goal, safety, policy and budget checks still
+        # apply; it must not revive the original closed request.
         source = self.origins.load(connection, search["artifact_id"])
         if scope.parent_task_id is not None:
             provenance = self._parent(connection, scope)["provenance"]
