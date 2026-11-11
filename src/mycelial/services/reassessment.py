@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import Connection, text
@@ -21,6 +21,9 @@ from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.planning import PlanningStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
+
+if TYPE_CHECKING:
+    from mycelial.services.goal_outcomes import GoalOutcomeStore
 
 
 class GoalController:
@@ -32,11 +35,14 @@ class GoalController:
         identity: AuthenticatedIdentity,
         *,
         needs_revision: Callable[[Connection, UUID, dict[str, Any] | None], bool] | None = None,
+        outcomes: GoalOutcomeStore | None = None,
     ) -> None:
         """Install owner authority and an optional SQL-only current-facts assessment."""
         self.planner, self.identity = planner, identity
         self.store, self.goals = planner.store, planner.goals
-        self.needs_revision = needs_revision
+        if outcomes is not None and outcomes.planner is not planner:
+            raise ValueError("outcome_planner_binding_required")
+        self.needs_revision, self.outcomes = needs_revision, outcomes
 
     def watch(self, goal: UUID, *, interval_seconds: int = 60) -> None:
         """Install bounded periodic checks without granting permission to pursue a goal."""
@@ -188,27 +194,62 @@ class GoalController:
             DeliveryCoordinator._release(connection, row["principal_id"], "inbox")
             return True
 
+    def _schedule(self, connection: Connection) -> None:
+        """Coalesce missed periodic wakeups without fabricating repeated intervals."""
+        due = list(
+            connection.execute(
+                text(
+                    "SELECT goal_id FROM control.goal_watches WHERE due_at<=clock_timestamp() "
+                    "ORDER BY due_at,goal_id LIMIT 25"
+                )
+            ).scalars()
+        )
+        for goal in due:
+            self._wake(connection, goal)
+            connection.execute(
+                text(
+                    "UPDATE control.goal_watches SET due_at=clock_timestamp()+"
+                    "make_interval(secs=>interval_seconds) WHERE goal_id=:goal"
+                ),
+                {"goal": goal},
+            )
+
     def tick(self, goal_id: UUID | None = None) -> bool:
+        """Evaluate root criteria before planning when the trusted outcome adapter is installed."""
+        if self.outcomes is None:
+            return self._tick(goal_id)
+        with self.store.pools.ordinary.begin() as connection:
+            self.planner._manage(connection, self.identity)
+            self._schedule(connection)
+            due = (
+                connection.execute(
+                    text(
+                        "SELECT evaluation_id,goal_id FROM control.goal_evaluations WHERE "
+                        "(CAST(:goal AS uuid) IS NULL OR goal_id=:goal) AND "
+                        "(state='pending' OR (state='evaluating' "
+                        "AND claim_until<=clock_timestamp())) "
+                        "ORDER BY created_at,evaluation_id LIMIT 1"
+                    ),
+                    {"goal": goal_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if due is None:
+                return False
+        try:
+            self.outcomes.evaluate(self.identity, due["goal_id"], evaluation=due["evaluation_id"])
+        except ServiceFault as error:
+            if error.code == "goal_check_in_progress":
+                return False
+            raise
+        return self._tick(due["goal_id"])
+
+    def _tick(self, goal_id: UUID | None = None) -> bool:
         """Recover durable checks, evaluate once, then invoke charged planning outside SQL."""
         with self.store.pools.ordinary.begin() as connection:
             self.planner._manage(connection, self.identity)
-            due = list(
-                connection.execute(
-                    text(
-                        "SELECT goal_id FROM control.goal_watches WHERE due_at<=clock_timestamp() "
-                        "ORDER BY due_at,goal_id LIMIT 25"
-                    )
-                ).scalars()
-            )
-            for goal in due:
-                self._wake(connection, goal)
-                connection.execute(
-                    text(
-                        "UPDATE control.goal_watches SET due_at=clock_timestamp()+"
-                        "make_interval(secs=>interval_seconds) WHERE goal_id=:goal"
-                    ),
-                    {"goal": goal},
-                )
+            self._schedule(connection)
             evaluation = (
                 connection.execute(
                     text(

@@ -1,0 +1,26 @@
+[
+  {
+    "name": "regression-tail",
+    "command": [
+      "bash",
+      ".scratch/framework-implementation/evidence/23/run-regression-tail.sh"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "closed-request",
+    "command": [
+      "bash",
+      ".scratch/framework-implementation/evidence/23/run-closed-request.sh"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "quality-build-manifest",
+    "command": [
+      ".venv/bin/python",
+      ".scratch/framework-implementation/evidence/23/qualify-linux.py"
+    ],
+    "exitCode": 0
+  }
+]

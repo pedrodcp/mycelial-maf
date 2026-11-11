@@ -1,0 +1,29 @@
+[
+  {
+    "name": "quality",
+    "command": [
+      ".venv/bin/python",
+      "tools/check.py"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "build",
+    "command": [
+      ".venv/bin/python",
+      "-m",
+      "uv",
+      "build",
+      "--no-build-isolation"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "manifest",
+    "command": [
+      ".venv/bin/python",
+      ".scratch/framework-implementation/evidence/19/runtime-manifest.py"
+    ],
+    "exitCode": 0
+  }
+]

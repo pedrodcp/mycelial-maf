@@ -1,0 +1,26 @@
+[
+  {
+    "name": "regression",
+    "command": [
+      "bash",
+      ".scratch/framework-implementation/evidence/23/run-regression.sh"
+    ],
+    "exitCode": 1
+  },
+  {
+    "name": "quality-build-manifest",
+    "command": [
+      ".venv/bin/python",
+      ".scratch/framework-implementation/evidence/23/qualify-linux.py"
+    ],
+    "exitCode": 0
+  },
+  {
+    "name": "faults-final",
+    "command": [
+      "bash",
+      ".scratch/framework-implementation/evidence/23/run-faults-final.sh"
+    ],
+    "exitCode": 0
+  }
+]

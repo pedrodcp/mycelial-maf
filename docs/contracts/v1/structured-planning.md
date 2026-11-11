@@ -116,3 +116,7 @@ one second. The work/disclosure fixture also selects a 90-second acceptance wind
 before new goals, as earlier composite compatibility cases do. These selected
 profiles are component-test configuration, not reference-hardware performance
 qualification or evidence that the two-second default meets the workload targets.
+
+Current event/revision and root-outcome integrations are described in
+[event reassessment](event-reassessment.md) and [root outcomes/controls](goal-outcomes.md).
+Their component evidence does not supersede the remaining qualification gates above.

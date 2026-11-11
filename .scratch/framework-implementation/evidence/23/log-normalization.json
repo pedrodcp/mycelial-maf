@@ -1,0 +1,17 @@
+{
+  "change": "Only trailing spaces/tabs removed from readable logs; exact original bytes retained in gzip archives. XML reports are untouched.",
+  "logs": [
+    {
+      "readable": "04-linux.log",
+      "originalArchive": "04-linux.raw.log.gz",
+      "originalSha256": "a2c785ed03c1de906bb7b5431a157fddd5ec98951ead19226cae550af36c756e",
+      "readableSha256": "485f6358f7703b64e619d83d902bbc754b1d48fd58bf07b577e6444f50407584"
+    },
+    {
+      "readable": "43-linux-race.log",
+      "originalArchive": "43-linux-race.raw.log.gz",
+      "originalSha256": "ab33329ee3a215b30cfcda62578dbcc199d54735c64451ce23376db06087ed9e",
+      "readableSha256": "b897102f6f64d0915624bc667fc184d3f901981d09624f8f5d22d07614e43553"
+    }
+  ]
+}

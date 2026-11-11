@@ -165,3 +165,7 @@ References: [JSON Schema Draft 2020-12](https://json-schema.org/draft/2020-12),
 The [structured planning profile](structured-planning.md) records ticket 21's installed planning, durable attempt, dependency and owner inspection boundaries.
 
 The [event reassessment profile](event-reassessment.md) records ticket 22's exact publisher scopes, durable coalescing, periodic checks and retained-work revision seam.
+
+The [root outcome/control profile](goal-outcomes.md) records ticket 23's trusted
+criteria, durable root request closure, separate stopping observations and owner
+work inspection/cancellation surfaces.

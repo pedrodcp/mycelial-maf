@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="209.225" timestamp="2026-11-11T09:34:38.403754+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_goal_controls_work" name="test_root_outcome_preserves_live_work_and_independent_stopping[explicit_cancel-work_environment0]" time="207.898"><failure message="AssertionError: {'goalRef': {'goalId': 'd0279384-3c18-4622-8e02-6aaadc12d7b0', 'agentId': '00000000-0000-4000-8000-000000000402'}, 'taskRef': {'taskId': '07d07fa5-65da-4ed9-af99-8fe9ec6f4f0e', 'agentId': '00000000-0000-4000-8000-000000000412'}, 'revision': 10, 'requestId': 'fe6dfc90-4701-4ef8-99af-c3883485f353', ...}&#10;assert 'unconfirmed' == 'confirmed'&#10;  &#10;  - confirmed&#10;  + unconfirmed&#10;  ? ++">tests/integration/test_goal_controls_work.py:409: in test_root_outcome_preserves_live_work_and_independent_stopping
+    assert snapshot["cancellationState"] == "confirmed", snapshot
+E   AssertionError: {'goalRef': {'goalId': 'd0279384-3c18-4622-8e02-6aaadc12d7b0', 'agentId': '00000000-0000-4000-8000-000000000402'}, 'taskRef': {'taskId': '07d07fa5-65da-4ed9-af99-8fe9ec6f4f0e', 'agentId': '00000000-0000-4000-8000-000000000412'}, 'revision': 10, 'requestId': 'fe6dfc90-4701-4ef8-99af-c3883485f353', ...}
+E   assert 'unconfirmed' == 'confirmed'
+E     
+E     - confirmed
+E     + unconfirmed
+E     ? ++</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="105.041" timestamp="2026-11-10T15:36:57.305181+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_goal_controls_work" name="test_suspension_with_lost_acceptance_reply_preserves_the_actual_task[work_environment0]" time="103.999"><failure message="TimeoutError">tests/integration/test_goal_controls_work.py:537: in test_suspension_with_lost_acceptance_reply_preserves_the_actual_task
+    pytest.fail(f"acceptance_not_observed: {pending.result(timeout=1)}")
+                                            ^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/_base.py:456: in result
+    raise TimeoutError()
+E   TimeoutError</failure></testcase></testsuite></testsuites>

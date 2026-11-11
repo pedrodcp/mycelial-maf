@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="104.802" timestamp="2026-11-10T15:40:06.241899+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_goal_controls_work" name="test_suspension_with_lost_acceptance_reply_preserves_the_actual_task[work_environment0]" time="103.571"><failure message="AssertionError: assert 'not_sent' == 'uncertain'&#10;  &#10;  - uncertain&#10;  + not_sent">tests/integration/test_goal_controls_work.py:535: in test_suspension_with_lost_acceptance_reply_preserves_the_actual_task
+    assert uncertain["requestState"] == "uncertain"
+E   AssertionError: assert 'not_sent' == 'uncertain'
+E     
+E     - uncertain
+E     + not_sent</failure></testcase></testsuite></testsuites>

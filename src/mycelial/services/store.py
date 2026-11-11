@@ -220,6 +220,8 @@ class ControlStore:
                         ('payload.definition_bodies',ARRAY['SELECT','INSERT']),
                         ('control.activation_slots',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.definition_activations',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.goal_check_runs',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.goal_work',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.goal_watches',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.goal_evaluations',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.goal_event_sources',ARRAY['SELECT','INSERT']),

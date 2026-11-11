@@ -1,0 +1,2 @@
+src/mycelial/services/goal_work.py:216: error: Returning Any from function declared to return "dict[str, Any]"  [no-any-return]
+Found 1 error in 1 file (checked 188 source files)

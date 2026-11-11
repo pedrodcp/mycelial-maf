@@ -1,0 +1,6 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+warning: The cache directory `.runtime/uv-cache` is inside the build source directory `.` and may be included in distributions
+Building source distribution...
+Building wheel from source distribution...
+Successfully built dist/mycelial_maf-0.1.0.dev0.tar.gz
+Successfully built dist/mycelial_maf-0.1.0.dev0-py3-none-any.whl

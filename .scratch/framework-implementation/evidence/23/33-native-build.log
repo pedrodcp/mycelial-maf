@@ -1,0 +1,4 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+error: Could not acquire lock
+  cause: Could not create temporary file
+  cause: Operation not permitted (os error 1) at path "/Users/pepinhei/.cache/uv/.tmp0NEx59"

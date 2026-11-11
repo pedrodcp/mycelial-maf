@@ -1,0 +1,34 @@
+usage: mycelial goal work [-h] --profile PROFILE --url URL --agent-id AGENT_ID
+                          [--ca-file CA_FILE] [--json] [--ephemeral]
+                          --goal-id GOAL_ID [--limit LIMIT] [--cursor CURSOR]
+
+options:
+  -h, --help           show this help message and exit
+  --profile PROFILE
+  --url URL
+  --agent-id AGENT_ID
+  --ca-file CA_FILE
+  --json
+  --ephemeral
+  --goal-id GOAL_ID
+  --limit LIMIT
+  --cursor CURSOR
+usage: mycelial goal cancel-task [-h] --profile PROFILE --url URL
+                                 --agent-id AGENT_ID [--ca-file CA_FILE]
+                                 [--json] [--ephemeral] --goal-id GOAL_ID
+                                 --request-id REQUEST_ID
+                                 --expected-revision EXPECTED_REVISION
+                                 --command-id COMMAND_ID
+
+options:
+  -h, --help            show this help message and exit
+  --profile PROFILE
+  --url URL
+  --agent-id AGENT_ID
+  --ca-file CA_FILE
+  --json
+  --ephemeral
+  --goal-id GOAL_ID
+  --request-id REQUEST_ID
+  --expected-revision EXPECTED_REVISION
+  --command-id COMMAND_ID

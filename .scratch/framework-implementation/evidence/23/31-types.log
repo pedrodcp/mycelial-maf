@@ -1,0 +1,2 @@
+tests/integration/test_goal_controls_work.py:514: error: Unsupported target for indexed assignment ("MappingProxyType[UUID, WorkPeer]")  [index]
+Found 1 error in 1 file (checked 190 source files)

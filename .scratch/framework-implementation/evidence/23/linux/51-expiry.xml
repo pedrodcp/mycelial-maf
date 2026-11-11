@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="1" skipped="0" tests="2" time="146.013" timestamp="2026-11-10T21:05:18.748598+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_goal_controls_work" name="test_root_outcome_preserves_live_work_and_independent_stopping[expired-work_environment0]" time="140.802"><failure message="mycelial.services.settings.ServiceFault: goal_stopped">tests/integration/test_goal_controls_work.py:332: in test_root_outcome_preserves_live_work_and_independent_stopping
+    result = accepted(case)
+             ^^^^^^^^^^^^^^
+tests/integration/test_goal_controls_work.py:253: in accepted
+    result = case.planner.dispatch(case.plan_session, case.requester)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:963: in dispatch
+    return requester.start(session, artifact, step["capabilityName"])
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/requester.py:832: in start
+    return self.advance(session)
+           ^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/requester.py:983: in advance
+    self._send(session, search, attempt, peer)
+.venv/lib/python3.14/site-packages/mycelial/services/requester.py:1123: in _send
+    broker.dispatch(session, action)
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_broker.py:646: in dispatch
+    scope = self._scope(connection, session)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_broker.py:303: in _scope
+    scope = self.context_authority(connection, session)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/requester.py:1040: in context
+    scope = self._scope(connection, opaque, dispatch=True)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/requester.py:243: in _scope
+    raise ServiceFault("goal_stopped", 403)
+E   mycelial.services.settings.ServiceFault: goal_stopped</failure></testcase><testcase classname="tests.integration.test_goal_controls_work" name="test_root_outcome_preserves_live_work_and_independent_stopping[expired-work_environment0]" time="1.713"><error message="failed on teardown with &quot;mycelial.services.settings.ServiceFault: temporarily_unavailable&quot;">tests/integration/test_work_postgres.py:543: in work_environment
+    e.policies.change("limits", restore_limits, long_limit_revision, command_id=uuid4())
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:123: in change
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:61: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:66: in authenticated_request
+    raise ServiceFault("temporarily_unavailable") from None
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</error></testcase></testsuite></testsuites>

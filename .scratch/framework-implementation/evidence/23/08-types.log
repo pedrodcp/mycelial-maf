@@ -1,0 +1,2 @@
+src/mycelial/services/goal_client.py:169: error: Argument 1 to "dumps" has incompatible type "dict[str, object]"; expected "_Value"  [arg-type]
+Found 1 error in 1 file (checked 188 source files)

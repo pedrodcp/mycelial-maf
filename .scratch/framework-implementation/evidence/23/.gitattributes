@@ -1,0 +1,3 @@
+# Preserve the literal whitespace in these original pytest failure transcripts.
+linux/43-race.xml -whitespace
+linux/53-faults-final.xml -whitespace

@@ -27,7 +27,10 @@ from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
 
 GOAL_CONTROL_BYTES = 16384
-GOAL_RECORD_BYTES = 12288
+# Initial definitions leave space for later evidence/status growth within the
+# existing 16 KiB reservation. Fixed row metadata remains below the final 1 KiB.
+GOAL_INITIAL_BYTES = 12288
+GOAL_RECORD_BYTES = 15360
 TERMINAL_GOALS = frozenset({"achieved", "failed", "cancelled", "expired"})
 
 
@@ -74,16 +77,31 @@ class GoalStore:
         result["record"] = record
         return result
 
-    def save(self, connection: Connection, row: dict[str, Any]) -> None:
-        """Retain lifecycle growth within the original fixed storage reservation."""
+    def save(
+        self,
+        connection: Connection,
+        row: dict[str, Any],
+        *,
+        unexpired: bool = False,
+    ) -> bool:
+        """Retain bounded records; optionally fence the final outcome write against expiry."""
         record = row["record"]
         validate_record("GoalRecord", record)
         if len(rfc8785.dumps(record)) > GOAL_RECORD_BYTES:
             raise ServiceFault("payload_too_large", 413)
-        connection.execute(
-            text("UPDATE control.goals SET record=CAST(:record AS jsonb) WHERE goal_id=:goal"),
-            {"goal": row["goal_id"], "record": rfc8785.dumps(record).decode()},
-        )
+        saved = connection.execute(
+            text(
+                "UPDATE control.goals SET record=CAST(:record AS jsonb) WHERE goal_id=:goal "
+                "AND (NOT :unexpired OR NOT (record ? 'deadline') OR "
+                "(record->>'deadline')::timestamptz>clock_timestamp()) RETURNING goal_id"
+            ),
+            {
+                "goal": row["goal_id"],
+                "record": rfc8785.dumps(record).decode(),
+                "unexpired": unexpired,
+            },
+        ).scalar_one_or_none()
+        return saved is not None
 
     def close_unanswered(
         self,
@@ -99,6 +117,9 @@ class GoalStore:
         Claimed units remain uncertain until the provider's durable decision is
         reconciled. Resume never erases this per-request stop boundary.
         """
+        from mycelial.services.goal_work import GoalWorkStore
+
+        GoalWorkStore(self).close(connection, goal, cancel=not root_only)
         now = closed_at or datetime.now(UTC)
         rows = connection.execute(
             text(
@@ -237,7 +258,7 @@ class GoalStore:
             if "deadline" in body:
                 record["deadline"] = body["deadline"]
             validate_record("GoalRecord", record)
-            if len(rfc8785.dumps(record)) > GOAL_RECORD_BYTES:
+            if len(rfc8785.dumps(record)) > GOAL_INITIAL_BYTES:
                 raise ServiceFault("payload_too_large", 413)
             input_id = uuid4() if "inputRef" in body else None
             input_size = len(rfc8785.dumps(body["inputRef"])) if input_id else 0

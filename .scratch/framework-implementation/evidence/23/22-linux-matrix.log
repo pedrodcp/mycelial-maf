@@ -1,0 +1,38 @@
+warning: The `--require-build-hashes` option is experimental and may change without warning. Pass `--preview-features build-dependency-hashes` to disable this warning.
+   Building mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/outcomes
+      Built mycelial-maf @ file:///home/pepinhei.guest/mycelial-qualification/src/outcomes
+Prepared 1 package in 138ms
+Uninstalled 1 package in 4ms
+Installed 1 package in 2ms
+ ~ mycelial-maf==0.1.0.dev0 (from file:///home/pepinhei.guest/mycelial-qualification/src/outcomes)
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/outcomes/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/outcomes
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 7 items
+
+tests/integration/test_goal_controls_work.py::test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it[work_environment0] FAILED [ 14%]
+QUALIFICATION FAILURE: tests/integration/test_goal_controls_work.py::test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it[work_environment0]
+tests/integration/test_goal_controls_work.py:254: in test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it
+    with pytest.raises(ServiceFault, match="task_acceptance_unknown"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'task_acceptance_unknown'
+E     Actual message: 'conflict'
+
+
+=================================== FAILURES ===================================
+_ test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it[work_environment0] _
+tests/integration/test_goal_controls_work.py:254: in test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it
+    with pytest.raises(ServiceFault, match="task_acceptance_unknown"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'task_acceptance_unknown'
+E     Actual message: 'conflict'
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/outcomes/build/23-work.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_goal_controls_work.py::test_suspension_closes_an_unsent_request_and_resume_cannot_revive_it[work_environment0]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed in 84.47s (0:01:24) =========================
