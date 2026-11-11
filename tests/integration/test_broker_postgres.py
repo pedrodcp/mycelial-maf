@@ -62,10 +62,7 @@ def context_authority(
     if type(session) is not str:
         raise ServiceFault("unauthenticated", 401)
     row = connection.execute(
-        text(
-            "SELECT record FROM payload.compatibility_broker_jobs "
-            "WHERE session_sha256=:sha FOR UPDATE"
-        ),
+        text("SELECT record FROM payload.compatibility_broker_jobs WHERE session_sha256=:sha"),
         {"sha": hashlib.sha256(session.encode()).hexdigest()},
     ).scalar_one_or_none()
     if row is None:
