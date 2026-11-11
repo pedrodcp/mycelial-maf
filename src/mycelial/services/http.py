@@ -35,6 +35,7 @@ from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
+from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
 from mycelial.services.validation import ValidationStore
@@ -270,6 +271,7 @@ class BoundedIngress:
                         "/observations",
                         "/performance",
                         "/validations",
+                        "/deletions",
                     )
                 )
             )
@@ -386,6 +388,7 @@ def create_app(
     knowledge: KnowledgeReader | None = None,
     performance: PerformanceStore | None = None,
     validations: ValidationStore | None = None,
+    retention: RetentionStore | None = None,
     allocations: AllocationStore | None = None,
     disclosures: DisclosureStore | None = None,
     disclosure_inbox: DisclosureInbox | None = None,
@@ -650,6 +653,38 @@ def create_app(
                     identity,
                     approval_identifier(observation_id),
                 )
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/retention")
+        async def retention_status(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if retention is None:
+                raise ServiceFault("retention_unavailable")
+            return JSONResponse(await shared.run(retention.status, identity))
+
+        @app.get("/v1/owner/agents/{agent_id}/retention/preview")
+        async def retention_preview(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if retention is None:
+                raise ServiceFault("retention_unavailable")
+            return JSONResponse(await shared.run(retention.preview, identity))
+
+        @app.get("/v1/owner/agents/{agent_id}/deletions")
+        async def deletion_reports(request: Request, agent_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if retention is None:
+                raise ServiceFault("retention_unavailable")
+            return JSONResponse(
+                await shared.run(retention.page, identity, request.scope["state"]["page"])
+            )
+
+        @app.get("/v1/owner/agents/{agent_id}/deletions/{report_id}")
+        async def deletion_report(request: Request, agent_id: str, report_id: str) -> JSONResponse:
+            identity = await owner_identity(request, agent_id)
+            if retention is None:
+                raise ServiceFault("retention_unavailable")
+            return JSONResponse(
+                await shared.run(retention.read, identity, approval_identifier(report_id))
             )
 
         @app.get("/v1/owner/agents/{agent_id}/validations")

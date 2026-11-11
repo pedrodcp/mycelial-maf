@@ -158,3 +158,32 @@ evidence. Hosted Actions remain unused while quota is exhausted; source/evidence
 and squash-merge commits use `[skip ci]`. This slice contributes A06/A53/A66/A67;
 worker isolation, recovery reconciliation, workload/soak and whole release
 gates remain in their owning tickets.
+
+## Registered retention bindings (ticket 29 partial implementation)
+
+New `ProtectedBroker.execute` calls require `parameters_ref` naming real local
+registered JSON bytes. The canonical bytes must exactly match `parameters`, the
+reference must carry its digest, and it must belong to the authenticated job's
+`inputRefs` or the installed context adapter's `allowed_content_refs`. A worker
+cannot gain access by inventing a reference. Original minimal-control consent and
+current local/inherited expiry remain mandatory at every fresh dispatch guard.
+
+The action journal binds to registered content before dispatch. Missing bindings,
+including legacy unbound journals, fail closed as `content_quarantined`; their
+immutable action keys, spent claims and uncertain effects remain recorded. Expiry
+or quarantine never permits resending the HTTPS action. Retained inspection is
+separate from fresh dispatch and requires current task/session relationships.
+
+Raw HTTPS responses are retained only through an explicitly installed
+`retain_result(bytes, source_refs, delete_by) -> ArtifactRef` callback. It runs
+outside the database lock and must perform owner-authorised registered ingestion.
+The broker independently verifies exact response bytes, complete original lineage,
+classification and a lifetime no longer than its sources. The bound is the data
+retention limit, separate from execution deadlines. Without a retainer, or when
+it fails, only the safe receipt is recorded and `BrokerRecord.result_available`
+is false. Such failure cannot retry the protected action or import callback
+exception text into ordinary records.
+
+This slice implements registration, binding, access denial and quarantine guards.
+Physical cleanup authoring remains blocked pending explicit user approval; it is
+not reported as completed or verified erasure.

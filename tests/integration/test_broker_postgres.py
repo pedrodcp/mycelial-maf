@@ -21,7 +21,8 @@ from mycelial.broker import OperationManifest, OperationRegistry
 from mycelial.broker_http import BrokerHttp
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import definition_reference, parse_policy_toml
-from mycelial.services.broker import BrokerContext, ProtectedBroker
+from mycelial.services.broker import BrokerContext, BrokerRecord, ProtectedBroker
+from mycelial.services.origins import OriginStore
 from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
@@ -61,7 +62,10 @@ def context_authority(
     if type(session) is not str:
         raise ServiceFault("unauthenticated", 401)
     row = connection.execute(
-        text("SELECT record FROM payload.compatibility_broker_jobs WHERE session_sha256=:sha"),
+        text(
+            "SELECT record FROM payload.compatibility_broker_jobs "
+            "WHERE session_sha256=:sha FOR UPDATE"
+        ),
         {"sha": hashlib.sha256(session.encode()).hexdigest()},
     ).scalar_one_or_none()
     if row is None:
@@ -75,7 +79,109 @@ def context_authority(
         allowed_adapters=tuple(row["allowedAdapters"]),
         trusted_facts={"/data/classification": "internal"},
         authority_started_at=datetime.fromisoformat(row["startedAt"]),
+        allowed_content_refs=tuple(row.get("allowedContentRefs", [])),
     )
+
+
+class RegisteredBrokerHarness(ProtectedBroker):
+    """Provision real owner-registered values at the installed application seam."""
+
+    owner_environment: AuthorityEnvironment
+
+    def execute(
+        self,
+        session: object,
+        action_key: str,
+        adapter_ref: dict[str, str],
+        path: str,
+        parameters: Any,
+        *,
+        purpose: str = "work",
+        parameters_ref: dict[str, Any] | None = None,
+    ) -> BrokerRecord:
+        try:
+            return super().execute(
+                session,
+                action_key,
+                adapter_ref,
+                path,
+                parameters,
+                purpose=purpose,
+                parameters_ref=parameters_ref,
+            )
+        except ServiceFault as error:
+            if error.code != "registered_content_required" or parameters_ref is not None:
+                raise
+        e = self.owner_environment
+        identity = AuthenticatedIdentity(
+            UUID(int=301), UUID(e.agent_settings.instance_id), "harness", "fresh"
+        )
+        content = OriginStore(self.store).register_original(
+            identity,
+            uuid4(),
+            rfc8785.dumps(parameters),
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=10),
+            allow_minimal_control=True,
+        )
+        reference = dict(
+            ownerAgentId=e.agent_settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+        with e.operator.begin() as connection:
+            row = connection.execute(
+                text(
+                    "SELECT record FROM payload.compatibility_broker_jobs "
+                    "WHERE session_sha256=:sha FOR UPDATE"
+                ),
+                {"sha": hashlib.sha256(str(session).encode()).hexdigest()},
+            ).scalar_one()
+            row.setdefault("allowedContentRefs", []).append(reference)
+            connection.execute(
+                text(
+                    "UPDATE payload.compatibility_broker_jobs SET record=CAST(:body AS jsonb) "
+                    "WHERE session_sha256=:sha"
+                ),
+                {"sha": hashlib.sha256(str(session).encode()).hexdigest(), "body": json.dumps(row)},
+            )
+        return super().execute(
+            session,
+            action_key,
+            adapter_ref,
+            path,
+            parameters,
+            purpose=purpose,
+            parameters_ref=reference,
+        )
+
+
+def result_retainer(e: AuthorityEnvironment) -> Any:
+    """Retain an exact response as a real owner-derived result outside broker locks."""
+
+    def retain(
+        data: bytes, references: tuple[dict[str, Any], ...], until: datetime
+    ) -> dict[str, Any]:
+        identity = AuthenticatedIdentity(
+            UUID(int=301), UUID(e.agent_settings.instance_id), "harness", "fresh"
+        )
+        content = OriginStore(e.authority.store).register_derived(
+            identity,
+            uuid4(),
+            data,
+            sources=tuple(UUID(ref["artifactId"]) for ref in references),
+            classification="internal",
+            delete_by=until,
+            content_class="result",
+            allow_minimal_control=True,
+        )
+        return dict(
+            ownerAgentId=e.agent_settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+
+    return retain
 
 
 @pytest.fixture(scope="module")
@@ -142,7 +248,8 @@ def environment(
             connection.execute(
                 text(
                     "UPDATE control.principals SET "
-                    "scopes=array_append(scopes,'owner:policy:manage') "
+                    "scopes=array_append(array_append(scopes,'owner:policy:manage'),"
+                    "'owner:artifact:manage') "
                     "WHERE principal_id=:id"
                 ),
                 {"id": UUID(int=301)},
@@ -214,7 +321,7 @@ def environment(
             ),
         )
         http = BrokerHttp(tls=destination.tls)
-        broker = ProtectedBroker(
+        broker = RegisteredBrokerHarness(
             e.authority.store,
             registry,
             http,
@@ -222,7 +329,9 @@ def environment(
             context_authority=lambda connection, value: context_authority(e, connection, value),
             secret_resolver=lambda handle: "synthetic-secret" if handle == "ledger" else None,
             compatibility_only=True,
+            retain_result=result_retainer(e),
         )
+        broker.owner_environment = e
         try:
             yield Environment(e, destination, broker, manifest, session, policy_store, job)
         finally:
@@ -305,7 +414,7 @@ def test_new_broker_and_replacement_job_return_retained_action_without_redispatc
 
 def make_broker(e: Environment, http: BrokerHttp) -> ProtectedBroker:
     """Create a new installed broker with no retained per-action memory."""
-    return ProtectedBroker(
+    broker = RegisteredBrokerHarness(
         e.authority.authority.store,
         e.broker.registry,
         http,
@@ -315,7 +424,10 @@ def make_broker(e: Environment, http: BrokerHttp) -> ProtectedBroker:
         ),
         secret_resolver=lambda handle: "synthetic-secret" if handle == "ledger" else None,
         compatibility_only=True,
+        retain_result=result_retainer(e.authority),
     )
+    broker.owner_environment = e.authority
+    return broker
 
 
 def test_missing_or_substituted_restored_body_never_reopens_a_claim(
@@ -763,3 +875,62 @@ def test_storage_quota_denial_rolls_back_before_any_effect(environment: Environm
             )
     e.broker.execute(e.session, key, reference, "/effects/add", {"amount": 13})
     assert e.destination.effects == before + [{"amount": 13}]
+
+
+def test_unbound_parameter_values_cannot_create_a_protected_effect(
+    environment: Environment,
+) -> None:
+    e = environment
+    plain = ProtectedBroker(
+        e.authority.authority.store,
+        e.broker.registry,
+        e.broker.http,
+        authority=e.authority.gate,
+        context_authority=lambda connection, supplied: context_authority(
+            e.authority, connection, supplied
+        ),
+        compatibility_only=True,
+    )
+    before = list(e.destination.effects)
+    with pytest.raises(ServiceFault, match="registered_content_required"):
+        plain.execute(
+            e.session,
+            uuid4().hex,
+            definition_reference(e.manifest.model_dump(mode="json")),
+            "/effects/add",
+            {"amount": 777},
+        )
+    assert e.destination.effects == before
+
+
+def test_registered_reference_does_not_grant_an_unrelated_job_access(
+    environment: Environment,
+) -> None:
+    e = environment
+    identity = AuthenticatedIdentity(
+        UUID(int=301), UUID(e.authority.agent_settings.instance_id), "harness", "fresh"
+    )
+    content = OriginStore(e.authority.authority.store).register_original(
+        identity,
+        uuid4(),
+        b'{"amount":778}',
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=1),
+        allow_minimal_control=True,
+    )
+    reference = dict(
+        ownerAgentId=e.authority.agent_settings.instance_id,
+        artifactId=str(content.artifact_id),
+        sha256=content.origin_ref["sha256"],
+    )
+    before = list(e.destination.effects)
+    with pytest.raises(ServiceFault, match="registered_content_scope_denied"):
+        e.broker.execute(
+            e.session,
+            uuid4().hex,
+            definition_reference(e.manifest.model_dump(mode="json")),
+            "/effects/add",
+            {"amount": 778},
+            parameters_ref=reference,
+        )
+    assert e.destination.effects == before

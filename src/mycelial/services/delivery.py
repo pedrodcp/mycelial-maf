@@ -198,6 +198,10 @@ class DeliveryStore:
         ):
             raise ServiceFault("forbidden", 403)
         require_schema(connection, runtime=True)
+        if body["kind"] not in {"work.withdraw", "task.cancel"}:
+            # Content-bearing work uses the higher provenance-checked work API.
+            # This lower compatibility channel may retain only control IDs.
+            raise ServiceFault("content_reference_required", 403)
         return self._receive(
             connection,
             identity,

@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import rfc8785
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from mycelial.services.knowledge import FactType, KnowledgeStore
 from mycelial.services.knowledge_client import KnowledgeClient
@@ -376,6 +376,27 @@ def test_missing_and_ambiguous_knowledge_block_real_planning(
     e, kind = environment, fact()
     _, definition = goal(e)
     activate_method(e, definition, [step("dependent")])
+    # The submitted goal names the actual transformed registered input. The
+    # resolver only rechecks knowledge; it cannot alias a dummy goal reference.
+    from tests.integration.retention_fixtures import RegisteredValues
+
+    origins = OriginStore(e.store.store)
+    values = RegisteredValues(origins, e.identity, (True, False), content_class="knowledge")
+    content = origins.register_derived(
+        e.identity,
+        uuid4(),
+        rfc8785.dumps({"available": True}),
+        sources=(UUID(values.reference(True)["artifactId"]),),
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=10),
+        content_class="input",
+        allow_minimal_control=True,
+    )
+    input_ref = dict(
+        ownerAgentId=e.settings.instance_id,
+        artifactId=str(content.artifact_id),
+        sha256=content.origin_ref["sha256"],
+    )
     identifier = uuid4()
     GoalStore(e.store.store).submit(
         e.identity,
@@ -384,28 +405,42 @@ def test_missing_and_ambiguous_knowledge_block_real_planning(
                 commandId=str(uuid4()),
                 goalId=str(identifier),
                 goalTypeRef=definition["definitionRef"],
-                inputRef=dict(
-                    ownerAgentId=e.settings.instance_id, artifactId=str(uuid4()), sha256="a" * 64
-                ),
+                inputRef=input_ref,
             )
         ),
     )
-    planner = PlanningStore(
-        GoalStore(e.store.store),
-        resolve_input=lambda connection, _: {
-            "available": knowledge.require_decision(
-                connection, kind, "opaque-subject", "opaque-context"
-            ).value
-        },
-    )
+
+    def resolve(connection: Connection, _: dict[str, str]) -> dict[str, Any]:
+        evidence = knowledge.require_decision(connection, kind, "opaque-subject", "opaque-context")
+        if evidence.value is not True:
+            raise ServiceFault("input_evidence_missing", 409)
+        return dict(input_ref)
+
+    def observe(
+        value: bool, *, source: str = "check-a", supersedes: UUID | None = None
+    ) -> dict[str, Any]:
+        return knowledge.record(
+            e.identity,
+            uuid4(),
+            UUID(values.reference(value)["artifactId"]),
+            kind,
+            subject="opaque-subject",
+            context="opaque-context",
+            source=source,
+            checked=True,
+            observed_at=datetime.now(UTC),
+            supersedes=supersedes,
+        )
+
+    planner = PlanningStore(GoalStore(e.store.store), resolve_input=resolve)
     with pytest.raises(ServiceFault, match="planning_unavailable"):
         planner.plan(e.identity, identifier)
-    ingest(e, knowledge, kind, True)
-    conflict = ingest(e, knowledge, kind, False, source="check-b")
+    observe(True)
+    conflict = observe(False, source="check-b")
     with pytest.raises(ServiceFault, match="planning_unavailable"):
         planner.plan(e.identity, identifier)
     state = planner.goals.read(e.identity, identifier)
     assert state["lifecycle"] == "blocked" and "currentPlanRef" not in state
     assert state["workBudget"]["requestsUsed"] == 0
-    ingest(e, knowledge, kind, True, source="check-b", supersedes=UUID(conflict["observationId"]))
+    observe(True, source="check-b", supersedes=UUID(conflict["observationId"]))
     assert len(planner.plan(e.identity, identifier)["steps"]) == 1

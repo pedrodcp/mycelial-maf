@@ -1,0 +1,16 @@
+-- Coordination contract only: actual v0024 authoring belongs to retention_cleanup.
+-- No destructive cleanup is implemented or authorised here.
+-- Required: control.retention_bindings(
+--   kind text, record_key text, content_ids uuid[], delete_by timestamptz,
+--   PRIMARY KEY(kind,record_key)); runtime SELECT/INSERT/UPDATE.
+-- Required quarantine marker: control.retention_quarantine(kind,record_key,reason,
+--   recorded_at), with recorded_at default clock_timestamp().
+-- Registered binding kinds/keys:
+--   broker_action / action_id::text; content_ids begin with parameter content.
+--   broker_result / action_id::text; content_ids begin with response content.
+--   plan_body / attempt_id::text; content_ids begin with registered complete body.
+-- Existing broker_actions and plan_bodies without corresponding binding must be
+-- seeded as unbound_legacy_content quarantine markers. New readers also deny a
+-- missing binding, so missing seed state never silently authorises legacy bytes.
+-- Immutable control broker claims/intents, plan runs, usage and step reservations
+-- remain untouched by these non-destructive guards.

@@ -24,6 +24,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.origins import OriginStore
 from mycelial.services.pagination import PageQuery
+from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body, decode_value
@@ -205,7 +206,8 @@ class KnowledgeStore:
                     raise ServiceFault("invalid_request", 400) from None
                 validate_instance(decode_body(fact.schema), value)
                 until_delete = min(
-                    datetime.fromisoformat(retained.retention["deleteBy"]), now + timedelta(days=7)
+                    datetime.fromisoformat(retained.retention["deleteBy"]),
+                    now + timedelta(seconds=self.store.settings.knowledge_retention_seconds),
                 )
                 assessment, until = assess_time(fact, observed_at, now, until_delete)
                 trusted = checked and source_kind != "peer_report" and source in fact.sources
@@ -337,10 +339,13 @@ class KnowledgeStore:
             state = (
                 "available" if row["present"] and row["control_retention_allowed"] else "missing"
             )
-            if now >= datetime.fromisoformat(record["retention"]["deleteBy"]) or (
-                row["origin_delete_by"] is not None and now >= row["origin_delete_by"]
-            ):
-                state = "expired"
+            try:
+                effective = RetentionLedger(self.store).bound(connection, UUID(record["contentId"]))
+            except ServiceFault:
+                state = "missing"
+            else:
+                if now >= min(datetime.fromisoformat(record["retention"]["deleteBy"]), effective):
+                    state = "expired"
             contents[record["observationId"]] = state, row["content_sha256"]
         current = [
             row

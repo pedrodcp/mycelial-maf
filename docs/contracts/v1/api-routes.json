@@ -598,5 +598,35 @@
     "requestSchema": null,
     "responseSchema": "RequesterValidationPage",
     "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/retention",
+    "operationId": "readRetentionStatus",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "RetentionStatus",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/retention/preview",
+    "operationId": "previewRetentionCleanup",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "RetentionPreview",
+    "status": 200
+  },
+  {
+    "method": "GET",
+    "path": "/v1/owner/agents/{agentId}/deletions",
+    "operationId": "listDeletionReports",
+    "audience": "owner",
+    "scope": "owner:records:read",
+    "requestSchema": null,
+    "responseSchema": "DeletionReportPage",
+    "status": 200
   }
 ]

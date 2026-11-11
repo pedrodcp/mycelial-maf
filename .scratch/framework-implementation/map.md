@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–27 integrated (ticket 27 via PR #28 at `cd114da`). Ticket 28 is implemented and independently reviewed: native/Linux full quality each 231 passed / 370 explicit skips; 13 Linux component cases pass. Feature integration pending. Ticket 29 is in progress in an isolated checkout; the user selects signal-only events with separately authorised content references. No hosted Actions were used.
+Status: tickets 01–28 integrated (ticket 28 via PR #29 at `0272c38`). Ticket 29 has a partial non-destructive implementation and is blocked pending explicit expiry-only cleanup authorisation after two automatic review rejections. Registered references, quarantine, expiry read guards and owner preview/status are being validated; physical cleanup is absent. No hosted Actions were used.
 
 ## Source and working rules
 
@@ -65,7 +65,7 @@ changing the approved scope or silently weakening security.
 | [26: Transfer retained artifacts within quotas](issues/26-bounded-artifact-streaming.md) | M5 | [24](issues/24-standing-goals-and-renewal.md) | ready-for-agent |
 | [27: Validate results with pinned requester checks](issues/27-requester-controlled-validation.md) | M5 | [25](issues/25-observation-provenance-and-freshness.md), [26](issues/26-bounded-artifact-streaming.md) | ready-for-agent |
 | [28: Select collaborators using local performance evidence](issues/28-local-performance-selection.md) | M5 | [27](issues/27-requester-controlled-validation.md) | ready-for-agent |
-| [29: Enforce retention and report cleanup accurately](issues/29-retention-and-cleanup.md) | M5 | [25](issues/25-observation-provenance-and-freshness.md), [26](issues/26-bounded-artifact-streaming.md) | ready-for-agent |
+| [29: Enforce retention and report cleanup accurately](issues/29-retention-and-cleanup.md) | M5 | [25](issues/25-observation-provenance-and-freshness.md), [26](issues/26-bounded-artifact-streaming.md) | needs-info |
 | [30: Create authenticated control-only backups](issues/30-authenticated-control-backups.md) | M5 | [29](issues/29-retention-and-cleanup.md) | ready-for-agent |
 | [31: Restore into quarantine and reconcile authority](issues/31-quarantined-control-restore.md) | M5 | [30](issues/30-authenticated-control-backups.md) | ready-for-agent |
 | [32: Upgrade capabilities and recover administration safely](issues/32-controlled-upgrades-and-admin-recovery.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md) | ready-for-agent |

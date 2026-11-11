@@ -304,3 +304,37 @@ def test_validation_retries_keep_distinct_attempts_without_recounting_transport(
     assert samples[0]["sampleId"] != samples[1]["sampleId"]
     assert samples[0]["validationAttemptId"] != samples[1]["validationAttemptId"]
     assert all(s["reasonCode"] == "execution_error" for s in samples)
+
+
+def test_shorter_history_policy_hides_samples_without_refreshing_their_clocks(
+    environment: Environment,
+) -> None:
+    import time
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from mycelial.services.pagination import PageQuery
+    from mycelial.services.settings import ServiceFault
+    from mycelial.services.store import ControlStore
+    from mycelial.services.wire import PageRequest
+
+    e, now = environment, datetime.now(UTC)
+    parameters: dict[str, Any] = dict(
+        contract=dict(providerAgentId=str(uuid4()), name="history", version="1", sha256="d" * 64),
+        request=uuid4(),
+        provider_state="unknown",
+        attribution="unknown",
+        requested_at=now,
+        delete_by=now + timedelta(hours=1),
+    )
+    with e.pools.ordinary.begin() as connection:
+        original = PerformanceStore(e.store.store).observe(connection, **parameters)
+    shorter = PerformanceStore(
+        ControlStore(e.pools, e.settings.model_copy(update={"history_retention_seconds": 1}))
+    )
+    time.sleep(1.1)
+    page = shorter.page(e.identity, PageQuery(PageRequest(100)))
+    assert original["sampleId"] not in {item["sampleId"] for item in page["items"]}
+    with pytest.raises(ServiceFault, match="content_expired"):
+        with e.pools.ordinary.begin() as connection:
+            shorter.observe(connection, **parameters)

@@ -140,7 +140,9 @@ class DeliveryCoordinator:
                         text(
                             "SELECT i.receipt_id,i.principal_id,p.body FROM control.inbox i "
                             "JOIN payload.deliveries p ON p.id=i.receipt_id WHERE "
-                            "i.state='pending' "
+                            "i.state='pending' AND p.body IS NOT NULL "
+                            "AND NOT EXISTS(SELECT 1 FROM control.retention_quarantine q "
+                            "WHERE q.kind='delivery' AND q.record_key=p.id::text) "
                             "AND (i.claim_generation<>:generation OR "
                             "i.claim_until<=clock_timestamp()) "
                             "ORDER BY i.sequence LIMIT 1 FOR UPDATE OF i SKIP LOCKED"
@@ -183,6 +185,8 @@ class DeliveryCoordinator:
         runtime code, never an API allowing publishers to choose accounting IDs.
         """
         validate_record("ProtocolMessage", intent.message)
+        if intent.message["kind"] not in {"work.withdraw", "task.cancel"}:
+            raise ServiceFault("content_reference_required", 403)
         if (
             intent.message["senderAgentId"] != self.delivery.store.settings.instance_id
             or intent.message["networkId"] != self.delivery.store.settings.network_id
@@ -268,7 +272,10 @@ class DeliveryCoordinator:
                             text(
                                 "SELECT o.intent_id,p.body FROM control.outbox o JOIN "
                                 "payload.deliveries p "
-                                "ON p.id=o.intent_id WHERE o.state<>'recorded' AND "
+                                "ON p.id=o.intent_id WHERE o.state<>'recorded' "
+                                "AND p.body IS NOT NULL "
+                                "AND NOT EXISTS(SELECT 1 FROM control.retention_quarantine q "
+                                "WHERE q.kind='delivery' AND q.record_key=p.id::text) AND "
                                 "o.due_at<=clock_timestamp() AND "
                                 "(o.claim_generation<>:generation OR "
                                 "o.claim_until<=clock_timestamp()) "
@@ -299,7 +306,10 @@ class DeliveryCoordinator:
                             "SELECT o.intent_id,o.body_sha256,o.attempt_generation,p.body "
                             "FROM control.outbox o JOIN payload.deliveries p "
                             "ON p.id=o.intent_id "
-                            "WHERE o.state<>'recorded' AND o.due_at<=clock_timestamp() "
+                            "WHERE o.state<>'recorded' AND p.body IS NOT NULL "
+                            "AND NOT EXISTS(SELECT 1 FROM control.retention_quarantine q "
+                            "WHERE q.kind='delivery' AND q.record_key=p.id::text) "
+                            "AND o.due_at<=clock_timestamp() "
                             "AND (o.claim_generation<>:generation OR "
                             "o.claim_until<=clock_timestamp()) "
                             "ORDER BY o.due_at,o.intent_id LIMIT 1 FOR UPDATE OF o SKIP LOCKED"

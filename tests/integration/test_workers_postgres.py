@@ -8,13 +8,15 @@ import os
 import platform
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+import rfc8785
+from sqlalchemy import Connection
 
 from mycelial.policy import definition_reference
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -243,7 +245,12 @@ def test_runtime_loss_retains_interrupted_work_without_relaunch(
 
 
 @contextmanager
-def worker_harness(e: WorkEnvironment, settings: ServiceSettings) -> Iterator[WorkerStore]:
+def worker_harness(
+    e: WorkEnvironment,
+    settings: ServiceSettings,
+    *,
+    input_refs: Callable[[Connection, dict[str, Any]], tuple[dict[str, Any], ...]] | None = None,
+) -> Iterator[WorkerStore]:
     from mycelial.services.authority import AuthorityStore, LiveAuthority
     from mycelial.services.coordinator import DeliveryCoordinator
     from mycelial.services.database import DatabasePools
@@ -275,7 +282,7 @@ def worker_harness(e: WorkEnvironment, settings: ServiceSettings) -> Iterator[Wo
         authority,
         fence=coordinator.fence,
     )
-    workers = WorkerStore(work, WorkerCatalog(settings.worker_catalog))
+    workers = WorkerStore(work, WorkerCatalog(settings.worker_catalog), input_refs=input_refs)
     try:
         deadline = time.monotonic() + 15
         while not coordinator.acquire():
@@ -352,10 +359,16 @@ def test_worker_action_uses_durable_broker_with_current_session(
     work_environment: WorkEnvironment,
     worker_destination: EffectLedger,
 ) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import text
+
     from mycelial.broker import OperationManifest, OperationRegistry
     from mycelial.broker_http import BrokerHttp
     from mycelial.policy import parse_policy_toml
     from mycelial.services.broker import ProtectedBroker
+    from mycelial.services.origins import OriginStore
+    from tests.integration.test_scheduling_postgres import owner
 
     e = work_environment
     fixture = e.disclosure.case[0].fixture
@@ -372,11 +385,19 @@ def test_worker_action_uses_durable_broker_with_current_session(
         private_addresses=("127.0.0.1", "::1"),
     )
     reference = definition_reference(operation.model_dump(mode="json"))
+    parameters = {"message": "hello"}
+    parameters_id = uuid4()
+    parameters_ref = {
+        "ownerAgentId": e.settings.instance_id,
+        "artifactId": str(parameters_id),
+        "sha256": hashlib.sha256(rfc8785.dumps(parameters)).hexdigest(),
+    }
     proposal = {
         "actionKey": "ledger",
         "adapterRef": reference,
         "path": "/effects/add",
-        "parameters": {"amount": 1},
+        "parameters": parameters,
+        "parametersRef": parameters_ref,
     }
     source = "from mycelial.worker_channel import JobChannel\nchannel = JobChannel.connect()\n"
     source += "channel.result(channel.action(" + repr(proposal) + "))\n"
@@ -411,7 +432,48 @@ def test_worker_action_uses_durable_broker_with_current_session(
     input_message, input_permission = input_with_disclosure(e, e.client.task(task_id))
     e.client.deliver(input_message, disclosure_receipt=input_permission)
     fixture.docker("stop", "--time", "1", e.container)
-    with worker_harness(e, settings) as workers:
+    with worker_harness(
+        e, settings, input_refs=lambda connection, task: (parameters_ref,)
+    ) as workers:
+        identity = owner(e)
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.principals SET scopes=array_append(scopes,"
+                    "'owner:artifact:manage') WHERE principal_id=:id"
+                ),
+                {"id": identity.principal_id},
+            )
+        origins = OriginStore(workers.store)
+        origins.register_task_derivation(
+            identity,
+            task_id,
+            parameters_id,
+            rfc8785.dumps(parameters),
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=10),
+            allow_minimal_control=True,
+        )
+
+        def retain_result(
+            data: bytes, sources: tuple[dict[str, Any], ...], until: datetime
+        ) -> dict[str, Any]:
+            content = origins.register_derived(
+                identity,
+                uuid4(),
+                data,
+                sources=tuple(UUID(ref["artifactId"]) for ref in sources),
+                classification="internal",
+                delete_by=until,
+                content_class="result",
+                allow_minimal_control=True,
+            )
+            return {
+                "ownerAgentId": settings.instance_id,
+                "artifactId": str(content.artifact_id),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+
         workers.broker.http.close()
         workers.broker = ProtectedBroker(
             workers.store,
@@ -421,6 +483,7 @@ def test_worker_action_uses_durable_broker_with_current_session(
             authority=workers.work.authority,
             context_authority=workers.context,
             worker_sessions=True,
+            retain_result=retain_result,
         )
         workers.execute(task_id)
     e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
@@ -432,13 +495,13 @@ def test_worker_action_uses_durable_broker_with_current_session(
         output = json.loads(client.result(task_id))
         assert output["receipt"]["outcome"] == "succeeded"
         assert output["result"] == {"applied": True}
-        assert worker_destination.effects == [{"amount": 1}]
+        assert worker_destination.effects == [parameters]
         finished = client.task(task_id)
         cancelled = client.cancel(task_id, finished["revision"], command_id=uuid4())
         assert cancelled["lifecycle"] == "completed"
         assert cancelled["cancellation"]["state"] == "none"
         assert cancelled["externalEffectState"] == "unknown"
-        assert worker_destination.effects == [{"amount": 1}]
+        assert worker_destination.effects == [parameters]
         assert "synthetic-secret" not in json.dumps(output)
     finally:
         client.close()

@@ -431,3 +431,39 @@ def test_pinned_check_runs_in_real_restricted_launcher(
         assert result["attempts"][-1]["checkReason"] == "fixture_checked"
     finally:
         rootless["server"].agents[certificate] = rootless["agent"]
+
+
+def test_missing_private_journal_preserves_validation_identity(
+    environment: Environment,
+    checks: Any,
+) -> None:
+    e, (store, _) = environment, checks
+    record, _ = pin(e, checks, expression=None)
+    identifier = UUID(record["validationId"])
+    with e.operator.begin() as connection:
+        connection.execute(
+            text("DELETE FROM payload.result_validations WHERE validation_id=:id"),
+            {"id": identifier},
+        )
+    with pytest.raises(ServiceFault, match="content_expired"):
+        store.read(e.identity, identifier)
+    with pytest.raises(ServiceFault, match="not_found"):
+        store.read(e.identity, uuid4())
+
+
+def test_shorter_source_policy_blocks_private_validation_journal_read(
+    environment: Environment,
+    checks: Any,
+) -> None:
+    import time
+
+    from mycelial.services.store import ControlStore
+
+    e = environment
+    record, _ = pin(e, checks, expression=None)
+    shorter = ValidationStore(
+        ControlStore(e.pools, e.settings.model_copy(update={"input_retention_seconds": 1}))
+    )
+    time.sleep(1.1)
+    with pytest.raises(ServiceFault, match="content_expired"):
+        shorter.read(e.identity, UUID(record["validationId"]))

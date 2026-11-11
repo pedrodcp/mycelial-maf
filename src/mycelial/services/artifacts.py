@@ -24,6 +24,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.artifact_volume import ArtifactLimits, PrivateVolume
 from mycelial.services.contracts import validate_record
 from mycelial.services.origins import ORIGIN_METADATA_BYTES, OriginStore
+from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -103,6 +104,9 @@ class ArtifactStore:
             or datetime.fromisoformat(manifest["retention"]["deleteBy"]) != row["delete_by"]
         ):
             raise ServiceFault("artifact_storage_unavailable")
+        # Recheck the current local class policy and immutable original metadata;
+        # a shortened lifetime applies to existing streams at every guard call.
+        self.origins.describe(connection, artifact)
         return row
 
     def _slot(self, connection: Connection, ends: datetime) -> UUID:
@@ -168,9 +172,11 @@ class ArtifactStore:
         context: dict[str, Any],
         delete_by: datetime,
         consent: bool,
+        content_class: ContentClass,
     ) -> tuple[dict[str, Any], UUID | None]:
         if (
-            type(artifact) is not UUID
+            content_class not in {"input", "result", "knowledge"}
+            or type(artifact) is not UUID
             or type(size) is not int
             or not 0 <= size <= self.limits.object_bytes
             or type(consent) is not bool
@@ -189,6 +195,14 @@ class ArtifactStore:
             ).scalar()
             old = self._row(connection, artifact) if prior else None
             retained = old["manifest"]["retention"] if old else None
+            if old and old["origin_metadata"].get("contentClass", "input") != content_class:
+                raise ServiceFault("conflict", 409)
+            delete_by = content_expiry(
+                self.store.settings,
+                content_class,
+                datetime.fromisoformat(retained["collectedAt"]) if retained else now,
+                delete_by,
+            )
             retention = {
                 "originalOwnerId": self.store.settings.owner_id,
                 "collectedAt": retained["collectedAt"] if retained else stamp(now),
@@ -227,6 +241,8 @@ class ArtifactStore:
                 "retention": retention,
                 "initialControlRetentionAllowed": consent,
             }
+            if old is None or "contentClass" in old["origin_metadata"]:
+                metadata["contentClass"] = content_class
             encoded = rfc8785.dumps(metadata)
             binding = hashlib.sha256(rfc8785.dumps([manifest, consent])).hexdigest()
             if len(encoded) > ORIGIN_METADATA_BYTES or len(rfc8785.dumps(manifest)) > 16384:
@@ -302,6 +318,7 @@ class ArtifactStore:
         context: dict[str, Any],
         delete_by: datetime,
         allow_minimal_control: bool = False,
+        content_class: ContentClass = "input",
     ) -> dict[str, Any]:
         """Explicit owner upload from an installed bounded reader; never fetch a URL.
 
@@ -324,6 +341,7 @@ class ArtifactStore:
                 context,
                 delete_by,
                 allow_minimal_control,
+                content_class,
             )
             if slot is None:
                 # A restored manifest without its file cannot acknowledge an

@@ -23,6 +23,8 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.decisions import DecisionStore
 from mycelial.services.goals import GOAL_RECORD_BYTES, TERMINAL_GOALS, timestamp
 from mycelial.services.planning import PlanningStore
+from mycelial.services.registered_bindings import registered_content
+from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import digest
@@ -94,7 +96,23 @@ class GoalOutcomeStore:
         if len({rfc8785.dumps(ref) for ref in references}) != len(references):
             raise ServiceFault("goal_evidence_missing", 409)
         value = bounded_model({"value": facts.value})["value"]
-        return GoalEvidence(value, references, facts.valid_until, facts.progress_possible)
+        # Empty static input carries no external data. Every nonempty factual
+        # snapshot must be an exact registered value, not an adapter assertion.
+        contents = tuple(registered_content(self.store, connection, ref) for ref in references)
+        if not (type(value) is dict and not value and not contents) and not any(
+            content.data == rfc8785.dumps(value) for content in contents
+        ):
+            raise ServiceFault("registered_goal_evidence_required", 403)
+        until = min(
+            [
+                facts.valid_until,
+                *(
+                    RetentionLedger(self.store).bound(connection, content.artifact_id)
+                    for content in contents
+                ),
+            ]
+        )
+        return GoalEvidence(value, references, until, facts.progress_possible)
 
     @staticmethod
     def _fingerprint(facts: GoalEvidence) -> str:

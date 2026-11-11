@@ -6,21 +6,25 @@ import os
 import platform
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 import rfc8785
+from sqlalchemy import text
 
 from mycelial.limits import reference_limits
-from mycelial.policy import definition_reference
+from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.allocations import AllocationStore
 from mycelial.services.goal_outcomes import GoalEvidence, GoalOutcomeStore
+from mycelial.services.origins import OriginStore
 from mycelial.services.planning import PlanningStore
 from mycelial.services.policy import PolicyStore
 from mycelial.services.renewal import RenewalStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_catalog import WorkerCatalog
+from tests.integration.retention_fixtures import RegisteredValues
 from tests.integration.test_goals_postgres import (
     AllocationCase,
     allocation_case,
@@ -62,6 +66,30 @@ def test_declines_release_concurrency_but_only_renewal_replenishes_spent_units(
         )
         return reference
 
+    # Registered evidence uses the real source owner. Test provisioning grants
+    # only that owner's ingestion scope and preserves any already active policy.
+    with e.operator.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE control.principals SET scopes=array_append(scopes,"
+                "'owner:artifact:manage') WHERE principal_id=:id "
+                "AND NOT ('owner:artifact:manage'=ANY(scopes))"
+            ),
+            {"id": owner.principal_id},
+        )
+    with e.pools.control.begin() as connection:
+        active_policy = connection.execute(
+            text("SELECT 1 FROM control.activation_slots WHERE slot='policy'")
+        ).scalar_one_or_none()
+    if active_policy is None:
+        owner_policy = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
+        owner_policy.update(
+            name="standing-evidence-" + uuid4().hex,
+            ownerId=goals.store.settings.owner_id,
+            agentId=goals.store.settings.instance_id,
+        )
+        activate("policy", owner_policy)
+
     # Cold trusted workers in this 4-CPU compatibility VM use an explicit owner
     # fixture window, as in the planning/outcome component cohorts.
     profile = reference_limits()
@@ -96,7 +124,15 @@ def test_declines_release_concurrency_but_only_renewal_replenishes_spent_units(
     )
     catalog = WorkerCatalog(None)
     catalog.decisions[handler.registration["handlerRef"]["sha256"]] = handler
-    evidence = GoalEvidence({"needed": True}, (), datetime.now(UTC) + timedelta(minutes=5), True)
+    registered = RegisteredValues(
+        OriginStore(goals.store), owner, ({"needed": True}, {"needed": False})
+    )
+    evidence = GoalEvidence(
+        {"needed": True},
+        (registered.reference({"needed": True}),),
+        datetime.now(UTC) + timedelta(minutes=5),
+        True,
+    )
     outcomes = GoalOutcomeStore(PlanningStore(goals, catalog=catalog), evidence=lambda *_: evidence)
     assert outcomes.evaluate(owner, identifier)["satisfaction"]["state"] == "unsatisfied"
     allocations = AllocationStore(goals, e.gate)
@@ -149,7 +185,12 @@ def test_declines_release_concurrency_but_only_renewal_replenishes_spent_units(
     with pytest.raises(ServiceFault, match="request_allowance_exhausted"):
         spend()
     # Satisfaction fences a first provider claim even though a unit was already issued.
-    evidence = GoalEvidence({"needed": False}, (), datetime.now(UTC) + timedelta(minutes=5), True)
+    evidence = GoalEvidence(
+        {"needed": False},
+        (registered.reference({"needed": False}),),
+        datetime.now(UTC) + timedelta(minutes=5),
+        True,
+    )
     outcomes.evaluate(owner, identifier)
     with pytest.raises(ServiceFault, match="standing_work_not_required"):
         allocations.claim(

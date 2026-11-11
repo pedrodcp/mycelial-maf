@@ -29,6 +29,13 @@ from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.policy import PolicySnapshot, PolicyStore
+from mycelial.services.registered_bindings import (
+    bind_journal,
+    registered_content,
+    require_journal,
+    snapshot_reference,
+)
+from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
 from mycelial.services.wire import decode_value
@@ -51,6 +58,7 @@ class BrokerContext:
     authority_started_at: datetime
     inherited_limits: tuple[dict[str, int], ...] = ()
     allowed_purposes: frozenset[str] = frozenset({"work"})
+    allowed_content_refs: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -60,6 +68,7 @@ class BrokerRecord:
     intent: dict[str, Any]
     receipt: dict[str, Any] | None = None
     result: Any = field(default=None, repr=False)
+    result_available: bool = False
 
 
 ContextAuthority = Callable[[Connection, object], BrokerContext]
@@ -67,6 +76,17 @@ ContextAuthority = Callable[[Connection, object], BrokerContext]
 
 def _digest(value: Any) -> str:
     return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+def _content_allowed(context: BrokerContext, reference: dict[str, Any]) -> bool:
+    """Compare exact content identity; optional media labels cannot grant access."""
+    return any(
+        all(
+            reference.get(key) == candidate.get(key)
+            for key in ("ownerAgentId", "artifactId", "sha256")
+        )
+        for candidate in (*context.job["inputRefs"], *context.allowed_content_refs)
+    )
 
 
 class ProtectedBroker:
@@ -83,13 +103,15 @@ class ProtectedBroker:
         secret_resolver: Callable[[str], str | None] | None = None,
         compatibility_only: bool = False,
         worker_sessions: bool = False,
+        retain_result: Callable[[bytes, tuple[dict[str, Any], ...], datetime], dict[str, Any]]
+        | None = None,
     ) -> None:
         """Require explicit installed harness authority until the worker boundary lands."""
         self.store, self.registry, self.http = store, registry, http
         self.authority, self.context_authority = authority, context_authority
         self.secret_resolver = secret_resolver
         self.compatibility_only = compatibility_only
-        self.worker_sessions = worker_sessions
+        self.worker_sessions, self.retain_result = worker_sessions, retain_result
         self.policy = PolicyStore(store)
         self.approvals = ApprovalStore(store)
         self.agent = UUID(store.settings.instance_id)
@@ -123,7 +145,11 @@ class ProtectedBroker:
         ):
             raise ServiceFault("job_authority_unavailable", 403)
         self.store.assert_identity_current(connection, context.identity)
-        if len(context.allowed_adapters) > 64 or len(context.inherited_limits) > 8:
+        if (
+            len(context.allowed_adapters) > 64
+            or len(context.inherited_limits) > 8
+            or len(context.allowed_content_refs) > 64
+        ):
             raise ServiceFault("job_authority_unavailable", 403)
         return replace(
             context,
@@ -131,6 +157,9 @@ class ProtectedBroker:
             trusted_facts=bounded_model(context.trusted_facts),
             allowed_adapters=tuple(bounded_model(ref) for ref in context.allowed_adapters),
             inherited_limits=tuple(bounded_model(limits) for limits in context.inherited_limits),
+            allowed_content_refs=tuple(
+                snapshot_reference(ref) for ref in context.allowed_content_refs
+            ),
         )
 
     def _guard(
@@ -154,8 +183,15 @@ class ProtectedBroker:
             or body["peerAgentId"] != str(context.peer_agent)
         ):
             raise ServiceFault("action_context_changed", 403)
+        reference = intent["parametersRef"]
+        if not _content_allowed(context, reference):
+            raise ServiceFault("registered_content_scope_denied", 403)
+        source = registered_content(
+            self.store, connection, reference, expected=body["parameters"], check_value=True
+        )
         limits = self.policy.limits(connection, list(context.inherited_limits))
         deadline = min(
+            RetentionLedger(self.store).bound(connection, source.artifact_id),
             datetime.fromisoformat(intent["completeBy"]),
             datetime.fromisoformat(job["completeBy"]),
             datetime.fromisoformat(job["context"]["completeBy"]),
@@ -204,6 +240,23 @@ class ProtectedBroker:
     def _read(
         self, connection: Connection, action_id: UUID
     ) -> tuple[BrokerRecord, dict[str, Any], Any]:
+        # Check only retained control metadata before fetching private body/result
+        # bytes. Result expiry may be earlier than its parameter journal.
+        exists = connection.execute(
+            text("SELECT 1 FROM control.broker_actions WHERE action_id=:id"), {"id": action_id}
+        ).scalar_one_or_none()
+        if exists is None:
+            raise ServiceFault("not_found", 404)
+        require_journal(self.store, connection, "broker_action", action_id)
+        has_result_binding = connection.execute(
+            text(
+                "SELECT 1 FROM control.retention_bindings "
+                "WHERE kind='broker_result' AND record_key=:key"
+            ),
+            {"key": str(action_id)},
+        ).scalar_one_or_none()
+        if has_result_binding is not None:
+            require_journal(self.store, connection, "broker_result", action_id)
         row = (
             connection.execute(
                 text(
@@ -221,6 +274,13 @@ class ProtectedBroker:
         if body is None or _digest(body) != row["body_sha256"]:
             raise ServiceFault("action_body_unavailable")
         intent = dict(body["intent"])
+        registered_content(
+            self.store,
+            connection,
+            intent["parametersRef"],
+            expected=body["parameters"],
+            check_value=True,
+        )
         validate_record("ActionIntent", intent)
         if (
             intent["actionId"] != str(action_id)
@@ -246,6 +306,17 @@ class ProtectedBroker:
             raise ServiceFault("action_result_unavailable")
         if row["result_sha256"] is None:
             result = None
+        if result is not None and result.get("value") is not None:
+            require_journal(self.store, connection, "broker_result", action_id)
+            if not isinstance(result.get("contentRef"), dict):
+                raise ServiceFault("content_quarantined", 409)
+            registered_content(
+                self.store,
+                connection,
+                result["contentRef"],
+                expected=result["value"],
+                check_value=True,
+            )
         receipt = result["receipt"] if result is not None else None
         if receipt is not None:
             validate_record("ActionReceipt", receipt)
@@ -254,7 +325,16 @@ class ProtectedBroker:
         if receipt is not None:
             intent["updatedAt"] = receipt["observedAt"]
         validate_record("ActionIntent", intent)
-        return BrokerRecord(intent, receipt, result["value"] if result else None), body, row
+        return (
+            BrokerRecord(
+                intent,
+                receipt,
+                result["value"] if result else None,
+                bool(result and result.get("contentRef")),
+            ),
+            body,
+            row,
+        )
 
     def inspect(self, session: object, action_id: UUID) -> BrokerRecord:
         """Read only the session's task/operation, including prior continuation jobs."""
@@ -275,6 +355,7 @@ class ProtectedBroker:
         parameters: Any,
         *,
         purpose: str = "work",
+        parameters_ref: dict[str, Any] | None = None,
     ) -> BrokerRecord:
         """Record once, claim once and return ledger state on every duplicate submission."""
         if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:
@@ -320,6 +401,14 @@ class ProtectedBroker:
                 retained = self._retained(connection, context, key_sha, request_sha)
                 if retained is not None:
                     return retained
+                if parameters_ref is None:
+                    raise ServiceFault("registered_content_required", 403)
+                parameters_ref = snapshot_reference(parameters_ref)
+                if not _content_allowed(context, parameters_ref):
+                    raise ServiceFault("registered_content_scope_denied", 403)
+                source = registered_content(
+                    self.store, connection, parameters_ref, expected=normal, check_value=True
+                )
                 identifier = uuid4()
                 now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 intent = {
@@ -332,10 +421,7 @@ class ProtectedBroker:
                     "operationId": context.job["context"]["operationId"],
                     "adapterRef": adapter_ref,
                     "purpose": purpose,
-                    "parametersRef": {
-                        "ownerAgentId": str(self.agent),
-                        "artifactId": str(identifier),
-                    },
+                    "parametersRef": parameters_ref,
                     "parametersSha256": _digest(normal),
                     "state": "recorded",
                     "createdAt": now,
@@ -382,6 +468,7 @@ class ProtectedBroker:
                         "body": hashlib.sha256(encoded).hexdigest(),
                     },
                 )
+                bind_journal(self.store, connection, "broker_action", identifier, (source,))
                 if approval is not None:
                     self.approvals.propose(
                         connection,
@@ -543,9 +630,33 @@ class ProtectedBroker:
                 value = decode_value(response.content)
                 validate_instance(manifest.output_schema, value)
                 outcome = "succeeded"
+            result_ref = None
+            if outcome == "succeeded" and self.retain_result is not None:
+                try:
+                    with self.store.pools.ordinary.begin() as connection:
+                        self._lock(connection)
+                        source = registered_content(
+                            self.store, connection, body["intent"]["parametersRef"]
+                        )
+                        retain_until = min(
+                            RetentionLedger(self.store).bound(connection, source.artifact_id),
+                            datetime.now(UTC)
+                            + timedelta(seconds=self.store.settings.result_retention_seconds),
+                        )
+                    result_ref = snapshot_reference(
+                        self.retain_result(
+                            rfc8785.dumps(value), (body["intent"]["parametersRef"],), retain_until
+                        )
+                    )
+                except Exception:
+                    # The effect may already have occurred. A retention callback
+                    # error cannot rerun HTTPS or retain unbound response bytes.
+                    result_ref = None
+            if result_ref is None:
+                value = None
             # HTTP success alone does not prove a business effect. Reconciliation
             # requires separate authoritative evidence in the recovery boundary.
-            return self._finish(identifier, claim, outcome, "unknown", value)
+            return self._finish(identifier, claim, outcome, "unknown", value, result_ref=result_ref)
         except DispatchDenied:
             return self._finish(identifier, claim, "failed", "confirmed_not_applied", None)
         except ServiceFault, ValueError, TypeError:
@@ -585,11 +696,18 @@ class ProtectedBroker:
             return SendAuthority(secret, deadline)
 
     def _finish(
-        self, identifier: UUID, claim: UUID | None, outcome: str, effect: str, value: Any
+        self,
+        identifier: UUID,
+        claim: UUID | None,
+        outcome: str,
+        effect: str,
+        value: Any,
+        *,
+        result_ref: dict[str, Any] | None = None,
     ) -> BrokerRecord:
         with self.store.pools.ordinary.begin() as connection:
             self._lock(connection)
-            record, _, row = self._read(connection, identifier)
+            record, body, row = self._read(connection, identifier)
             if row["claim_id"] != claim or row["result_sha256"] is not None:
                 return record
             receipt = {
@@ -602,7 +720,19 @@ class ProtectedBroker:
                 "evidenceRefs": [],
             }
             validate_record("ActionReceipt", receipt)
-            result = {"receipt": receipt, "value": value}
+            result: dict[str, Any] = {"receipt": receipt, "value": value}
+            if result_ref is not None:
+                source = registered_content(self.store, connection, body["intent"]["parametersRef"])
+                retained = registered_content(
+                    self.store,
+                    connection,
+                    result_ref,
+                    expected=value,
+                    check_value=True,
+                    sources=(source,),
+                )
+                bind_journal(self.store, connection, "broker_result", identifier, (retained,))
+                result["contentRef"] = result_ref
             encoded = rfc8785.dumps(result)
             if len(encoded) > 1048576 + 4096:
                 raise ServiceFault("action_result_unavailable")

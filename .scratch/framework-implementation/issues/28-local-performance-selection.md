@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 27
 Milestone: M5
-Execution: Implemented and independently reviewed; local component verification complete; PR integration pending.
+Execution: Integrated via PR #29 at 0272c38; local component qualification complete.
 Updated: 2026-11-11
 
 **What to build:** A requester rotates among eligible collaborators by default and can optionally rank them using bounded local capability-specific evidence.
@@ -66,3 +66,5 @@ Native/Linux full quality each passed 231 tests with 370 explicit skips; 11 Linu
 performance and two requester regression cases pass. All 144 installed source and
 resource entries and wheel hashes match. No hosted Actions were used. This does
 not establish production adapters or later topology/security/workload/release gates.
+
+- 2026-11-11: [PR #29](https://github.com/pedrodcp/mycelial-maf/pull/29) squash-merged into develop at `0272c38d1f0cfdaaa2d03b66404a4e54006902b6`.

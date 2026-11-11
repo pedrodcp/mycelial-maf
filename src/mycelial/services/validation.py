@@ -24,6 +24,7 @@ from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.origins import OriginStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.planning import StepEvidence
+from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_value
@@ -48,6 +49,12 @@ class ValidationStore:
             {"id": identifier},
         ).scalar_one_or_none()
         if row is None:
+            retained_identity = connection.execute(
+                text("SELECT 1 FROM control.result_validations WHERE validation_id=:id"),
+                {"id": identifier},
+            ).scalar_one_or_none()
+            if retained_identity is not None:
+                raise ServiceFault("content_expired", 410)
             raise ServiceFault("not_found", 404)
         validate_record("RequesterValidationRecord", row)
         if row["agentId"] != self.store.settings.instance_id:
@@ -61,10 +68,17 @@ class ValidationStore:
             or hashlib.sha256(rfc8785.dumps(row["binding"])).hexdigest() != expected
         ):
             raise ServiceFault("validation_unavailable")
-        if not finishing and datetime.now(UTC) >= datetime.fromisoformat(
-            row["binding"]["evidenceDeleteBy"]
-        ):
-            raise ServiceFault("content_expired", 410)
+        if not finishing:
+            binding = row["binding"]
+            effective = min(
+                datetime.fromisoformat(binding["evidenceDeleteBy"]),
+                *(
+                    RetentionLedger(self.store).bound(connection, UUID(ref["artifactId"]))
+                    for ref in (binding["result"], *binding["evidence"])
+                ),
+            )
+            if datetime.now(UTC) >= effective:
+                raise ServiceFault("content_expired", 410)
         return dict(row)
 
     def _save(self, connection: Connection, record: dict[str, Any]) -> None:
@@ -340,6 +354,7 @@ class ValidationStore:
                 latest.get("state") == "passed",
                 binding["settled"],
                 value,
+                output_ref=binding["result"],
             )
         except ServiceFault:
             return None
@@ -396,7 +411,11 @@ class ValidationStore:
                 try:
                     items.append(self._view(self._load(connection, identifier)))
                 except ServiceFault as error:
-                    if error.code not in {"not_found", "content_expired"}:
+                    if error.code not in {
+                        "not_found",
+                        "content_expired",
+                        "source_evidence_missing",
+                    }:
                         raise
             result: dict[str, Any] = {"items": items}
             if len(ids) > query.page.limit:

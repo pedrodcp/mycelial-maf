@@ -1,10 +1,10 @@
 # 29: Enforce retention and report cleanup accurately
 
 Type: task
-Status: ready-for-agent
+Status: needs-info
 Blocked by: 25, 26
 Milestone: M5
-Execution: Claimed; retention-boundary implementation in progress.
+Execution: Partial non-destructive implementation; blocked on explicit cleanup authorisation.
 Updated: 2026-11-11
 
 **What to build:** Content becomes unusable at its permitted expiry, cleanup preserves only authorised safety/history records, and owners receive accurate deletion outcomes.
@@ -40,3 +40,25 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
 
 - 2026-11-11: User confirms durable compatibility, owner API/SDK/CLI and local Linux test seams for remaining tickets. Custom events are limited to non-sensitive signals and authorised content references; no content-bearing arbitrary JSON without retained provenance. Claimed from develop `cd114da` in an isolated checkout while ticket 28 validation finishes.
+
+- 2026-11-11: User authorises implementation subagents and selects registered content references with rejection/quarantine of unbound legacy values. Ticket 28 integrated via PR #29 at `0272c38`.
+- 2026-11-11: Automatic approval review rejected both broad runtime DELETE grants and fixed expiry-only cleanup function authoring before execution. No destructive batch applied. Non-destructive ledger, read guards, provenance bindings, quarantine and owner dry-run/status remain implemented; physical cleanup is absent. Exact scope is in [cleanup approval](../follow-ups/29-cleanup-approval.md). Validation/review of this partial checkpoint is in progress. Do not treat ticket 29 or dependent tickets as complete.
+
+## Partial checkpoint
+
+Registered inline/file values now use separate first-collection input/result/
+knowledge limits. Minimal immutable lineage keeps current local source expiry
+usable independently of payload presence. Task/worker/checkpoint and performance
+read guards apply their separate clocks without reopening terminal work. Broker
+parameters, results, planner inputs/dependencies and nonempty goal evidence require
+actual registered identities/bytes and source bounds; unbound legacy values are
+quarantined. Owner API/SDK/CLI expose bounded metadata-only preview/status and
+reports with `requiresApproval=true`, `cleaned=0`. The default maintenance loop is
+observation only. No physical-cleanup routine, new broad deletion grant, file
+unlink or quota reclamation was added by this slice.
+
+Static/contract checks pass. Initial final-source native quality: 231 passed / 392
+explicit skips. Installed Linux component verification and independent review are
+being recorded before this blocked checkpoint is presented. These are partial
+component observations, not ticket 29 completion or release qualification. See
+[explicit cleanup scope](../follow-ups/29-cleanup-approval.md).

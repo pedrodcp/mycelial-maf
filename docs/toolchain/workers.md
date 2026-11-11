@@ -121,3 +121,36 @@ This combined fixture allowance is not the separate 256 MiB agent and 256 MiB
 worker production-container layout. Ordinary service fixtures keep their existing
 limits. The previous combined 256 MiB fixture was observed to be OOM-killed while
 processing a staged result.
+
+## Retained input, result and checkpoint bounds
+
+Ticket 29 records the first actual task-input receipt separately from admission
+metadata. A deferred input's clock starts at its first authenticated delivery;
+transport retries never restart it. Current local input policy can only shorten
+the inherited original-owner expiry. Expired data denies fresh worker actions
+and dispatch, while the existing stopping protocol independently tracks whether
+execution actually ceased and whether uncertain reservations can be released.
+
+Worker results have a durable first-creation time and separate result lifetime.
+Their expiry is no later than the current task-input bound or any registered
+broker response copied by the worker. Checkpoint evidence uses the knowledge
+lifetime from its original `createdAt`, with those same earlier source bounds.
+Reads and continuation recheck current policy and original sources after restart.
+Missing lifetime/provenance metadata quarantines content; absence never proves
+non-execution or creates a fresh retry allowance. Retained late results can be
+read for expired tasks only while their content/source lifetime and current owner
+authority permit; storing a result never reopens the task or goal.
+
+An installed application may supply `WorkerStore(input_refs=...)`, a bounded
+read-only resolver in the existing authority transaction. It returns already
+registered references whose canonical bytes equal the actual accepted input,
+whose original-origin lineage covers the accepted task provenance, and whose
+minimal-control retention consent remains valid. The worker cannot register its
+own JSON under owner credentials or introduce different bytes through a digest.
+The job pins these references and rechecks them at every guarded action. Pure
+capability execution keeps an empty reference set by default; protected action
+proposals require `parametersRef` and fail closed without permitted registered
+parameters. Production application wiring remains explicit.
+
+Physical cleanup and its owner reports remain the separate ticket 29 cleanup
+boundary. These read/use guards do not claim physical erasure of storage or copies.

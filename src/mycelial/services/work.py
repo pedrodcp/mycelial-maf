@@ -27,6 +27,7 @@ from mycelial.services.disclosure_offers import DisclosureAdmission, DisclosureI
 from mycelial.services.peer_access import require_peer
 from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.policy import PolicyStore
+from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body
@@ -195,8 +196,7 @@ class WorkStore:
             frozenset(value["scopes"]),
         )
 
-    @staticmethod
-    def _load(connection: Connection, sender: UUID, request: UUID) -> dict[str, Any]:
+    def _load(self, connection: Connection, sender: UUID, request: UUID) -> dict[str, Any]:
         row = (
             connection.execute(
                 text(
@@ -212,7 +212,15 @@ class WorkStore:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
-        return dict(row)
+        result = dict(row)
+        result["delete_by"] = content_expiry(
+            self.store.settings, "input", result["received_at"], result["delete_by"]
+        )
+        if datetime.now(UTC) >= result["delete_by"]:
+            # Retain the accepted/non-accepted decision independently; expired
+            # private metadata cannot be reused by a fresh admission path.
+            result["message"] = None
+        return result
 
     def _save(self, connection: Connection, row: dict[str, Any]) -> None:
         validate_record("RequestDecision", row["decision"])
@@ -222,7 +230,8 @@ class WorkStore:
             text(
                 "UPDATE control.work_requests SET decision=CAST(:decision AS "
                 "jsonb),reserved=:reserved,"
-                "task_id=:task,approval_id=:approval WHERE requester_id=:sender "
+                "task_id=:task,approval_id=:approval,delete_by=:delete_by "
+                "WHERE requester_id=:sender "
                 "AND request_id=:request"
             ),
             {
@@ -230,6 +239,7 @@ class WorkStore:
                 "reserved": row["reserved"],
                 "task": row["task_id"],
                 "approval": row["approval_id"],
+                "delete_by": row["delete_by"],
                 "sender": row["requester_id"],
                 "request": row["request_id"],
             },
@@ -255,7 +265,9 @@ class WorkStore:
         self._save(connection, row)
 
     def _advance(self, connection: Connection, row: dict[str, Any]) -> None:
-        if row["decision"]["decision"] == "pending" and datetime.now(UTC) >= row["accept_ends_at"]:
+        if row["decision"]["decision"] == "pending" and datetime.now(UTC) >= min(
+            row["accept_ends_at"], row["delete_by"]
+        ):
             self._close(connection, row, "expired", "deadline_elapsed")
 
     def _receipt(
@@ -332,19 +344,31 @@ class WorkStore:
         connection.execute(
             text(
                 "UPDATE control.work_tasks SET input_received=:received,input_sha256=:sha,"
-                "input_delete_by=:delete_by,record=CAST(:record AS jsonb) WHERE task_id=:task"
+                "input_delete_by=:delete_by,input_collected_at=:collected,"
+                "record=CAST(:record AS jsonb) WHERE task_id=:task"
             ),
             {
                 "task": row["task_id"],
                 "received": row["input_received"],
                 "sha": row["input_sha256"],
                 "delete_by": row["input_delete_by"],
+                "collected": row["input_collected_at"],
                 "record": rfc8785.dumps(row["record"]).decode(),
             },
         )
 
+    def input_expiry(self, row: dict[str, Any]) -> datetime | None:
+        """Recheck first-receipt local retention without resetting inherited source bounds."""
+        until, collected = row["input_delete_by"], row["input_collected_at"]
+        if until is None or collected is None:
+            return None
+        return content_expiry(self.store.settings, "input", collected, until)
+
     def _advance_task(self, connection: Connection, row: dict[str, Any]) -> None:
         view, now = row["record"], datetime.now(UTC)
+        until = self.input_expiry(row)
+        if until is not None:
+            row["input_delete_by"] = until
         if view["lifecycle"] != "open":
             return
         terms = view["acceptedTerms"]
@@ -582,9 +606,15 @@ class WorkStore:
             encoded = rfc8785.dumps(payload["delivery"]["input"])
             # Receipt expiry limits transfer, not already-retained input use.
             # Preserve the earliest actual content-retention bound instead.
-            deletion = min(
-                datetime.fromisoformat(binding["deleteBy"]),
-                datetime.fromisoformat(row["provenance"]["deleteBy"]),
+            collected = datetime.now(UTC)
+            deletion = content_expiry(
+                self.store.settings,
+                "input",
+                collected,
+                min(
+                    datetime.fromisoformat(binding["deleteBy"]),
+                    datetime.fromisoformat(row["provenance"]["deleteBy"]),
+                ),
             )
             provenance = {"request": row["provenance"], "input": binding}
             if len(rfc8785.dumps(provenance)) > 65536:
@@ -605,6 +635,7 @@ class WorkStore:
                 input_received=True,
                 input_sha256=digest(payload["delivery"]),
                 input_delete_by=deletion,
+                input_collected_at=collected,
             )
             row["record"].update(
                 waitReasons=["capacity"],
@@ -733,7 +764,12 @@ class WorkStore:
                         "disclosure_receipt_id": receipt,
                         "received_at": now,
                         "accept_ends_at": ends,
-                        "delete_by": datetime.fromisoformat(permission.offer.binding["deleteBy"]),
+                        "delete_by": content_expiry(
+                            self.store.settings,
+                            "input",
+                            now,
+                            datetime.fromisoformat(permission.offer.binding["deleteBy"]),
+                        ),
                         "terms": work_terms(request),
                         "decision": decision,
                         "reserved": False,
@@ -1068,9 +1104,11 @@ class WorkStore:
                     )
                 connection.execute(
                     text(
-                        "INSERT INTO control.work_tasks VALUES "
+                        "INSERT INTO control.work_tasks(task_id,requester_id,request_id,"
+                        "input_received,input_sha256,input_delete_by,record,input_collected_at) "
+                        "VALUES "
                         "(:task,:sender,:request,:received,:input_sha,:delete_by,"
-                        "CAST(:record AS jsonb))"
+                        "CAST(:record AS jsonb),:collected)"
                     ),
                     {
                         "task": task,
@@ -1080,7 +1118,8 @@ class WorkStore:
                         "input_sha": digest(payload["inputDelivery"]["input"])
                         if terms["inputMode"] == "inline"
                         else None,
-                        "delete_by": row["delete_by"],
+                        "delete_by": row["delete_by"] if not missing else None,
+                        "collected": row["received_at"] if not missing else None,
                         "record": rfc8785.dumps(view).decode(),
                     },
                 )
@@ -1267,10 +1306,13 @@ class WorkStore:
                             "timestamptz)<=clock_timestamp() OR "
                             "(NOT input_received AND CAST(record->'acceptedTerms'->>'inputDueBy' "
                             "AS timestamptz)<=clock_timestamp()) OR "
-                            "input_delete_by<=clock_timestamp())) OR "
+                            "input_delete_by<=clock_timestamp() OR "
+                            "(input_collected_at IS NOT NULL AND input_collected_at+"
+                            "make_interval(secs=>:input_seconds)<=clock_timestamp()))) OR "
                             "record->'cancellation'->>'state'='requested') "
                             "ORDER BY task_id LIMIT 4"
-                        )
+                        ),
+                        {"input_seconds": self.store.settings.input_retention_seconds},
                     ).mappings()
                 )
                 for item in due:

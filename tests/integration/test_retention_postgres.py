@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import platform
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -11,7 +12,7 @@ import pytest
 from mycelial.services.operator import register_event_source
 from mycelial.services.settings import ServiceFault
 from tests.integration.test_delivery_postgres import delivery_fixture, event, prepare
-from tests.integration.test_policy_postgres import environment
+from tests.integration.test_policy_postgres import Environment, activate, environment, policy
 from tools.service_fixture import ServiceFixture
 
 __all__ = ["delivery_fixture", "environment"]
@@ -37,20 +38,11 @@ def test_custom_event_source_cannot_accept_arbitrary_content(
         operator.dispose()
 
 
-def test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources(
-    environment: object,
-) -> None:
-    from datetime import UTC, datetime, timedelta
-    from typing import Any, cast
-    from uuid import uuid4
-
+@pytest.fixture(scope="module")
+def retained_owner(environment: Environment) -> Environment:
     from sqlalchemy import text
 
-    from mycelial.services.origins import OriginStore
-    from mycelial.services.store import ControlStore
-    from tests.integration.test_policy_postgres import activate, policy
-
-    e = cast(Any, environment)
+    e = environment
     activate(e, policy(e))
     with e.operator.begin() as connection:
         connection.execute(
@@ -60,6 +52,19 @@ def test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources
             ),
             {"id": e.identity.principal_id},
         )
+    return e
+
+
+def test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources(
+    retained_owner: Environment,
+) -> None:
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from mycelial.services.origins import OriginStore
+    from mycelial.services.store import ControlStore
+
+    e = retained_owner
     settings = e.settings.model_copy(
         update={
             "input_retention_seconds": 2,
@@ -99,3 +104,115 @@ def test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources
     assert datetime.fromisoformat(parent.retention["deleteBy"]) <= now + timedelta(seconds=2.5)
     assert datetime.fromisoformat(result.retention["deleteBy"]) <= now + timedelta(seconds=3.5)
     assert derived.retention["deleteBy"] == parent.retention["deleteBy"]
+
+
+def test_file_artifacts_use_their_class_and_recheck_tightened_owner_lifetime(
+    retained_owner: Environment,
+    tmp_path: Path,
+) -> None:
+    import time
+    from datetime import UTC, datetime, timedelta
+    from uuid import UUID
+
+    from mycelial.services.artifacts import ArtifactStore
+    from mycelial.services.store import ControlStore
+    from tests.integration.test_artifacts_postgres import put
+
+    e = retained_owner
+    root = tmp_path / "files"
+    root.mkdir(mode=0o700)
+    settings = e.settings.model_copy(
+        update={"input_retention_seconds": 20, "result_retention_seconds": 30}
+    )
+    artifacts = ArtifactStore(ControlStore(e.pools, settings), root)
+    now = datetime.now(UTC)
+    try:
+        record = put(e, artifacts, content_class="result")
+        artifact = UUID(record["artifactRef"]["artifactId"])
+        assert datetime.fromisoformat(record["retention"]["deleteBy"]) <= now + timedelta(
+            seconds=30.5
+        )
+    finally:
+        artifacts.close()
+    tightened = ArtifactStore(
+        ControlStore(e.pools, settings.model_copy(update={"result_retention_seconds": 1})), root
+    )
+    try:
+        time.sleep(1.1)
+        with pytest.raises(ServiceFault, match="content_expired"):
+            tightened.manifest(e.identity, artifact)
+    finally:
+        tightened.close()
+
+
+def test_shortened_source_lifetime_blocks_existing_derived_content(
+    retained_owner: Environment,
+) -> None:
+    import time
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from mycelial.services.origins import OriginStore
+    from mycelial.services.store import ControlStore
+
+    e = retained_owner
+    settings = e.settings.model_copy(
+        update={"input_retention_seconds": 10, "knowledge_retention_seconds": 30}
+    )
+    originals = OriginStore(ControlStore(e.pools, settings))
+    parent = originals.register_original(
+        e.identity,
+        uuid4(),
+        b"1",
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=1),
+        allow_minimal_control=True,
+    )
+    derived = originals.register_derived(
+        e.identity,
+        uuid4(),
+        b"2",
+        classification="internal",
+        sources=(parent.artifact_id,),
+        delete_by=datetime.now(UTC) + timedelta(minutes=1),
+        content_class="knowledge",
+        allow_minimal_control=True,
+    )
+    tightened = OriginStore(
+        ControlStore(e.pools, settings.model_copy(update={"input_retention_seconds": 1}))
+    )
+    time.sleep(1.1)
+    with pytest.raises(ServiceFault, match="content_expired"):
+        tightened.read(e.identity, parent.artifact_id)
+    with pytest.raises(ServiceFault, match="content_expired"):
+        tightened.read(e.identity, derived.artifact_id)
+
+
+def test_generic_outbox_cannot_store_unbound_work_content(delivery_fixture: ServiceFixture) -> None:
+    import json
+    from uuid import uuid4
+
+    from mycelial.services.coordinator import DeliveryCoordinator, OutgoingDelivery
+
+    store, identity, pools, operator = prepare(delivery_fixture, "retention_outbox")
+    try:
+        examples = json.loads(Path("docs/contracts/v1/examples.json").read_text())
+        body = next(
+            case["data"]
+            for case in examples["valid"]
+            if case["schema"] == "ProtocolMessage" and case["data"]["kind"] == "work.request"
+        )
+        body = {
+            **body,
+            "senderAgentId": store.store.settings.instance_id,
+            "networkId": store.store.settings.network_id,
+        }
+        coordinator = DeliveryCoordinator(store, compatibility_only=True)
+        with pytest.raises(ServiceFault, match="content_reference_required"):
+            with pools.ordinary.begin() as connection:
+                coordinator.enqueue(
+                    connection, OutgoingDelivery(uuid4(), identity.principal_id, body)
+                )
+    finally:
+        pools.close()
+        operator.dispose()

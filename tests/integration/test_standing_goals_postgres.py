@@ -14,6 +14,8 @@ import pytest
 
 from mycelial.policy import definition_reference
 from mycelial.services.goals import GoalStore
+from mycelial.services.origins import OriginStore
+from tests.integration.retention_fixtures import RegisteredValues
 from tests.integration.test_goal_outcomes_postgres import close_goals, prepare
 from tests.integration.test_planning_postgres import condition_window
 from tests.integration.test_policy_postgres import Environment, environment
@@ -92,7 +94,15 @@ def test_satisfied_standing_goal_observes_changes_before_planning(environment: E
         kind="standing",
     )
     activate_method(e, definition, [step("check-again")])
-    evidence = GoalEvidence({"ok": True}, (), datetime.now(UTC) + timedelta(minutes=2), True)
+    registered = RegisteredValues(
+        OriginStore(e.store.store), e.identity, ({"ok": True}, {"ok": False})
+    )
+    evidence = GoalEvidence(
+        {"ok": True},
+        (registered.reference({"ok": True}),),
+        datetime.now(UTC) + timedelta(minutes=2),
+        True,
+    )
     outcomes = GoalOutcomeStore(planner, evidence=lambda *_: evidence)
     controller = GoalController(planner, e.identity, outcomes=outcomes)
     controller.watch(goal)
@@ -103,14 +113,24 @@ def test_satisfied_standing_goal_observes_changes_before_planning(environment: E
     assert record["workBudget"]["revisionsUsed"] == 0
     with pytest.raises(ServiceFault, match="standing_work_not_required"):
         planner.begin(e.identity, goal)
-    evidence = GoalEvidence({"ok": False}, (), datetime.now(UTC) + timedelta(minutes=2), True)
+    evidence = GoalEvidence(
+        {"ok": False},
+        (registered.reference({"ok": False}),),
+        datetime.now(UTC) + timedelta(minutes=2),
+        True,
+    )
     controller.wake(goal)
     assert controller.tick(goal)
     assert planner.ready(e.identity, goal) == ["check-again"]
     retained_plan = planner.read(e.identity, goal)
     assert planner.goals.read(e.identity, goal)["workBudget"]["revisionsUsed"] == 1
     # A new satisfaction observation fences an already prepared plan's next dispatch.
-    evidence = GoalEvidence({"ok": True}, (), datetime.now(UTC) + timedelta(minutes=2), True)
+    evidence = GoalEvidence(
+        {"ok": True},
+        (registered.reference({"ok": True}),),
+        datetime.now(UTC) + timedelta(minutes=2),
+        True,
+    )
     outcomes.evaluate(e.identity, goal)
     assert planner.read(e.identity, goal) == retained_plan
     with pytest.raises(ServiceFault, match="standing_work_not_required"):
@@ -132,7 +152,13 @@ def test_renewal_preserves_manual_ceiling_and_separate_revision_spending(
     goal, planner, definition = prepare(
         e, "{'outcome': 'not_matched', 'reasonCode': 'work'}", kind="standing"
     )
-    evidence = GoalEvidence({"observed": 1}, (), datetime.now(UTC) + timedelta(minutes=3), True)
+    registered = RegisteredValues(OriginStore(e.store.store), e.identity, ({"observed": 1},))
+    evidence = GoalEvidence(
+        {"observed": 1},
+        (registered.reference({"observed": 1}),),
+        datetime.now(UTC) + timedelta(minutes=3),
+        True,
+    )
     GoalOutcomeStore(planner, evidence=lambda *_: evidence).evaluate(e.identity, goal)
     activate_method(e, definition, [step("only")])
     for _ in range(5):
@@ -265,9 +291,10 @@ def test_standing_work_requires_fresh_evidence_and_a_permitted_path(
     goal, planner, _ = prepare(
         e, "{'outcome': 'not_matched', 'reasonCode': 'work'}", kind="standing"
     )
+    registered = RegisteredValues(OriginStore(e.store.store), e.identity, ({"observed": 1},))
     evidence = GoalEvidence(
         {"observed": 1},
-        (),
+        (registered.reference({"observed": 1}),),
         datetime.now(UTC) + timedelta(seconds=-1 if evidence_kind == "stale" else 60),
         evidence_kind != "no_progress",
     )

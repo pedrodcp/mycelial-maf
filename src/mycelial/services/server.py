@@ -40,6 +40,7 @@ from mycelial.services.network_client import NetworkClient
 from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
+from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
@@ -182,6 +183,7 @@ async def _serve(
     publisher: MembershipPublisher | None = None,
     work: WorkStore | None = None,
     workers: WorkerStore | None = None,
+    retention: RetentionStore | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -254,6 +256,22 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(reconcile_goal_work()))
+        if retention is not None:
+
+            async def observe_retention() -> None:
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(retention.poll, control=False)
+                    except ServiceFault:
+                        # Read guards remain independent; stale/unavailable status
+                        # cannot become a claim that physical cleanup succeeded.
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=30)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(observe_retention()))
         if workers is not None:
 
             async def execute_work() -> None:
@@ -411,6 +429,7 @@ def serve(settings: ServiceSettings) -> None:
                 ),
                 launcher=launcher,
             )
+        retention = RetentionStore(store) if settings.kind == "agent" else None
         capacity = IngressCapacity(log_descriptor=1)
         applications = (
             create_app(
@@ -426,6 +445,7 @@ def serve(settings: ServiceSettings) -> None:
                 knowledge=KnowledgeStore(store) if settings.kind == "agent" else None,
                 performance=PerformanceStore(store) if settings.kind == "agent" else None,
                 validations=ValidationStore(store) if settings.kind == "agent" else None,
+                retention=retention,
                 disclosure_inbox=disclosure_inbox,
                 work=work,
                 workers=workers,
@@ -449,6 +469,7 @@ def serve(settings: ServiceSettings) -> None:
                 knowledge=KnowledgeStore(store) if settings.kind == "agent" else None,
                 performance=PerformanceStore(store) if settings.kind == "agent" else None,
                 validations=ValidationStore(store) if settings.kind == "agent" else None,
+                retention=retention,
                 disclosure_inbox=disclosure_inbox,
                 work=work,
                 workers=workers,
@@ -470,6 +491,7 @@ def serve(settings: ServiceSettings) -> None:
                 publisher,
                 work,
                 workers,
+                retention,
             )
         )
     finally:
