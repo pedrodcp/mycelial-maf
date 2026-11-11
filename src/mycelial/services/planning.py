@@ -110,6 +110,8 @@ class PlanningStore:
         self.policy.require_definition(
             connection, "goal_type", row["record"]["goalTypeRef"], pinned=True
         )
+        if row["record"]["kind"] == "standing":
+            self.goals.require_standing_work(connection, row)
         return row
 
     @staticmethod
@@ -216,6 +218,7 @@ class PlanningStore:
         with self.store.pools.control.begin() as connection:
             self.goals._owner(connection, identity)
             self.goals.load(connection, goal)
+            self._goal(connection, goal)
             run = self._run(connection, goal, "active")
             if run is None:
                 raise ServiceFault("plan_unavailable", 404)
@@ -392,7 +395,10 @@ class PlanningStore:
                     raise ServiceFault("planning_authority_unavailable", 403)
             budget = row["record"]["workBudget"]
             limits = self.policy.limits(connection, [row["inherited_limits"]])
-            if budget["revisionsUsed"] >= min(budget["revisionLimit"], limits["goalRevisionUnits"]):
+            ceiling = budget["revisionLimit"]
+            if row["record"]["kind"] != "standing":
+                ceiling = min(ceiling, limits["goalRevisionUnits"])
+            if budget["revisionsUsed"] >= ceiling:
                 self._block(connection, row, "revision_allowance_exhausted")
                 exhausted = True
             else:
@@ -759,6 +765,7 @@ class PlanningStore:
         """Expose ready independent capability steps, while subgoal checks remain explicit."""
         with self.store.pools.ordinary.begin() as connection:
             self.goals._owner(connection, identity)
+            self._goal(connection, goal)
             run = self._run(connection, goal, "active")
             if run is None:
                 raise ServiceFault("plan_unavailable", 404)
@@ -773,6 +780,7 @@ class PlanningStore:
         """Bind staged permitted input and a stable operation before any network dispatch."""
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
+            self._goal(connection, goal)
             run = self._run(connection, goal, "active")
             if run is None:
                 raise ServiceFault("plan_unavailable", 404)
@@ -975,6 +983,7 @@ class PlanningStore:
             raise ServiceFault("goal_check_unavailable", 403)
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
+            self._goal(connection, goal)
             run = self._run(connection, goal, "active")
             if run is None:
                 raise ServiceFault("plan_unavailable", 404)

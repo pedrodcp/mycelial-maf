@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 23
 Milestone: M4
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Claimed on `codex/24-standing-goals-and-renewal`.
+Updated: 2026-11-11
 
 **What to build:** A standing goal continually reports satisfaction and reacts to authorised changes while any allowance renewal follows an explicitly activated owner policy.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-11: Ticket 23 merged via PR #24. Claimed ticket 24 with user-authorised recommended boundaries: existing owner policy API/SDK/CLI plus installed PostgreSQL renewal/controller compatibility seams. Review base: `cdd2033`. Stop at PR creation.
