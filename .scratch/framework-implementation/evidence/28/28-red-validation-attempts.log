@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 11 items / 10 deselected / 1 selected
+
+tests/integration/test_performance_postgres.py::test_validation_retries_keep_distinct_attempts_without_recounting_transport FAILED [100%]
+QUALIFICATION FAILURE: tests/integration/test_performance_postgres.py::test_validation_retries_keep_distinct_attempts_without_recounting_transport
+tests/integration/test_performance_postgres.py:303: in test_validation_retries_keep_distinct_attempts_without_recounting_transport
+    assert samples[0]["sampleId"] != samples[1]["sampleId"]
+E   AssertionError: assert '94797f49-2a31-4a94-bee7-76980148917c' != '94797f49-2a31-4a94-bee7-76980148917c'
+
+
+=================================== FAILURES ===================================
+_ test_validation_retries_keep_distinct_attempts_without_recounting_transport __
+tests/integration/test_performance_postgres.py:303: in test_validation_retries_keep_distinct_attempts_without_recounting_transport
+    assert samples[0]["sampleId"] != samples[1]["sampleId"]
+E   AssertionError: assert '94797f49-2a31-4a94-bee7-76980148917c' != '94797f49-2a31-4a94-bee7-76980148917c'
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/28-red-validation-attempts.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_performance_postgres.py::test_validation_retries_keep_distinct_attempts_without_recounting_transport
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+================= 1 failed, 10 deselected in 62.01s (0:01:02) ==================

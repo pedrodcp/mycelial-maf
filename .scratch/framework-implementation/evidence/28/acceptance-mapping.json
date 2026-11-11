@@ -1,0 +1,18 @@
+{
+  "ticket": 28,
+  "contributionOnly": true,
+  "acceptance": {
+    "A03": [
+      "decline/fallback/exhaustion with durable cursor and existing requester authority/budgets"
+    ],
+    "A15": [
+      "capability/contract-specific local evidence; unknown and unverified outcomes separate"
+    ],
+    "A49": [
+      "approved ranker exact permutation; no current authority or eligibility override"
+    ],
+    "A75": [
+      "durable rotation/restart/membership changes; racing proposal denial; transport deduplication; distinct validation invocations; owner API/SDK/CLI access and cursor binding"
+    ]
+  }
+}

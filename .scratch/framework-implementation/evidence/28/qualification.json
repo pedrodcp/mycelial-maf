@@ -1,0 +1,61 @@
+{
+  "ticket": 28,
+  "date": "2026-11-11",
+  "sourceCommit": "d3d3b85",
+  "reviewBase": "cd114da3ea9f12b96f985469f616bd3fb5e74c7b",
+  "scope": "Installed local performance/selection compatibility and owner inspection; not release qualification",
+  "configuration": {
+    "python": "3.14.7",
+    "uv": "0.13.7",
+    "vm": "Ubuntu 24.04 ARM64",
+    "cpus": 4,
+    "memoryGiB": 6,
+    "diskGiB": 32,
+    "postgres": "17.11",
+    "keycloak": "26.8.1",
+    "serviceImage": "mycelial-performance-compat:local",
+    "rankerSeconds": 2,
+    "candidateLimit": 3,
+    "rankerSamplesPerContract": 16,
+    "historySeconds": 2592000
+  },
+  "nativeQuality": {
+    "tests": 601,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 370,
+    "passed": 231
+  },
+  "linuxQuality": {
+    "tests": 601,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 370,
+    "passed": 231
+  },
+  "linuxPerformance": {
+    "tests": 11,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 11
+  },
+  "linuxRequester": {
+    "tests": 2,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "passed": 2
+  },
+  "sourceMatchesInstalled": true,
+  "matchingSourceResourceEntries": 144,
+  "wheelSha256": "c296fe5724f46c16409478b329877abaa808bbe2168a286bc1619a70147a93ce",
+  "hostedActionsDispatched": false,
+  "remainingGates": [
+    "physical retention cleanup (ticket 29)",
+    "production application adapters/reference applications",
+    "supported topology, security and isolation qualification",
+    "50-agent workloads and two-hour soak",
+    "private-preview release evidence"
+  ]
+}

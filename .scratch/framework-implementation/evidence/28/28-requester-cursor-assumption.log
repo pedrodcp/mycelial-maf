@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 20 items / 18 deselected / 2 selected
+
+tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment0] PASSED [ 50%]
+tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment1] FAILED [100%]
+QUALIFICATION FAILURE: tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment1]
+tests/integration/test_work_postgres.py:1381: in test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
+    assert result["candidateCount"] == result["requestCount"] == 2
+E   assert 1 == 2
+
+
+=================================== FAILURES ===================================
+_ test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment1] _
+tests/integration/test_work_postgres.py:1381: in test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
+    assert result["candidateCount"] == result["requestCount"] == 2
+E   assert 1 == 2
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/28-requester.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment1]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============ 1 failed, 1 passed, 18 deselected in 129.22s (0:02:09) ============

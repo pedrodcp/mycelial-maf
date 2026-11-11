@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–26 integrated (ticket 26 via PR #27 at `7f9f731`). Ticket 27 is implemented and independently reviewed: native/Linux full quality each 231 passed / 359 explicit skips; 30 Linux component cases pass. This run stops at feature PR creation into `develop`, without merging. No hosted Actions were used.
+Status: tickets 01–27 integrated (ticket 27 via PR #28 at `cd114da`). Ticket 28 is implemented and independently reviewed: native/Linux full quality each 231 passed / 370 explicit skips; 13 Linux component cases pass. Feature integration pending. Ticket 29 is in progress in an isolated checkout; the user selects signal-only events with separately authorised content references. No hosted Actions were used.
 
 ## Source and working rules
 
@@ -506,3 +506,5 @@ This run stops at ticket 27 feature PR creation against `develop`, without mergi
 Production result/evidence adapters and dependency wiring, physical cleanup,
 supported topologies, hostile isolation, applications, workloads, soak and release
 qualification remain independent gates. No hosted Actions were dispatched.
+
+- 2026-11-11 — [28 — Select collaborators using local performance evidence](issues/28-local-performance-selection.md): implemented through `d3d3b85`, zero remaining Standards/Spec findings. Native/Linux quality each 231 passed / 370 skipped; 11 performance and 2 requester cases pass. [Evidence](evidence/28/qualification.json); [PR record](28-pr.md).
