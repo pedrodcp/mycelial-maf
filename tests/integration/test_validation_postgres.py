@@ -424,8 +424,9 @@ def test_pinned_check_runs_in_real_restricted_launcher(
             execution_completed=True,
             settled=True,
         )
+        rootless["launcher"].ready()
         result = restricted.execute(UUID(record["validationId"]))
-        assert result["attempts"][-1]["state"] == "passed"
+        assert result["attempts"][-1]["state"] == "passed", result["attempts"]
         assert consume(restricted, record).application_passed
         assert result["attempts"][-1]["checkReason"] == "fixture_checked"
     finally:
