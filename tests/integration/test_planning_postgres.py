@@ -316,8 +316,11 @@ def test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_
         "planning_condition",
         "{'outcome': 'matched', 'reasonCode': 'observed'}",
     )
-    ref = handler.registration["handlerRef"]
-    e.client.register("custom_handler", handler.registration, command_id=uuid4())
+    registration = handler.registration
+    registration["handlerRef"]["name"] += uuid4().hex
+    registration["handlerRef"] = definition_reference(registration)
+    ref = registration["handlerRef"]
+    e.client.register("custom_handler", registration, command_id=uuid4())
     e.client.change("custom_handler", ref, 0, command_id=uuid4())
     method = {
         "definitionRef": {"name": "conditioned-" + uuid4().hex, "version": "1", "sha256": "0" * 64},
