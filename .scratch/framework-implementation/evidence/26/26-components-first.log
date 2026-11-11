@@ -1,0 +1,39 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 9 items
+
+tests/integration/test_artifacts_postgres.py::test_explicit_owner_cli_commit_and_restart FAILED [ 11%]
+QUALIFICATION FAILURE: tests/integration/test_artifacts_postgres.py::test_explicit_owner_cli_commit_and_restart
+tests/integration/test_artifacts_postgres.py:115: in test_explicit_owner_cli_commit_and_restart
+    committed = execute(args, artifacts, e.identity)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/artifact_cli.py:39: in execute
+    return artifacts.put(
+.venv/lib/python3.14/site-packages/mycelial/services/artifacts.py:307: in put
+    self.reconcile(identity)
+.venv/lib/python3.14/site-packages/mycelial/services/artifacts.py:149: in reconcile
+    raise ServiceFault("artifact_storage_unavailable") from None
+E   mycelial.services.settings.ServiceFault: artifact_storage_unavailable
+
+
+=================================== FAILURES ===================================
+__________________ test_explicit_owner_cli_commit_and_restart __________________
+tests/integration/test_artifacts_postgres.py:115: in test_explicit_owner_cli_commit_and_restart
+    committed = execute(args, artifacts, e.identity)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/artifact_cli.py:39: in execute
+    return artifacts.put(
+.venv/lib/python3.14/site-packages/mycelial/services/artifacts.py:307: in put
+    self.reconcile(identity)
+.venv/lib/python3.14/site-packages/mycelial/services/artifacts.py:149: in reconcile
+    raise ServiceFault("artifact_storage_unavailable") from None
+E   mycelial.services.settings.ServiceFault: artifact_storage_unavailable
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/26-components.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_artifacts_postgres.py::test_explicit_owner_cli_commit_and_restart
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 45.75s ==============================

@@ -1,0 +1,53 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 42 items
+
+tests/integration/test_artifacts_postgres.py::test_explicit_owner_cli_commit_and_restart PASSED [  2%]
+tests/integration/test_artifacts_postgres.py::test_partial_and_digest_mismatch_never_publish_and_release_quota[options0] PASSED [  4%]
+tests/integration/test_artifacts_postgres.py::test_partial_and_digest_mismatch_never_publish_and_release_quota[options1] PASSED [  7%]
+tests/integration/test_artifacts_postgres.py::test_incomplete_upload_is_inaccessible_and_concurrent_reservations_are_bounded PASSED [  9%]
+tests/integration/test_artifacts_postgres.py::test_declared_storage_quota_and_immutable_identity PASSED [ 11%]
+tests/integration/test_artifacts_postgres.py::test_disk_full_and_rename_crash_never_acknowledge PASSED [ 14%]
+tests/integration/test_artifacts_postgres.py::test_expiry_stops_open_stream_and_symlink_object_never_selects_host_file PASSED [ 16%]
+tests/integration/test_artifacts_postgres.py::test_idle_deadline_and_owner_revocation_stop_further_bytes PASSED [ 19%]
+tests/integration/test_artifacts_postgres.py::test_file_backed_disclosure_uses_current_original_authority_and_consumed_action PASSED [ 21%]
+tests/integration/test_artifacts_postgres.py::test_owner_scope_withdrawal_stops_existing_reader PASSED [ 23%]
+tests/integration/test_artifacts_postgres.py::test_real_database_commit_failure_removes_renamed_object PASSED [ 26%]
+tests/integration/test_artifacts_postgres.py::test_disk_full_during_write_releases_failed_reservation PASSED [ 28%]
+tests/integration/test_artifacts_postgres.py::test_abrupt_process_exit_reconciles_partial_after_fixed_deadline PASSED [ 30%]
+tests/integration/test_artifacts_postgres.py::test_complete_file_disclosure_is_verified_and_never_replays PASSED [ 33%]
+tests/integration/test_artifacts_postgres.py::test_object_and_actual_chunk_limits_are_enforced_before_writing PASSED [ 35%]
+tests/integration/test_artifacts_postgres.py::test_tightened_chunk_bound_preserves_default_read_cli_and_identical_retry PASSED [ 38%]
+tests/integration/test_disclosure_broker_postgres.py::test_online_claims_do_not_create_another_dispatch_after_lost_reply PASSED [ 40%]
+tests/integration/test_disclosure_broker_postgres.py::test_partial_disclosure_stops_after_revocation_and_cannot_restart PASSED [ 42%]
+tests/integration/test_disclosure_broker_postgres.py::test_concurrent_dispatch_and_service_restart_retain_one_claim PASSED [ 45%]
+tests/integration/test_disclosure_broker_postgres.py::test_every_source_and_sender_need_separate_exact_approval PASSED [ 47%]
+tests/integration/test_disclosure_broker_postgres.py::test_slow_later_authority_cannot_hide_an_earlier_origin_revocation PASSED [ 50%]
+tests/integration/test_disclosure_postgres.py::test_owner_registers_exact_content_and_control_retention_consent_is_separate PASSED [ 52%]
+tests/integration/test_disclosure_postgres.py::test_public_original_authority_decision_and_recipient_claim_are_exact PASSED [ 54%]
+tests/integration/test_disclosure_postgres.py::test_owner_approval_is_consumed_by_one_exact_origin_claim PASSED [ 57%]
+tests/integration/test_disclosure_postgres.py::test_sender_cannot_supply_consent_or_change_original_authority_identity PASSED [ 59%]
+tests/integration/test_disclosure_postgres.py::test_policy_change_and_expiry_never_refresh_retained_disclosure PASSED [ 61%]
+tests/integration/test_disclosure_postgres.py::test_derived_content_preserves_all_origins_and_earliest_source_deletion PASSED [ 64%]
+tests/integration/test_disclosure_postgres.py::test_authenticated_preflight_claims_all_sources_and_binds_later_delivery PASSED [ 66%]
+tests/integration/test_policy_postgres.py::test_http_registration_is_immutable_reviewable_and_never_autoactivates PASSED [ 69%]
+tests/integration/test_policy_postgres.py::test_http_cas_race_changes_one_current_policy_and_keeps_history PASSED [ 71%]
+tests/integration/test_policy_postgres.py::test_changed_policy_invalidates_unconsumed_evidence PASSED [ 73%]
+tests/integration/test_policy_postgres.py::test_revocation_and_missing_payload_survive_restart_without_restoring_permission PASSED [ 76%]
+tests/integration/test_policy_postgres.py::test_owner_scope_relationship_and_peer_claims_cannot_manage_policy PASSED [ 78%]
+tests/integration/test_policy_postgres.py::test_limit_defaults_constraints_and_unavailable_physical_overrides PASSED [ 80%]
+tests/integration/test_policy_postgres.py::test_storage_fault_rolls_back_activation_and_revocation_uses_safety_lane PASSED [ 83%]
+tests/integration/test_policy_postgres.py::test_policy_management_cli_uses_real_mfa_owner_and_exact_receipt PASSED [ 85%]
+tests/integration/test_policy_postgres.py::test_token_role_cannot_promote_peer_or_administrator_to_owner[agent] PASSED [ 88%]
+tests/integration/test_policy_postgres.py::test_token_role_cannot_promote_peer_or_administrator_to_owner[network_admin] PASSED [ 90%]
+tests/integration/test_policy_postgres.py::test_guard_and_revocation_serialize_and_new_decisions_remain_denied PASSED [ 92%]
+tests/integration/test_policy_postgres.py::test_method_and_handler_activation_pin_exact_identity_without_executing_code PASSED [ 95%]
+tests/integration/test_policy_postgres.py::test_authoritative_registry_and_unavailable_checks_fail_closed PASSED [ 97%]
+tests/integration/test_policy_postgres.py::test_mismatched_restored_body_never_becomes_current_authority PASSED [100%]
+
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/26-components.xml -
+======================== 42 passed in 447.65s (0:07:27) ========================

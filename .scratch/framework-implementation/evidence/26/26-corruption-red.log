@@ -1,0 +1,31 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/knowledge/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/knowledge
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_artifacts_postgres.py::test_complete_file_disclosure_is_verified_and_never_replays FAILED [100%]
+QUALIFICATION FAILURE: tests/integration/test_artifacts_postgres.py::test_complete_file_disclosure_is_verified_and_never_replays
+tests/integration/test_artifacts_postgres.py:545: in test_complete_file_disclosure_is_verified_and_never_replays
+    assert corrupt_receipt.outcome == "unknown"
+E   AssertionError: assert 'delivered' == 'unknown'
+E
+E     - unknown
+E     + delivered
+
+
+=================================== FAILURES ===================================
+_________ test_complete_file_disclosure_is_verified_and_never_replays __________
+tests/integration/test_artifacts_postgres.py:545: in test_complete_file_disclosure_is_verified_and_never_replays
+    assert corrupt_receipt.outcome == "unknown"
+E   AssertionError: assert 'delivered' == 'unknown'
+E
+E     - unknown
+E     + delivered
+- generated xml file: /home/pepinhei.guest/mycelial-qualification/src/knowledge/build/26-corruption.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_artifacts_postgres.py::test_complete_file_disclosure_is_verified_and_never_replays
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed in 75.47s (0:01:15) =========================
