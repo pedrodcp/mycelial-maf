@@ -62,7 +62,10 @@ def test_declines_release_concurrency_but_only_renewal_replenishes_spent_units(
         return reference
 
     handler = installed(
-        e.fixture.directory, "goal_check", "{'outcome': 'not_matched', 'reasonCode': 'work'}"
+        e.fixture.directory,
+        "goal_check",
+        "{'outcome': 'not_matched' if channel.input['needed'] else 'matched', "
+        "'reasonCode': 'work'}",
     )
     activate("custom_handler", handler.registration)
     definition: dict[str, Any] = dict(
@@ -87,10 +90,9 @@ def test_declines_release_concurrency_but_only_renewal_replenishes_spent_units(
     )
     catalog = WorkerCatalog(None)
     catalog.decisions[handler.registration["handlerRef"]["sha256"]] = handler
-    evidence = GoalEvidence({"observed": 1}, (), datetime.now(UTC) + timedelta(minutes=5), True)
-    GoalOutcomeStore(PlanningStore(goals, catalog=catalog), evidence=lambda *_: evidence).evaluate(
-        owner, identifier
-    )
+    evidence = GoalEvidence({"needed": True}, (), datetime.now(UTC) + timedelta(minutes=5), True)
+    outcomes = GoalOutcomeStore(PlanningStore(goals, catalog=catalog), evidence=lambda *_: evidence)
+    outcomes.evaluate(owner, identifier)
     allocations = AllocationStore(goals, e.gate)
 
     def spend() -> dict[str, Any]:
@@ -126,14 +128,28 @@ def test_declines_release_concurrency_but_only_renewal_replenishes_spent_units(
     )
     activate("renewal_policy", policy)
     time.sleep(1.05)
+    with pytest.raises(ServiceFault, match="forbidden"):
+        RenewalStore(goals).process(peer, identifier)
+    with pytest.raises(ServiceFault, match="forbidden"):
+        RenewalStore(goals).history(peer, identifier)
     renewed = RenewalStore(goals).process(owner, identifier)
     assert renewed is not None
     assert renewed["requestsAfter"] == {"ceiling": 25, "used": 5}
-    for _ in range(20):
+    for _ in range(19):
         unit = spend()
         assert unit["inheritedLimits"]["goalRequestUnits"] == 20
+    binding = request_binding(e, goal)
+    pending = allocations.allocate(peer, rfc8785.dumps(dict(binding=binding)))
     with pytest.raises(ServiceFault, match="request_allowance_exhausted"):
         spend()
+    # Satisfaction fences a first provider claim even though a unit was already issued.
+    evidence = GoalEvidence({"needed": False}, (), datetime.now(UTC) + timedelta(minutes=5), True)
+    outcomes.evaluate(owner, identifier)
+    with pytest.raises(ServiceFault, match="standing_work_not_required"):
+        allocations.claim(
+            provider, rfc8785.dumps(dict(allocationId=pending["allocationId"], binding=binding))
+        )
+    assert allocations.outstanding(owner, identifier) == 1
     budget = goals.read(owner, identifier)["workBudget"]
     assert budget == dict(requestLimit=25, requestsUsed=25, revisionLimit=5, revisionsUsed=0)
     current = goals.read(owner, identifier)

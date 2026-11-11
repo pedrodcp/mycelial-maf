@@ -209,7 +209,8 @@ def test_finite_goal_activation_and_revoked_policy_are_denied(environment: Envir
 
     e = environment
     finite, _, _ = prepare(e)
-    with pytest.raises(ServiceFault, match="renewal_requires_standing_goal"):
+    # The public API projects an unsupported lifecycle as its bounded conflict code.
+    with pytest.raises(ServiceFault, match="conflict"):
         activate(e, finite)
     standing, planner, _ = prepare(e, kind="standing")
     reference = activate(e, standing)
