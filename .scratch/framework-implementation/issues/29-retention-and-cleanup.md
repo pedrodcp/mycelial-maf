@@ -80,3 +80,6 @@ This remains a non-destructive partial checkpoint. Every ticket criterion stays
 incomplete until the missing cleanup operations and their fault/quota/filesystem
 proofs pass. Ticket 29 and dependent tickets 30–40 are blocked on explicit
 [expiry-only cleanup authorization](../follow-ups/29-cleanup-approval.md).
+
+Draft review checkpoint: [PR #30](https://github.com/pedrodcp/mycelial-maf/pull/30)
+targets `develop` and remains unmerged while cleanup authorization is blocked.
