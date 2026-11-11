@@ -44,7 +44,7 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - 2026-11-11: User authorises implementation subagents and selects registered content references with rejection/quarantine of unbound legacy values. Ticket 28 integrated via PR #29 at `0272c38`.
 - 2026-11-11: Automatic approval review rejected both broad runtime DELETE grants and fixed expiry-only cleanup function authoring before execution. No destructive batch applied. Non-destructive ledger, read guards, provenance bindings, quarantine and owner dry-run/status remain implemented; physical cleanup is absent. Exact scope is in [cleanup approval](../follow-ups/29-cleanup-approval.md). Validation/review of this partial checkpoint is in progress. Do not treat ticket 29 or dependent tickets as complete.
 
-## Partial checkpoint
+## Answer: partial checkpoint, blocked
 
 Registered inline/file values now use separate first-collection input/result/
 knowledge limits. Minimal immutable lineage keeps current local source expiry
@@ -57,8 +57,26 @@ reports with `requiresApproval=true`, `cleaned=0`. The default maintenance loop 
 observation only. No physical-cleanup routine, new broad deletion grant, file
 unlink or quota reclamation was added by this slice.
 
-Static/contract checks pass. Initial final-source native quality: 231 passed / 392
-explicit skips. Installed Linux component verification and independent review are
-being recorded before this blocked checkpoint is presented. These are partial
-component observations, not ticket 29 completion or release qualification. See
-[explicit cleanup scope](../follow-ups/29-cleanup-approval.md).
+Final runtime source is `cda6f66`; final fixture-only profile is `be2ecaa`.
+Native and Linux full quality each pass **231 tests with 396 explicit skips**.
+There are **75 unique successful installed Linux component cases**, selected
+without rewriting the original failed run summaries. Source/resource manifests
+match in all 152 entries and both wheel hashes match. Commands, exact selectors,
+configuration, preserved failures and remaining gates are in
+[qualification](../evidence/29/qualification.json),
+[commands](../evidence/29/commands.md),
+[acceptance mapping](../evidence/29/acceptance-mapping.md), and
+[independent review](../reviews/29-code-review.md).
+
+Review and runtime findings were corrected: safe broker finalization after expiry,
+current knowledge lifetime, bounded maintenance progress, validated work delivery,
+and condition fingerprints across retention I/O. The composite planning/work
+fixture uses an explicit 512 MiB shared PostgreSQL cap after a confirmed 256 MiB
+cgroup OOM; agent/worker limits and the VM are unchanged. One nonrecurring native
+decision error remains recorded without an asserted cause; isolated and complete
+reruns passed. No Actions were dispatched.
+
+This remains a non-destructive partial checkpoint. Every ticket criterion stays
+incomplete until the missing cleanup operations and their fault/quota/filesystem
+proofs pass. Ticket 29 and dependent tickets 30–40 are blocked on explicit
+[expiry-only cleanup authorization](../follow-ups/29-cleanup-approval.md).

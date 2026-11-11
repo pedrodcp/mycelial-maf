@@ -1,0 +1,39 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 59 items
+
+tests/integration/test_work_retention_postgres.py::test_result_clock_survives_restart_and_expiry_preserves_task_history[60] FAILED [  1%]
+QUALIFICATION FAILURE: tests/integration/test_work_retention_postgres.py::test_result_clock_survives_restart_and_expiry_preserves_task_history[60]
+tests/integration/test_work_retention_postgres.py:46: in test_result_clock_survives_restart_and_expiry_preserves_task_history
+    identifier = task(e)
+                 ^^^^^^^
+tests/integration/test_scheduling_postgres.py:86: in task
+    e.client.deliver(message, disclosure_receipt=permission)
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:67: in deliver
+    receipt = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden
+
+
+=================================== FAILURES ===================================
+___ test_result_clock_survives_restart_and_expiry_preserves_task_history[60] ___
+tests/integration/test_work_retention_postgres.py:46: in test_result_clock_survives_restart_and_expiry_preserves_task_history
+    identifier = task(e)
+                 ^^^^^^^
+tests/integration/test_scheduling_postgres.py:86: in task
+    e.client.deliver(message, disclosure_receipt=permission)
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:67: in deliver
+    receipt = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden
+------------------- generated xml file: /tmp/29-bindings.xml -------------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_work_retention_postgres.py::test_result_clock_survives_restart_and_expiry_preserves_task_history[60]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed in 78.86s (0:01:18) =========================

@@ -1,0 +1,13 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 12 items / 10 deselected / 2 selected
+
+tests/integration/test_retention_postgres.py::test_custom_event_source_cannot_accept_arbitrary_content PASSED [ 50%]
+tests/integration/test_delivery_postgres.py::test_receipt_survives_restart_and_conflicting_redelivery PASSED [100%]
+
+------------------- generated xml file: /tmp/29-signals.xml --------------------
+================= 2 passed, 10 deselected in 91.75s (0:01:31) ==================

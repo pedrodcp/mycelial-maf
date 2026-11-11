@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="78.863" timestamp="2026-11-11T16:01:15.450977+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_work_retention_postgres" name="test_result_clock_survives_restart_and_expiry_preserves_task_history[60]" time="77.864"><failure message="mycelial.services.settings.ServiceFault: forbidden">tests/integration/test_work_retention_postgres.py:46: in test_result_clock_survives_restart_and_expiry_preserves_task_history
+    identifier = task(e)
+                 ^^^^^^^
+tests/integration/test_scheduling_postgres.py:86: in task
+    e.client.deliver(message, disclosure_receipt=permission)
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:67: in deliver
+    receipt = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden</failure></testcase></testsuite></testsuites>

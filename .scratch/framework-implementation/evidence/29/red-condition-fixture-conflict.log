@@ -1,0 +1,45 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 39 items
+
+tests/integration/test_planning_postgres.py::test_plan_is_atomic_durable_and_parallel_without_implying_goal_satisfaction PASSED [  2%]
+tests/integration/test_planning_postgres.py::test_missing_method_is_a_durable_obstacle_and_repeated_invocation_cannot_reset_usage PASSED [  5%]
+tests/integration/test_planning_postgres.py::test_concurrent_planning_activates_one_revision PASSED [  7%]
+tests/integration/test_planning_postgres.py::test_interrupted_attempt_stays_spent_and_stale_runtime_cannot_activate PASSED [ 10%]
+tests/integration/test_planning_postgres.py::test_exact_revocation_and_opt_out_block_plan_work PASSED [ 12%]
+tests/integration/test_planning_postgres.py::test_revision_exhaustion_and_suspension_cannot_be_bypassed_by_fresh_attempts PASSED [ 15%]
+tests/integration/test_planning_postgres.py::test_owner_api_inspects_the_same_plan_and_rejects_foreign_goal PASSED [ 17%]
+tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch[False] PASSED [ 20%]
+tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch[True] FAILED [ 23%]
+QUALIFICATION FAILURE: tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch[True]
+tests/integration/test_planning_postgres.py:321: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    e.client.change("custom_handler", ref, 0, command_id=uuid4())
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:128: in change
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:62: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: conflict
+
+
+=================================== FAILURES ===================================
+_ test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch[True] _
+tests/integration/test_planning_postgres.py:321: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    e.client.change("custom_handler", ref, 0, command_id=uuid4())
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:128: in change
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:62: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: conflict
+-------------- generated xml file: /tmp/29-planning-consumers.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch[True]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+==================== 1 failed, 8 passed in 84.03s (0:01:24) ====================

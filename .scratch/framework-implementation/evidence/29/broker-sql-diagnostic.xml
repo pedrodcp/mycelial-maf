@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="53.005" timestamp="2026-11-11T16:14:24.960272+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_broker_postgres" name="test_durable_intent_single_claim_and_lost_reply_never_repeat_effect" time="51.992"><failure message="mycelial.services.settings.ServiceFault: storage_unavailable">tests/integration/test_broker_postgres.py:347: in test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+    first = e.broker.execute(e.session, key, reference, "/effects/lost", {"amount": 1})
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_broker_postgres.py:103: in execute
+    return super().execute(
+.venv/lib/python3.14/site-packages/mycelial/services/broker.py:551: in execute
+    raise ServiceFault("storage_unavailable") from None
+E   mycelial.services.settings.ServiceFault: storage_unavailable</failure></testcase></testsuite></testsuites>

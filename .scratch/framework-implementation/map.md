@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–28 integrated (ticket 28 via PR #29 at `0272c38`). Ticket 29 has a partial non-destructive implementation and is blocked pending explicit expiry-only cleanup authorisation after two automatic review rejections. Registered references, quarantine, expiry read guards and owner preview/status are being validated; physical cleanup is absent. No hosted Actions were used.
+Status: tickets 01–28 integrated (ticket 28 via PR #29 at `0272c38`). Ticket 29 has a partial non-destructive implementation and is blocked pending explicit expiry-only cleanup authorisation after two automatic review rejections. Registered references, quarantine, expiry read guards and owner preview/status have partial component evidence: 75 selected Linux cases, native/Linux quality each 231 passed with 396 skips. Physical cleanup is absent; tickets 30–40 remain blocked through dependencies. No hosted Actions were used.
 
 ## Source and working rules
 

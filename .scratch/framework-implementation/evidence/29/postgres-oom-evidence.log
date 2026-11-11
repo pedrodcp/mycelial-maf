@@ -1,0 +1,5 @@
+[112577.209326] postgres invoked oom-killer: gfp_mask=0xcc0(GFP_KERNEL), order=0, oom_score_adj=0
+[112577.212603] oom-kill:constraint=CONSTRAINT_MEMCG,nodemask=(null),cpuset=docker-58f89d9793829666826ced40ea054bbe69ec0ffb14c15f4d9e72c1f049172d02.scope,mems_allowed=0,oom_memcg=/system.slice/docker-58f89d9793829666826ced40ea054bbe69ec0ffb14c15f4d9e72c1f049172d02.scope,task_memcg=/system.slice/docker-58f89d9793829666826ced40ea054bbe69ec0ffb14c15f4d9e72c1f049172d02.scope,task=postgres,pid=1223247,uid=999
+[112577.212625] Memory cgroup out of memory: Killed process 1223247 (postgres) total-vm:408344kB, anon-rss:50136kB, file-rss:66392kB, shmem-rss:11392kB, UID:999 pgtables:476kB oom_score_adj:0
+112920.89 382483.24
+1794414899 58f89d9793829666826ced40ea054bbe69ec0ffb14c15f4d9e72c1f049172d02 oom

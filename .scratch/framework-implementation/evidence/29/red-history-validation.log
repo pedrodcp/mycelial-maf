@@ -1,0 +1,27 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 31 items / 29 deselected / 2 selected
+
+tests/integration/test_validation_postgres.py::test_missing_private_journal_preserves_validation_identity FAILED [ 50%]
+tests/integration/test_performance_postgres.py::test_shorter_history_policy_hides_samples_without_refreshing_their_clocks FAILED [100%]
+
+=================================== FAILURES ===================================
+__________ test_missing_private_journal_preserves_validation_identity __________
+tests/integration/test_validation_postgres.py:448: in test_missing_private_journal_preserves_validation_identity
+    with pytest.raises(ServiceFault, match="content_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'content_expired'
+E     Actual message: 'not_found'
+__ test_shorter_history_policy_hides_samples_without_refreshing_their_clocks ___
+tests/integration/test_performance_postgres.py:337: in test_shorter_history_policy_hides_samples_without_refreshing_their_clocks
+    assert original["sampleId"] not in {item["sampleId"] for item in page["items"]}
+E   AssertionError: assert '1b00f797-d846-4b2f-9f16-1449890e900e' not in {'1b00f797-d846-4b2f-9f16-1449890e900e'}
+=========================== short test summary info ============================
+FAILED tests/integration/test_validation_postgres.py::test_missing_private_journal_preserves_validation_identity
+FAILED tests/integration/test_performance_postgres.py::test_shorter_history_policy_hides_samples_without_refreshing_their_clocks
+================= 2 failed, 29 deselected in 95.76s (0:01:35) ==================

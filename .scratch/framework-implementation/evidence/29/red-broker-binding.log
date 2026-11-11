@@ -1,0 +1,39 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 62 items
+
+tests/integration/test_work_retention_postgres.py::test_result_clock_survives_restart_and_expiry_preserves_task_history[60] PASSED [  1%]
+tests/integration/test_work_retention_postgres.py::test_existing_input_cannot_run_after_owner_shortens_local_lifetime[60] PASSED [  3%]
+tests/integration/test_work_retention_postgres.py::test_registered_worker_input_reference_cannot_substitute_different_bytes[60] PASSED [  4%]
+tests/integration/test_work_retention_postgres.py::test_checkpoint_expiry_blocks_continuation_without_reopening_or_replay[60] PASSED [  6%]
+tests/integration/test_broker_postgres.py::test_durable_intent_single_claim_and_lost_reply_never_repeat_effect FAILED [  8%]
+QUALIFICATION FAILURE: tests/integration/test_broker_postgres.py::test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+tests/integration/test_broker_postgres.py:347: in test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+    first = e.broker.execute(e.session, key, reference, "/effects/lost", {"amount": 1})
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_broker_postgres.py:103: in execute
+    return super().execute(
+.venv/lib/python3.14/site-packages/mycelial/services/broker.py:551: in execute
+    raise ServiceFault("storage_unavailable") from None
+E   mycelial.services.settings.ServiceFault: storage_unavailable
+
+
+=================================== FAILURES ===================================
+_____ test_durable_intent_single_claim_and_lost_reply_never_repeat_effect ______
+tests/integration/test_broker_postgres.py:347: in test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+    first = e.broker.execute(e.session, key, reference, "/effects/lost", {"amount": 1})
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_broker_postgres.py:103: in execute
+    return super().execute(
+.venv/lib/python3.14/site-packages/mycelial/services/broker.py:551: in execute
+    raise ServiceFault("storage_unavailable") from None
+E   mycelial.services.settings.ServiceFault: storage_unavailable
+------------------- generated xml file: /tmp/29-bindings.xml -------------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_broker_postgres.py::test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 4 passed in 297.18s (0:04:57) ====================

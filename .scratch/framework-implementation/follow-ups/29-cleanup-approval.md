@@ -42,7 +42,7 @@ operations against framework-owned storage, not unrelated databases or files:
 | `control.performance_samples.record` | Clear expired outcome metadata only. | Original sample deletion bound and settled/requested clock under current history policy. Keep sample ID, lineage, binding digest and expiry tombstone so retries cannot recreate history. |
 
 Every operation must hard-code its eligible storage/columns, bound each batch to
-at most64 objects, verify expiry internally against operator-owned policy and
+at most 64 objects, verify expiry internally against operator-owned policy and
 registered provenance, and fail closed on missing proof. Runtime credentials must
 receive no broad DELETE grants. There is no arbitrary SQL/table/path/deadline API.
 

@@ -1,0 +1,16 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items
+
+tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0] PASSED [ 20%]
+tests/integration/test_standing_allocations.py::test_declines_release_concurrency_but_only_renewal_replenishes_spent_units PASSED [ 40%]
+tests/integration/test_delivery_postgres.py::test_peer_envelope_receipt_binding_and_owner_read PASSED [ 60%]
+tests/integration/test_work_postgres.py::test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input PASSED [ 80%]
+tests/integration/test_work_postgres.py::test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task PASSED [100%]
+
+---------------- generated xml file: /tmp/29-last-consumers.xml ----------------
+======================== 5 passed in 385.80s (0:06:25) =========================

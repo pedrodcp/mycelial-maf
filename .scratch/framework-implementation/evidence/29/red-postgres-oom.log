@@ -1,0 +1,252 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 32 items
+
+tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch[False] PASSED [  3%]
+tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch[True] PASSED [  6%]
+tests/integration/test_planning_postgres.py::test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds PASSED [  9%]
+tests/integration/test_planning_postgres.py::test_activation_cannot_substitute_another_approved_goal_types_method PASSED [ 12%]
+tests/integration/test_planning_postgres.py::test_planner_rejects_raw_adapter_values_without_registered_provenance PASSED [ 15%]
+tests/integration/test_planning_postgres.py::test_quarantined_plan_keeps_usage_and_cannot_be_read_as_fresh PASSED [ 18%]
+tests/integration/test_planning_postgres.py::test_input_resolver_cannot_replace_the_declared_registered_identity[different_id] PASSED [ 21%]
+tests/integration/test_planning_postgres.py::test_input_resolver_cannot_replace_the_declared_registered_identity[declared_digest] PASSED [ 25%]
+tests/integration/test_planning_postgres.py::test_input_resolver_cannot_replace_the_declared_registered_identity[declared_owner] PASSED [ 28%]
+tests/integration/test_planning_postgres.py::test_input_resolver_can_materialise_the_same_digest_and_ignore_media_labels PASSED [ 31%]
+tests/integration/test_goal_outcomes_postgres.py::test_missing_evidence_blocks_and_never_claims_achievement PASSED [ 34%]
+tests/integration/test_goal_outcomes_postgres.py::test_declared_check_confirms_finite_achievement_without_spending_work PASSED [ 37%]
+tests/integration/test_goal_outcomes_postgres.py::test_rejection_is_retained_without_refreshing_its_check_time PASSED [ 40%]
+tests/integration/test_goal_outcomes_postgres.py::test_changed_current_evidence_clears_a_blocker_but_cannot_resume_suspension PASSED [ 43%]
+tests/integration/test_goal_outcomes_postgres.py::test_satisfaction_during_suspension_never_resumes_dispatch[finite-achieved] PASSED [ 46%]
+tests/integration/test_goal_outcomes_postgres.py::test_satisfaction_during_suspension_never_resumes_dispatch[standing-suspended] PASSED [ 50%]
+tests/integration/test_goal_outcomes_postgres.py::test_declared_terminal_failure_is_independent_of_satisfaction[False] PASSED [ 53%]
+tests/integration/test_goal_outcomes_postgres.py::test_declared_terminal_failure_is_independent_of_satisfaction[True] PASSED [ 56%]
+tests/integration/test_goal_outcomes_postgres.py::test_late_evidence_never_reopens_a_terminal_goal[cancelled] PASSED [ 59%]
+tests/integration/test_goal_outcomes_postgres.py::test_late_evidence_never_reopens_a_terminal_goal[expired] PASSED [ 62%]
+tests/integration/test_goal_outcomes_postgres.py::test_event_controller_checks_criteria_before_attempting_another_plan PASSED [ 65%]
+tests/integration/test_goal_outcomes_postgres.py::test_revoked_check_cannot_be_replaced_by_provider_completion PASSED [ 68%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[cancel] PASSED [ 71%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[suspend] PASSED [ 75%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[evidence] PASSED [ 78%]
+tests/integration/test_goal_outcomes_postgres.py::test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline[deadline] PASSED [ 81%]
+tests/integration/test_knowledge_postgres.py::test_missing_and_ambiguous_knowledge_block_real_planning PASSED [ 84%]
+tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0] FAILED [ 87%]
+QUALIFICATION FAILURE: tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   psycopg.OperationalError: consuming input failed: SSL error: unexpected eof while reading
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_planning_work.py:318: in test_plan_dispatch_rechecks_authority_and_requires_requester_validation
+    assert checking.result(timeout=10) == "matched"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/_base.py:454: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/_base.py:396: in __get_result
+    raise self._exception
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/thread.py:86: in run
+    result = ctx.run(self.task)
+             ^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/thread.py:73: in run
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:1222: in check_subgoal
+    result = self.decisions.execute(
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:264: in execute
+    result = self.runner.run(
+.venv/lib/python3.14/site-packages/mycelial/decisions.py:147: in run
+    guard()
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:265: in <lambda>
+    self.catalog.decision(reference), job, normal, guard=lambda: self.guard(session, guard)
+                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:240: in guard
+    self.policy._lock_authority(connection)
+.venv/lib/python3.14/site-packages/mycelial/services/policy.py:67: in _lock_authority
+    connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1494: in execute
+    return meth(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   sqlalchemy.exc.OperationalError: (psycopg.OperationalError) consuming input failed: SSL error: unexpected eof while reading
+E   [SQL: SELECT singleton FROM control.storage_usage FOR UPDATE]
+E   (Background on this error at: https://sqlalche.me/e/21/e3q8)
+
+tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0] ERROR [ 87%]
+QUALIFICATION FAILURE: tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]
++ Exception Group Traceback (most recent call last):
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 361, in from_call
+  |     result: TResult | None = func()
+  |                              ~~~~^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 250, in <lambda>
+  |     lambda: runtest_hook(item=item, **kwds),
+  |             ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_caller.py", line 197, in __call__
+  |     return self._hookexec(
+  |            ~~~~~~~~~~~~~~^
+  |         self.name, self._hookimpls.copy(), call_kwargs, firstresult
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     )
+  |     ^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_manager.py", line 183, in _hookexec
+  |     return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+  |            ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/logging.py", line 886, in pytest_runtest_teardown
+  |     yield
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/capture.py", line 911, in pytest_runtest_teardown
+  |     return (yield)
+  |             ^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 199, in pytest_runtest_teardown
+  |     item.session._setupstate.teardown_exact(nextitem)
+  |     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 579, in teardown_exact
+  |     raise exceptions[0]
+  | ExceptionGroup: errors while tearing down <Function test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]> (2 sub-exceptions)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/tests/integration/test_goals_postgres.py", line 248, in allocation_case
+    |     current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
+    |     raise ServiceFault("storage_unavailable") from None
+    | mycelial.services.settings.ServiceFault: storage_unavailable
+    +---------------- 2 ----------------
+    | Traceback (most recent call last):
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/tests/integration/test_work_postgres.py", line 528, in work_environment
+    |     current = goals.read(original_owner, UUID(long_goal["goalRef"]["goalId"]))
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
+    |     raise ServiceFault("storage_unavailable") from None
+    | mycelial.services.settings.ServiceFault: storage_unavailable
+    +------------------------------------
+
+
+==================================== ERRORS ====================================
+_ ERROR at teardown of test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0] _
+  + Exception Group Traceback (most recent call last):
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 361, in from_call
+  |     result: TResult | None = func()
+  |                              ~~~~^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 250, in <lambda>
+  |     lambda: runtest_hook(item=item, **kwds),
+  |             ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_caller.py", line 197, in __call__
+  |     return self._hookexec(
+  |            ~~~~~~~~~~~~~~^
+  |         self.name, self._hookimpls.copy(), call_kwargs, firstresult
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     )
+  |     ^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_manager.py", line 183, in _hookexec
+  |     return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+  |            ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/logging.py", line 886, in pytest_runtest_teardown
+  |     yield
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/capture.py", line 911, in pytest_runtest_teardown
+  |     return (yield)
+  |             ^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 199, in pytest_runtest_teardown
+  |     item.session._setupstate.teardown_exact(nextitem)
+  |     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 579, in teardown_exact
+  |     raise exceptions[0]
+  | ExceptionGroup: errors while tearing down <Function test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]> (2 sub-exceptions)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/tests/integration/test_goals_postgres.py", line 248, in allocation_case
+    |     current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
+    |     raise ServiceFault("storage_unavailable") from None
+    | mycelial.services.settings.ServiceFault: storage_unavailable
+    +---------------- 2 ----------------
+    | Traceback (most recent call last):
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/tests/integration/test_work_postgres.py", line 528, in work_environment
+    |     current = goals.read(original_owner, UUID(long_goal["goalRef"]["goalId"]))
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
+    |     raise ServiceFault("storage_unavailable") from None
+    | mycelial.services.settings.ServiceFault: storage_unavailable
+    +------------------------------------
+=================================== FAILURES ===================================
+_ test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0] _
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   psycopg.OperationalError: consuming input failed: SSL error: unexpected eof while reading
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_planning_work.py:318: in test_plan_dispatch_rechecks_authority_and_requires_requester_validation
+    assert checking.result(timeout=10) == "matched"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/_base.py:454: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/_base.py:396: in __get_result
+    raise self._exception
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/thread.py:86: in run
+    result = ctx.run(self.task)
+             ^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/concurrent/futures/thread.py:73: in run
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:1222: in check_subgoal
+    result = self.decisions.execute(
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:264: in execute
+    result = self.runner.run(
+.venv/lib/python3.14/site-packages/mycelial/decisions.py:147: in run
+    guard()
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:265: in <lambda>
+    self.catalog.decision(reference), job, normal, guard=lambda: self.guard(session, guard)
+                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/decisions.py:240: in guard
+    self.policy._lock_authority(connection)
+.venv/lib/python3.14/site-packages/mycelial/services/policy.py:67: in _lock_authority
+    connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1494: in execute
+    return meth(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   sqlalchemy.exc.OperationalError: (psycopg.OperationalError) consuming input failed: SSL error: unexpected eof while reading
+E   [SQL: SELECT singleton FROM control.storage_usage FOR UPDATE]
+E   (Background on this error at: https://sqlalche.me/e/21/e3q8)
+-------------- generated xml file: /tmp/29-consumer-remaining.xml --------------
+=========================== short test summary info ============================
+ERROR tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]
+FAILED tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 2 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============== 1 failed, 27 passed, 1 error in 390.86s (0:06:30) ===============

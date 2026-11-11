@@ -1,0 +1,19 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items / 1 deselected / 1 selected
+
+tests/integration/test_retention_postgres.py::test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources _
+tests/integration/test_retention_postgres.py:79: in test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources
+    result = origins.register_original(
+E   TypeError: OriginStore.register_original() got an unexpected keyword argument 'content_class'
+=========================== short test summary info ============================
+FAILED tests/integration/test_retention_postgres.py::test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================= 1 failed, 1 deselected in 46.06s =======================
