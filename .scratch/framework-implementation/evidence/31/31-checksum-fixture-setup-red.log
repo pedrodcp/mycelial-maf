@@ -1,0 +1,30 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_quarantine_restore_postgres.py::test_wrong_signed_plaintext_digest_cannot_commit_quarantine FAILED
+QUALIFICATION FAILURE: tests/integration/test_quarantine_restore_postgres.py::test_wrong_signed_plaintext_digest_cannot_commit_quarantine
+tests/integration/test_quarantine_restore_postgres.py:406: in test_wrong_signed_plaintext_digest_cannot_commit_quarantine
+    write_private(manifest_path, signed_manifest.decode())
+tools/identity_fixture.py:68: in write_private
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileExistsError: [Errno 17] File exists: '/tmp/pytest-of-pepinhei/pytest-169/test_wrong_signed_plaintext_di0/backups/1bf7bc4d-0ad3-4b9d-8032-a322df82de7b.manifest.json'
+
+
+=================================== FAILURES ===================================
+_________ test_wrong_signed_plaintext_digest_cannot_commit_quarantine __________
+tests/integration/test_quarantine_restore_postgres.py:406: in test_wrong_signed_plaintext_digest_cannot_commit_quarantine
+    write_private(manifest_path, signed_manifest.decode())
+tools/identity_fixture.py:68: in write_private
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileExistsError: [Errno 17] File exists: '/tmp/pytest-of-pepinhei/pytest-169/test_wrong_signed_plaintext_di0/backups/1bf7bc4d-0ad3-4b9d-8032-a322df82de7b.manifest.json'
+----------- generated xml file: /tmp/31-plaintext-mismatch-guard.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_quarantine_restore_postgres.py::test_wrong_signed_plaintext_digest_cannot_commit_quarantine
+============================== 1 failed in 55.23s ==============================

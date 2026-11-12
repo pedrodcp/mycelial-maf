@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -15,12 +16,13 @@ from uuid import UUID, uuid4
 
 import pytest
 import rfc8785
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from mycelial.policy import definition_reference
 from mycelial.services.backup_creation import create_backup
-from mycelial.services.backup_crypto import verify_backup
+from mycelial.services.backup_crypto import SIGNATURE_DOMAIN, verify_backup
 from mycelial.services.control_exports import StreamingSnapshot
 from mycelial.services.database import create_pool
 from mycelial.services.operator import configure_retention, provision_database
@@ -321,3 +323,183 @@ def test_operator_restores_only_safe_control_into_readonly_quarantine(
     finally:
         with e.operator.begin() as connection:
             configure_retention(connection, e.settings)
+
+
+def test_wrong_signed_plaintext_digest_cannot_commit_quarantine(
+    creation_inputs: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    """A real signed cipher passes archive authentication but fails before SQL commit."""
+    inputs = creation_inputs
+    e = inputs["environment"]
+    private_configuration = "uncommittable-configuration-" + uuid4().hex
+    body = policy(e)
+    body["rules"][0]["when"]["value"] = private_configuration
+    e.store.register(
+        e.identity,
+        rfc8785.dumps({"commandId": str(uuid4()), "kind": "policy", "body": body}),
+    )
+    action, claim = uuid4(), uuid4()
+    with e.operator.begin() as connection:
+        connection.execute(
+            text("UPDATE control.work_capacity SET running=2,return_reserved=2 WHERE singleton")
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.broker_actions(action_id,job_id,task_id,operation_id,"
+                "generation,action_key_sha256,request_sha256,body_sha256,claim_id,"
+                "claimed_at,state) "
+                "VALUES(:action,:job,:task,:operation,1,:digest,:digest,:digest,:claim,"
+                "clock_timestamp(),'uncertain')"
+            ),
+            {
+                "action": action,
+                "job": uuid4(),
+                "task": uuid4(),
+                "operation": uuid4(),
+                "digest": hashlib.sha256(b"uncertain-restore-checksum-fixture").hexdigest(),
+                "claim": claim,
+            },
+        )
+        source_capacity = dict(
+            connection.execute(text("SELECT * FROM control.work_capacity")).mappings().one()
+        )
+        source_action = dict(
+            connection.execute(
+                text("SELECT * FROM control.broker_actions WHERE action_id=:id"), {"id": action}
+            )
+            .mappings()
+            .one()
+        )
+    backup = inputs["settings"].model_copy(
+        update={
+            "configuration_database": inputs["exporter"],
+            "configuration_retention_seconds": e.settings.configuration_retention_seconds,
+        }
+    )
+    with StreamingSnapshot(
+        inputs["exporter"],
+        configuration_seconds=e.settings.configuration_retention_seconds,
+        lock_file=inputs["lock_file"],
+    ) as snapshot:
+        created = create_backup(
+            snapshot,
+            backup,
+            age_binary=inputs["age"],
+            recipients=(inputs["recipient"],),
+            signing_key_file=inputs["signing_key"],
+            signing_key_id="creation-owner-2026",
+        )
+    backup_id = UUID(created["backupId"])
+    manifest_path = inputs["directory"] / f"{backup_id}.manifest.json"
+    envelope = json.loads(manifest_path.read_bytes())
+    ciphertext_digest = hashlib.sha256(
+        (inputs["directory"] / f"{backup_id}.age").read_bytes()
+    ).hexdigest()
+    assert ciphertext_digest == envelope["manifest"]["ciphertextSha256"]
+    assert envelope["manifest"]["controlContentSha256"] != "0" * 64
+    envelope["manifest"]["controlContentSha256"] = "0" * 64
+    signed_manifest = rfc8785.dumps(envelope)
+    signer = Ed25519PrivateKey.from_private_bytes(
+        base64.b64decode(inputs["signing_key"].read_bytes(), validate=True)
+    )
+    # Deliberately alter this fixture-owned archive; the normal creation helper
+    # correctly refuses to overwrite an existing protected file.
+    manifest_path.write_bytes(signed_manifest)
+    signature_path = inputs["directory"] / f"{backup_id}.sig"
+    signature_path.write_bytes(signer.sign(SIGNATURE_DOMAIN + signed_manifest))
+    signature_path.chmod(0o600)
+    # The normal verifier authenticates exactly the unchanged encrypted bytes;
+    # plaintext validity is necessarily a later, independently enforced boundary.
+    verify_backup(backup, backup_id)
+
+    suffix = "restore_bad_" + uuid4().hex[:10]
+    reader_password = tmp_path / "bad-reader.password"
+    writer_password = tmp_path / "bad-writer.password"
+    write_private(reader_password, secrets.token_urlsafe(32))
+    write_private(writer_password, secrets.token_urlsafe(32))
+    reader = e.settings.database.model_copy(
+        update={"name": suffix, "role": f"reader_{suffix}", "password_file": str(reader_password)}
+    )
+    writer = reader.model_copy(
+        update={"role": f"writer_{suffix}", "password_file": str(writer_password)}
+    )
+    provision_database(e.fixture.operator_settings(), reader, writer)
+    marker = tmp_path / "failed-restore-target.json"
+    config = tmp_path / "failed-restore.toml"
+    lines = [
+        "version = 1",
+        'mode = "quarantine"',
+        f"age_binary = {json.dumps(str(inputs['age']))}",
+        f"identity_file = {json.dumps(str(inputs['identity']))}",
+        f"target_marker_file = {json.dumps(str(marker))}",
+        "",
+        "[backup]",
+    ]
+    backup_fields = backup.model_dump(exclude_none=True)
+    source_database = backup_fields.pop("configuration_database")
+    lines.extend(f"{key} = {json.dumps(value)}" for key, value in backup_fields.items())
+    for name, values in (
+        ("backup.configuration_database", source_database),
+        ("writer_database", writer.model_dump()),
+        ("reader_database", reader.model_dump()),
+    ):
+        lines.extend(["", f"[{name}]"])
+        lines.extend(f"{key} = {json.dumps(value)}" for key, value in values.items())
+    write_private(config, "\n".join(lines) + "\n")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mycelial",
+            "backup",
+            "restore",
+            "--quarantine",
+            "--config",
+            str(config),
+            "--backup-id",
+            str(backup_id),
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert result.returncode != 0
+    assert result.stdout == ""
+    assert result.stderr in {
+        "Backup operation failed: invalid_restore_records.\n",
+        "Backup operation failed: restore_plaintext_mismatch.\n",
+    }
+    assert private_configuration not in result.stderr
+    # A protected failed-attempt marker may remain. Its absence/presence is not
+    # interpreted as evidence of commit, rollback, nonexecution, or replay safety.
+    target = create_pool(writer, 1, control=False)
+    try:
+        with target.begin() as connection:
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT nspname FROM pg_namespace WHERE nspname IN "
+                        "('quarantine','control','payload')"
+                    )
+                ).all()
+                == []
+            )
+    finally:
+        target.dispose()
+    with e.operator.begin() as connection:
+        assert (
+            dict(connection.execute(text("SELECT * FROM control.work_capacity")).mappings().one())
+            == source_capacity
+        )
+        assert (
+            dict(
+                connection.execute(
+                    text("SELECT * FROM control.broker_actions WHERE action_id=:id"), {"id": action}
+                )
+                .mappings()
+                .one()
+            )
+            == source_action
+        )
