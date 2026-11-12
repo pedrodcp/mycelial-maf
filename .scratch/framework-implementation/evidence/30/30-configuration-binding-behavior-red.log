@@ -1,0 +1,28 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening
+tests/integration/test_backup_configuration_verification_postgres.py:58: in test_configuration_backup_verification_obeys_current_operator_shortening
+    result = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:132: in create_backup
+    raise ServiceFault("unsupported_backup_bindings", 400)
+E   mycelial.services.settings.ServiceFault: unsupported_backup_bindings
+
+
+=================================== FAILURES ===================================
+___ test_configuration_backup_verification_obeys_current_operator_shortening ___
+tests/integration/test_backup_configuration_verification_postgres.py:58: in test_configuration_backup_verification_obeys_current_operator_shortening
+    result = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:132: in create_backup
+    raise ServiceFault("unsupported_backup_bindings", 400)
+E   mycelial.services.settings.ServiceFault: unsupported_backup_bindings
+------ generated xml file: /tmp/30-configuration-binding-behavior-red.xml ------
+=========================== short test summary info ============================
+FAILED tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening
+============================== 1 failed in 48.01s ==============================

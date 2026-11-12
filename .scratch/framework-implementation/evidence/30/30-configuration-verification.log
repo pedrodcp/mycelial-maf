@@ -1,0 +1,13 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_configuration_retention_postgres.py::test_registered_policy_expires_at_original_operator_configuration_bound PASSED
+tests/integration/test_configuration_retention_postgres.py::test_expired_registration_retry_cannot_refresh_or_rehydrate_a_missing_body PASSED
+
+---------- generated xml file: /tmp/30-configuration-verification.xml ----------
+============================== 2 passed in 50.17s ==============================

@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 2 items
+
+tests/test_configuration_approval.py .                                   [ 50%]
+tests/test_approvals.py .                                                [100%]
+
+----- generated xml file: /private/tmp/30-configuration-approval-green.xml -----
+============================== 2 passed in 1.25s ===============================

@@ -1,0 +1,17 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[snapshot_sdk] PASSED
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[scheduled_job] PASSED
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[approval_resume] PASSED
+tests/integration/test_configuration_backup_identity_postgres.py::test_owner_registers_separate_backup_identity_without_publication_or_membership_authority PASSED
+tests/integration/test_configuration_backup_identity_postgres.py::test_separate_backup_oidc_client_claims_only_backup_and_cannot_publish_membership PASSED
+tests/integration/test_configuration_backup_identity_postgres.py::test_owner_backup_approval_is_single_use_for_one_exact_oidc_copy_action PASSED
+
+--- generated xml file: /tmp/30-durable-approval-network-coherent-green.xml ----
+======================== 6 passed in 184.10s (0:03:04) =========================

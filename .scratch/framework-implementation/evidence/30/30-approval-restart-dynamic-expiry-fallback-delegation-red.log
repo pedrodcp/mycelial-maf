@@ -1,0 +1,59 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[approval_resume] FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[approval_resume]
+tests/integration/test_network_backup_export_postgres.py:340: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    assert "backup_approval_required" in first.stderr
+E   AssertionError: assert 'backup_approval_required' in 'Backup operation failed: backup_network_permission_unavailable.\n'
+E    +  where 'Backup operation failed: backup_network_permission_unavailable.\n' = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-pepinhei/pytest-154/test_network_export_obtains_fr0/network-backup-job.toml'], returncode=7, stdout='', stderr='Backup operation failed: backup_network_permission_unavailable.\n').stderr
+
+tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening
+tests/integration/test_backup_configuration_verification_postgres.py:89: in test_configuration_backup_verification_obeys_current_operator_shortening
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+
+tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment0] FAILED
+QUALIFICATION FAILURE: tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment0]
+tests/integration/test_work_postgres.py:1477: in test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
+    base.agent.publish_capability(local_contract)
+E   TypeError: NetworkClient.publish_capability() missing 1 required keyword-only argument: 'command_id'
+
+tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0] FAILED
+QUALIFICATION FAILURE: tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0]
+tests/integration/test_delegation_postgres.py:242: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    base.agent.publish_capability(contract)
+E   TypeError: NetworkClient.publish_capability() missing 1 required keyword-only argument: 'command_id'
+
+
+=================================== FAILURES ===================================
+_ test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[approval_resume] _
+tests/integration/test_network_backup_export_postgres.py:340: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    assert "backup_approval_required" in first.stderr
+E   AssertionError: assert 'backup_approval_required' in 'Backup operation failed: backup_network_permission_unavailable.\n'
+E    +  where 'Backup operation failed: backup_network_permission_unavailable.\n' = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'create', '--config', '/tmp/pytest-of-pepinhei/pytest-154/test_network_export_obtains_fr0/network-backup-job.toml'], returncode=7, stdout='', stderr='Backup operation failed: backup_network_permission_unavailable.\n').stderr
+___ test_configuration_backup_verification_obeys_current_operator_shortening ___
+tests/integration/test_backup_configuration_verification_postgres.py:89: in test_configuration_backup_verification_obeys_current_operator_shortening
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+_ test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment0] _
+tests/integration/test_work_postgres.py:1477: in test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
+    base.agent.publish_capability(local_contract)
+E   TypeError: NetworkClient.publish_capability() missing 1 required keyword-only argument: 'command_id'
+_ test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0] _
+tests/integration/test_delegation_postgres.py:242: in test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved
+    base.agent.publish_capability(contract)
+E   TypeError: NetworkClient.publish_capability() missing 1 required keyword-only argument: 'command_id'
+- generated xml file: /tmp/30-approval-restart-dynamic-expiry-fallback-delegation-red.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[approval_resume]
+FAILED tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening
+FAILED tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment0]
+FAILED tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0]
+======================== 4 failed in 279.67s (0:04:39) =========================

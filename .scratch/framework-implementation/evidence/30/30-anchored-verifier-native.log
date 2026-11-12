@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 17 items
+
+tests/integration/test_backup_crypto_cli.py ..........                   [ 58%]
+tests/test_backup_profile.py ....                                        [ 82%]
+tests/test_configuration_approval.py ..                                  [ 94%]
+tests/test_approvals.py .                                                [100%]
+
+------- generated xml file: /private/tmp/30-anchored-verifier-native.xml -------
+============================= 17 passed in 14.31s ==============================

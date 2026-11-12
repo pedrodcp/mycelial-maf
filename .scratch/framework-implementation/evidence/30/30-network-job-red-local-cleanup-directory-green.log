@@ -1,0 +1,31 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[scheduled_job] FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[scheduled_job]
+tests/integration/test_network_backup_export_postgres.py:243: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    job = BackupJobSettings(
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for BackupJobSettings
+E     Value error, invalid_backup_job_policy [type=value_error, input_value={'version': 1, 'backup': ...rt_obtains_fr0/uv.lock'}, input_type=dict]
+E       For further information visit https://errors.pydantic.dev/2.14/v/value_error
+
+tests/integration/test_configuration_retention_postgres.py::test_unconfigured_policy_does_not_postpone_known_definition_cleanup PASSED
+tests/integration/test_network_directory.py::test_native_cli_admission_pagination_and_runtime_grants PASSED
+tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher PASSED
+
+=================================== FAILURES ===================================
+_ test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[scheduled_job] _
+tests/integration/test_network_backup_export_postgres.py:243: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    job = BackupJobSettings(
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for BackupJobSettings
+E     Value error, invalid_backup_job_policy [type=value_error, input_value={'version': 1, 'backup': ...rt_obtains_fr0/uv.lock'}, input_type=dict]
+E       For further information visit https://errors.pydantic.dev/2.14/v/value_error
+- generated xml file: /tmp/30-network-job-red-local-cleanup-directory-green.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[scheduled_job]
+=================== 1 failed, 3 passed in 268.82s (0:04:28) ====================

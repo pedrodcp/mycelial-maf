@@ -1,0 +1,80 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 7 items
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability PASSED
+tests/integration/test_backup_storage_postgres.py::test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job PASSED
+tests/integration/test_backup_storage_postgres.py::test_backup_job_rotates_around_creation_and_keeps_room_for_next_export PASSED
+tests/integration/test_configuration_retention_postgres.py::test_unconfigured_policy_does_not_postpone_known_definition_cleanup FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_retention_postgres.py::test_unconfigured_policy_does_not_postpone_known_definition_cleanup
+tests/integration/test_configuration_retention_postgres.py:680: in test_unconfigured_policy_does_not_postpone_known_definition_cleanup
+    assert (
+E   AssertionError: assert 1 == 0
+E    +  where 1 = scalar_one()
+E    +    where scalar_one = <sqlalchemy.engine.cursor.CursorResult object at 0xffce81e77550>.scalar_one
+E    +      where <sqlalchemy.engine.cursor.CursorResult object at 0xffce81e77550> = execute(<sqlalchemy.sql.elements.TextClause object at 0xffce73f19080>, {'id': UUID('4527c53f-392e-49c1-b45b-8cd21fa39a5e')})
+E    +        where execute = <sqlalchemy.engine.base.Connection object at 0xffce81aad040>.execute
+E    +        and   <sqlalchemy.sql.elements.TextClause object at 0xffce73f19080> = text('SELECT count(*) FROM payload.definition_bodies WHERE body_id=:id')
+
+tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening PASSED
+tests/integration/test_network_directory.py::test_native_cli_admission_pagination_and_runtime_grants FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_directory.py::test_native_cli_admission_pagination_and_runtime_grants
+tests/integration/test_network_directory.py:634: in test_native_cli_admission_pagination_and_runtime_grants
+    published = cli(
+tests/integration/test_network_directory.py:502: in cli
+    assert result.returncode == 0
+E   AssertionError: assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-e72ldag6/cli/agent.json', '--url', 'https://localhost:59765/', '--ca-file', '/tmp/mycelial-identity-e72ldag6/tls.crt', '--json', '--body', '/tmp/mycelial-identity-e72ldag6/cli/definition.json', '--command-id', '2d0306ee-47ea-4ff4-af1f-1912f25a07a4'], returncode=2, stdout='', stderr='Network operation failed: payload_too_large.\n').returncode
+
+tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher
+tests/integration/test_network_directory.py:776: in test_publication_quota_is_per_authenticated_publisher
+    other_configuration = configure_directory_source(
+tools/directory_configuration_fixture.py:91: in configure_directory_source
+    source_settings, source_migrator = fixture.provision(
+tools/service_fixture.py:197: in provision
+    write_private(runtime_password, secrets.token_urlsafe(32))
+tools/identity_fixture.py:68: in write_private
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileExistsError: [Errno 17] File exists: '/tmp/mycelial-identity-uocf3z16/directory_source.runtime.password'
+
+
+=================================== FAILURES ===================================
+_____ test_unconfigured_policy_does_not_postpone_known_definition_cleanup ______
+tests/integration/test_configuration_retention_postgres.py:680: in test_unconfigured_policy_does_not_postpone_known_definition_cleanup
+    assert (
+E   AssertionError: assert 1 == 0
+E    +  where 1 = scalar_one()
+E    +    where scalar_one = <sqlalchemy.engine.cursor.CursorResult object at 0xffce81e77550>.scalar_one
+E    +      where <sqlalchemy.engine.cursor.CursorResult object at 0xffce81e77550> = execute(<sqlalchemy.sql.elements.TextClause object at 0xffce73f19080>, {'id': UUID('4527c53f-392e-49c1-b45b-8cd21fa39a5e')})
+E    +        where execute = <sqlalchemy.engine.base.Connection object at 0xffce81aad040>.execute
+E    +        and   <sqlalchemy.sql.elements.TextClause object at 0xffce73f19080> = text('SELECT count(*) FROM payload.definition_bodies WHERE body_id=:id')
+___________ test_native_cli_admission_pagination_and_runtime_grants ____________
+tests/integration/test_network_directory.py:634: in test_native_cli_admission_pagination_and_runtime_grants
+    published = cli(
+tests/integration/test_network_directory.py:502: in cli
+    assert result.returncode == 0
+E   AssertionError: assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-e72ldag6/cli/agent.json', '--url', 'https://localhost:59765/', '--ca-file', '/tmp/mycelial-identity-e72ldag6/tls.crt', '--json', '--body', '/tmp/mycelial-identity-e72ldag6/cli/definition.json', '--command-id', '2d0306ee-47ea-4ff4-af1f-1912f25a07a4'], returncode=2, stdout='', stderr='Network operation failed: payload_too_large.\n').returncode
+____________ test_publication_quota_is_per_authenticated_publisher _____________
+tests/integration/test_network_directory.py:776: in test_publication_quota_is_per_authenticated_publisher
+    other_configuration = configure_directory_source(
+tools/directory_configuration_fixture.py:91: in configure_directory_source
+    source_settings, source_migrator = fixture.provision(
+tools/service_fixture.py:197: in provision
+    write_private(runtime_password, secrets.token_urlsafe(32))
+tools/identity_fixture.py:68: in write_private
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileExistsError: [Errno 17] File exists: '/tmp/mycelial-identity-uocf3z16/directory_source.runtime.password'
+- generated xml file: /tmp/30-archive-fault-directory-green-unset-policy-red.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_configuration_retention_postgres.py::test_unconfigured_policy_does_not_postpone_known_definition_cleanup
+FAILED tests/integration/test_network_directory.py::test_native_cli_admission_pagination_and_runtime_grants
+FAILED tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher
+=================== 3 failed, 4 passed in 330.94s (0:05:30) ====================

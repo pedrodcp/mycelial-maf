@@ -1,0 +1,60 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items
+
+tests/integration/test_control_backup_export_postgres.py::test_control_families_preserve_safety_state_without_private_json_values FAILED
+QUALIFICATION FAILURE: tests/integration/test_control_backup_export_postgres.py::test_control_families_preserve_safety_state_without_private_json_values
+tests/integration/test_control_backup_export_postgres.py:619: in test_control_families_preserve_safety_state_without_private_json_values
+    snapshot.header["sourceTables"]
+E   KeyError: 'sourceTables'
+
+tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+tests/integration/test_configuration_claims_postgres.py:200: in test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+    from mycelial.services.configuration_claim_client import ConfigurationClaimClient
+E   ModuleNotFoundError: No module named 'mycelial.services.configuration_claim_client'
+
+tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening
+tests/integration/test_backup_configuration_verification_postgres.py:45: in test_configuration_backup_verification_obeys_current_operator_shortening
+    settings = BackupSettings(
+E   pydantic_core._pydantic_core.ValidationError: 2 validation errors for BackupSettings
+E   configuration_database
+E     Extra inputs are not permitted [type=extra_forbidden, input_value=DatabaseSettings(host='lo...ntity-ya1c2sjg/tls.crt'), input_type=DatabaseSettings]
+E       For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden
+E   configuration_retention_seconds
+E     Extra inputs are not permitted [type=extra_forbidden, input_value=3600, input_type=int]
+E       For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden
+
+tests/integration/test_backup_creation_postgres.py::test_operator_creates_authenticated_encrypted_snapshot_without_plaintext_archive PASSED
+tests/integration/test_backup_creation_postgres.py::test_creation_denies_symlink_in_backup_storage_without_following_or_publishing PASSED
+
+=================================== FAILURES ===================================
+___ test_control_families_preserve_safety_state_without_private_json_values ____
+tests/integration/test_control_backup_export_postgres.py:619: in test_control_families_preserve_safety_state_without_private_json_values
+    snapshot.header["sourceTables"]
+E   KeyError: 'sourceTables'
+_ test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution _
+tests/integration/test_configuration_claims_postgres.py:200: in test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+    from mycelial.services.configuration_claim_client import ConfigurationClaimClient
+E   ModuleNotFoundError: No module named 'mycelial.services.configuration_claim_client'
+___ test_configuration_backup_verification_obeys_current_operator_shortening ___
+tests/integration/test_backup_configuration_verification_postgres.py:45: in test_configuration_backup_verification_obeys_current_operator_shortening
+    settings = BackupSettings(
+E   pydantic_core._pydantic_core.ValidationError: 2 validation errors for BackupSettings
+E   configuration_database
+E     Extra inputs are not permitted [type=extra_forbidden, input_value=DatabaseSettings(host='lo...ntity-ya1c2sjg/tls.crt'), input_type=DatabaseSettings]
+E       For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden
+E   configuration_retention_seconds
+E     Extra inputs are not permitted [type=extra_forbidden, input_value=3600, input_type=int]
+E       For further information visit https://errors.pydantic.dev/2.14/v/extra_forbidden
+--- generated xml file: /tmp/30-http-bindings-families-red-custody-green.xml ---
+=========================== short test summary info ============================
+FAILED tests/integration/test_control_backup_export_postgres.py::test_control_families_preserve_safety_state_without_private_json_values
+FAILED tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+FAILED tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening
+=================== 3 failed, 2 passed in 193.54s (0:03:13) ====================

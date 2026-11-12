@@ -1,0 +1,66 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 7 items
+
+tests/integration/test_control_backup_export_postgres.py::test_publication_observes_unconfigured_profile_between_fresh_metadata_statements PASSED
+tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+tests/integration/test_configuration_claims_postgres.py:250: in test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+    retention = client.retention(
+.venv/lib/python3.14/site-packages/mycelial/services/configuration_claim_client.py:87: in retention
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: not_found
+
+tests/integration/test_backup_creation_postgres.py::test_failed_creation_preserves_foreign_object_that_won_temporary_name_collision PASSED
+tests/integration/test_network_configuration_receiver.py::test_unconfigured_network_cannot_retain_publisher_asserted_configuration PASSED
+tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity
+tests/integration/test_network_configuration_receiver.py:211: in test_registered_owner_configuration_is_published_through_distinct_network_identity
+    e.network_container = start_service(
+tools/service_fixture.py:525: in start_service
+    wait_for_service_ready(fixture, settings, name)
+tools/service_fixture.py:564: in wait_for_service_ready
+    raise RuntimeError("fixture_service_start_failed")
+E   RuntimeError: fixture_service_start_failed
+
+tests/integration/test_backup_jobs_cli.py::test_operator_job_creates_and_verifies_real_encrypted_control_export PASSED
+tests/integration/test_configuration_backup_identity_postgres.py::test_owner_registers_separate_backup_identity_without_publication_or_membership_authority FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_backup_identity_postgres.py::test_owner_registers_separate_backup_identity_without_publication_or_membership_authority
+tests/integration/test_configuration_backup_identity_postgres.py:116: in test_owner_registers_separate_backup_identity_without_publication_or_membership_authority
+    from mycelial.services.operator import register_configuration_recipient
+E   ImportError: cannot import name 'register_configuration_recipient' from 'mycelial.services.operator' (/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/operator.py)
+
+
+=================================== FAILURES ===================================
+_ test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution _
+tests/integration/test_configuration_claims_postgres.py:250: in test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+    retention = client.retention(
+.venv/lib/python3.14/site-packages/mycelial/services/configuration_claim_client.py:87: in retention
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: not_found
+_ test_registered_owner_configuration_is_published_through_distinct_network_identity _
+tests/integration/test_network_configuration_receiver.py:211: in test_registered_owner_configuration_is_published_through_distinct_network_identity
+    e.network_container = start_service(
+tools/service_fixture.py:525: in start_service
+    wait_for_service_ready(fixture, settings, name)
+tools/service_fixture.py:564: in wait_for_service_ready
+    raise RuntimeError("fixture_service_start_failed")
+E   RuntimeError: fixture_service_start_failed
+_ test_owner_registers_separate_backup_identity_without_publication_or_membership_authority _
+tests/integration/test_configuration_backup_identity_postgres.py:116: in test_owner_registers_separate_backup_identity_without_publication_or_membership_authority
+    from mycelial.services.operator import register_configuration_recipient
+E   ImportError: cannot import name 'register_configuration_recipient' from 'mycelial.services.operator' (/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/operator.py)
+------ generated xml file: /tmp/30-gates-job-green-http-recipient-red.xml ------
+=========================== short test summary info ============================
+FAILED tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+FAILED tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity
+FAILED tests/integration/test_configuration_backup_identity_postgres.py::test_owner_registers_separate_backup_identity_without_publication_or_membership_authority
+=================== 3 failed, 4 passed in 342.36s (0:05:42) ====================

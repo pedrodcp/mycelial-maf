@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 1 item
+
+tests/test_backup_profile.py F                                           [100%]
+
+=================================== FAILURES ===================================
+____ test_network_backup_profile_uses_independent_configuration_credentials ____
+tests/test_backup_profile.py:56: in test_network_backup_profile_uses_independent_configuration_credentials
+    loaded = load_backup_settings(config)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/backup_settings.py:75: in load_backup_settings
+    raise ServiceFault("invalid_backup_configuration", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_backup_configuration
+--------- generated xml file: /private/tmp/30-network-profile-red.xml ----------
+=========================== short test summary info ============================
+FAILED tests/test_backup_profile.py::test_network_backup_profile_uses_independent_configuration_credentials
+============================== 1 failed in 0.62s ===============================

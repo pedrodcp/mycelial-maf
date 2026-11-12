@@ -1,0 +1,79 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 60 items
+
+tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening PASSED
+tests/integration/test_backup_creation_postgres.py::test_operator_creates_authenticated_encrypted_snapshot_without_plaintext_archive PASSED
+tests/integration/test_backup_creation_postgres.py::test_creation_denies_symlink_in_backup_storage_without_following_or_publishing PASSED
+tests/integration/test_backup_creation_postgres.py::test_creation_executes_inspected_age_inode_after_path_replacement PASSED
+tests/integration/test_backup_creation_postgres.py::test_failed_creation_preserves_foreign_object_that_won_temporary_name_collision PASSED
+tests/integration/test_backup_storage_postgres.py::test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup PASSED
+tests/integration/test_backup_storage_postgres.py::test_operator_rotates_authenticated_older_copy_preserving_latest_and_opaque_pool_bytes PASSED
+tests/integration/test_backup_storage_postgres.py::test_backup_job_rotates_around_creation_and_keeps_room_for_next_export PASSED
+tests/integration/test_backup_storage_postgres.py::test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job PASSED
+tests/integration/test_backup_jobs_cli.py::test_operator_job_creates_and_verifies_real_encrypted_control_export PASSED
+tests/integration/test_backup_jobs_cli.py::test_operator_status_persists_failed_attempt_without_claiming_old_copy_meets_rpo PASSED
+tests/integration/test_backup_jobs_cli.py::test_host_backup_round_runs_registered_profiles_through_installed_cli PASSED
+tests/integration/test_control_backup_export_postgres.py::test_operator_export_streams_bound_configuration_and_denies_private_base_tables SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema payload'}
+SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema payload'}
+SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema control'}
+SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema control'}
+PASSED
+tests/integration/test_control_backup_export_postgres.py::test_configuration_export_tracks_operator_shortening_without_resetting_original_clock PASSED
+tests/integration/test_control_backup_export_postgres.py::test_operator_shortening_after_stream_prevents_publication_of_stale_snapshot PASSED
+tests/integration/test_control_backup_export_postgres.py::test_owner_capability_configuration_is_included_with_its_original_bound PASSED
+tests/integration/test_control_backup_export_postgres.py::test_control_families_preserve_safety_state_without_private_json_values PASSED
+tests/integration/test_control_backup_export_postgres.py::test_event_source_configuration_export_requires_original_bound_and_excludes_legacy_schema PASSED
+tests/integration/test_control_backup_export_postgres.py::test_publication_observes_unconfigured_profile_between_fresh_metadata_statements PASSED
+tests/integration/test_control_backup_export_postgres.py::test_export_capture_watermark_does_not_postdate_its_database_transaction PASSED
+tests/integration/test_control_backup_export_postgres.py::test_network_metadata_export_preserves_identity_pins_without_copying_capability_body SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema payload'}
+PASSED
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[snapshot_sdk] PASSED
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[scheduled_job] PASSED
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[approval_resume] PASSED
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[owner_expiry] PASSED
+tests/integration/test_configuration_claims_postgres.py::test_network_claim_requires_owning_policy_exact_content_and_distinct_network_actor PASSED
+tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution PASSED
+tests/integration/test_configuration_claims_postgres.py::test_retention_metadata_survives_owner_shortening_and_body_cleanup_without_copy_permission PASSED
+tests/integration/test_configuration_backup_identity_postgres.py::test_owner_registers_separate_backup_identity_without_publication_or_membership_authority PASSED
+tests/integration/test_configuration_backup_identity_postgres.py::test_separate_backup_oidc_client_claims_only_backup_and_cannot_publish_membership PASSED
+tests/integration/test_configuration_backup_identity_postgres.py::test_owner_backup_approval_is_single_use_for_one_exact_oidc_copy_action PASSED
+tests/integration/test_configuration_retention_postgres.py::test_registered_policy_expires_at_original_operator_configuration_bound PASSED
+tests/integration/test_configuration_retention_postgres.py::test_expired_registration_retry_cannot_refresh_or_rehydrate_a_missing_body PASSED
+tests/integration/test_configuration_retention_postgres.py::test_reconfigured_period_after_unconfigured_interval_cannot_revive_a_policy PASSED
+tests/integration/test_configuration_retention_postgres.py::test_local_shortening_requires_operator_sync_and_cannot_later_revive_content PASSED
+tests/integration/test_configuration_retention_postgres.py::test_expired_configuration_cleanup_removes_only_body_and_preserves_authority_markers PASSED
+tests/integration/test_configuration_retention_postgres.py::test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget PASSED
+tests/integration/test_configuration_retention_postgres.py::test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed PASSED
+tests/integration/test_configuration_retention_postgres.py::test_unconfigured_policy_does_not_postpone_known_definition_cleanup PASSED
+tests/integration/test_configuration_retention_postgres.py::test_unconfigured_policy_does_not_postpone_known_event_schema_cleanup PASSED
+tests/integration/test_network_configuration_provenance.py::test_owner_registers_exact_capability_but_cannot_register_another_provider PASSED
+tests/integration/test_network_configuration_receiver.py::test_unconfigured_network_cannot_retain_publisher_asserted_configuration PASSED
+tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity PASSED
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[null] SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_batch'}
+PASSED
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[zero] SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_batch'}
+PASSED
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[above-64] SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_batch'}
+PASSED
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_reclaims_only_original_publisher_quota_once PASSED
+tests/integration/test_network_retention_postgres.py::test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget PASSED
+tests/integration/test_network_retention_postgres.py::test_pre31_legacy_capability_upgrade_never_invents_copy_provenance PASSED
+tests/integration/test_network_retention_postgres.py::test_unconfigured_policy_does_not_postpone_known_network_copy_cleanup PASSED
+tests/integration/test_network_directory.py::test_registered_agent_enrolls_without_acquiring_approval PASSED
+tests/integration/test_network_directory.py::test_administrator_admission_and_exact_published_contracts PASSED
+tests/integration/test_network_directory.py::test_unapproved_members_cannot_assign_bindings_or_inspect_other_members PASSED
+tests/integration/test_network_directory.py::test_concurrent_enrollment_restart_and_uncertain_outage PASSED
+tests/integration/test_network_directory.py::test_native_cli_admission_pagination_and_runtime_grants PASSED
+tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher PASSED
+tests/integration/test_work_postgres.py::test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input PASSED
+tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment0] PASSED
+tests/integration/test_work_postgres.py::test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound[work_environment1] PASSED
+tests/integration/test_delegation_postgres.py::test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children_reserved[owner-work_environment0] PASSED
+
+------------ generated xml file: /tmp/30-linux-final-components.xml ------------
+======================= 60 passed in 1710.90s (0:28:30) ========================

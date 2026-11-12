@@ -1,0 +1,61 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 7 items
+
+tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity PASSED
+tests/integration/test_configuration_backup_identity_postgres.py::test_owner_registers_separate_backup_identity_without_publication_or_membership_authority PASSED
+tests/integration/test_control_backup_export_postgres.py::test_network_metadata_export_preserves_identity_pins_without_copying_capability_body SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema payload'}
+PASSED
+tests/integration/test_control_backup_export_postgres.py::test_export_capture_watermark_does_not_postdate_its_database_transaction PASSED
+tests/integration/test_backup_jobs_cli.py::test_operator_status_persists_failed_attempt_without_claiming_old_copy_meets_rpo PASSED
+tests/integration/test_backup_storage_postgres.py::test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_storage_postgres.py::test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup
+tests/integration/test_backup_storage_postgres.py:65: in test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup
+    first = create()
+            ^^^^^^^^
+tests/integration/test_backup_storage_postgres.py:55: in create
+    return create_backup(
+E   TypeError: create_backup() got an unexpected keyword argument 'storage_budget_bytes'
+
+tests/integration/test_network_retention_postgres.py::test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_retention_postgres.py::test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget
+tests/integration/test_network_retention_postgres.py:73: in test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget
+    network.manage(
+.venv/lib/python3.14/site-packages/mycelial/services/network.py:205: in manage
+    body = _body(content, "MembershipCommand")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/network.py:44: in _body
+    validate_record(schema, value)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+
+
+=================================== FAILURES ===================================
+_ test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup _
+tests/integration/test_backup_storage_postgres.py:65: in test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup
+    first = create()
+            ^^^^^^^^
+tests/integration/test_backup_storage_postgres.py:55: in create
+    return create_backup(
+E   TypeError: create_backup() got an unexpected keyword argument 'storage_budget_bytes'
+_ test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget _
+tests/integration/test_network_retention_postgres.py:73: in test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget
+    network.manage(
+.venv/lib/python3.14/site-packages/mycelial/services/network.py:205: in manage
+    body = _body(content, "MembershipCommand")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/network.py:44: in _body
+    validate_record(schema, value)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+------------ generated xml file: /tmp/30-coherent32-boundaries.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_backup_storage_postgres.py::test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup
+FAILED tests/integration/test_network_retention_postgres.py::test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget
+=================== 2 failed, 5 passed in 316.81s (0:05:16) ====================

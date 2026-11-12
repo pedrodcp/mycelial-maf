@@ -1,0 +1,97 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items
+
+tests/integration/test_control_backup_export_postgres.py::test_owner_capability_configuration_is_included_with_its_original_bound PASSED
+tests/integration/test_control_backup_export_postgres.py::test_control_families_preserve_safety_state_without_private_json_values SQL_DIAGNOSTIC {'state': None, 'table': None, 'column': None, 'constraint': None, 'message': None}
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_control_backup_export_postgres.py::test_control_families_preserve_safety_state_without_private_json_values
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1837: in _execute_context
+    context = constructor(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1670: in _init_compiled
+    compiled.construct_params(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/compiler.py:2052: in construct_params
+    raise exc.InvalidRequestError(
+E   sqlalchemy.exc.InvalidRequestError: A value is required for bind parameter '3' (Background on this error at: https://sqlalche.me/e/21/cd3x)
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_control_backup_export_postgres.py:432: in test_control_families_preserve_safety_state_without_private_json_values
+    connection.execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1494: in execute
+    return meth(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1843: in _execute_context
+    self._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1837: in _execute_context
+    context = constructor(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1670: in _init_compiled
+    compiled.construct_params(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/compiler.py:2052: in construct_params
+    raise exc.InvalidRequestError(
+E   sqlalchemy.exc.StatementError: (sqlalchemy.exc.InvalidRequestError) A value is required for bind parameter '3'
+E   [SQL: INSERT INTO control.goals(goal_id,record,inherited_limits) VALUES(%(id)s,CAST(%(record)s AS jsonb),'{"rootOutstandingLimit"%(3)s}')]
+E   [SQL parameters hidden due to hide_parameters=True]
+E   (Background on this error at: https://sqlalche.me/e/21/cd3x)
+
+tests/integration/test_configuration_retention_postgres.py::test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget PASSED
+tests/integration/test_configuration_claims_postgres.py::test_network_claim_requires_owning_policy_exact_content_and_distinct_network_actor PASSED
+tests/integration/test_backup_creation_postgres.py::test_creation_denies_symlink_in_backup_storage_without_following_or_publishing FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_creation_postgres.py::test_creation_denies_symlink_in_backup_storage_without_following_or_publishing
+tests/integration/test_backup_creation_postgres.py:183: in test_creation_denies_symlink_in_backup_storage_without_following_or_publishing
+    with pytest.raises(ServiceFault, match="^unsafe_backup_directory$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+
+
+=================================== FAILURES ===================================
+___ test_control_families_preserve_safety_state_without_private_json_values ____
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1837: in _execute_context
+    context = constructor(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1670: in _init_compiled
+    compiled.construct_params(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/compiler.py:2052: in construct_params
+    raise exc.InvalidRequestError(
+E   sqlalchemy.exc.InvalidRequestError: A value is required for bind parameter '3' (Background on this error at: https://sqlalche.me/e/21/cd3x)
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_control_backup_export_postgres.py:432: in test_control_families_preserve_safety_state_without_private_json_values
+    connection.execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1494: in execute
+    return meth(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1843: in _execute_context
+    self._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1837: in _execute_context
+    context = constructor(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1670: in _init_compiled
+    compiled.construct_params(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/compiler.py:2052: in construct_params
+    raise exc.InvalidRequestError(
+E   sqlalchemy.exc.StatementError: (sqlalchemy.exc.InvalidRequestError) A value is required for bind parameter '3'
+E   [SQL: INSERT INTO control.goals(goal_id,record,inherited_limits) VALUES(%(id)s,CAST(%(record)s AS jsonb),'{"rootOutstandingLimit"%(3)s}')]
+E   [SQL parameters hidden due to hide_parameters=True]
+E   (Background on this error at: https://sqlalche.me/e/21/cd3x)
+_ test_creation_denies_symlink_in_backup_storage_without_following_or_publishing _
+tests/integration/test_backup_creation_postgres.py:183: in test_creation_denies_symlink_in_backup_storage_without_following_or_publishing
+    with pytest.raises(ServiceFault, match="^unsafe_backup_directory$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+- generated xml file: /tmp/30-claims-maintenance-green-families-custody-red.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_control_backup_export_postgres.py::test_control_families_preserve_safety_state_without_private_json_values
+FAILED tests/integration/test_backup_creation_postgres.py::test_creation_denies_symlink_in_backup_storage_without_following_or_publishing
+=================== 2 failed, 3 passed in 191.74s (0:03:11) ====================

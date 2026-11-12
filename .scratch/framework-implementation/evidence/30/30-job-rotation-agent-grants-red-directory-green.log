@@ -1,0 +1,56 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_backup_storage_postgres.py::test_backup_job_rotates_around_creation_and_keeps_room_for_next_export FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_storage_postgres.py::test_backup_job_rotates_around_creation_and_keeps_room_for_next_export
+tests/integration/test_backup_storage_postgres.py:204: in test_backup_job_rotates_around_creation_and_keeps_room_for_next_export
+    created = run_backup_job(job)
+              ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/backup_jobs.py:232: in run_backup_job
+    result = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:202: in create_backup
+    raise ServiceFault("backup_storage_budget_exceeded")
+E   mycelial.services.settings.ServiceFault: backup_storage_budget_exceeded
+
+tests/integration/test_configuration_retention_postgres.py::test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_retention_postgres.py::test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget
+tests/integration/test_configuration_retention_postgres.py:443: in test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget
+    assert (
+E   assert True is False
+E    +  where True = scalar_one()
+E    +    where scalar_one = <sqlalchemy.engine.cursor.CursorResult object at 0xf6e67774e750>.scalar_one
+E    +      where <sqlalchemy.engine.cursor.CursorResult object at 0xf6e67774e750> = execute(<sqlalchemy.sql.elements.TextClause object at 0xf6e676b825f0>)
+E    +        where execute = <sqlalchemy.engine.base.Connection object at 0xf6e67758bb60>.execute
+E    +        and   <sqlalchemy.sql.elements.TextClause object at 0xf6e676b825f0> = text("SELECT has_function_privilege(current_user,'control.cleanup_expired_network_configurations(integer)','EXECUTE')")
+
+tests/integration/test_network_directory.py::test_administrator_admission_and_exact_published_contracts PASSED
+
+=================================== FAILURES ===================================
+____ test_backup_job_rotates_around_creation_and_keeps_room_for_next_export ____
+tests/integration/test_backup_storage_postgres.py:204: in test_backup_job_rotates_around_creation_and_keeps_room_for_next_export
+    created = run_backup_job(job)
+              ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/backup_jobs.py:232: in run_backup_job
+    result = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:202: in create_backup
+    raise ServiceFault("backup_storage_budget_exceeded")
+E   mycelial.services.settings.ServiceFault: backup_storage_budget_exceeded
+_ test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget _
+tests/integration/test_configuration_retention_postgres.py:443: in test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget
+    assert (
+E   assert True is False
+E    +  where True = scalar_one()
+E    +    where scalar_one = <sqlalchemy.engine.cursor.CursorResult object at 0xf6e67774e750>.scalar_one
+E    +      where <sqlalchemy.engine.cursor.CursorResult object at 0xf6e67774e750> = execute(<sqlalchemy.sql.elements.TextClause object at 0xf6e676b825f0>)
+E    +        where execute = <sqlalchemy.engine.base.Connection object at 0xf6e67758bb60>.execute
+E    +        and   <sqlalchemy.sql.elements.TextClause object at 0xf6e676b825f0> = text("SELECT has_function_privilege(current_user,'control.cleanup_expired_network_configurations(integer)','EXECUTE')")
+- generated xml file: /tmp/30-job-rotation-agent-grants-red-directory-green.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_backup_storage_postgres.py::test_backup_job_rotates_around_creation_and_keeps_room_for_next_export
+FAILED tests/integration/test_configuration_retention_postgres.py::test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget
+=================== 2 failed, 1 passed in 170.36s (0:02:50) ====================
