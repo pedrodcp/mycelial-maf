@@ -273,17 +273,21 @@ def test_input_and_capacity_waits_expire_under_original_deadline(
 ) -> None:
     e = work_environment
     fixture = e.disclosure.case[0].fixture
+    # Real disclosure and admission exceeded the old ten-second setup window
+    # on the component VM. Set the original terms before sending; this test
+    # measures expiry of accepted work, not reference-host admission latency.
     message, permission = request_with_disclosure(
-        e, accept_seconds=10, input_seconds=20, complete_seconds=25
+        e, accept_seconds=30, input_seconds=40, complete_seconds=45
     )
     e.client.deliver(message, disclosure_receipt=permission)
     accepted = decided(e, UUID(message["payload"]["requestId"]))
+    assert accepted["decision"] == "accepted", accepted.get("decline", accepted["decision"])
     identifier = UUID(accepted["taskRef"]["taskId"])
     original = e.client.task(identifier)["acceptedTerms"]["completeBy"]
     if ready:
         delivery, permission = input_with_disclosure(e, e.client.task(identifier))
         e.client.deliver(delivery, disclosure_receipt=permission)
-    deadline = time.monotonic() + 35
+    deadline = time.monotonic() + 55
     while time.monotonic() < deadline:
         view = e.client.task(identifier)
         if view["lifecycle"] == "expired" and view["cancellation"]["state"] == "confirmed":
