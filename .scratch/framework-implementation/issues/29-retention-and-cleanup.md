@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 25, 26
 Milestone: M5
-Execution: Implementation and local component verification complete; PR #30 ready for integration.
+Execution: Integrated via PR #30 at 0c99e3c; local component evidence complete.
 Updated: 2026-11-12
 
 **What to build:** Content becomes unusable at its permitted expiry, cleanup preserves only authorised safety/history records, and owners receive accurate deletion outcomes.
@@ -93,3 +93,5 @@ The earlier non-destructive checkpoint (`cda6f66` / `be2ecaa`, 75 component case
 is preserved in the parent evidence directory as historical qualification; its
 former cleanup-approval blocker ended with explicit user approval. Current review:
 [PR #30](https://github.com/pedrodcp/mycelial-maf/pull/30), targeting `develop`.
+
+- 2026-11-12: PR #30 squash-merged into develop at `0c99e3c1be25f56b00dcecca0bef8ca53ca44637`; feature branch removed after integration. Ticket 30 resumed on a new branch from that develop.

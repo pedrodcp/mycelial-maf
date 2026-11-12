@@ -1,0 +1,122 @@
+{
+  "ticket": 30,
+  "candidate": "4a59687f7f35fb48552cd25fbceec48f3d32e26a",
+  "base": "0c99e3c1be25f56b00dcecca0bef8ca53ca44637",
+  "nativeQuality": {
+    "status": "passed",
+    "candidate": "4a59687f7f35fb48552cd25fbceec48f3d32e26a",
+    "testsPassed": 238,
+    "explicitOptInSkipped": 491,
+    "seconds": 196.735,
+    "log": "30-maintenance-native.log",
+    "junit": "30-maintenance-native.xml",
+    "installedSourceMatches": true,
+    "installedEntries": 183,
+    "wheelSha256": "6a1f8fb3c784a784e10008f905bcf62210f83856c2be384ac7feaf0b51e5ae9b",
+    "runner": "run-maintenance-quality-native.sh"
+  },
+  "linuxQuality": {
+    "status": "passed",
+    "candidate": "4a59687f7f35fb48552cd25fbceec48f3d32e26a",
+    "testsPassed": 238,
+    "explicitOptInSkipped": 491,
+    "seconds": 164.566,
+    "log": "30-maintenance-linux.log",
+    "junit": "30-maintenance-linux.xml",
+    "installedSourceMatches": true,
+    "installedEntries": 183,
+    "runner": "run-maintenance-quality-linux.sh",
+    "sourceEntriesMatchNative": true,
+    "wheelSha256": "6a1f8fb3c784a784e10008f905bcf62210f83856c2be384ac7feaf0b51e5ae9b",
+    "wheelMatchesNative": true
+  },
+  "finalLinuxComponents": {
+    "status": "passed",
+    "runner": "run-final-components-linux.sh",
+    "collected": 60,
+    "candidate": "3131934270277bfe2fe27a17358fbef79a5a5e09",
+    "testsPassed": 60,
+    "seconds": 1710.899,
+    "log": "30-linux-final-components.log",
+    "junit": "30-linux-final-components.xml"
+  },
+  "reviews": {
+    "status": "complete",
+    "candidate": "4a59687f7f35fb48552cd25fbceec48f3d32e26a",
+    "standardsFindings": 0,
+    "specFindings": 0,
+    "report": "../../reviews/30-final-review.md",
+    "historicalCandidate313Report": "../../reviews/30-candidate313-review.md"
+  },
+  "qualificationLimits": [
+    "Local Linux VM: 4 CPUs, 6 GiB RAM, 32 GiB disk; component validation only.",
+    "Hourly systemd syntax checked without installing service/account; no reference-host runtime or one-hour RPO qualification.",
+    "Restore, supported topologies, workloads, isolation, soak and release qualification remain later tickets.",
+    "No GitHub Actions dispatched."
+  ],
+  "followUpExpiry": {
+    "status": "corrected; final eleven-case affected cohort passed",
+    "finding": "Current-policy None blocks archive rotation despite authenticated known effective expiry; local and source-owner tests added.",
+    "requires": "Genuine red, minimal maintenance-only fix, targeted installed regression and fresh final quality/review.",
+    "candidate": "a8df868",
+    "red": {
+      "testsFailed": 4,
+      "seconds": 185.29,
+      "log": "30-unconfigured-archive-expiry-red.log",
+      "junit": "30-unconfigured-archive-expiry-red.xml"
+    },
+    "runner": "run-known-expiry-maintenance-green-linux.sh",
+    "green": {
+      "candidate": "a8df868",
+      "testsPassed": 9,
+      "seconds": 463.329,
+      "log": "30-known-expiry-maintenance-green.log",
+      "junit": "30-known-expiry-maintenance-green.xml"
+    }
+  },
+  "receiverExpiry": {
+    "status": "corrected; final eleven-case affected cohort passed",
+    "baselineCandidate": "a8df868",
+    "testsFailed": 2,
+    "seconds": 129.71,
+    "log": "30-receiver-policy-expiry-red.log",
+    "junit": "30-receiver-policy-expiry-red.xml"
+  },
+  "baselineQuality": {
+    "candidate": "3131934270277bfe2fe27a17358fbef79a5a5e09",
+    "native": {
+      "status": "passed",
+      "testsPassed": 238,
+      "explicitOptInSkipped": 485,
+      "seconds": 172.8,
+      "log": "30-native-final.log",
+      "junit": "30-native-final.xml",
+      "installedSourceMatches": true,
+      "installedEntries": 183,
+      "wheelSha256": "0625d5f06335a7cf9c7d4be20be3a7a30b3c07f31e24ab768ce3709d7bf223db"
+    },
+    "linux": {
+      "status": "passed",
+      "testsPassed": 238,
+      "explicitOptInSkipped": 485,
+      "seconds": 135.231,
+      "log": "30-linux-final.log",
+      "junit": "30-linux-final.xml",
+      "installedSourceMatches": true,
+      "installedEntries": 183,
+      "sourceEntriesMatchNative": true,
+      "wheelSha256": "0625d5f06335a7cf9c7d4be20be3a7a30b3c07f31e24ab768ce3709d7bf223db",
+      "wheelMatchesNative": true
+    }
+  },
+  "finalAffectedComponents": {
+    "status": "passed",
+    "candidate": "4a59687f7f35fb48552cd25fbceec48f3d32e26a",
+    "runner": "run-final-maintenance-components-linux.sh",
+    "expectedCases": 11,
+    "testsPassed": 11,
+    "seconds": 724.316,
+    "log": "30-final-maintenance-components.log",
+    "junit": "30-final-maintenance-components.xml"
+  }
+}

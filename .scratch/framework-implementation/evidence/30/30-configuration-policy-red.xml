@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="2.529" timestamp="2026-11-12T12:09:05.436476+00:00" hostname="unknownea3567cc32ca.lan"><testcase classname="tests.test_configuration_approval" name="test_publication_policy_cannot_authorise_backup_or_an_unbound_network" time="0.007"><failure message="AssertionError: assert 'deny' == 'allow'&#10;  &#10;  - allow&#10;  + deny">tests/test_configuration_approval.py:64: in test_publication_policy_cannot_authorise_backup_or_an_unbound_network
+    assert evaluate_policy(policy, "configuration.publish", facts).effect == "allow"
+E   AssertionError: assert 'deny' == 'allow'
+E     
+E     - allow
+E     + deny</failure></testcase></testsuite></testsuites>

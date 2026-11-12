@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="5" time="191.740" timestamp="2026-11-12T12:15:30.301032+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_control_backup_export_postgres" name="test_owner_capability_configuration_is_included_with_its_original_bound" time="48.362" /><testcase classname="tests.integration.test_control_backup_export_postgres" name="test_control_families_preserve_safety_state_without_private_json_values" time="0.409"><failure message="sqlalchemy.exc.StatementError: (sqlalchemy.exc.InvalidRequestError) A value is required for bind parameter '3'&#10;[SQL: INSERT INTO control.goals(goal_id,record,inherited_limits) VALUES(%(id)s,CAST(%(record)s AS jsonb),'{&quot;rootOutstandingLimit&quot;%(3)s}')]&#10;[SQL parameters hidden due to hide_parameters=True]&#10;(Background on this error at: https://sqlalche.me/e/21/cd3x)">.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1837: in _execute_context
+    context = constructor(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1670: in _init_compiled
+    compiled.construct_params(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/compiler.py:2052: in construct_params
+    raise exc.InvalidRequestError(
+E   sqlalchemy.exc.InvalidRequestError: A value is required for bind parameter '3' (Background on this error at: https://sqlalche.me/e/21/cd3x)
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_control_backup_export_postgres.py:432: in test_control_families_preserve_safety_state_without_private_json_values
+    connection.execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1494: in execute
+    return meth(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1843: in _execute_context
+    self._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1837: in _execute_context
+    context = constructor(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1670: in _init_compiled
+    compiled.construct_params(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/compiler.py:2052: in construct_params
+    raise exc.InvalidRequestError(
+E   sqlalchemy.exc.StatementError: (sqlalchemy.exc.InvalidRequestError) A value is required for bind parameter '3'
+E   [SQL: INSERT INTO control.goals(goal_id,record,inherited_limits) VALUES(%(id)s,CAST(%(record)s AS jsonb),'{"rootOutstandingLimit"%(3)s}')]
+E   [SQL parameters hidden due to hide_parameters=True]
+E   (Background on this error at: https://sqlalche.me/e/21/cd3x)</failure></testcase><testcase classname="tests.integration.test_configuration_retention_postgres" name="test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget" time="47.746" /><testcase classname="tests.integration.test_configuration_claims_postgres" name="test_network_claim_requires_owning_policy_exact_content_and_distinct_network_actor" time="49.435" /><testcase classname="tests.integration.test_backup_creation_postgres" name="test_creation_denies_symlink_in_backup_storage_without_following_or_publishing" time="44.795"><failure message="Failed: DID NOT RAISE ServiceFault">tests/integration/test_backup_creation_postgres.py:183: in test_creation_denies_symlink_in_backup_storage_without_following_or_publishing
+    with pytest.raises(ServiceFault, match="^unsafe_backup_directory$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault</failure></testcase></testsuite></testsuites>

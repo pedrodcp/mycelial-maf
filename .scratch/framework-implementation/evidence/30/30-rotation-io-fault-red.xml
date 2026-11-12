@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="52.603" timestamp="2026-11-12T15:06:13.181298+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_backup_storage_postgres" name="test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job" time="51.759"><failure message="mycelial.services.settings.ServiceFault: invalid_backup_object">tests/integration/test_backup_storage_postgres.py:299: in test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job
+    assert verify_backup(settings, new_id)["status"] == "authenticated"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/backup_crypto.py:195: in verify_backup
+    verified = inspect_backup(settings, backup_id, clock=clock)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/backup_crypto.py:182: in inspect_backup
+    raise ServiceFault("invalid_backup_object", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_backup_object</failure></testcase></testsuite></testsuites>

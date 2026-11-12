@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-12. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–28 integrated. Ticket 29 approved expiry-only cleanup is implemented, reviewed and locally component-validated; PR #30 is ready for integration. Ticket 30 follows that integration, with explicit retention bounds for eligible control-definition backups approved by the user. Later tickets remain dependency-ordered. No hosted Actions are used.
+Status: tickets 01–29 integrated; ticket 29 merged via PR #30 at `0c99e3c`. Ticket 30 authenticated control-only backups is implemented, reviewed and component-validated; publication/integration follows, with explicit retention bounds for eligible configuration. Later tickets remain dependency-ordered. No hosted Actions are used.
 
 ## Source and working rules
 
@@ -508,3 +508,18 @@ supported topologies, hostile isolation, applications, workloads, soak and relea
 qualification remain independent gates. No hosted Actions were dispatched.
 
 - 2026-11-11 — [28 — Select collaborators using local performance evidence](issues/28-local-performance-selection.md): implemented through `d3d3b85`, zero remaining Standards/Spec findings. Native/Linux quality each 231 passed / 370 skipped; 11 performance and 2 requester cases pass. [Evidence](evidence/28/qualification.json); [PR record](28-pr.md).
+
+
+## Ticket 30 component result
+
+Authenticated control backups at runtime `4a59687` have zero residual Standards/Spec
+findings. Native/Linux full quality each passes 238 tests with 491 opt-in skips;
+183 installed source/resource hashes and final wheel hashes match. The broad
+60-case cohort at `3131934` and final 11-case affected cohort at `4a59687` pass.
+Known expiry cleanup remains effective across absent/unsynchronised current
+configuration policy without granting content use or guessing original bounds.
+See [PR evidence](30-pr.md), [qualification](evidence/30/qualification.json),
+[acceptance mapping](evidence/30/acceptance-mapping.md) and
+[final review](reviews/30-final-review.md). Whole A77/A82, restore, reference-host
+RPO/RTO, topology, isolation, workload, soak and release gates remain separate.
+No hosted Actions dispatched. Ticket 31 follows integration.
