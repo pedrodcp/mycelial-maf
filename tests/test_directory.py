@@ -394,10 +394,47 @@ def test_network_sdk_fetches_encoded_exact_contract_and_large_schema() -> None:
         from mycelial.services.settings import ServiceFault
 
         with pytest.raises(ServiceFault, match="invalid_service_response"):
-            sdk.publish_capability(definition)
+            sdk.publish_capability(
+                definition, command_id=UUID("00000000-0000-4000-8000-000000000405")
+            )
     finally:
         sdk.close()
         session.close()
+
+
+def test_capability_publish_cli_requires_caller_command_before_loading_credentials(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+    import sys
+
+    arguments = [
+        sys.executable,
+        "-m",
+        "mycelial",
+        "capability",
+        "publish",
+        "--agent-profile",
+        str(tmp_path / "absent-agent.json"),
+        "--url",
+        "https://network.test/",
+        "--body",
+        str(tmp_path / "absent-definition.json"),
+    ]
+    missing = subprocess.run(arguments, capture_output=True, text=True, timeout=10, check=False)
+    assert missing.returncode == 2
+    assert "--command-id" in missing.stderr
+    assert "invalid_agent_configuration" not in missing.stderr
+    accepted = subprocess.run(
+        [*arguments, "--command-id", "00000000-0000-4000-8000-000000000450"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert accepted.returncode == 2
+    assert "invalid_agent_configuration" in accepted.stderr
+    assert "unrecognized arguments" not in accepted.stderr
 
 
 @pytest.mark.parametrize("unsafe_key", [False, True])

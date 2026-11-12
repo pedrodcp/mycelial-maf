@@ -11,7 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from mycelial.services.settings import ServiceFault, _read_file
+from mycelial.services.settings import DatabaseSettings, ServiceFault, _read_file
 from mycelial.services.wire import decode_body
 
 
@@ -24,6 +24,9 @@ class BackupSettings(BaseModel):
     authority_kind: Literal["agent", "network", "identity"]
     authority_id: str
     trusted_signers_file: str
+    configuration_database: DatabaseSettings | None = None
+    configuration_retention_seconds: int | None = Field(default=None, gt=0)
+    network_backup_profile: str | None = Field(default=None, max_length=4096)
 
 
 class _SignerAuthority(BaseModel):
@@ -58,9 +61,15 @@ class TrustedBackupSigner:
 def load_backup_settings(path: Path) -> BackupSettings:
     """Reject writable, ambiguous or archive-contained trust configuration."""
     try:
-        settings = BackupSettings.model_validate(
-            tomllib.loads(_read_file(path, 16384, private=False, integrity=True).decode())
-        )
+        value = tomllib.loads(_read_file(path, 16384, private=False, integrity=True).decode())
+        if "backup" in value:
+            # Import only after the base profile is initialized: jobs compose this
+            # model, while verification also accepts the same closed job document.
+            from mycelial.services.backup_jobs import BackupJobSettings
+
+            settings = BackupJobSettings.model_validate(value).backup
+        else:
+            settings = BackupSettings.model_validate(value)
         validate_backup_settings(settings)
         return settings
     except ValueError, UnicodeError, OSError, ValidationError:
@@ -80,7 +89,52 @@ def validate_backup_settings(settings: BackupSettings) -> None:
             raise ValueError
         if registry.resolve().is_relative_to(directory.resolve()):
             raise ValueError
-    except ValueError, OSError, TypeError:
+        if (settings.configuration_database is None) != (
+            settings.configuration_retention_seconds is None
+        ):
+            raise ValueError
+        if settings.network_backup_profile is not None:
+            from mycelial.services.membership_publisher import load_publisher_profile
+
+            profile_path = Path(settings.network_backup_profile)
+            if (
+                settings.authority_kind != "network"
+                or settings.configuration_database is None
+                or not profile_path.is_absolute()
+                or profile_path.is_relative_to(directory)
+                or profile_path.resolve().is_relative_to(directory.resolve())
+            ):
+                raise ValueError
+            profile = load_publisher_profile(profile_path)
+            if str(profile.network_id) != settings.authority_id:
+                raise ValueError
+            # An external profile must not redirect signing/proof credentials
+            # or its TLS trust into objects controlled by the archive pool.
+            for value in (profile.assertion_key_file, profile.proof_key_file, profile.ca_file):
+                if value is None:
+                    continue
+                credential_path = Path(value)
+                if (
+                    not credential_path.is_absolute()
+                    or credential_path.is_relative_to(directory)
+                    or credential_path.resolve().is_relative_to(directory.resolve())
+                ):
+                    raise ValueError
+        if settings.configuration_database is not None:
+            # Archive objects must not select the trust used to overrule a
+            # configuration's current retention floor, even for direct SDK use.
+            for value in (
+                settings.configuration_database.password_file,
+                settings.configuration_database.ca_file,
+            ):
+                path = Path(value)
+                if (
+                    not path.is_absolute()
+                    or path.is_relative_to(directory)
+                    or path.resolve().is_relative_to(directory.resolve())
+                ):
+                    raise ValueError
+    except ValueError, OSError, TypeError, ServiceFault:
         raise ServiceFault("invalid_backup_configuration", 400) from None
 
 

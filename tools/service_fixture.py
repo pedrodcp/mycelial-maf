@@ -450,6 +450,24 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
         if ca_file is not None:
             write_private(directory / f"{prefix}-ca.crt", Path(ca_file).read_bytes())
             data[f"{prefix}_ca_file"] = f"/service/{prefix}-ca.crt"
+    if settings.membership_publisher_profile is not None:
+        from mycelial.services.membership_publisher import load_publisher_profile
+
+        publisher = load_publisher_profile(Path(settings.membership_publisher_profile))
+        write_private(
+            directory / "publisher-client.key", Path(publisher.assertion_key_file).read_bytes()
+        )
+        write_private(
+            directory / "publisher-proof.key", Path(publisher.proof_key_file).read_bytes()
+        )
+        bound = publisher.model_dump(mode="json", by_alias=True)
+        bound["assertionKeyFile"] = "/service/publisher-client.key"
+        bound["proofKeyFile"] = "/service/publisher-proof.key"
+        if publisher.ca_file is not None:
+            write_private(directory / "publisher-ca.crt", Path(publisher.ca_file).read_bytes())
+            bound["caFile"] = "/service/publisher-ca.crt"
+        write_private(directory / "publisher-profile.json", json.dumps(bound))
+        data["membership_publisher_profile"] = "/service/publisher-profile.json"
     if settings.work_contract_profile is not None:
         write_private(
             directory / "work-contracts.json", Path(settings.work_contract_profile).read_bytes()

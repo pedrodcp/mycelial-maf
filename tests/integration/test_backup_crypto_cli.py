@@ -19,7 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from mycelial.services.backup_crypto import verify_backup
 from mycelial.services.backup_settings import BackupSettings, load_backup_settings
-from mycelial.services.settings import ServiceFault
+from mycelial.services.settings import DatabaseSettings, ServiceFault
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("MYCELIAL_BACKUP_INTEGRATION") != "1",
@@ -240,4 +240,31 @@ def test_sdk_rejects_signer_registry_custody_inside_backup_storage(
             authority_id=authority["id"],
             trusted_signers_file=str(registry),
         )
+        verify_backup(settings, UUID(signed_backup["backup_id"]))
+
+
+@pytest.mark.parametrize("archive_field", ["password_file", "ca_file"])
+def test_current_configuration_trust_cannot_come_from_backup_objects(
+    signed_backup: dict[str, Any], archive_field: str
+) -> None:
+    settings = load_backup_settings(signed_backup["config"])
+    outside = signed_backup["config"].parent
+    paths = {"password_file": str(outside / "password"), "ca_file": str(outside / "ca.pem")}
+    paths[archive_field] = str(signed_backup["directory"] / archive_field)
+    for name in paths.values():
+        Path(name).write_text("synthetic-current-policy-trust\n")
+        Path(name).chmod(0o600)
+    settings = settings.model_copy(
+        update={
+            "configuration_database": DatabaseSettings(
+                host="localhost",
+                name="configuration",
+                role="exporter",
+                password_file=paths["password_file"],
+                ca_file=paths["ca_file"],
+            ),
+            "configuration_retention_seconds": 3600,
+        }
+    )
+    with pytest.raises(ServiceFault, match="^invalid_backup_configuration$"):
         verify_backup(settings, UUID(signed_backup["backup_id"]))

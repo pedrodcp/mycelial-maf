@@ -51,6 +51,18 @@ A goal's limit on attempts to revise its plan.
 **Capability contract**:
 The advertised definition of a capability, including its identity, accepted inputs, successful outputs, supported constraints, retry safety, description, and update timestamp.
 
+**Configuration reference**:
+The immutable identity of an owner-registered definition. Possession of a reference grants no permission to publish, retain, or back up its content.
+
+**Configuration claim**:
+An original owner's current decision about one exact configuration copy to a named network service, for publication or backup. A retained decision is evidence about that copy and does not authorise another copy.
+
+**Network backup recipient**:
+A separate network service identity registered by the source owner to request backup permission and retention metadata. Registration itself grants no permission to copy content.
+
+**Original retention bound**:
+The latest permitted deletion time established when the original authority first collects content. Subsequent collection, retries, policy increases, and backups cannot extend it.
+
 **Retry safety**:
 The declared consequences and conditions of repeating a capability's work. It is separate from the owner's permission to attempt a retry.
 

@@ -1,0 +1,38 @@
+# System service for one host-wide round, under a separately provisioned account.
+[Unit]
+Description=Mycelial encrypted control backup round
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=mycelial-backup
+Group=mycelial-backup
+WorkingDirectory=/var/lib/mycelial/backups
+ExecStart=/opt/mycelial/.venv/bin/python -I -B -m mycelial backup run --profiles-dir /etc/mycelial/backup-jobs
+TimeoutStartSec=3500s
+TimeoutStopSec=15s
+KillMode=control-group
+SendSIGKILL=yes
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/mycelial/backups
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallArchitectures=native
+StandardOutput=journal
+StandardError=journal

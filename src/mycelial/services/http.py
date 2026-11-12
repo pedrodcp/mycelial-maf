@@ -25,6 +25,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from mycelial.services.allocations import AllocationStore
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import AuthorityStore
+from mycelial.services.configuration_claims import ConfigurationClaimStore
 from mycelial.services.delivery import DeliveryStore
 from mycelial.services.disclosure_offers import DisclosureInbox
 from mycelial.services.disclosures import DisclosureStore
@@ -313,6 +314,11 @@ class BoundedIngress:
             )
             management = (
                 membership_event
+                or path
+                in {
+                    f"/v1/agents/{self.runtime.settings.instance_id}/configuration-claims",
+                    f"/v1/agents/{self.runtime.settings.instance_id}/configuration-claims/retention",
+                }
                 or (path.startswith(("/v1/owner/", "/health/")) and not owner_event)
                 or network_management
             )
@@ -392,6 +398,7 @@ def create_app(
     retention: RetentionStore | None = None,
     allocations: AllocationStore | None = None,
     disclosures: DisclosureStore | None = None,
+    configuration_claims: ConfigurationClaimStore | None = None,
     disclosure_inbox: DisclosureInbox | None = None,
     work: WorkStore | None = None,
     workers: WorkerStore | None = None,
@@ -924,6 +931,44 @@ def create_app(
                     disclosures.request, identity, await request.body(), control=False
                 ),
                 status_code=202,
+            )
+
+        async def configuration_identity(request: Request, agent_id: str) -> Any:
+            """Authenticate the distinct network role through ordinary executor capacity."""
+            if agent_id != runtime.settings.instance_id:
+                raise ServiceFault("not_found", 404)
+            identity = await shared.run(
+                runtime.authenticate_configuration_claim,
+                request.headers.get("authorization", ""),
+                request.headers.get("dpop", ""),
+                request.url.path,
+                control=False,
+            )
+            request.scope["state"]["authenticated"] = True
+            if not shared.principal.allow(str(identity.principal_id)):
+                raise ServiceFault("rate_limited", 429)
+            return identity
+
+        @app.post("/v1/agents/{agent_id}/configuration-claims")
+        async def claim_configuration(request: Request, agent_id: str) -> JSONResponse:
+            identity = await configuration_identity(request, agent_id)
+            if configuration_claims is None:
+                raise ServiceFault("configuration_authority_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    configuration_claims.claim, identity, await request.body(), control=False
+                )
+            )
+
+        @app.post("/v1/agents/{agent_id}/configuration-claims/retention")
+        async def configuration_retention(request: Request, agent_id: str) -> JSONResponse:
+            identity = await configuration_identity(request, agent_id)
+            if configuration_claims is None:
+                raise ServiceFault("configuration_authority_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    configuration_claims.retention, identity, await request.body(), control=False
+                )
             )
 
         @app.post("/v1/agents/{agent_id}/disclosures/claims")

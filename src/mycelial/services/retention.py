@@ -30,21 +30,109 @@ from mycelial.services.wire import PageRequest, decode_value
 
 # These fixed metadata queries never return payload values, criteria or errors.
 # Expiry comes from the operator profile and authenticated first-collection clocks.
-PREVIEW_SQL = """
-SELECT kind,record_key,delete_by,source_known,removal_blocked
-FROM control.retention_candidates()
-WHERE (NOT source_known OR delete_by<=clock_timestamp())
-    AND (kind,record_key)>(:after_kind,:after_key)
-ORDER BY kind,record_key LIMIT :limit
+# SQL composition below uses this fixed module constant, never request/table selectors.
+COMMON_CANDIDATE_ROWS_SQL = """
+    SELECT p.kind,p.record_key,p.delete_by,p.source_known,p.removal_blocked
+    FROM control.retention_candidates() p
+    UNION ALL
+    SELECT 'configuration_body'::text,d.body_id::text,
+        CASE WHEN r.body_id IS NULL THEN NULL ELSE
+            least(r.original_delete_by,r.effective_delete_by,
+                r.collected_at+p.configuration_seconds*interval '1 second') END,
+        r.body_id IS NOT NULL,
+        r.body_id IS NULL
+    FROM control.definitions d
+    JOIN payload.definition_bodies b ON b.body_id=d.body_id
+    LEFT JOIN control.configuration_retention r ON r.body_id=d.body_id
+    CROSS JOIN control.retention_policy p WHERE p.singleton
+    UNION ALL
+    SELECT 'event_configuration'::text,coalesce(r.body_id::text,'unbound:'||encode(sha256(
+            convert_to(jsonb_build_array(s.principal_id::text,s.source_id,s.type_name,
+                s.type_version)::text,'UTF8')),'hex')),
+        CASE WHEN r.collected_at IS NULL OR r.original_delete_by IS NULL
+            OR r.effective_delete_by IS NULL THEN NULL ELSE
+            least(r.original_delete_by,r.effective_delete_by,
+                r.collected_at+p.configuration_seconds*interval '1 second') END,
+        r.collected_at IS NOT NULL AND r.original_delete_by IS NOT NULL
+            AND r.effective_delete_by IS NOT NULL AND r.sha256 IS NOT NULL,
+        r.collected_at IS NULL OR r.original_delete_by IS NULL
+            OR r.effective_delete_by IS NULL OR r.sha256 IS NULL
+    FROM control.event_sources s LEFT JOIN control.event_source_retention r
+        USING(principal_id,source_id,type_name,type_version)
+    CROSS JOIN control.retention_policy p WHERE p.singleton AND s.payload_schema IS NOT NULL
 """
+NETWORK_CANDIDATE_ROWS_SQL = """
+    SELECT 'network_configuration'::text,coalesce(r.body_id::text,'unbound:'||encode(sha256(
+            convert_to(jsonb_build_array(b.agent_id::text,b.name,b.version,b.sha256)::text,
+                'UTF8')),'hex')),
+        CASE WHEN r.source_collected_at IS NULL OR r.source_original_delete_by IS NULL
+            OR r.collected_at IS NULL OR r.original_delete_by IS NULL
+            OR r.effective_delete_by IS NULL THEN NULL ELSE
+            least(r.source_original_delete_by,r.original_delete_by,r.effective_delete_by,
+                r.collected_at+p.configuration_seconds*interval '1 second') END,
+        r.source_owner_id IS NOT NULL AND r.recipient_principal_id IS NOT NULL
+            AND r.publisher_principal_id IS NOT NULL AND r.source_collected_at IS NOT NULL
+            AND r.source_original_delete_by IS NOT NULL AND r.collected_at IS NOT NULL
+            AND r.original_delete_by IS NOT NULL AND r.effective_delete_by IS NOT NULL,
+        r.source_owner_id IS NULL OR r.recipient_principal_id IS NULL
+            OR r.publisher_principal_id IS NULL OR r.source_collected_at IS NULL
+            OR r.source_original_delete_by IS NULL OR r.collected_at IS NULL
+            OR r.original_delete_by IS NULL OR r.effective_delete_by IS NULL
+    FROM payload.capability_bodies b LEFT JOIN control.network_configuration_retention r
+        USING(agent_id,name,version,sha256)
+    CROSS JOIN control.retention_policy p WHERE p.singleton
+"""
+
+# PostgreSQL checks every referenced table, even a branch with no matching rows.
+# Compile separate fixed query sets so agent roles never reference network data.
+CANDIDATES_SQL_BY_KIND = {
+    "agent": f"""
+        SELECT c.kind,c.record_key,min(c.delete_by) AS delete_by,
+            bool_and(c.source_known) AS source_known,bool_or(c.removal_blocked) AS removal_blocked
+        FROM ({COMMON_CANDIDATE_ROWS_SQL}) c GROUP BY c.kind,c.record_key
+    """,  # noqa: S608 -- interpolates fixed module SQL only.
+    "network": f"""
+        SELECT c.kind,c.record_key,min(c.delete_by) AS delete_by,
+            bool_and(c.source_known) AS source_known,bool_or(c.removal_blocked) AS removal_blocked
+        FROM ({COMMON_CANDIDATE_ROWS_SQL} UNION ALL {NETWORK_CANDIDATE_ROWS_SQL}) c
+        GROUP BY c.kind,c.record_key
+    """,  # noqa: S608 -- interpolates fixed module SQL only.
+}
+PREVIEW_SQL_BY_KIND = {
+    kind: f"""
+        SELECT c.kind,c.record_key,c.delete_by,c.source_known,c.removal_blocked
+        FROM ({candidates}) c
+        WHERE (NOT c.source_known OR c.delete_by<=clock_timestamp())
+            AND (c.kind,c.record_key)>(:after_kind,:after_key)
+        ORDER BY c.kind,c.record_key LIMIT :limit
+    """  # noqa: S608 -- fixed query sets; request values remain bound.
+    for kind, candidates in CANDIDATES_SQL_BY_KIND.items()
+}
+OVERDUE_SQL_BY_KIND = {
+    kind: (
+        f"SELECT EXISTS(SELECT 1 FROM ({candidates}) c WHERE "  # noqa: S608
+        "c.source_known AND c.delete_by<=clock_timestamp()-interval '15 minutes')"
+    )
+    for kind, candidates in CANDIDATES_SQL_BY_KIND.items()
+}
+PENDING_SQL_BY_KIND = {
+    kind: (
+        f"SELECT EXISTS(SELECT 1 FROM ({candidates}) c WHERE "  # noqa: S608
+        "c.source_known AND c.delete_by<=clock_timestamp())"
+    )
+    for kind, candidates in CANDIDATES_SQL_BY_KIND.items()
+}
 
 
 class RetentionStore:
     """Run bounded cleanup while keeping evidence, authority and outcomes distinct."""
 
     def __init__(self, store: ControlStore) -> None:
-        """Bind observations to one private agent and its operator-managed periods."""
+        """Bind maintenance to one private instance and its operator-managed periods."""
         self.store, self.goals = store, GoalStore(store)
+        self._preview_query = text(PREVIEW_SQL_BY_KIND[store.settings.kind])
+        self._overdue_query = text(OVERDUE_SQL_BY_KIND[store.settings.kind])
+        self._pending_query = text(PENDING_SQL_BY_KIND[store.settings.kind])
 
     def _preview(
         self,
@@ -55,7 +143,7 @@ class RetentionStore:
     ) -> dict[str, Any]:
         rows = list(
             connection.execute(
-                text(PREVIEW_SQL),
+                self._preview_query,
                 {"after_kind": after[0], "after_key": after[1], "limit": limit + 1},
             ).mappings()
         )
@@ -74,12 +162,13 @@ class RetentionStore:
             for row in rows[:limit]
         ]
         result = dict(
-            agentId=self.store.settings.instance_id,
             generatedAt=timestamp(datetime.now(UTC)),
             state="ready" if matches else "policy_sync_required",
             truncated=len(rows) > limit,
             items=items,
         )
+        identity_field = "agentId" if self.store.settings.kind == "agent" else "networkId"
+        result[identity_field] = self.store.settings.instance_id
         return result
 
     def _preview_context(self, identity: AuthenticatedIdentity) -> str:
@@ -144,7 +233,18 @@ class RetentionStore:
             .one()
         )
         settings = self.store.settings
-        return (
+        local_configuration = settings.configuration_retention_seconds
+        operator_configuration = row["configuration_seconds"]
+        # A stricter committed DB ceiling is authoritative. A shorter local file
+        # remains unapplied until privileged synchronization persists its floor.
+        configuration_matches = (
+            local_configuration is None and operator_configuration is None
+        ) or (
+            local_configuration is not None
+            and operator_configuration is not None
+            and local_configuration >= operator_configuration
+        )
+        return configuration_matches and (
             row["input_seconds"],
             row["result_seconds"],
             row["knowledge_seconds"],
@@ -164,6 +264,10 @@ class RetentionStore:
         failure: str | None = None,
     ) -> None:
         """Require durable removal evidence; absence alone never proves deletion."""
+        if self.store.settings.kind != "agent":
+            # ArtifactRef names an agent-owned artifact, never a network copy.
+            # Network/configuration cleanup retains its distinct removal proof.
+            return
         digest = connection.execute(
             text(
                 "SELECT content_sha256 FROM control.origin_contents WHERE artifact_id=:id "
@@ -342,11 +446,51 @@ class RetentionStore:
                         item["kind"] == "artifact" and item["sourceKnown"] for item in items
                     )
                     cleaned, failures = self._cleanup_files(connection, items)
-                    if file_attempts < 64:
-                        removed = connection.execute(
-                            text("SELECT * FROM control.cleanup_expired_payloads(:limit)"),
-                            {"limit": 64 - file_attempts},
-                        ).mappings()
+                    remaining = 64 - file_attempts
+                    cleanup_queries_by_kind = {
+                        "configuration_body": text(
+                            "SELECT * FROM control.cleanup_expired_configurations(:limit)"
+                        ),
+                        "event_configuration": text(
+                            "SELECT * FROM control.cleanup_expired_event_configurations(:limit)"
+                        ),
+                    }
+                    if self.store.settings.kind == "network":
+                        cleanup_queries_by_kind["network_configuration"] = text(
+                            "SELECT * FROM control.cleanup_expired_network_configurations(:limit)"
+                        )
+                    payload_cleanup = text("SELECT * FROM control.cleanup_expired_payloads(:limit)")
+                    # The durable preview cursor gives each configuration scope
+                    # its turn without assigning a separate cleanup allowance.
+                    configuration_turn = next(
+                        (
+                            item["kind"]
+                            for item in items
+                            if item["kind"] in cleanup_queries_by_kind
+                            and item["sourceKnown"]
+                            and not item["removalBlocked"]
+                        ),
+                        None,
+                    )
+                    other_configurations = tuple(
+                        query
+                        for kind, query in cleanup_queries_by_kind.items()
+                        if kind != configuration_turn
+                    )
+                    cleanup_queries = (
+                        (
+                            cleanup_queries_by_kind[configuration_turn],
+                            payload_cleanup,
+                            *other_configurations,
+                        )
+                        if configuration_turn is not None
+                        else (payload_cleanup, *other_configurations)
+                    )
+                    for cleanup in cleanup_queries:
+                        if remaining == 0:
+                            break
+                        removed = list(connection.execute(cleanup, {"limit": remaining}).mappings())
+                        remaining -= len(removed)
                         cleaned += sum(int(row["removed"]) for row in removed)
                 for item in items:
                     if item["kind"] == "registered_content":
@@ -373,20 +517,8 @@ class RetentionStore:
                 quarantined = connection.execute(
                     text("SELECT count(*) FROM control.retention_quarantine")
                 ).scalar_one()
-                overdue = connection.execute(
-                    text(
-                        "SELECT EXISTS(SELECT 1 FROM control.retention_candidates() WHERE "
-                        "source_known "
-                        "AND delete_by<=clock_timestamp()-interval '15 minutes')"
-                    )
-                ).scalar_one()
-                pending = connection.execute(
-                    text(
-                        "SELECT EXISTS(SELECT 1 FROM control.retention_candidates() WHERE "
-                        "source_known "
-                        "AND delete_by<=clock_timestamp())"
-                    )
-                ).scalar_one()
+                overdue = connection.execute(self._overdue_query).scalar_one()
+                pending = connection.execute(self._pending_query).scalar_one()
                 failures = max(failures, int(overdue))
                 state = (
                     "policy_sync_required"
@@ -418,7 +550,12 @@ class RetentionStore:
                         key=last[1],
                     ),
                 )
-                validate_record("RetentionPreview", preview)
+                validate_record(
+                    "RetentionPreview"
+                    if self.store.settings.kind == "agent"
+                    else "NetworkRetentionPreview",
+                    preview,
+                )
                 return preview
         except SQLAlchemyError:
             raise ServiceFault("retention_unavailable") from None

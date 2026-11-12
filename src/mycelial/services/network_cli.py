@@ -99,6 +99,7 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     definition = capability_ops.add_parser("publish")
     _connection(definition, actor="agent")
     definition.add_argument("--body", type=Path, required=True)
+    definition.add_argument("--command-id", type=UUID, required=True)
     fetch = capability_ops.add_parser("fetch")
     _connection(fetch, actor="agent")
     fetch.add_argument("--provider-agent-id", type=UUID, required=True)
@@ -128,7 +129,7 @@ def _operation(
             definition = CapabilityDefinition.from_body(
                 _read_file(args.body, 1048576, private=False)
             )
-            return client.publish_capability(definition).publication()
+            return client.publish_capability(definition, command_id=args.command_id).publication()
         reference: ContractReference = {
             "providerAgentId": str(args.provider_agent_id),
             "name": args.name,

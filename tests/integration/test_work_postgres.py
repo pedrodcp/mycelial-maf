@@ -172,6 +172,189 @@ def register_peer(
         )
 
 
+def configure_work_configuration_sources(
+    e: DisclosureEnvironment, root: ServiceSettings, provider: ServiceSettings, operator: Engine
+) -> None:
+    """Opt existing owner databases into the real network configuration exchange.
+
+    Owner data and first-collection clocks stay in their existing databases. The
+    separately keyed network service receives only its explicit configuration
+    claim scope at each source; it never borrows a requesting agent's identity.
+    """
+    from mycelial.services.operator import (
+        configure_retention,
+        register_membership_publisher,
+        register_membership_receiver,
+    )
+    from tools.authority_fixture import PUBLISHER_CLIENT, PUBLISHER_SUBJECT
+    from tools.network_fixture import NETWORK_SERVICE_ID
+
+    base, fixture = e.case[0], e.case[0].fixture
+    network = UUID(root.network_id)
+    for source, engine, agent_principal in (
+        (root, base.operator, fixture.agent_principal_id),
+        (provider, operator, fixture.second_principal_id),
+    ):
+        with engine.begin() as connection:
+            configure_retention(connection, source)
+            principal = (
+                connection.execute(
+                    text("SELECT * FROM control.principals WHERE principal_id=:id"),
+                    {"id": UUID(NETWORK_SERVICE_ID)},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if principal is None:
+                connection.execute(
+                    text(
+                        "INSERT INTO control.principals(principal_id,issuer,subject,client_id,kind,"
+                        "scopes,enabled,network_id) VALUES (:id,:issuer,:subject,:client,"
+                        "'network_service',ARRAY['network:membership:publish',"
+                        "'network:configuration:claim'],true,:network)"
+                    ),
+                    {
+                        "id": UUID(NETWORK_SERVICE_ID),
+                        "issuer": fixture.issuer,
+                        "subject": PUBLISHER_SUBJECT,
+                        "client": PUBLISHER_CLIENT,
+                        "network": network,
+                    },
+                )
+            else:
+                if (
+                    principal["issuer"] != fixture.issuer
+                    or principal["subject"] != PUBLISHER_SUBJECT
+                    or principal["client_id"] != PUBLISHER_CLIENT
+                    or principal["kind"] != "network_service"
+                    or not principal["enabled"]
+                    or principal["network_id"] != network
+                    or principal["owner_id"] is not None
+                    or principal["agent_id"] is not None
+                ):
+                    raise AssertionError("unexpected_fixture_network_principal")
+                if "network:configuration:claim" not in principal["scopes"]:
+                    connection.execute(
+                        text(
+                            "UPDATE control.principals SET scopes=array_append(scopes,"
+                            "'network:configuration:claim') WHERE principal_id=:id"
+                        ),
+                        {"id": UUID(NETWORK_SERVICE_ID)},
+                    )
+            anchor = connection.execute(
+                text(
+                    "SELECT principal_id,agent_principal_id FROM control.membership_publishers "
+                    "WHERE network_id=:network"
+                ),
+                {"network": network},
+            ).one_or_none()
+        if anchor is None:
+            register_membership_publisher(
+                engine, network, UUID(NETWORK_SERVICE_ID), UUID(agent_principal)
+            )
+        elif anchor.principal_id != UUID(NETWORK_SERVICE_ID) or anchor.agent_principal_id != UUID(
+            agent_principal
+        ):
+            raise AssertionError("unexpected_fixture_membership_publisher")
+
+    suffix = uuid4().hex
+    assertion = fixture.directory / f"work-network-publisher-key-{suffix}.json"
+    proof = fixture.directory / f"work-network-publisher-proof-{suffix}.json"
+    profile_file = fixture.directory / f"work-network-publisher-profile-{suffix}.json"
+    write_private(assertion, json.dumps(fixture.publisher_key.as_dict(private=True)))
+    write_private(proof, json.dumps(ECKey.generate_key("P-256").as_dict(private=True)))
+    write_private(
+        profile_file,
+        json.dumps(
+            {
+                "version": 1,
+                "networkId": str(network),
+                "principalId": NETWORK_SERVICE_ID,
+                "issuer": fixture.issuer,
+                "clientId": PUBLISHER_CLIENT,
+                "tokenEndpoint": f"{fixture.issuer}/protocol/openid-connect/token",
+                "assertionKeyFile": str(assertion),
+                "proofKeyFile": str(proof),
+                "caFile": str(fixture.directory / "tls.crt"),
+            }
+        ),
+    )
+    configured = base.network_settings.model_copy(
+        update={
+            "membership_publisher_profile": str(profile_file),
+            "configuration_retention_seconds": 3600,
+        }
+    )
+    network_operator = create_pool(
+        fixture.operator_settings().model_copy(update={"name": configured.database.name}),
+        1,
+        control=False,
+    )
+    try:
+        with network_operator.begin() as connection:
+            configure_retention(connection, configured)
+            connection.execute(
+                text(
+                    "UPDATE control.principals SET subject=:subject,client_id=:client,"
+                    "scopes=CASE WHEN 'network:configuration:claim'=ANY(scopes) THEN scopes "
+                    "ELSE array_append(scopes,'network:configuration:claim') END "
+                    "WHERE principal_id=:id"
+                ),
+                {
+                    "id": UUID(NETWORK_SERVICE_ID),
+                    "subject": PUBLISHER_SUBJECT,
+                    "client": PUBLISHER_CLIENT,
+                },
+            )
+        for source in (root, provider):
+            with network_operator.begin() as connection:
+                origin = connection.execute(
+                    text(
+                        "SELECT control_origin FROM control.membership_receivers WHERE agent_id=:id"
+                    ),
+                    {"id": UUID(source.instance_id)},
+                ).scalar_one_or_none()
+            if origin is None:
+                register_membership_receiver(
+                    network_operator, UUID(source.instance_id), source.control_origin
+                )
+            elif origin != source.control_origin:
+                # Each synthetic provider database owns a fresh contract version.
+                # Repoint its trusted endpoint without changing any earlier
+                # copy, body or first clock; old references are now unavailable.
+                with network_operator.begin() as connection:
+                    connection.execute(
+                        text(
+                            "UPDATE control.membership_receivers SET control_origin=:origin "
+                            "WHERE agent_id=:id"
+                        ),
+                        {"origin": source.control_origin, "id": UUID(source.instance_id)},
+                    )
+        fixture.docker("stop", "--time", "1", base.network_container)
+        base.network_container = start_service(
+            fixture, configured, os.environ["MYCELIAL_SERVICE_IMAGE"]
+        )
+        base.network_settings = configured
+    finally:
+        network_operator.dispose()
+
+
+def configuration_publication_rule(network_id: str) -> dict[str, Any]:
+    """Keep configuration permission explicit and separate from sharing or work rules."""
+    return {
+        "ruleId": "publish-owner-configuration",
+        "operations": ["configuration.publish"],
+        "when": {
+            "fact": "/recipient/networkId",
+            "op": "eq",
+            "valueType": "string",
+            "value": network_id,
+        },
+        "effect": "allow",
+        "reasonCode": "owner_policy",
+    }
+
+
 @dataclass
 class WorkEnvironment:
     disclosure: DisclosureEnvironment
@@ -263,12 +446,13 @@ def work_environment(
                 "network": UUID(base.agent_settings.network_id),
             },
         )
+    case_version = "1-" + uuid4().hex
     contract = CapabilityDefinition.from_body(
         rfc8785.dumps(
             {
                 "providerAgentId": fixture.second_agent_id,
                 "name": "echo",
-                "version": "1",
+                "version": case_version,
                 "description": "Synthetic general-purpose echo",
                 "lastUpdatedAt": "2026-11-07T00:00:00Z",
                 "decisionMetadataSchema": {
@@ -295,7 +479,7 @@ def work_environment(
     configuration = getattr(request, "param", 15)
     if isinstance(configuration, dict) and configuration.get("wide_metadata"):
         wide: dict[str, Any] = dict(contract.publication()["body"])
-        wide["version"] = "metadata-bound"
+        wide["version"] = "metadata-bound-" + case_version
         wide["decisionMetadataSchema"]["properties"]["note"] = {
             "type": "string",
             "maxLength": 200000,
@@ -303,13 +487,15 @@ def work_environment(
         contract = CapabilityDefinition.from_body(rfc8785.dumps(wide))
     if isinstance(configuration, dict) and configuration.get("wide_input"):
         wide_input: dict[str, Any] = dict(contract.publication()["body"])
-        wide_input["version"] = "input-bound"
+        wide_input["version"] = "input-bound-" + case_version
         wide_input["inputSchema"]["properties"]["message"]["maxLength"] = 200000
         contract = CapabilityDefinition.from_body(rfc8785.dumps(wide_input))
     if isinstance(configuration, dict) and "retry_safety" in configuration:
         retry_contract: dict[str, Any] = dict(contract.publication()["body"])
         retry_contract["retrySafety"] = configuration["retry_safety"]
-        retry_contract["version"] = "recovery-" + configuration["retry_safety"]["mode"]
+        retry_contract["version"] = (
+            "recovery-" + configuration["retry_safety"]["mode"] + "-" + case_version
+        )
         contract = CapabilityDefinition.from_body(rfc8785.dumps(retry_contract))
     manifest = fixture.directory / ("work-contracts-" + uuid4().hex + ".json")
     write_private(
@@ -394,16 +580,30 @@ def work_environment(
             "reasonCode": "owner_policy",
         }
     ]
+    policy["rules"].append(configuration_publication_rule(settings.network_id))
     policies.register("policy", policy, command_id=uuid4())
     policies.change("policy", definition_reference(policy), 0, command_id=uuid4())
     source_policy = activate_sharing(e)
+    shared_policy = e.policies.read(source_policy["definitionRef"])["body"]
+    shared_policy["name"] = "sharing-configuration-" + uuid4().hex
+    shared_policy["rules"].append(configuration_publication_rule(settings.network_id))
+    e.policies.register("policy", shared_policy, command_id=uuid4())
+    source_policy = e.policies.change(
+        "policy",
+        definition_reference(shared_policy),
+        source_policy["revision"],
+        command_id=uuid4(),
+    )
+    configure_work_configuration_sources(e, root_settings, settings, operator)
+    capability_body: dict[str, Any] = dict(contract.publication()["body"])
+    policies.register("capability", capability_body, command_id=uuid4())
     network = NetworkClient(
         base.network_settings.public_origin,
         UUID(settings.network_id),
         provider_network_session,
         tls=fixture.tls,
     )
-    network.publish_capability(contract)
+    network.publish_capability(contract, command_id=uuid4())
     advertised = network.directory(filters=DirectoryFilters(agent_id=UUID(settings.instance_id)))[
         "entries"
     ][0]
@@ -1274,7 +1474,11 @@ def test_explicit_decline_seeks_next_exact_provider_with_durable_operation_bound
     base.service_container = start_service(
         base.fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"]
     )
-    base.agent.publish_capability(local_contract)
+    # The alternate provider keeps this case's exact semantic version while
+    # registering its own canonical body and original collection clock.
+    local_body: dict[str, Any] = dict(local_contract.publication()["body"])
+    e.disclosure.policies.register("capability", local_body, command_id=uuid4())
+    base.agent.publish_capability(local_contract, command_id=uuid4())
     advertised = base.agent.directory(
         filters=DirectoryFilters(agent_id=UUID(settings.instance_id))
     )["entries"][0]

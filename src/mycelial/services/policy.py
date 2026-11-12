@@ -93,6 +93,13 @@ class PolicyStore:
             validate_graph(body["steps"])
         if kind == "limits":
             validate_limits(body)
+        if kind == "capability":
+            from mycelial.capabilities import CapabilityDefinition
+
+            if body["providerAgentId"] != str(self.agent):
+                raise ServiceFault("forbidden", 403)
+            if check_schemas:
+                CapabilityDefinition.from_body(rfc8785.dumps(body))
         for name in ("ownerId", "agentId"):
             expected = self.store.settings.owner_id if name == "ownerId" else str(self.agent)
             if name in body and body[name] != expected:

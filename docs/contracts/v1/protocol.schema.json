@@ -4907,7 +4907,14 @@
           "$ref": "#/$defs/Id"
         },
         "context": {
-          "$ref": "#/$defs/ExecutionContext"
+          "oneOf": [
+            {
+              "$ref": "#/$defs/ExecutionContext"
+            },
+            {
+              "$ref": "#/$defs/ConfigurationContext"
+            }
+          ]
         },
         "recipientRef": {
           "type": "string",
@@ -7037,6 +7044,26 @@
             "body"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "commandId": {
+              "$ref": "#/$defs/Id"
+            },
+            "kind": {
+              "const": "capability"
+            },
+            "body": {
+              "$ref": "#/$defs/CapabilityBody"
+            }
+          },
+          "required": [
+            "commandId",
+            "kind",
+            "body"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -8559,6 +8586,387 @@
         }
       },
       "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigurationContext": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "configuration"
+        },
+        "authorityAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "configurationRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "backupId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "kind",
+        "authorityAgentId",
+        "networkId",
+        "configurationRef"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigurationClaimRequest": {
+      "type": "object",
+      "properties": {
+        "actionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "operation": {
+          "enum": [
+            "configuration.publish",
+            "configuration.backup"
+          ]
+        },
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "configurationRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "backupId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "actionId",
+        "operation",
+        "networkId",
+        "configurationRef"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "configuration.backup"
+              }
+            },
+            "required": [
+              "operation"
+            ]
+          },
+          "then": {
+            "required": [
+              "backupId"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "backupId"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "ConfigurationClaimRecord": {
+      "type": "object",
+      "properties": {
+        "actionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "operation": {
+          "enum": [
+            "configuration.publish",
+            "configuration.backup"
+          ]
+        },
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "configurationRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "claimId": {
+          "$ref": "#/$defs/Id"
+        },
+        "recipientPrincipalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "authorityAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "originalOwnerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "originalCollectedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "originalDeleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "deleteBy": {
+          "$ref": "#/$defs/Time"
+        },
+        "state": {
+          "enum": [
+            "claimed",
+            "pending",
+            "denied"
+          ]
+        },
+        "approvalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "backupId": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "actionId",
+        "operation",
+        "networkId",
+        "configurationRef",
+        "claimId",
+        "recipientPrincipalId",
+        "authorityAgentId",
+        "originalOwnerId",
+        "originalCollectedAt",
+        "originalDeleteBy",
+        "deleteBy",
+        "state"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "configuration.backup"
+              }
+            },
+            "required": [
+              "operation"
+            ]
+          },
+          "then": {
+            "required": [
+              "backupId"
+            ]
+          },
+          "else": {
+            "not": {
+              "required": [
+                "backupId"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "ConfigurationRetentionRequest": {
+      "type": "object",
+      "properties": {
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "configurationRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        }
+      },
+      "required": [
+        "networkId",
+        "configurationRef"
+      ],
+      "additionalProperties": false
+    },
+    "ConfigurationRetentionRecord": {
+      "type": "object",
+      "properties": {
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "configurationRef": {
+          "$ref": "#/$defs/DefinitionRef"
+        },
+        "authorityAgentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "originalOwnerId": {
+          "$ref": "#/$defs/Id"
+        },
+        "recipientPrincipalId": {
+          "$ref": "#/$defs/Id"
+        },
+        "state": {
+          "enum": [
+            "active",
+            "expired",
+            "quarantined",
+            "unconfigured",
+            "policy_sync_required"
+          ]
+        },
+        "originalCollectedAt": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "originalDeleteBy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deleteBy": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/Time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "networkId",
+        "configurationRef",
+        "authorityAgentId",
+        "originalOwnerId",
+        "recipientPrincipalId",
+        "state",
+        "originalCollectedAt",
+        "originalDeleteBy",
+        "deleteBy"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "active",
+                  "expired",
+                  "unconfigured",
+                  "policy_sync_required"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "originalCollectedAt": {
+                "$ref": "#/$defs/Time"
+              },
+              "originalDeleteBy": {
+                "$ref": "#/$defs/Time"
+              },
+              "deleteBy": {
+                "$ref": "#/$defs/Time"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CapabilityPublicationRequest": {
+      "type": "object",
+      "properties": {
+        "commandId": {
+          "$ref": "#/$defs/Id"
+        },
+        "publication": {
+          "$ref": "#/$defs/CapabilityPublication"
+        }
+      },
+      "required": [
+        "commandId",
+        "publication"
+      ],
+      "additionalProperties": false
+    },
+    "NetworkRetentionPreview": {
+      "type": "object",
+      "properties": {
+        "networkId": {
+          "$ref": "#/$defs/Id"
+        },
+        "generatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "policy_sync_required"
+          ]
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "recordKey": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "deleteBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "sourceKnown": {
+                "type": "boolean"
+              },
+              "removalBlocked": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "recordKey",
+              "deleteBy",
+              "sourceKnown",
+              "removalBlocked"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "networkId",
+        "generatedAt",
+        "state",
+        "truncated",
         "items"
       ],
       "additionalProperties": false

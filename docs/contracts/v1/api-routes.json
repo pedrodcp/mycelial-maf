@@ -65,7 +65,7 @@
     "operationId": "publishCapability",
     "audience": "network",
     "scope": "network:directory:publish",
-    "requestSchema": "CapabilityPublication",
+    "requestSchema": "CapabilityPublicationRequest",
     "responseSchema": "CapabilityPublication",
     "status": 200
   },
@@ -627,6 +627,26 @@
     "scope": "owner:records:read",
     "requestSchema": null,
     "responseSchema": "DeletionReportPage",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/configuration-claims",
+    "operationId": "claimConfiguration",
+    "audience": "peer",
+    "scope": "network:configuration:claim",
+    "requestSchema": "ConfigurationClaimRequest",
+    "responseSchema": "ConfigurationClaimRecord",
+    "status": 200
+  },
+  {
+    "method": "POST",
+    "path": "/v1/agents/{agentId}/configuration-claims/retention",
+    "operationId": "readConfigurationRetention",
+    "audience": "peer",
+    "scope": "network:configuration:claim",
+    "requestSchema": "ConfigurationRetentionRequest",
+    "responseSchema": "ConfigurationRetentionRecord",
     "status": 200
   }
 ]

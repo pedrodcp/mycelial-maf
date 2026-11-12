@@ -37,7 +37,15 @@ class PolicyRegistry:
     """
 
     operations: frozenset[str] = frozenset(
-        {"share.input", "work.request", "work.accept", "work.delegate", "action.execute"}
+        {
+            "share.input",
+            "work.request",
+            "work.accept",
+            "work.delegate",
+            "action.execute",
+            "configuration.publish",
+            "configuration.backup",
+        }
     )
     facts: Mapping[str, FactType] = field(
         default_factory=lambda: {
@@ -45,6 +53,11 @@ class PolicyRegistry:
             "/identity/ownerId": "string",
             "/identity/agentId": "string",
             "/recipient/agentId": "string",
+            "/recipient/networkId": "string",
+            "/recipient/principalId": "string",
+            "/recipient/kind": "string",
+            "/configuration/kind": "string",
+            "/configuration/sha256": "string",
             "/contract/name": "string",
             "/contract/version": "string",
             "/contract/sha256": "string",

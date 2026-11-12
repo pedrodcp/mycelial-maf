@@ -239,7 +239,11 @@ def test_delegated_disclosure_restart_and_stop_propagation_keep_unknown_children
     base.service_container = start_service(
         fixture, root_settings, os.environ["MYCELIAL_SERVICE_IMAGE"]
     )
-    base.agent.publish_capability(contract)
+    # The child provider preserves this case's exact version and registers its
+    # own canonical content before the network requests a permitted copy.
+    local_body: dict[str, Any] = dict(contract.publication()["body"])
+    e.disclosure.policies.register("capability", local_body, command_id=uuid4())
+    base.agent.publish_capability(contract, command_id=uuid4())
     advertised = base.agent.directory(
         filters=DirectoryFilters(agent_id=UUID(root_settings.instance_id))
     )["entries"][0]

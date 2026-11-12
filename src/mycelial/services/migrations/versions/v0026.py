@@ -76,6 +76,50 @@ def upgrade() -> None:
         EXECUTE FUNCTION control.tighten_configuration_policy();
     """)
 
+    op.execute("""
+    CREATE FUNCTION control.cleanup_expired_configurations(batch_limit integer DEFAULT 64)
+    RETURNS TABLE(kind text,record_key text,delete_by timestamptz,removed boolean)
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,control AS $$
+    DECLARE candidate record; changed integer;
+    BEGIN
+        IF batch_limit IS NULL OR batch_limit<1 OR batch_limit>64 THEN
+            RAISE EXCEPTION 'invalid_cleanup_limit' USING ERRCODE='22023';
+        END IF;
+        PERFORM u.singleton FROM control.storage_usage u WHERE u.singleton FOR UPDATE;
+        -- Identity and original/effective clocks survive deletion. Unknown legacy
+        -- definitions have no bound row, or retain an explicit quarantine marker.
+        -- An absent current period supplies no new ceiling. LEAST still enforces
+        -- the required, already-known original/effective bounds checked below.
+        FOR candidate IN
+            SELECT r.body_id,least(r.original_delete_by,r.effective_delete_by,
+                r.collected_at+p.configuration_seconds*interval '1 second') AS expires,
+                control.retention_json_bytes(b.registration) AS byte_count
+            FROM control.configuration_retention r
+            JOIN control.definitions d ON d.body_id=r.body_id
+            JOIN payload.definition_bodies b ON b.body_id=r.body_id
+            CROSS JOIN control.retention_policy p
+            WHERE p.singleton
+                AND r.collected_at IS NOT NULL AND r.original_delete_by IS NOT NULL
+                AND r.effective_delete_by IS NOT NULL
+                AND NOT EXISTS(SELECT 1 FROM control.retention_quarantine q
+                    WHERE q.kind='configuration_body' AND q.record_key=r.body_id::text)
+                AND least(r.original_delete_by,r.effective_delete_by,
+                    r.collected_at+p.configuration_seconds*interval '1 second')<=clock_timestamp()
+            ORDER BY r.body_id LIMIT batch_limit FOR UPDATE OF b
+        LOOP
+            DELETE FROM payload.definition_bodies b WHERE b.body_id=candidate.body_id;
+            GET DIAGNOSTICS changed=ROW_COUNT;
+            IF changed=1 THEN
+                PERFORM control.prove_retention_removal('configuration_body',
+                    candidate.body_id::text,candidate.expires,candidate.byte_count);
+                kind:='configuration_body'; record_key:=candidate.body_id::text;
+                delete_by:=candidate.expires; removed:=true; RETURN NEXT;
+            END IF;
+        END LOOP;
+    END $$;
+    REVOKE ALL ON FUNCTION control.cleanup_expired_configurations(integer) FROM PUBLIC;
+    """)
+
 
 def downgrade() -> None:
     """Never discard first-collection evidence or revive expired owner configuration."""

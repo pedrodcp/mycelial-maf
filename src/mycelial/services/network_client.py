@@ -272,15 +272,19 @@ class NetworkClient:
         except ServiceFault:
             raise ServiceFault("invalid_service_response") from None
 
-    def publish_capability(self, definition: CapabilityDefinition) -> CapabilityDefinition:
+    def publish_capability(
+        self, definition: CapabilityDefinition, *, command_id: UUID
+    ) -> CapabilityDefinition:
         """Publish exactly the supplied semantic body; never install executable behavior."""
         requested = definition.publication()
+        request = {"commandId": str(command_id), "publication": dict(requested)}
+        validate_record("CapabilityPublicationRequest", request)
         result = self._request(
             "POST",
             "capabilities",
             "network:directory:publish",
             "CapabilityPublication",
-            body=requested,
+            body=request,
         )
         if rfc8785.dumps(result) != rfc8785.dumps(dict[str, Any](requested)):
             raise ServiceFault("invalid_service_response")

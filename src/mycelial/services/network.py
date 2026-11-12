@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from datetime import UTC, datetime
-from typing import Any
-from uuid import UUID
+import time
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+from uuid import UUID, uuid4
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -16,10 +17,15 @@ from mycelial.capabilities import CapabilityDefinition, CapabilityPublication
 from mycelial.identity._wire import canonical_uri
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget
+from mycelial.services.configuration_retention import ConfigurationRetention
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.history_retention import pin_history
 from mycelial.services.membership_publisher import record_membership_change
+from mycelial.services.network_configuration import (
+    NetworkConfigurationSourceFactory,
+    SourceConfigurationProof,
+)
 from mycelial.services.pagination import PageQuery
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import ServiceFault
@@ -32,11 +38,15 @@ def _now() -> str:
 
 
 def _body(content: bytes, schema: str) -> dict[str, Any]:
-    if len(content) > 65536:
+    # Only complete capability bodies use the existing one-MiB ingress budget.
+    # Other network control records retain their separate 64-KiB ceiling. The
+    # schema name is selected by installed handlers, never by received content.
+    limit = 1048576 if schema == "CapabilityPublicationRequest" else 65536
+    if len(content) > limit:
         raise ServiceFault("payload_too_large", 413)
     value = decode_body(content)
     validate_record(schema, value)
-    if len(rfc8785.dumps(value)) > 65536:
+    if len(rfc8785.dumps(value)) > limit:
         raise ServiceFault("payload_too_large", 413)
     return value
 
@@ -53,11 +63,18 @@ def _endpoint(value: str) -> str:
 class NetworkStore:
     """Keep network-owned records behind exact registered identities and bounded pools."""
 
-    def __init__(self, store: ControlStore) -> None:
+    def __init__(
+        self,
+        store: ControlStore,
+        *,
+        source_factory: NetworkConfigurationSourceFactory | None = None,
+    ) -> None:
         """Require the network instance's private database and immutable registration map."""
         if store.settings.kind != "network":
             raise ValueError("network_store_requires_network_instance")
         self.store = store
+        self.source_factory = source_factory
+        self.configuration_retention = ConfigurationRetention(store)
         self.network = UUID(store.settings.network_id)
         self.ledger = CommandLedger(store)
         self.safety_ledger = CommandLedger(store, safety=True)
@@ -517,20 +534,152 @@ class NetworkStore:
             identity, target, content, lock_revision=revision, mutate=mutate
         )
 
+    def _configuration_member(self, connection: Connection, agent: UUID) -> dict[str, Any]:
+        row = (
+            connection.execute(
+                text(
+                    "SELECT principal_id,owner_id FROM control.memberships "
+                    "WHERE agent_id=:agent AND network_id=:network AND state='approved' FOR UPDATE"
+                ),
+                {"agent": agent, "network": self.network},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ServiceFault("forbidden", 403)
+        return dict(row)
+
+    @staticmethod
+    def _configuration_row(connection: Connection, parameters: dict[str, Any]) -> Any:
+        row = (
+            connection.execute(
+                text(
+                    "SELECT r.*,EXISTS(SELECT 1 FROM control.retention_quarantine q WHERE "
+                    "q.kind='network_configuration' AND q.record_key=r.body_id::text) "
+                    "AS quarantined "
+                    "FROM control.network_configuration_retention r WHERE r.agent_id=:agent "
+                    "AND r.name=:name AND r.version=:version AND r.sha256=:sha FOR UPDATE"
+                ),
+                parameters,
+            )
+            .mappings()
+            .one_or_none()
+        )
+        return row
+
+    def _configuration_proof(
+        self, connection: Connection, proof: SourceConfigurationProof, owner: UUID
+    ) -> tuple[datetime, datetime, datetime]:
+        if self.source_factory is None:
+            raise ServiceFault("configuration_authority_unavailable")
+        self.source_factory.assert_current(connection, proof)
+        record = proof.record
+        if record["originalOwnerId"] != str(owner) or record["originalCollectedAt"] is None:
+            raise ServiceFault("configuration_quarantined", 409)
+        collected, original, until = (
+            datetime.fromisoformat(record[key])
+            for key in ("originalCollectedAt", "originalDeleteBy", "deleteBy")
+        )
+        if collected > datetime.now(UTC) or not collected < until <= original:
+            raise ServiceFault("invalid_service_response")
+        return collected, original, until
+
+    def _configuration_bound(
+        self, connection: Connection, row: Any, proof: SourceConfigurationProof
+    ) -> datetime:
+        if row is None or row["quarantined"] or row["collected_at"] is None:
+            raise ServiceFault("configuration_quarantined", 409)
+        source_collected, source_original, source_until = self._configuration_proof(
+            connection, proof, row["source_owner_id"]
+        )
+        if (
+            source_collected != row["source_collected_at"]
+            or source_original != row["source_original_delete_by"]
+            or proof.record["recipientPrincipalId"] != str(row["recipient_principal_id"])
+        ):
+            raise ServiceFault("configuration_provenance_mismatch", 409)
+        seconds = self.configuration_retention.seconds(connection)
+        until = min(
+            row["original_delete_by"],
+            row["effective_delete_by"],
+            source_until,
+            row["collected_at"] + timedelta(seconds=seconds),
+        )
+        connection.execute(
+            text(
+                "UPDATE control.network_configuration_retention SET effective_delete_by=:until "
+                "WHERE body_id=:body"
+            ),
+            {"body": row["body_id"], "until": until},
+        )
+        return cast(datetime, until)
+
     def publish_capability(
         self, identity: AuthenticatedIdentity, content: bytes
     ) -> CapabilityPublication:
         """Retain an immutable exact contract; publication never installs its code."""
-        value = decode_body(content)
-        validate_record("CapabilityPublication", value)
+        # Neither admission nor a caller-supplied canonical digest establishes
+        # original-owner permission or a permissible retention clock.
+        if self.source_factory is None:
+            raise ServiceFault("configuration_authority_unavailable")
+        value = _body(content, "CapabilityPublicationRequest")
+        action = UUID(value["commandId"])
+        request_digest = hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+        publication_bytes = rfc8785.dumps(value["publication"])
+        provider = UUID(value["publication"]["contractRef"]["providerAgentId"])
+        deadline = time.monotonic() + 8
         try:
             # Close the preliminary authorization transaction before isolated validation.
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
                 registered = self._authorize(connection, identity, "network:directory:publish")
-                if value["contractRef"]["providerAgentId"] != str(registered.agent_id):
+                member = self._configuration_member(connection, provider)
+                if registered.agent_id != provider or registered.owner_id != member["owner_id"]:
                     raise ServiceFault("invalid_request", 400)
-            definition = CapabilityDefinition.from_publication(content)
+                self.configuration_retention.seconds(connection)
+                # An authenticated provider cannot replace a retained immutable
+                # name/version. Reject that conflict before contacting its source;
+                # a missing source definition must not hide the local conflict.
+                # Matching metadata grants no copy permission: canonical body,
+                # source authority and retention checks still run below.
+                reference = value["publication"]["contractRef"]
+                retained = connection.execute(
+                    text(
+                        "SELECT sha256 FROM control.capabilities WHERE agent_id=:agent "
+                        "AND name=:name AND version=:version"
+                    ),
+                    {"agent": provider, "name": reference["name"], "version": reference["version"]},
+                ).scalar_one_or_none()
+                if retained is not None and retained != reference["sha256"]:
+                    raise ServiceFault("conflict", 409)
+                previous = (
+                    connection.execute(
+                        text(
+                            "SELECT principal_id,request_sha256 FROM "
+                            "control.network_configuration_commands WHERE command_id=:id"
+                        ),
+                        {"id": action},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if previous is not None and (
+                    previous["principal_id"] != identity.principal_id
+                    or previous["request_sha256"] != request_digest
+                ):
+                    raise ServiceFault("conflict", 409)
+                if previous is None:
+                    charge_publisher(connection, identity.principal_id, 512, 0)
+                    charge(connection, 512, 0)
+                    connection.execute(
+                        text(
+                            "INSERT INTO control.network_configuration_commands VALUES "
+                            "(:id,:principal,:sha)"
+                        ),
+                        {"id": action, "principal": identity.principal_id, "sha": request_digest},
+                    )
+            definition = CapabilityDefinition.from_publication(publication_bytes)
             publication = definition.publication()
             reference = publication["contractRef"]
             selectors = (
@@ -552,10 +701,29 @@ class NetworkStore:
                 "version": reference["version"],
                 "sha": definition.sha256,
             }
+            # The source exchange never holds a receiver transaction open. It
+            # uses the stable command identity for pending approval and retries.
+            try:
+                proof = self.source_factory.claim(
+                    provider, dict(reference), action, deadline=deadline
+                )
+            except ServiceFault as error:
+                if error.status != 410:
+                    raise
+                # Only authenticated source metadata can tighten a known copy;
+                # an HTTP expiry status alone carries no trustworthy clock.
+                proof = self.source_factory.retention(provider, dict(reference), deadline=deadline)
+            failure: ServiceFault | None = None
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
-                self._authorize(connection, identity, "network:directory:publish")
+                registered = self._authorize(connection, identity, "network:directory:publish")
+                member = self._configuration_member(connection, provider)
+                if registered.agent_id != provider or registered.owner_id != member["owner_id"]:
+                    raise ServiceFault("forbidden", 403)
+                source_collected, source_original, source_until = self._configuration_proof(
+                    connection, proof, member["owner_id"]
+                )
                 existing = connection.execute(
                     text(
                         "SELECT sha256 FROM control.capabilities WHERE agent_id=:agent "
@@ -566,22 +734,67 @@ class NetworkStore:
                 if existing is not None:
                     if existing != definition.sha256:
                         raise ServiceFault("conflict", 409)
-                    return publication
-                charge_publisher(connection, identity.principal_id, len(metadata), len(body))
-                charge(connection, len(metadata), len(body))
-                connection.execute(
-                    text(
-                        "INSERT INTO control.capabilities VALUES (:agent,:name,:version,:sha,:size)"
-                    ),
-                    {**parameters, "size": len(metadata)},
-                )
-                connection.execute(
-                    text(
-                        "INSERT INTO payload.capability_bodies VALUES "
-                        "(:agent,:name,:version,:sha,CAST(:body AS jsonb),:size)"
-                    ),
-                    {**parameters, "body": body.decode(), "size": len(body)},
-                )
+                    retained = self._configuration_row(connection, parameters)
+                    until = self._configuration_bound(connection, retained, proof)
+                    available = connection.execute(
+                        text(
+                            "SELECT 1 FROM payload.capability_bodies WHERE agent_id=:agent "
+                            "AND name=:name AND version=:version AND sha256=:sha"
+                        ),
+                        parameters,
+                    ).scalar_one_or_none()
+                    if until <= datetime.now(UTC) or available is None:
+                        failure = ServiceFault("configuration_expired", 410)
+                else:
+                    self.configuration_retention.seconds(connection)
+                    if proof.record["state"] != "claimed":
+                        raise ServiceFault("configuration_claim_unavailable", 403)
+                    if source_until <= datetime.now(UTC):
+                        raise ServiceFault("configuration_expired", 410)
+                    charge_publisher(
+                        connection, identity.principal_id, len(metadata) + 1024, len(body)
+                    )
+                    charge(connection, len(metadata) + 1024, len(body))
+                    connection.execute(
+                        text(
+                            "INSERT INTO control.capabilities VALUES "
+                            "(:agent,:name,:version,:sha,:size)"
+                        ),
+                        {**parameters, "size": len(metadata)},
+                    )
+                    connection.execute(
+                        text(
+                            "INSERT INTO control.network_configuration_retention "
+                            "(body_id,agent_id,name,version,sha256,source_owner_id,"
+                            "recipient_principal_id,publisher_principal_id,source_collected_at,"
+                            "source_original_delete_by,"
+                            "collected_at,original_delete_by,effective_delete_by) VALUES "
+                            "(:id,:agent,:name,:version,:sha,:owner,:principal,:publisher,"
+                            ":source_collected,"
+                            ":source_original,clock_timestamp(),:until,:until)"
+                        ),
+                        {
+                            **parameters,
+                            "id": uuid4(),
+                            "owner": member["owner_id"],
+                            "principal": UUID(proof.record["recipientPrincipalId"]),
+                            "publisher": identity.principal_id,
+                            "source_collected": source_collected,
+                            "source_original": source_original,
+                            "until": source_until,
+                        },
+                    )
+                    connection.execute(
+                        text(
+                            "INSERT INTO payload.capability_bodies VALUES "
+                            "(:agent,:name,:version,:sha,CAST(:body AS jsonb),:size)"
+                        ),
+                        {**parameters, "body": body.decode(), "size": len(body)},
+                    )
+                if proof.record["state"] != "claimed" and failure is None:
+                    failure = ServiceFault("configuration_claim_unavailable", 403)
+            if failure is not None:
+                raise failure
             return publication
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -592,31 +805,68 @@ class NetworkStore:
         """Fetch one exact approved provider contract; never choose another version/digest."""
         if not re.fullmatch(r"[0-9a-f]{64}", sha256):
             raise ServiceFault("not_found", 404)
+        parameters = {"agent": agent, "name": name, "version": version, "sha": sha256}
+        reference = {
+            "providerAgentId": str(agent),
+            "name": name,
+            "version": version,
+            "sha256": sha256,
+        }
+        deadline = time.monotonic() + 8
         try:
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
                 self._authorize(connection, identity, "network:directory:read")
+                known = connection.execute(
+                    text(
+                        "SELECT 1 FROM control.capabilities WHERE agent_id=:agent "
+                        "AND name=:name AND version=:version AND sha256=:sha"
+                    ),
+                    parameters,
+                ).scalar_one_or_none()
+                if known is None:
+                    raise ServiceFault("not_found", 404)
+                retained = self._configuration_row(connection, parameters)
+                if retained is None or retained["quarantined"] or retained["collected_at"] is None:
+                    raise ServiceFault("configuration_quarantined", 409)
+                self._configuration_member(connection, agent)
+            if self.source_factory is None:
+                raise ServiceFault("configuration_authority_unavailable")
+            proof = self.source_factory.retention(agent, reference, deadline=deadline)
+            failure: ServiceFault | None = None
+            with self.store.pools.ordinary.begin() as connection:
+                require_schema(connection, runtime=True)
+                self._authorize(connection, identity, "network:directory:read")
+                member = self._configuration_member(connection, agent)
+                retained = self._configuration_row(connection, parameters)
+                if retained is None or retained["source_owner_id"] != member["owner_id"]:
+                    raise ServiceFault("configuration_provenance_mismatch", 409)
+                until = self._configuration_bound(connection, retained, proof)
+                if until <= datetime.now(UTC):
+                    failure = ServiceFault("configuration_expired", 410)
+                elif proof.record["state"] != "active":
+                    failure = ServiceFault("configuration_authority_unavailable")
                 body = connection.execute(
                     text(
                         "SELECT c.body FROM payload.capability_bodies c JOIN control.memberships m "
                         "USING(agent_id) WHERE m.state='approved' AND c.agent_id=:agent "
                         "AND c.name=:name AND c.version=:version AND c.sha256=:sha"
                     ),
-                    {"agent": agent, "name": name, "version": version, "sha": sha256},
+                    parameters,
                 ).scalar_one_or_none()
-                if body is None:
-                    raise ServiceFault("not_found", 404)
-                reference = {
-                    "providerAgentId": str(agent),
-                    "name": name,
-                    "version": version,
-                    "sha256": sha256,
-                }
-                if hashlib.sha256(rfc8785.dumps(body)).hexdigest() != sha256 or any(
-                    body[field] != reference[field]
-                    for field in ("providerAgentId", "name", "version")
+                if body is None and failure is None:
+                    failure = ServiceFault("configuration_expired", 410)
+                if body is not None and (
+                    hashlib.sha256(rfc8785.dumps(body)).hexdigest() != sha256
+                    or any(
+                        body[field] != reference[field]
+                        for field in ("providerAgentId", "name", "version")
+                    )
                 ):
-                    raise ServiceFault("stored_contract_invalid")
-                return {"contractRef": reference, "body": body}
+                    failure = ServiceFault("stored_contract_invalid")
+            # Commit authenticated decreases even when this access is denied.
+            if failure is not None:
+                raise failure
+            return {"contractRef": reference, "body": body}
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
