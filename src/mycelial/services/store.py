@@ -244,6 +244,7 @@ class ControlStore:
                         ('control.event_sources',ARRAY['SELECT']),
                         ('control.identity_revocations',ARRAY['SELECT']),
                         ('control.membership_publishers',ARRAY['SELECT']),
+                        ('control.configuration_recipients',ARRAY['SELECT']),
                         ('control.membership_observations',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.membership_events',ARRAY['SELECT','INSERT']),
                         ('payload.safety_command_results',ARRAY['SELECT','INSERT']),
@@ -284,7 +285,8 @@ class ControlStore:
                         text("""
                             SELECT bool_or(has_table_privilege(current_user,t.name,o.operation))
                             FROM (VALUES ('control.storage_pressure'),('control.event_sources'),
-                                ('control.identity_revocations'),('control.membership_publishers'))
+                                ('control.identity_revocations'),('control.membership_publishers'),
+                                ('control.configuration_recipients'))
                                 AS t(name)
                             CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))
                                 AS o(operation)

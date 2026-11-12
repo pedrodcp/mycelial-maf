@@ -25,6 +25,7 @@ from mycelial.services.agent_configuration import load_agent_profile
 from mycelial.services.allocations import AllocationStore
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import AuthorityStore, LiveAuthority
+from mycelial.services.configuration_claims import ConfigurationClaimStore
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
 from mycelial.services.delivery import DeliveryStore
@@ -37,6 +38,7 @@ from mycelial.services.knowledge import KnowledgeStore
 from mycelial.services.membership_publisher import MembershipPublisher, load_publisher_profile
 from mycelial.services.network import NetworkStore
 from mycelial.services.network_client import NetworkClient
+from mycelial.services.network_configuration import NetworkConfigurationSourceFactory
 from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
@@ -350,6 +352,7 @@ def serve(settings: ServiceSettings) -> None:
     work = None
     workers = None
     publisher = None
+    configuration_sources = None
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
     try:
         store = ControlStore(pools, settings)
@@ -374,11 +377,16 @@ def serve(settings: ServiceSettings) -> None:
         runtime.startup()
         for name in ("uvicorn.error", "uvicorn.access", "uvicorn.asgi"):
             logging.getLogger(name).disabled = True
-        network = NetworkStore(store) if settings.kind == "network" else None
         if settings.membership_publisher_profile is not None:
-            publisher = MembershipPublisher(
-                store, load_publisher_profile(Path(settings.membership_publisher_profile))
-            )
+            publisher_profile = load_publisher_profile(Path(settings.membership_publisher_profile))
+            publisher = MembershipPublisher(store, publisher_profile)
+            if settings.kind == "network":
+                configuration_sources = NetworkConfigurationSourceFactory(store, publisher_profile)
+        network = (
+            NetworkStore(store, source_factory=configuration_sources)
+            if settings.kind == "network"
+            else None
+        )
         delivery = DeliveryStore(store) if settings.kind == "agent" else None
         authority_store = AuthorityStore(store) if settings.kind == "agent" else None
         authority = None
@@ -429,7 +437,7 @@ def serve(settings: ServiceSettings) -> None:
                 ),
                 launcher=launcher,
             )
-        retention = RetentionStore(store) if settings.kind == "agent" else None
+        retention = RetentionStore(store)
         capacity = IngressCapacity(log_descriptor=1)
         applications = (
             create_app(
@@ -450,6 +458,9 @@ def serve(settings: ServiceSettings) -> None:
                 work=work,
                 workers=workers,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
+                configuration_claims=ConfigurationClaimStore(store, authority)
+                if settings.kind == "agent"
+                else None,
                 allocations=AllocationStore(
                     GoalStore(store), authority, parents=work.remote if work else None
                 )
@@ -474,6 +485,9 @@ def serve(settings: ServiceSettings) -> None:
                 work=work,
                 workers=workers,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
+                configuration_claims=ConfigurationClaimStore(store, authority)
+                if settings.kind == "agent"
+                else None,
                 allocations=AllocationStore(
                     GoalStore(store), authority, parents=work.remote if work else None
                 )
@@ -501,6 +515,8 @@ def serve(settings: ServiceSettings) -> None:
             runtime.close()
         if publisher is not None:
             publisher.close()
+        if configuration_sources is not None:
+            configuration_sources.close()
         if workers is not None:
             workers.close()
         if work is not None:

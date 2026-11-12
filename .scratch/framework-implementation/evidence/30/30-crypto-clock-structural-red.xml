@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="2.601" timestamp="2026-11-12T11:11:26.514365+00:00" hostname="unknownea3567cc32ca.lan"><testcase classname="tests.integration.test_backup_crypto_cli" name="test_verification_finishing_after_expiry_returns_no_authenticated_result" time="0.179"><failure message="TypeError: verify_backup() got an unexpected keyword argument 'clock'">tests/integration/test_backup_crypto_cli.py:221: in test_verification_finishing_after_expiry_returns_no_authenticated_result
+    verify_backup(
+E   TypeError: verify_backup() got an unexpected keyword argument 'clock'</failure></testcase></testsuite></testsuites>

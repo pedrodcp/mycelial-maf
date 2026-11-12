@@ -22,6 +22,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.event_configuration_retention import EventSourceRetention
 from mycelial.services.history_retention import pin_history
 from mycelial.services.peer_access import require_peer
 from mycelial.services.settings import ServiceFault
@@ -97,21 +98,13 @@ class DeliveryStore:
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
                 sender = self._event_authorize(connection, identity, peer)
-                grant = connection.execute(
-                    text(
-                        "SELECT payload_schema FROM control.event_sources WHERE "
-                        "principal_id=:principal "
-                        "AND source_id=:source AND type_name=:name AND type_version=:version"
-                    ),
-                    {
-                        "principal": identity.principal_id,
-                        "source": event.source_id,
-                        "name": event.body["typeRef"]["name"],
-                        "version": event.body["typeRef"]["version"],
-                    },
-                ).scalar_one_or_none()
-                if grant is None:
-                    raise ServiceFault("forbidden", 403)
+                source = {
+                    "principal": identity.principal_id,
+                    "source": event.source_id,
+                    "name": event.body["typeRef"]["name"],
+                    "version": event.body["typeRef"]["version"],
+                }
+                grant = EventSourceRetention(self.store).schema(connection, source)
             # Expensive validation is outside the transaction and bounded separately.
             from mycelial.services.signal_events import validate_signal_source
 
@@ -127,19 +120,9 @@ class DeliveryStore:
                 self._event_authorize(connection, identity, peer)
                 if authority and permit:
                     authority.assert_current(connection, permit)
-                current = connection.execute(
-                    text(
-                        "SELECT payload_schema FROM control.event_sources WHERE "
-                        "principal_id=:principal "
-                        "AND source_id=:source AND type_name=:name AND type_version=:version"
-                    ),
-                    {
-                        "principal": identity.principal_id,
-                        "source": event.source_id,
-                        "name": event.body["typeRef"]["name"],
-                        "version": event.body["typeRef"]["version"],
-                    },
-                ).scalar_one_or_none()
+                # Source expiry/policy changes serialize with the actual receipt.
+                connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                current = EventSourceRetention(self.store).schema(connection, source)
                 if current != grant:
                     raise ServiceFault("forbidden", 403)
                 return self._receive(

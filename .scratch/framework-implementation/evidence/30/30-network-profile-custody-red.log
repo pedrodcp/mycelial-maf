@@ -1,0 +1,31 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 4 items
+
+tests/test_backup_profile.py .FFF                                        [100%]
+
+=================================== FAILURES ===================================
+_ test_network_backup_profile_uses_independent_configuration_credentials[assertionKeyFile] _
+tests/test_backup_profile.py:69: in test_network_backup_profile_uses_independent_configuration_credentials
+    with pytest.raises(ServiceFault, match="^invalid_backup_configuration$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+_ test_network_backup_profile_uses_independent_configuration_credentials[proofKeyFile] _
+tests/test_backup_profile.py:69: in test_network_backup_profile_uses_independent_configuration_credentials
+    with pytest.raises(ServiceFault, match="^invalid_backup_configuration$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+_ test_network_backup_profile_uses_independent_configuration_credentials[caFile] _
+tests/test_backup_profile.py:69: in test_network_backup_profile_uses_independent_configuration_credentials
+    with pytest.raises(ServiceFault, match="^invalid_backup_configuration$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+----- generated xml file: /private/tmp/30-network-profile-custody-red.xml ------
+=========================== short test summary info ============================
+FAILED tests/test_backup_profile.py::test_network_backup_profile_uses_independent_configuration_credentials[assertionKeyFile]
+FAILED tests/test_backup_profile.py::test_network_backup_profile_uses_independent_configuration_credentials[proofKeyFile]
+FAILED tests/test_backup_profile.py::test_network_backup_profile_uses_independent_configuration_credentials[caFile]
+========================= 3 failed, 1 passed in 2.31s ==========================

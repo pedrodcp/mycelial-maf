@@ -19,6 +19,7 @@ from mycelial.identity.models import IdentityUnavailable
 from mycelial.identity.storage import EphemeralCredentials, NativeCredentials
 from mycelial.services import (
     approval_cli,
+    backup_cli,
     goal_cli,
     knowledge_cli,
     network_cli,
@@ -115,12 +116,15 @@ def main() -> int:
     validation_cli.register(commands)
     retention_cli.register(commands)
     worker_cli.register(commands)
+    backup_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
         return 0
     if args.command in {"network", "membership", "capability"}:
         return network_cli.execute(args)
+    if args.command == "backup":
+        return backup_cli.execute(args)
     if args.command in {"serve", "database"}:
         try:
             if args.command == "serve":

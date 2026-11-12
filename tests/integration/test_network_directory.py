@@ -81,13 +81,16 @@ def test_administrator_admission_and_exact_published_contracts() -> None:
     from mycelial.services.network_client import NetworkClient
     from mycelial.services.pagination import DirectoryFilters
     from mycelial.services.settings import ServiceFault
+    from tools.authority_fixture import AuthorityFixture
+    from tools.directory_configuration_fixture import configure_directory_source
     from tools.identity_fixture import CLIENT_ID
 
-    fixture = NetworkFixture.start()
-    assert isinstance(fixture, NetworkFixture)
+    fixture = AuthorityFixture.start()
+    assert isinstance(fixture, AuthorityFixture)
+    configuration = None
     try:
         settings = fixture.provision_network()
-        fixture.run_network(settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+        network_container = fixture.run_network(settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
         tokens = ServiceTokenClient(
             CLIENT_ID,
             f"{fixture.issuer}/protocol/openid-connect/token",
@@ -141,19 +144,34 @@ def test_administrator_admission_and_exact_published_contracts() -> None:
                         admin.approve(UUID(fixture.agent_id), 1, "stale_review", command_id=uuid4())
                 finally:
                     admin.close()
+            configuration = configure_directory_source(
+                fixture,
+                settings,
+                network_container,
+                image=os.environ["MYCELIAL_SERVICE_IMAGE"],
+            )
+            settings = configuration.network_settings
             body = json.loads(Path("docs/contracts/v1/reference-applications.json").read_text())[
                 "capabilities"
             ][0]["body"]
             body["providerAgentId"] = fixture.agent_id
             definition = CapabilityDefinition.from_body(json.dumps(body).encode())
             publication = definition.publication()
-            assert agent.publish_capability(definition).publication() == publication
-            assert agent.publish_capability(definition).publication() == publication
+            configuration.register(definition)
+            publication_command = uuid4()
+            assert (
+                agent.publish_capability(definition, command_id=publication_command).publication()
+                == publication
+            )
+            assert (
+                agent.publish_capability(definition, command_id=publication_command).publication()
+                == publication
+            )
             changed = CapabilityDefinition.from_body(
                 json.dumps({**body, "description": "Changed same version"}).encode()
             )
             with pytest.raises(ServiceFault, match="conflict"):
-                agent.publish_capability(changed)
+                agent.publish_capability(changed, command_id=uuid4())
             observed = datetime.now(UTC).isoformat().replace("+00:00", "Z")
             command = uuid4()
             entry = agent.publish_endpoint(
@@ -231,6 +249,8 @@ def test_administrator_admission_and_exact_published_contracts() -> None:
             agent.close()
             tokens.close()
     finally:
+        if configuration is not None:
+            configuration.close()
         fixture.close()
 
 
@@ -255,6 +275,21 @@ def network_environment(directory_authority: NetworkFixture) -> Iterator[Network
     finally:
         fixture.docker("rm", "--force", "--volumes", container)
         fixture.containers.remove(container)
+
+
+@pytest.fixture
+def configuration_network_environment() -> Iterator[NetworkEnvironment]:
+    """Opt in to real source OIDC without changing denial-only network fixtures."""
+    from tools.authority_fixture import AuthorityFixture
+
+    fixture = AuthorityFixture.start()
+    assert isinstance(fixture, AuthorityFixture)
+    try:
+        settings = fixture.provision_network()
+        container = fixture.run_network(settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+        yield fixture, settings, container
+    finally:
+        fixture.close()
 
 
 def test_unapproved_members_cannot_assign_bindings_or_inspect_other_members(
@@ -400,7 +435,7 @@ def test_concurrent_enrollment_restart_and_uncertain_outage(
 
 
 def test_native_cli_admission_pagination_and_runtime_grants(
-    network_environment: NetworkEnvironment,
+    configuration_network_environment: NetworkEnvironment,
 ) -> None:
     import json
     import subprocess
@@ -411,6 +446,7 @@ def test_native_cli_admission_pagination_and_runtime_grants(
 
     from joserfc.jwk import ECKey
 
+    from mycelial.capabilities import CapabilityDefinition
     from mycelial.identity import ServiceTokenClient
     from mycelial.services.database import create_pool
     from mycelial.services.network_client import NetworkClient
@@ -418,9 +454,12 @@ def test_native_cli_admission_pagination_and_runtime_grants(
     from mycelial.services.pagination import DirectoryFilters
     from mycelial.services.settings import ServiceFault
     from mycelial.services.wire import PageRequest
+    from tools.authority_fixture import AuthorityFixture
+    from tools.directory_configuration_fixture import configure_directory_source
     from tools.identity_fixture import CLIENT_ID, write_private
 
-    fixture, settings, _ = network_environment
+    fixture, settings, network_container = configuration_network_environment
+    assert isinstance(fixture, AuthorityFixture)
     directory = fixture.directory / "cli"
     directory.mkdir(mode=0o700)
     assertion, proof = directory / "assertion.jwk", directory / "proof.jwk"
@@ -547,6 +586,10 @@ def test_native_cli_admission_pagination_and_runtime_grants(
                 )["revision"]
                 == 2
             )
+    configuration = configure_directory_source(
+        fixture, settings, network_container, image=os.environ["MYCELIAL_SERVICE_IMAGE"]
+    )
+    settings = configuration.network_settings
     tokens = ServiceTokenClient(
         CLIENT_ID,
         f"{fixture.issuer}/protocol/openid-connect/token",
@@ -587,7 +630,18 @@ def test_native_cli_admission_pagination_and_runtime_grants(
         )
         definition_file = directory / "definition.json"
         write_private(definition_file, json.dumps(body))
-        published = cli(["capability", "publish", *common, "--body", str(definition_file)])
+        configuration.register(CapabilityDefinition.from_body(json.dumps(body).encode()))
+        published = cli(
+            [
+                "capability",
+                "publish",
+                *common,
+                "--body",
+                str(definition_file),
+                "--command-id",
+                str(uuid4()),
+            ]
+        )
         reference = published["contractRef"]
         publication = {
             "commandId": str(uuid4()),
@@ -655,10 +709,11 @@ def test_native_cli_admission_pagination_and_runtime_grants(
     finally:
         sdk.close()
         tokens.close()
+        configuration.close()
 
 
 def test_publication_quota_is_per_authenticated_publisher(
-    network_environment: NetworkEnvironment,
+    configuration_network_environment: NetworkEnvironment,
 ) -> None:
     import json
     from pathlib import Path
@@ -672,9 +727,12 @@ def test_publication_quota_is_per_authenticated_publisher(
     from mycelial.services.database import create_pool
     from mycelial.services.network_client import NetworkClient
     from mycelial.services.settings import ServiceFault
+    from tools.authority_fixture import AuthorityFixture
+    from tools.directory_configuration_fixture import configure_directory_source
     from tools.identity_fixture import CLIENT_ID
 
-    fixture, settings, _ = network_environment
+    fixture, settings, network_container = configuration_network_environment
+    assert isinstance(fixture, AuthorityFixture)
     with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as client:
         for second in (False, True):
             enrolled = fixture.agent_request(
@@ -711,6 +769,21 @@ def test_publication_quota_is_per_authenticated_publisher(
                     },
                 )
                 assert approved.status_code == 200
+    configuration = configure_directory_source(
+        fixture, settings, network_container, image=os.environ["MYCELIAL_SERVICE_IMAGE"]
+    )
+    try:
+        other_configuration = configure_directory_source(
+            fixture,
+            configuration.network_settings,
+            configuration.network_container,
+            image=os.environ["MYCELIAL_SERVICE_IMAGE"],
+            second=True,
+        )
+    except BaseException:
+        configuration.close()
+        raise
+    settings = other_configuration.network_settings
     tokens = ServiceTokenClient(
         CLIENT_ID,
         f"{fixture.issuer}/protocol/openid-connect/token",
@@ -729,35 +802,48 @@ def test_publication_quota_is_per_authenticated_publisher(
         # Seventeen ~960-KiB bodies fit the specified 16-MiB payload allowance;
         # the eighteenth cannot. Exercise real serialized sizes, not DB counters.
         first = None
+        first_command = None
         with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as client:
             for version in range(1, 18):
                 body["version"] = str(version)
                 definition = CapabilityDefinition.from_body(json.dumps(body).encode())
+                configuration.register(definition)
+                command = uuid4()
                 result = fixture.agent_request(
                     client,
                     settings,
                     "POST",
                     "capabilities",
-                    dict[str, Any](definition.publication()),
+                    {"commandId": str(command), "publication": dict(definition.publication())},
                 )
                 assert result.status_code == 200, f"publication {version}: {result.status_code}"
                 assert result.json()["contractRef"]["sha256"] == definition.sha256
                 if first is None:
                     first = definition
+                    first_command = command
         body["version"] = "18"
+        eighteenth = CapabilityDefinition.from_body(json.dumps(body).encode())
+        configuration.register(eighteenth)
         with pytest.raises(ServiceFault, match="rate_limited"):
-            sdk.publish_capability(CapabilityDefinition.from_body(json.dumps(body).encode()))
-        assert first is not None
-        assert sdk.publish_capability(first).sha256 == first.sha256
+            sdk.publish_capability(eighteenth, command_id=uuid4())
+        assert first is not None and first_command is not None
+        assert sdk.publish_capability(first, command_id=first_command).sha256 == first.sha256
         small = json.loads(Path("docs/contracts/v1/reference-applications.json").read_text())[
             "capabilities"
         ][0]["body"]
         small.update(providerAgentId=fixture.second_agent_id, name="another-publisher")
-        other = CapabilityDefinition.from_body(json.dumps(small).encode()).publication()
+        other_definition = CapabilityDefinition.from_body(json.dumps(small).encode())
+        other_configuration.register(other_definition)
+        other = other_definition.publication()
         with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as client:
             assert (
                 fixture.agent_request(
-                    client, settings, "POST", "capabilities", dict[str, Any](other), second=True
+                    client,
+                    settings,
+                    "POST",
+                    "capabilities",
+                    {"commandId": str(uuid4()), "publication": dict(other)},
+                    second=True,
                 ).status_code
                 == 200
             )
@@ -781,10 +867,14 @@ def test_publication_quota_is_per_authenticated_publisher(
                     {"principal": UUID(fixture.agent_principal_id)},
                 )
             small.update(providerAgentId=fixture.agent_id, name="control-limit")
+            control_limited = CapabilityDefinition.from_body(json.dumps(small).encode())
+            configuration.register(control_limited)
             with pytest.raises(ServiceFault, match="rate_limited"):
-                sdk.publish_capability(CapabilityDefinition.from_body(json.dumps(small).encode()))
+                sdk.publish_capability(control_limited, command_id=uuid4())
         finally:
             engine.dispose()
     finally:
         sdk.close()
         tokens.close()
+        other_configuration.close()
+        configuration.close()

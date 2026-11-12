@@ -463,7 +463,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CapabilityPublication"
+                "$ref": "#/components/schemas/CapabilityPublicationRequest"
               }
             }
           }
@@ -3733,6 +3733,118 @@
           }
         ]
       }
+    },
+    "/v1/agents/{agentId}/configuration-claims": {
+      "post": {
+        "operationId": "claimConfiguration",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "network:configuration:claim",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigurationClaimRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigurationClaimRequest"
+              }
+            }
+          }
+        },
+        "x-mycelial-listener": "control"
+      }
+    },
+    "/v1/agents/{agentId}/configuration-claims/retention": {
+      "post": {
+        "operationId": "readConfigurationRetention",
+        "security": [
+          {
+            "DPoP": []
+          }
+        ],
+        "x-mycelial-audience": "peer",
+        "x-mycelial-scope": "network:configuration:claim",
+        "responses": {
+          "200": {
+            "description": "Recorded response; resource semantics and authority still apply.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigurationRetentionRecord"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigurationRetentionRequest"
+              }
+            }
+          }
+        },
+        "x-mycelial-listener": "control"
+      }
     }
   },
   "components": {
@@ -3919,6 +4031,21 @@
       },
       "DeletionReportPage": {
         "$ref": "./protocol.schema.json#/$defs/DeletionReportPage"
+      },
+      "ConfigurationClaimRequest": {
+        "$ref": "./protocol.schema.json#/$defs/ConfigurationClaimRequest"
+      },
+      "ConfigurationClaimRecord": {
+        "$ref": "./protocol.schema.json#/$defs/ConfigurationClaimRecord"
+      },
+      "CapabilityPublicationRequest": {
+        "$ref": "./protocol.schema.json#/$defs/CapabilityPublicationRequest"
+      },
+      "ConfigurationRetentionRequest": {
+        "$ref": "./protocol.schema.json#/$defs/ConfigurationRetentionRequest"
+      },
+      "ConfigurationRetentionRecord": {
+        "$ref": "./protocol.schema.json#/$defs/ConfigurationRetentionRecord"
       }
     },
     "securitySchemes": {

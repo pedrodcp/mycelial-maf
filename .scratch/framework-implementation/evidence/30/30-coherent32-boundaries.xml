@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="7" time="316.808" timestamp="2026-11-12T14:10:53.714161+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_network_configuration_receiver" name="test_registered_owner_configuration_is_published_through_distinct_network_identity" time="62.845" /><testcase classname="tests.integration.test_configuration_backup_identity_postgres" name="test_owner_registers_separate_backup_identity_without_publication_or_membership_authority" time="54.680" /><testcase classname="tests.integration.test_control_backup_export_postgres" name="test_network_metadata_export_preserves_identity_pins_without_copying_capability_body" time="49.494" /><testcase classname="tests.integration.test_control_backup_export_postgres" name="test_export_capture_watermark_does_not_postdate_its_database_transaction" time="0.929" /><testcase classname="tests.integration.test_backup_jobs_cli" name="test_operator_status_persists_failed_attempt_without_claiming_old_copy_meets_rpo" time="53.830" /><testcase classname="tests.integration.test_backup_storage_postgres" name="test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup" time="47.280"><failure message="TypeError: create_backup() got an unexpected keyword argument 'storage_budget_bytes'">tests/integration/test_backup_storage_postgres.py:65: in test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup
+    first = create()
+            ^^^^^^^^
+tests/integration/test_backup_storage_postgres.py:55: in create
+    return create_backup(
+E   TypeError: create_backup() got an unexpected keyword argument 'storage_budget_bytes'</failure></testcase><testcase classname="tests.integration.test_network_retention_postgres" name="test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget" time="46.665"><failure message="mycelial.services.settings.ServiceFault: invalid_request">tests/integration/test_network_retention_postgres.py:73: in test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget
+    network.manage(
+.venv/lib/python3.14/site-packages/mycelial/services/network.py:205: in manage
+    body = _body(content, "MembershipCommand")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/network.py:44: in _body
+    validate_record(schema, value)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase></testsuite></testsuites>

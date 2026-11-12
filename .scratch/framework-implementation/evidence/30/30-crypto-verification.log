@@ -1,0 +1,17 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collecting ... collected 6 items
+
+tests/integration/test_backup_crypto_cli.py::test_operator_verifies_owner_authenticated_ciphertext PASSED [ 16%]
+tests/integration/test_backup_crypto_cli.py::test_operator_rejects_signature_from_a_key_outside_independent_trust PASSED [ 33%]
+tests/integration/test_backup_crypto_cli.py::test_operator_rejects_corrupted_ciphertext PASSED [ 50%]
+tests/integration/test_backup_crypto_cli.py::test_operator_rejects_expired_owner_signed_backup PASSED [ 66%]
+tests/integration/test_backup_crypto_cli.py::test_operator_rejects_symlinked_archive_object PASSED [ 83%]
+tests/integration/test_backup_crypto_cli.py::test_operator_rejects_backup_for_another_configured_authority PASSED [100%]
+
+--------- generated xml file: /private/tmp/30-crypto-verification.xml ----------
+============================== 6 passed in 12.96s ==============================

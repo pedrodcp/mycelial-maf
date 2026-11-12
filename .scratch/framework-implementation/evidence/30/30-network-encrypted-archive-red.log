@@ -1,0 +1,32 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+tests/integration/test_network_backup_export_postgres.py:243: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    created = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:255: in create_backup
+    index = write_configuration_index(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_configuration.py:145: in write_configuration_index
+    raise ServiceFault("invalid_backup_bindings", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_backup_bindings
+
+
+=================================== FAILURES ===================================
+_ test_network_export_obtains_fresh_backup_claim_before_copying_known_capability _
+tests/integration/test_network_backup_export_postgres.py:243: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    created = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:255: in create_backup
+    index = write_configuration_index(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_configuration.py:145: in write_configuration_index
+    raise ServiceFault("invalid_backup_bindings", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_backup_bindings
+-------- generated xml file: /tmp/30-network-encrypted-archive-red.xml ---------
+=========================== short test summary info ============================
+FAILED tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+============================== 1 failed in 57.89s ==============================

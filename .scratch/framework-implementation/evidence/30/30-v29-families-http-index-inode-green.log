@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_control_backup_export_postgres.py::test_control_families_preserve_safety_state_without_private_json_values PASSED
+tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution PASSED
+tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening PASSED
+tests/integration/test_backup_creation_postgres.py::test_creation_executes_inspected_age_inode_after_path_replacement PASSED
+
+----- generated xml file: /tmp/30-v29-families-http-index-inode-green.xml ------
+======================== 4 passed in 191.93s (0:03:11) =========================

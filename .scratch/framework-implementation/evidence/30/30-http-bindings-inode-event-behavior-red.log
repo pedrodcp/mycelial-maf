@@ -1,0 +1,77 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+tests/integration/test_configuration_claims_postgres.py:242: in test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+    result = client.claim(case.request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/configuration_claim_client.py:51: in claim
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: not_found
+
+tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening
+tests/integration/test_backup_configuration_verification_postgres.py:45: in test_configuration_backup_verification_obeys_current_operator_shortening
+    settings = BackupSettings(
+E   TypeError: mycelial.services.backup_settings.BackupSettings() got multiple values for keyword argument 'configuration_database'
+
+tests/integration/test_backup_creation_postgres.py::test_creation_executes_inspected_age_inode_after_path_replacement FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_creation_postgres.py::test_creation_executes_inspected_age_inode_after_path_replacement
+tests/integration/test_backup_creation_postgres.py:232: in test_creation_executes_inspected_age_inode_after_path_replacement
+    result = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:189: in create_backup
+    raise ServiceFault("backup_encryption_failed")
+E   mycelial.services.settings.ServiceFault: backup_encryption_failed
+
+tests/integration/test_configuration_retention_postgres.py::test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_retention_postgres.py::test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed
+tests/integration/test_configuration_retention_postgres.py:496: in test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed
+    with pytest.raises(ServiceFault, match="configuration_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'configuration_expired'
+E     Actual message: 'invalid_request'
+
+
+=================================== FAILURES ===================================
+_ test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution _
+tests/integration/test_configuration_claims_postgres.py:242: in test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+    result = client.claim(case.request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/configuration_claim_client.py:51: in claim
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: not_found
+___ test_configuration_backup_verification_obeys_current_operator_shortening ___
+tests/integration/test_backup_configuration_verification_postgres.py:45: in test_configuration_backup_verification_obeys_current_operator_shortening
+    settings = BackupSettings(
+E   TypeError: mycelial.services.backup_settings.BackupSettings() got multiple values for keyword argument 'configuration_database'
+______ test_creation_executes_inspected_age_inode_after_path_replacement _______
+tests/integration/test_backup_creation_postgres.py:232: in test_creation_executes_inspected_age_inode_after_path_replacement
+    result = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:189: in create_backup
+    raise ServiceFault("backup_encryption_failed")
+E   mycelial.services.settings.ServiceFault: backup_encryption_failed
+_ test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed _
+tests/integration/test_configuration_retention_postgres.py:496: in test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed
+    with pytest.raises(ServiceFault, match="configuration_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'configuration_expired'
+E     Actual message: 'invalid_request'
+---- generated xml file: /tmp/30-http-bindings-inode-event-behavior-red.xml ----
+=========================== short test summary info ============================
+FAILED tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution
+FAILED tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening
+FAILED tests/integration/test_backup_creation_postgres.py::test_creation_executes_inspected_age_inode_after_path_replacement
+FAILED tests/integration/test_configuration_retention_postgres.py::test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed
+======================== 4 failed in 191.37s (0:03:11) =========================

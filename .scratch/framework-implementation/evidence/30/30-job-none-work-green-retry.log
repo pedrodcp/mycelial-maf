@@ -1,0 +1,16 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[snapshot_sdk] PASSED
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[scheduled_job] PASSED
+tests/integration/test_configuration_retention_postgres.py::test_unconfigured_policy_does_not_postpone_known_event_schema_cleanup PASSED
+tests/integration/test_network_retention_postgres.py::test_unconfigured_policy_does_not_postpone_known_network_copy_cleanup PASSED
+tests/integration/test_work_postgres.py::test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input PASSED
+
+- generated xml file: /tmp/30-network-job-green-event-network-unset-work-red.xml -
+======================== 5 passed in 252.72s (0:04:12) =========================

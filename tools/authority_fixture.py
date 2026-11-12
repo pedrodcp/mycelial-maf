@@ -45,9 +45,17 @@ class AuthorityFixture(NetworkFixture):
                 "attributes": {"include.in.token.scope": "true"},
             }
         )
+        realm["clientScopes"].append(
+            {
+                "name": "network:configuration:claim",
+                "protocol": "openid-connect",
+                "attributes": {"include.in.token.scope": "true"},
+            }
+        )
         publisher = client_config(PUBLISHER_CLIENT, self.publisher_key, framework=True)
         publisher["id"] = "00000000-0000-4000-8000-000000000352"
         publisher["defaultClientScopes"] = ["network:membership:publish"]
+        publisher["optionalClientScopes"] = ["network:configuration:claim"]
         for mapper in publisher["protocolMappers"]:
             if mapper["protocolMapper"] == "oidc-audience-mapper":
                 mapper["config"]["included.custom.audience"] = PEER_AUDIENCE

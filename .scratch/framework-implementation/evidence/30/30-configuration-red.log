@@ -1,0 +1,27 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_configuration_retention_postgres.py::test_registered_policy_expires_at_original_operator_configuration_bound FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_retention_postgres.py::test_registered_policy_expires_at_original_operator_configuration_bound
+tests/integration/test_configuration_retention_postgres.py:49: in test_registered_policy_expires_at_original_operator_configuration_bound
+    with pytest.raises(ServiceFault, match="configuration_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+
+
+=================================== FAILURES ===================================
+___ test_registered_policy_expires_at_original_operator_configuration_bound ____
+tests/integration/test_configuration_retention_postgres.py:49: in test_registered_policy_expires_at_original_operator_configuration_bound
+    with pytest.raises(ServiceFault, match="configuration_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+-------------- generated xml file: /tmp/30-configuration-red.xml ---------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_configuration_retention_postgres.py::test_registered_policy_expires_at_original_operator_configuration_bound
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 49.27s ==============================

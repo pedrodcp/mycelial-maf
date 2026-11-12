@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_control_backup_export_postgres.py::test_operator_export_streams_bound_configuration_and_denies_private_base_tables FAILED
+QUALIFICATION FAILURE: tests/integration/test_control_backup_export_postgres.py::test_operator_export_streams_bound_configuration_and_denies_private_base_tables
+tests/integration/test_control_backup_export_postgres.py:41: in test_operator_export_streams_bound_configuration_and_denies_private_base_tables
+    from mycelial.services.backup_exporter_operator import provision_backup_exporter
+E   ModuleNotFoundError: No module named 'mycelial.services.backup_exporter_operator'
+
+
+=================================== FAILURES ===================================
+_ test_operator_export_streams_bound_configuration_and_denies_private_base_tables _
+tests/integration/test_control_backup_export_postgres.py:41: in test_operator_export_streams_bound_configuration_and_denies_private_base_tables
+    from mycelial.services.backup_exporter_operator import provision_backup_exporter
+E   ModuleNotFoundError: No module named 'mycelial.services.backup_exporter_operator'
+----------- generated xml file: /tmp/30-exporter-structural-red.xml ------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_control_backup_export_postgres.py::test_operator_export_streams_bound_configuration_and_denies_private_base_tables
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 46.90s ==============================

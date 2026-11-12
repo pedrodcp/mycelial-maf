@@ -1,0 +1,2 @@
+Validation-only executable path substitution; no service installation or runtime isolation claim.
+verifyExit=0

@@ -1,0 +1,104 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 8 items
+
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[null] FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[null]
+tests/integration/test_network_configuration_sql.py:194: in test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches
+    with pytest.raises(DBAPIError) as rejected:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE DBAPIError
+
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[zero] SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_batch'}
+PASSED
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[above-64] FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[above-64]
+tests/integration/test_network_configuration_sql.py:194: in test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches
+    with pytest.raises(DBAPIError) as rejected:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE DBAPIError
+
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_reclaims_only_original_publisher_quota_once FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_configuration_sql.py::test_network_cleanup_reclaims_only_original_publisher_quota_once
+tests/integration/test_network_configuration_sql.py:237: in test_network_cleanup_reclaims_only_original_publisher_quota_once
+    assert after[case.publisher] == before[case.publisher] - case.payload_size
+E   AssertionError: assert 810 == (810 - 397)
+E    +  where 397 = NetworkSQLCase(pools=<mycelial.services.database.DatabasePools object at 0xf4e5ac86e7b0>, operator=Engine(postgresql+psycopg://fixture_admin:***@localhost:40407/network_cca90bba11a0?sslmode=verify-full&sslrootcert=%2Ftmp%2Fmycelial-identity-w5ru70hl%2Ftls.crt), settings=ServiceSettings(version=1, kind='network', instance_id='00000000-0000-4000-8000-000000000400', owner_id=None, network_id='00000000-0000-4000-8000-000000000400', public_origin='https://localhost:33019/', control_origin='https://localhost:36631/', control_port=36631, listen_host='127.0.0.1', listen_port=33019, tls_certificate='/tmp/mycelial-identity-w5ru70hl/tls.crt', tls_private_key='/tmp/mycelial-identity-w5ru70hl/cca90bba11a0.key', profile='trusted_process', database=DatabaseSettings(host='localhost', port=40407, name='network_cca90bba11a0', role='runtime_cca90bba11a0', password_file='/tmp/mycelial-identity-w5ru70hl/cca90bba11a0.runtime.password', ca_file='/tmp/mycelial-identity-w5ru70hl/tls.crt'), trusts=[TrustSettings(issuer='https://localhost:41271/realms/mycelial-identity-compat', jwks_uri='https://localhost:41271/realms/mycelial-identity-compat/protocol/openid-connect/certs', audiences=['mycelial:network:compat'], ca_file='/tmp/mycelial-identity-w5ru70hl/tls.crt', peer_audience=None)], network_origin=None, network_issuer=None, network_agent_profile=None, network_ca_file=None, membership_publisher_profile=None, peer_agent_profile=None, work_contract_profile=None, worker_catalog=None, launcher_connection=None, artifact_volume=None, input_retention_seconds=86400, result_retention_seconds=604800, knowledge_retention_seconds=604800, history_retention_seconds=2592000, configuration_retention_seconds=3600, peer_issuer=None, peer_authorities={}, peer_ca_file=None), publisher=UUID('00000000-0000-4000-8000-000000000312'), replacement=UUID('00000000-0000-4000-8000-000000000313'), recipient=UUID('00000000-0000-4000-8000-000000000311'), agent=UUID('00000000-0000-4000-8000-000000000402'), payload_size=397).payload_size
+
+tests/integration/test_backup_storage_postgres.py::test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_storage_postgres.py::test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup
+tests/integration/test_backup_storage_postgres.py:74: in test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup
+    with pytest.raises(ServiceFault, match="^backup_storage_budget_exceeded$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+
+tests/integration/test_network_retention_postgres.py::test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_retention_postgres.py::test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget
+tests/integration/test_network_retention_postgres.py:174: in test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget
+    assert first_batch.get("networkId") == settings.network_id
+E   AssertionError: assert None == '00000000-0000-4000-8000-000000000400'
+E    +  where None = <built-in method get of dict object at 0xf4e5abbed5c0>('networkId')
+E    +    where <built-in method get of dict object at 0xf4e5abbed5c0> = {'agentId': '00000000-0000-4000-8000-000000000400', 'generatedAt': '2026-11-12T14:19:52.767187Z', 'state': 'ready', 'truncated': False, ...}.get
+E    +  and   '00000000-0000-4000-8000-000000000400' = ServiceSettings(version=1, kind='network', instance_id='00000000-0000-4000-8000-000000000400', owner_id=None, network_id='00000000-0000-4000-8000-000000000400', public_origin='https://localhost:56321/', control_origin='https://localhost:35677/', control_port=35677, listen_host='127.0.0.1', listen_port=56321, tls_certificate='/tmp/mycelial-identity-6og18tl5/tls.crt', tls_private_key='/tmp/mycelial-identity-6og18tl5/dacdfddc2dc6.key', profile='trusted_process', database=DatabaseSettings(host='localhost', port=38567, name='network_dacdfddc2dc6', role='runtime_dacdfddc2dc6', password_file='/tmp/mycelial-identity-6og18tl5/dacdfddc2dc6.runtime.password', ca_file='/tmp/mycelial-identity-6og18tl5/tls.crt'), trusts=[TrustSettings(issuer='https://localhost:51763/realms/mycelial-identity-compat', jwks_uri='https://localhost:51763/realms/mycelial-identity-compat/protocol/openid-connect/certs', audiences=['mycelial:network:compat'], ca_file='/tmp/mycelial-identity-6og18tl5/tls.crt', peer_audience=None)], network_origin=None, network_issuer=None, network_agent_profile=None, network_ca_file=None, membership_publisher_profile=None, peer_agent_profile=None, work_contract_profile=None, worker_catalog=None, launcher_connection=None, artifact_volume=None, input_retention_seconds=86400, result_retention_seconds=604800, knowledge_retention_seconds=604800, history_retention_seconds=60, configuration_retention_seconds=60, peer_issuer=None, peer_authorities={}, peer_ca_file=None).network_id
+
+tests/integration/test_configuration_backup_identity_postgres.py::test_separate_backup_oidc_client_claims_only_backup_and_cannot_publish_membership PASSED
+tests/integration/test_backup_jobs_cli.py::test_host_backup_round_runs_registered_profiles_through_installed_cli FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_jobs_cli.py::test_host_backup_round_runs_registered_profiles_through_installed_cli
+tests/integration/test_backup_jobs_cli.py:191: in test_host_backup_round_runs_registered_profiles_through_installed_cli
+    assert completed.returncode == 0, completed.stderr
+E   AssertionError: usage: mycelial backup [-h] {create,status,verify} ...
+E     mycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')
+E     
+E   assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'run', '--profiles-dir', '/tmp/pytest-of-pepinhei/pytest-142/test_host_backup_round_runs_re0/profiles'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,status,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')\n").returncode
+
+
+=================================== FAILURES ===================================
+___ test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[null] ____
+tests/integration/test_network_configuration_sql.py:194: in test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches
+    with pytest.raises(DBAPIError) as rejected:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE DBAPIError
+_ test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[above-64] __
+tests/integration/test_network_configuration_sql.py:194: in test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches
+    with pytest.raises(DBAPIError) as rejected:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE DBAPIError
+_______ test_network_cleanup_reclaims_only_original_publisher_quota_once _______
+tests/integration/test_network_configuration_sql.py:237: in test_network_cleanup_reclaims_only_original_publisher_quota_once
+    assert after[case.publisher] == before[case.publisher] - case.payload_size
+E   AssertionError: assert 810 == (810 - 397)
+E    +  where 397 = NetworkSQLCase(pools=<mycelial.services.database.DatabasePools object at 0xf4e5ac86e7b0>, operator=Engine(postgresql+psycopg://fixture_admin:***@localhost:40407/network_cca90bba11a0?sslmode=verify-full&sslrootcert=%2Ftmp%2Fmycelial-identity-w5ru70hl%2Ftls.crt), settings=ServiceSettings(version=1, kind='network', instance_id='00000000-0000-4000-8000-000000000400', owner_id=None, network_id='00000000-0000-4000-8000-000000000400', public_origin='https://localhost:33019/', control_origin='https://localhost:36631/', control_port=36631, listen_host='127.0.0.1', listen_port=33019, tls_certificate='/tmp/mycelial-identity-w5ru70hl/tls.crt', tls_private_key='/tmp/mycelial-identity-w5ru70hl/cca90bba11a0.key', profile='trusted_process', database=DatabaseSettings(host='localhost', port=40407, name='network_cca90bba11a0', role='runtime_cca90bba11a0', password_file='/tmp/mycelial-identity-w5ru70hl/cca90bba11a0.runtime.password', ca_file='/tmp/mycelial-identity-w5ru70hl/tls.crt'), trusts=[TrustSettings(issuer='https://localhost:41271/realms/mycelial-identity-compat', jwks_uri='https://localhost:41271/realms/mycelial-identity-compat/protocol/openid-connect/certs', audiences=['mycelial:network:compat'], ca_file='/tmp/mycelial-identity-w5ru70hl/tls.crt', peer_audience=None)], network_origin=None, network_issuer=None, network_agent_profile=None, network_ca_file=None, membership_publisher_profile=None, peer_agent_profile=None, work_contract_profile=None, worker_catalog=None, launcher_connection=None, artifact_volume=None, input_retention_seconds=86400, result_retention_seconds=604800, knowledge_retention_seconds=604800, history_retention_seconds=2592000, configuration_retention_seconds=3600, peer_issuer=None, peer_authorities={}, peer_ca_file=None), publisher=UUID('00000000-0000-4000-8000-000000000312'), replacement=UUID('00000000-0000-4000-8000-000000000313'), recipient=UUID('00000000-0000-4000-8000-000000000311'), agent=UUID('00000000-0000-4000-8000-000000000402'), payload_size=397).payload_size
+_ test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup _
+tests/integration/test_backup_storage_postgres.py:74: in test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup
+    with pytest.raises(ServiceFault, match="^backup_storage_budget_exceeded$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+_ test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget _
+tests/integration/test_network_retention_postgres.py:174: in test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget
+    assert first_batch.get("networkId") == settings.network_id
+E   AssertionError: assert None == '00000000-0000-4000-8000-000000000400'
+E    +  where None = <built-in method get of dict object at 0xf4e5abbed5c0>('networkId')
+E    +    where <built-in method get of dict object at 0xf4e5abbed5c0> = {'agentId': '00000000-0000-4000-8000-000000000400', 'generatedAt': '2026-11-12T14:19:52.767187Z', 'state': 'ready', 'truncated': False, ...}.get
+E    +  and   '00000000-0000-4000-8000-000000000400' = ServiceSettings(version=1, kind='network', instance_id='00000000-0000-4000-8000-000000000400', owner_id=None, network_id='00000000-0000-4000-8000-000000000400', public_origin='https://localhost:56321/', control_origin='https://localhost:35677/', control_port=35677, listen_host='127.0.0.1', listen_port=56321, tls_certificate='/tmp/mycelial-identity-6og18tl5/tls.crt', tls_private_key='/tmp/mycelial-identity-6og18tl5/dacdfddc2dc6.key', profile='trusted_process', database=DatabaseSettings(host='localhost', port=38567, name='network_dacdfddc2dc6', role='runtime_dacdfddc2dc6', password_file='/tmp/mycelial-identity-6og18tl5/dacdfddc2dc6.runtime.password', ca_file='/tmp/mycelial-identity-6og18tl5/tls.crt'), trusts=[TrustSettings(issuer='https://localhost:51763/realms/mycelial-identity-compat', jwks_uri='https://localhost:51763/realms/mycelial-identity-compat/protocol/openid-connect/certs', audiences=['mycelial:network:compat'], ca_file='/tmp/mycelial-identity-6og18tl5/tls.crt', peer_audience=None)], network_origin=None, network_issuer=None, network_agent_profile=None, network_ca_file=None, membership_publisher_profile=None, peer_agent_profile=None, work_contract_profile=None, worker_catalog=None, launcher_connection=None, artifact_volume=None, input_retention_seconds=86400, result_retention_seconds=604800, knowledge_retention_seconds=604800, history_retention_seconds=60, configuration_retention_seconds=60, peer_issuer=None, peer_authorities={}, peer_ca_file=None).network_id
+____ test_host_backup_round_runs_registered_profiles_through_installed_cli _____
+tests/integration/test_backup_jobs_cli.py:191: in test_host_backup_round_runs_registered_profiles_through_installed_cli
+    assert completed.returncode == 0, completed.stderr
+E   AssertionError: usage: mycelial backup [-h] {create,status,verify} ...
+E     mycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')
+E     
+E   assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'run', '--profiles-dir', '/tmp/pytest-of-pepinhei/pytest-142/test_host_backup_round_runs_re0/profiles'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,status,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'run' (choose from 'create', 'status', 'verify')\n").returncode
+------------ generated xml file: /tmp/30-cleanup-oidc-host-red.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[null]
+FAILED tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[above-64]
+FAILED tests/integration/test_network_configuration_sql.py::test_network_cleanup_reclaims_only_original_publisher_quota_once
+FAILED tests/integration/test_backup_storage_postgres.py::test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup
+FAILED tests/integration/test_network_retention_postgres.py::test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget
+FAILED tests/integration/test_backup_jobs_cli.py::test_host_backup_round_runs_registered_profiles_through_installed_cli
+=================== 6 failed, 2 passed in 255.01s (0:04:15) ====================

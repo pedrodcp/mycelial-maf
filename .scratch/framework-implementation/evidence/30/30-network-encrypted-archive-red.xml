@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="57.894" timestamp="2026-11-12T14:58:55.621345+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_network_backup_export_postgres" name="test_network_export_obtains_fresh_backup_claim_before_copying_known_capability" time="56.977"><failure message="mycelial.services.settings.ServiceFault: invalid_backup_bindings">tests/integration/test_network_backup_export_postgres.py:243: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    created = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:255: in create_backup
+    index = write_configuration_index(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_configuration.py:145: in write_configuration_index
+    raise ServiceFault("invalid_backup_bindings", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_backup_bindings</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,39 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_configuration_retention_postgres.py::test_reconfigured_period_after_unconfigured_interval_cannot_revive_a_policy FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_retention_postgres.py::test_reconfigured_period_after_unconfigured_interval_cannot_revive_a_policy
+tests/integration/test_configuration_retention_postgres.py:151: in test_reconfigured_period_after_unconfigured_interval_cannot_revive_a_policy
+    with pytest.raises(ServiceFault, match="configuration_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+
+tests/integration/test_configuration_retention_postgres.py::test_local_shortening_requires_operator_sync_and_cannot_later_revive_content FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_retention_postgres.py::test_local_shortening_requires_operator_sync_and_cannot_later_revive_content
+tests/integration/test_configuration_retention_postgres.py:174: in test_local_shortening_requires_operator_sync_and_cannot_later_revive_content
+    with pytest.raises(ServiceFault, match="configuration_policy_sync_required") as read:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+
+
+=================================== FAILURES ===================================
+_ test_reconfigured_period_after_unconfigured_interval_cannot_revive_a_policy __
+tests/integration/test_configuration_retention_postgres.py:151: in test_reconfigured_period_after_unconfigured_interval_cannot_revive_a_policy
+    with pytest.raises(ServiceFault, match="configuration_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+_ test_local_shortening_requires_operator_sync_and_cannot_later_revive_content _
+tests/integration/test_configuration_retention_postgres.py:174: in test_local_shortening_requires_operator_sync_and_cannot_later_revive_content
+    with pytest.raises(ServiceFault, match="configuration_policy_sync_required") as read:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+--------- generated xml file: /tmp/30-configuration-monotonic-red.xml ----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_configuration_retention_postgres.py::test_reconfigured_period_after_unconfigured_interval_cannot_revive_a_policy
+FAILED tests/integration/test_configuration_retention_postgres.py::test_local_shortening_requires_operator_sync_and_cannot_later_revive_content
+============================== 2 failed in 46.52s ==============================

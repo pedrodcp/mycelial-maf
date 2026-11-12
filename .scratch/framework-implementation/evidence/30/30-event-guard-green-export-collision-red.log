@@ -1,0 +1,80 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_configuration_retention_postgres.py::test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed SQL_DIAGNOSTIC {'state': '22001', 'table': None, 'column': None, 'constraint': None, 'message': 'value too long for type character varying(32)'}
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_retention_postgres.py::test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed
+tests/integration/test_configuration_retention_postgres.py:483: in test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed
+    delivery, identity, pools, operator = prepare(
+tests/integration/test_delivery_postgres.py:45: in prepare
+    settings, migrator = fixture.provision(suffix, agent=uuid4().int, network=uuid4().int)
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/service_fixture.py:210: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed
+
+tests/integration/test_control_backup_export_postgres.py::test_event_source_configuration_export_requires_original_bound_and_excludes_legacy_schema SQL_DIAGNOSTIC {'state': '22001', 'table': None, 'column': None, 'constraint': None, 'message': 'value too long for type character varying(32)'}
+ERROR
+QUALIFICATION FAILURE: tests/integration/test_control_backup_export_postgres.py::test_event_source_configuration_export_requires_original_bound_and_excludes_legacy_schema
+tests/integration/test_policy_postgres.py:66: in environment
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:210: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed
+
+tests/integration/test_backup_creation_postgres.py::test_failed_creation_preserves_foreign_object_that_won_temporary_name_collision SQL_DIAGNOSTIC {'state': '22001', 'table': None, 'column': None, 'constraint': None, 'message': 'value too long for type character varying(32)'}
+ERROR
+QUALIFICATION FAILURE: tests/integration/test_backup_creation_postgres.py::test_failed_creation_preserves_foreign_object_that_won_temporary_name_collision
+tests/integration/test_policy_postgres.py:66: in environment
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:210: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed
+
+
+==================================== ERRORS ====================================
+_ ERROR at setup of test_event_source_configuration_export_requires_original_bound_and_excludes_legacy_schema _
+tests/integration/test_policy_postgres.py:66: in environment
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:210: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed
+_ ERROR at setup of test_failed_creation_preserves_foreign_object_that_won_temporary_name_collision _
+tests/integration/test_policy_postgres.py:66: in environment
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:210: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed
+=================================== FAILURES ===================================
+_ test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed _
+tests/integration/test_configuration_retention_postgres.py:483: in test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed
+    delivery, identity, pools, operator = prepare(
+tests/integration/test_delivery_postgres.py:45: in prepare
+    settings, migrator = fixture.provision(suffix, agent=uuid4().int, network=uuid4().int)
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/service_fixture.py:210: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed
+---- generated xml file: /tmp/30-event-guard-green-export-collision-red.xml ----
+=========================== short test summary info ============================
+ERROR tests/integration/test_control_backup_export_postgres.py::test_event_source_configuration_export_requires_original_bound_and_excludes_legacy_schema
+ERROR tests/integration/test_backup_creation_postgres.py::test_failed_creation_preserves_foreign_object_that_won_temporary_name_collision
+FAILED tests/integration/test_configuration_retention_postgres.py::test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed
+=================== 1 failed, 2 errors in 125.60s (0:02:05) ====================

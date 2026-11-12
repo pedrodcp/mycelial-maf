@@ -192,6 +192,23 @@ class ServiceRuntime:
             ordinary=True,
         )
 
+    def authenticate_configuration_claim(
+        self, authorization: str, proof: str, path: str
+    ) -> AuthenticatedIdentity:
+        """Keep the network recipient distinct and charge ordinary authentication capacity."""
+        if self.settings.kind != "agent":
+            raise ServiceFault("not_found", 404)
+        return self._authenticate(
+            authorization,
+            proof,
+            "POST",
+            path,
+            "network:configuration:claim",
+            self.settings.control_origin,
+            frozenset({"network_service"}),
+            ordinary=True,
+        )
+
     def authenticate_network(
         self, authorization: str, proof: str, method: str, path: str, scope: str
     ) -> AuthenticatedIdentity:
@@ -260,7 +277,10 @@ class ServiceRuntime:
             registration = state.lookup(issuer, subject, client)
             principal: PrincipalIdentity = registration.identity
             trust = next(trust for trust in self.settings.trusts if trust.issuer == issuer)
-            if scope == "network:membership:publish" or scope.startswith("peer:"):
+            if scope in {
+                "network:membership:publish",
+                "network:configuration:claim",
+            } or scope.startswith("peer:"):
                 if trust.peer_audience is None:
                     raise ServiceFault("unauthenticated", 401)
                 audience = trust.peer_audience

@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 1 item
+
+tests/test_configuration_approval.py F                                   [100%]
+
+=================================== FAILURES ===================================
+____ test_publication_policy_cannot_authorise_backup_or_an_unbound_network _____
+tests/test_configuration_approval.py:64: in test_publication_policy_cannot_authorise_backup_or_an_unbound_network
+    assert evaluate_policy(policy, "configuration.publish", facts).effect == "allow"
+E   AssertionError: assert 'deny' == 'allow'
+E     
+E     - allow
+E     + deny
+------- generated xml file: /private/tmp/30-configuration-policy-red.xml -------
+=========================== short test summary info ============================
+FAILED tests/test_configuration_approval.py::test_publication_policy_cannot_authorise_backup_or_an_unbound_network
+============================== 1 failed in 2.53s ===============================

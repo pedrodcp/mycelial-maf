@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 2 items
+
+tests/integration/test_backup_crypto_cli.py FF                           [100%]
+
+=================================== FAILURES ===================================
+_ test_current_configuration_trust_cannot_come_from_backup_objects[password_file] _
+tests/integration/test_backup_crypto_cli.py:265: in test_current_configuration_trust_cannot_come_from_backup_objects
+    with pytest.raises(ServiceFault, match="^invalid_backup_configuration$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+__ test_current_configuration_trust_cannot_come_from_backup_objects[ca_file] ___
+tests/integration/test_backup_crypto_cli.py:265: in test_current_configuration_trust_cannot_come_from_backup_objects
+    with pytest.raises(ServiceFault, match="^invalid_backup_configuration$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+------ generated xml file: /private/tmp/30-current-policy-custody-red.xml ------
+=========================== short test summary info ============================
+FAILED tests/integration/test_backup_crypto_cli.py::test_current_configuration_trust_cannot_come_from_backup_objects[password_file]
+FAILED tests/integration/test_backup_crypto_cli.py::test_current_configuration_trust_cannot_come_from_backup_objects[ca_file]
+============================== 2 failed in 1.69s ===============================

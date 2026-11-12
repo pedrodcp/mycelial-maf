@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="2" failures="1" skipped="0" tests="3" time="125.603" timestamp="2026-11-12T12:50:35.466701+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_configuration_retention_postgres" name="test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed" time="41.361"><failure message="mycelial.services.settings.ServiceFault: operator_migration_failed">tests/integration/test_configuration_retention_postgres.py:483: in test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed
+    delivery, identity, pools, operator = prepare(
+tests/integration/test_delivery_postgres.py:45: in prepare
+    settings, migrator = fixture.provision(suffix, agent=uuid4().int, network=uuid4().int)
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/service_fixture.py:210: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</failure></testcase><testcase classname="tests.integration.test_control_backup_export_postgres" name="test_event_source_configuration_export_requires_original_bound_and_excludes_legacy_schema" time="40.997"><error message="failed on setup with &quot;mycelial.services.settings.ServiceFault: operator_migration_failed&quot;">tests/integration/test_policy_postgres.py:66: in environment
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:210: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</error></testcase><testcase classname="tests.integration.test_backup_creation_postgres" name="test_failed_creation_preserves_foreign_object_that_won_temporary_name_collision" time="42.325"><error message="failed on setup with &quot;mycelial.services.settings.ServiceFault: operator_migration_failed&quot;">tests/integration/test_policy_postgres.py:66: in environment
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:210: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</error></testcase></testsuite></testsuites>

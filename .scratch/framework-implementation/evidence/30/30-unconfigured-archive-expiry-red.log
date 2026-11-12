@@ -1,0 +1,57 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening[unconfigured] FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening[unconfigured]
+tests/integration/test_backup_configuration_verification_postgres.py:106: in test_configuration_backup_verification_obeys_current_operator_shortening
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+
+tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening[unsynchronised] FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening[unsynchronised]
+tests/integration/test_backup_configuration_verification_postgres.py:106: in test_configuration_backup_verification_obeys_current_operator_shortening
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[owner_expiry_unconfigured] FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[owner_expiry_unconfigured]
+tests/integration/test_network_backup_export_postgres.py:651: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[owner_expiry_unsynchronised] FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[owner_expiry_unsynchronised]
+tests/integration/test_network_backup_export_postgres.py:651: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+
+
+=================================== FAILURES ===================================
+_ test_configuration_backup_verification_obeys_current_operator_shortening[unconfigured] _
+tests/integration/test_backup_configuration_verification_postgres.py:106: in test_configuration_backup_verification_obeys_current_operator_shortening
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+_ test_configuration_backup_verification_obeys_current_operator_shortening[unsynchronised] _
+tests/integration/test_backup_configuration_verification_postgres.py:106: in test_configuration_backup_verification_obeys_current_operator_shortening
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+_ test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[owner_expiry_unconfigured] _
+tests/integration/test_network_backup_export_postgres.py:651: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+_ test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[owner_expiry_unsynchronised] _
+tests/integration/test_network_backup_export_postgres.py:651: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    assert rotated["removedBackups"] == 1
+E   assert 0 == 1
+------- generated xml file: /tmp/30-unconfigured-archive-expiry-red.xml --------
+=========================== short test summary info ============================
+FAILED tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening[unconfigured]
+FAILED tests/integration/test_backup_configuration_verification_postgres.py::test_configuration_backup_verification_obeys_current_operator_shortening[unsynchronised]
+FAILED tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[owner_expiry_unconfigured]
+FAILED tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability[owner_expiry_unsynchronised]
+======================== 4 failed in 185.29s (0:03:05) =========================

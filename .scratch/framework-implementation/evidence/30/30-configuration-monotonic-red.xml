@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="46.523" timestamp="2026-11-12T11:13:17.382323+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_configuration_retention_postgres" name="test_reconfigured_period_after_unconfigured_interval_cannot_revive_a_policy" time="44.700"><failure message="Failed: DID NOT RAISE ServiceFault">tests/integration/test_configuration_retention_postgres.py:151: in test_reconfigured_period_after_unconfigured_interval_cannot_revive_a_policy
+    with pytest.raises(ServiceFault, match="configuration_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault</failure></testcase><testcase classname="tests.integration.test_configuration_retention_postgres" name="test_local_shortening_requires_operator_sync_and_cannot_later_revive_content" time="0.493"><failure message="Failed: DID NOT RAISE ServiceFault">tests/integration/test_configuration_retention_postgres.py:174: in test_local_shortening_requires_operator_sync_and_cannot_later_revive_content
+    with pytest.raises(ServiceFault, match="configuration_policy_sync_required") as read:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault</failure></testcase></testsuite></testsuites>

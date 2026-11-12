@@ -1,0 +1,59 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_configuration_claims_postgres.py::test_network_claim_sdk_uses_real_network_service_oidc_and_rejects_substitution PASSED
+tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity
+tests/integration/test_network_configuration_receiver.py:227: in test_registered_owner_configuration_is_published_through_distinct_network_identity
+    assert published.status_code == 200
+E   assert 503 == 200
+E    +  where 503 = <Response [503 Service Unavailable]>.status_code
+
+tests/integration/test_control_backup_export_postgres.py::test_export_capture_watermark_does_not_postdate_its_database_transaction FAILED
+QUALIFICATION FAILURE: tests/integration/test_control_backup_export_postgres.py::test_export_capture_watermark_does_not_postdate_its_database_transaction
+tests/integration/test_control_backup_export_postgres.py:868: in test_export_capture_watermark_does_not_postdate_its_database_transaction
+    assert captured <= started, (captured.isoformat(), started.isoformat())
+E   AssertionError: ('2026-11-12T13:41:55.286468+00:00', '2026-11-12T13:41:55.274388+00:00')
+E   assert datetime.datetime(2026, 11, 12, 13, 41, 55, 286468, tzinfo=datetime.timezone.utc) <= datetime.datetime(2026, 11, 12, 13, 41, 55, 274388, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC'))
+
+tests/integration/test_backup_jobs_cli.py::test_operator_status_persists_failed_attempt_without_claiming_old_copy_meets_rpo FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_jobs_cli.py::test_operator_status_persists_failed_attempt_without_claiming_old_copy_meets_rpo
+tests/integration/test_backup_jobs_cli.py:149: in test_operator_status_persists_failed_attempt_without_claiming_old_copy_meets_rpo
+    assert status.returncode == 0, status.stderr
+E   AssertionError: usage: mycelial backup [-h] {create,verify} ...
+E     mycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')
+E     
+E   assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'status', '--config', '/tmp/pytest-of-pepinhei/pytest-140/test_operator_status_persists_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')\n").returncode
+
+
+=================================== FAILURES ===================================
+_ test_registered_owner_configuration_is_published_through_distinct_network_identity _
+tests/integration/test_network_configuration_receiver.py:227: in test_registered_owner_configuration_is_published_through_distinct_network_identity
+    assert published.status_code == 200
+E   assert 503 == 200
+E    +  where 503 = <Response [503 Service Unavailable]>.status_code
+___ test_export_capture_watermark_does_not_postdate_its_database_transaction ___
+tests/integration/test_control_backup_export_postgres.py:868: in test_export_capture_watermark_does_not_postdate_its_database_transaction
+    assert captured <= started, (captured.isoformat(), started.isoformat())
+E   AssertionError: ('2026-11-12T13:41:55.286468+00:00', '2026-11-12T13:41:55.274388+00:00')
+E   assert datetime.datetime(2026, 11, 12, 13, 41, 55, 286468, tzinfo=datetime.timezone.utc) <= datetime.datetime(2026, 11, 12, 13, 41, 55, 274388, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC'))
+_ test_operator_status_persists_failed_attempt_without_claiming_old_copy_meets_rpo _
+tests/integration/test_backup_jobs_cli.py:149: in test_operator_status_persists_failed_attempt_without_claiming_old_copy_meets_rpo
+    assert status.returncode == 0, status.stderr
+E   AssertionError: usage: mycelial backup [-h] {create,verify} ...
+E     mycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')
+E     
+E   assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'backup', 'status', '--config', '/tmp/pytest-of-pepinhei/pytest-140/test_operator_status_persists_0/backup-job.toml'], returncode=2, stdout='', stderr="usage: mycelial backup [-h] {create,verify} ...\nmycelial backup: error: argument operation: invalid choice: 'status' (choose from 'create', 'verify')\n").returncode
+- generated xml file: /tmp/30-metadata-http-green-publication-watermark-status-red.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity
+FAILED tests/integration/test_control_backup_export_postgres.py::test_export_capture_watermark_does_not_postdate_its_database_transaction
+FAILED tests/integration/test_backup_jobs_cli.py::test_operator_status_persists_failed_attempt_without_claiming_old_copy_meets_rpo
+=================== 3 failed, 1 passed in 217.85s (0:03:37) ====================

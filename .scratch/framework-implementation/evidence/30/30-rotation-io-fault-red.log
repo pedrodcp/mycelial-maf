@@ -1,0 +1,36 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_backup_storage_postgres.py::test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_storage_postgres.py::test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job
+tests/integration/test_backup_storage_postgres.py:299: in test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job
+    assert verify_backup(settings, new_id)["status"] == "authenticated"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/backup_crypto.py:195: in verify_backup
+    verified = inspect_backup(settings, backup_id, clock=clock)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/backup_crypto.py:182: in inspect_backup
+    raise ServiceFault("invalid_backup_object", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_backup_object
+
+
+=================================== FAILURES ===================================
+_ test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job __
+tests/integration/test_backup_storage_postgres.py:299: in test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job
+    assert verify_backup(settings, new_id)["status"] == "authenticated"
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/backup_crypto.py:195: in verify_backup
+    verified = inspect_backup(settings, backup_id, clock=clock)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/backup_crypto.py:182: in inspect_backup
+    raise ServiceFault("invalid_backup_object", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_backup_object
+------------ generated xml file: /tmp/30-rotation-io-fault-red.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_backup_storage_postgres.py::test_rotation_io_failure_preserves_new_verified_copy_and_reports_failed_job
+============================== 1 failed in 52.60s ==============================

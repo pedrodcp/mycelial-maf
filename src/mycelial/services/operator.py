@@ -17,6 +17,10 @@ from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.database import require_schema
+from mycelial.services.event_configuration_retention import (
+    EventSourceRetention,
+    event_source_digest,
+)
 from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings, read_secret
 from mycelial.services.store import charge
@@ -237,13 +241,15 @@ def configure_retention(connection: Connection, settings: ServiceSettings) -> No
     connection.execute(
         text(
             "UPDATE control.retention_policy SET input_seconds=:input,result_seconds=:result,"
-            "knowledge_seconds=:knowledge,history_seconds=:history WHERE singleton"
+            "knowledge_seconds=:knowledge,history_seconds=:history,"
+            "configuration_seconds=:configuration WHERE singleton"
         ),
         {
             "input": settings.input_retention_seconds,
             "result": settings.result_retention_seconds,
             "knowledge": settings.knowledge_retention_seconds,
             "history": settings.history_retention_seconds,
+            "configuration": settings.configuration_retention_seconds,
         },
     )
 
@@ -305,6 +311,14 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT ON control.goal_renewals TO {role}",
         f"GRANT SELECT,INSERT ON control.performance_samples TO {role}",
         f"GRANT SELECT ON control.retained_contents,control.retention_policy TO {role}",
+        f"GRANT SELECT,INSERT ON control.configuration_retention TO {role}",
+        f"GRANT SELECT ON control.event_source_retention TO {role}",
+        "GRANT EXECUTE ON FUNCTION "
+        f"control.cleanup_expired_event_configurations(integer) TO {role}",
+        f"GRANT SELECT,INSERT ON control.configuration_claims TO {role}",
+        f"GRANT UPDATE(record) ON control.configuration_claims TO {role}",
+        f"GRANT SELECT ON control.configuration_recipients TO {role}",
+        f"GRANT EXECUTE ON FUNCTION control.cleanup_expired_configurations(integer) TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.retention_bindings TO {role}",
         "GRANT SELECT,INSERT ON control.retention_quarantine,"
         f"control.worker_result_retention TO {role}",
@@ -340,6 +354,12 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
     )
     if connection.execute(text("SELECT kind FROM control.instance")).scalar_one() == "network":
         statements += (
+            f"GRANT SELECT,INSERT ON control.network_configuration_retention TO {role}",
+            "GRANT UPDATE(effective_delete_by) ON control.network_configuration_retention "
+            f"TO {role}",
+            f"GRANT SELECT,INSERT ON control.network_configuration_commands TO {role}",
+            "GRANT EXECUTE ON FUNCTION "
+            f"control.cleanup_expired_network_configurations(integer) TO {role}",
             f"GRANT SELECT ON control.membership_receivers TO {role}",
             f"GRANT SELECT,INSERT,UPDATE ON control.membership_change_events TO {role}",
             "GRANT SELECT,INSERT ON payload.membership_change_events,"
@@ -347,6 +367,17 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
             "GRANT SELECT,INSERT,UPDATE ON control.memberships,"
             f"control.directory_entries TO {role}",
             f"GRANT SELECT,INSERT ON control.capabilities,payload.capability_bodies TO {role}",
+        )
+    else:
+        # Re-provisioned agent roles may retain the earlier common grants.
+        # Column privileges are separate and require an explicit revocation.
+        statements += (
+            f"REVOKE SELECT,INSERT ON control.network_configuration_retention FROM {role}",
+            f"REVOKE UPDATE(effective_delete_by) ON control.network_configuration_retention "
+            f"FROM {role}",
+            f"REVOKE SELECT,INSERT ON control.network_configuration_commands FROM {role}",
+            "REVOKE EXECUTE ON FUNCTION "
+            f"control.cleanup_expired_network_configurations(integer) FROM {role}",
         )
     for statement in statements:
         connection.exec_driver_sql(statement)
@@ -425,20 +456,30 @@ def register_event_source(
             ).scalar_one_or_none()
             if permitted is None:
                 raise ServiceFault("forbidden", 403)
-            existing = connection.execute(
-                text(
-                    "SELECT payload_schema FROM control.event_sources "
-                    "WHERE principal_id=:principal "
-                    "AND source_id=:source AND type_name=:name AND type_version=:version"
-                ),
-                values,
-            ).scalar_one_or_none()
+            existing = (
+                connection.execute(
+                    text(
+                        "SELECT payload_schema IS NOT NULL AS body_present "
+                        "FROM control.event_sources "
+                        "WHERE principal_id=:principal "
+                        "AND source_id=:source AND type_name=:name AND type_version=:version"
+                    ),
+                    values,
+                )
+                .mappings()
+                .one_or_none()
+            )
+            retention = EventSourceRetention()
+            digest = event_source_digest(values, payload_schema)
             if existing is not None:
-                if rfc8785.dumps(existing) != encoded:
+                retained = retention.require(connection, values)
+                if retained["sha256"] != digest:
                     raise ServiceFault("conflict", 409)
+                if not existing["body_present"]:
+                    raise ServiceFault("configuration_unavailable", 503)
                 return
             metadata = {**values, "principal": str(principal_id), "schema": payload_schema}
-            charge(connection, len(rfc8785.dumps(metadata)), 0)
+            charge(connection, len(rfc8785.dumps(metadata)) + 4096, 0)
             connection.execute(
                 text(
                     "INSERT INTO control.event_sources VALUES "
@@ -446,8 +487,75 @@ def register_event_source(
                 ),
                 {**values, "schema": encoded.decode()},
             )
+            retention.bind(connection, values, digest)
     except SQLAlchemyError:
         raise ServiceFault("operator_event_source_failed") from None
+
+
+def register_configuration_recipient(engine: Engine, network: UUID, principal: UUID) -> None:
+    """Register a separately provisioned, exact-scope network backup recipient.
+
+    The source owner supplies a privileged operator connection. This helper creates
+    neither a credential nor a principal and grants no membership, publication or
+    owner authority. Identity rotation requires explicit registration of another
+    principal; changing an existing principal's issuer/client never silently
+    transfers its old registration.
+    """
+    try:
+        with engine.begin() as connection:
+            require_schema(connection, runtime=False)
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            candidate = (
+                connection.execute(
+                    text(
+                        "SELECT p.principal_id,p.network_id,p.issuer,p.subject,p.client_id "
+                        "FROM control.principals p JOIN control.membership_publishers m "
+                        "ON m.network_id=p.network_id JOIN control.principals publisher "
+                        "ON publisher.principal_id=m.principal_id JOIN control.instance i "
+                        "ON i.network_id=m.network_id WHERE i.singleton AND i.kind='agent' "
+                        "AND i.network_id=:network AND p.principal_id=:principal "
+                        "AND p.enabled AND p.kind='network_service' "
+                        "AND p.owner_id IS NULL AND p.agent_id IS NULL "
+                        "AND p.scopes=ARRAY['network:configuration:claim']::text[] "
+                        "AND publisher.enabled AND publisher.kind='network_service' "
+                        "AND publisher.network_id=:network AND p.issuer=publisher.issuer "
+                        "AND p.principal_id<>publisher.principal_id "
+                        "AND p.client_id<>publisher.client_id AND p.subject<>publisher.subject "
+                        "FOR UPDATE OF p,publisher"
+                    ),
+                    {"network": network, "principal": principal},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if candidate is None:
+                raise ServiceFault("invalid_configuration_recipient", 400)
+            existing = (
+                connection.execute(
+                    text(
+                        "SELECT principal_id,network_id,issuer,subject,client_id "
+                        "FROM control.configuration_recipients WHERE principal_id=:principal"
+                    ),
+                    {"principal": principal},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if existing is not None:
+                if dict(existing) != dict(candidate):
+                    raise ServiceFault("conflict", 409)
+                return
+            charge(connection, 4096, 0)
+            connection.execute(
+                text(
+                    "INSERT INTO control.configuration_recipients "
+                    "(principal_id,network_id,issuer,subject,client_id) "
+                    "VALUES (:principal_id,:network_id,:issuer,:subject,:client_id)"
+                ),
+                dict(candidate),
+            )
+    except SQLAlchemyError:
+        raise ServiceFault("operator_configuration_recipient_failed") from None
 
 
 def register_membership_publisher(

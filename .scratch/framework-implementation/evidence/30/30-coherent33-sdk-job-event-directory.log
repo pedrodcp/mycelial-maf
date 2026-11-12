@@ -1,0 +1,52 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability PASSED
+tests/integration/test_backup_storage_postgres.py::test_backup_job_rotates_around_creation_and_keeps_room_for_next_export PASSED
+tests/integration/test_configuration_retention_postgres.py::test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget PASSED
+tests/integration/test_control_backup_export_postgres.py::test_network_metadata_export_preserves_identity_pins_without_copying_capability_body SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema payload'}
+PASSED
+tests/integration/test_network_directory.py::test_native_cli_admission_pagination_and_runtime_grants FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_directory.py::test_native_cli_admission_pagination_and_runtime_grants
+tests/integration/test_network_directory.py:610: in test_native_cli_admission_pagination_and_runtime_grants
+    published = cli(["capability", "publish", *common, "--body", str(definition_file)])
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_network_directory.py:483: in cli
+    assert result.returncode == 0
+E   AssertionError: assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-6otv1pip/cli/agent.json', '--url', 'https://localhost:52805/', '--ca-file', '/tmp/mycelial-identity-6otv1pip/tls.crt', '--json', '--body', '/tmp/mycelial-identity-6otv1pip/cli/definition.json'], returncode=2, stdout='', stderr='usage: mycelial capability publish [-h] --agent-profile AGENT_PROFILE\n                                   --url URL [--ca-file CA_FILE] [--json]\n                                   --body BODY --command-id COMMAND_ID\nmycelial capability publish: error: the following arguments are required: --command-id\n').returncode
+
+tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher
+tests/integration/test_network_directory.py:763: in test_publication_quota_is_per_authenticated_publisher
+    assert result.status_code == 200, f"publication {version}: {result.status_code}"
+E   AssertionError: publication 1: 503
+E   assert 503 == 200
+E    +  where 503 = <Response [503 Service Unavailable]>.status_code
+
+
+=================================== FAILURES ===================================
+___________ test_native_cli_admission_pagination_and_runtime_grants ____________
+tests/integration/test_network_directory.py:610: in test_native_cli_admission_pagination_and_runtime_grants
+    published = cli(["capability", "publish", *common, "--body", str(definition_file)])
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_network_directory.py:483: in cli
+    assert result.returncode == 0
+E   AssertionError: assert 2 == 0
+E    +  where 2 = CompletedProcess(args=['/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python', '-m', 'mycelial', 'capability', 'publish', '--agent-profile', '/tmp/mycelial-identity-6otv1pip/cli/agent.json', '--url', 'https://localhost:52805/', '--ca-file', '/tmp/mycelial-identity-6otv1pip/tls.crt', '--json', '--body', '/tmp/mycelial-identity-6otv1pip/cli/definition.json'], returncode=2, stdout='', stderr='usage: mycelial capability publish [-h] --agent-profile AGENT_PROFILE\n                                   --url URL [--ca-file CA_FILE] [--json]\n                                   --body BODY --command-id COMMAND_ID\nmycelial capability publish: error: the following arguments are required: --command-id\n').returncode
+____________ test_publication_quota_is_per_authenticated_publisher _____________
+tests/integration/test_network_directory.py:763: in test_publication_quota_is_per_authenticated_publisher
+    assert result.status_code == 200, f"publication {version}: {result.status_code}"
+E   AssertionError: publication 1: 503
+E   assert 503 == 200
+E    +  where 503 = <Response [503 Service Unavailable]>.status_code
+------ generated xml file: /tmp/30-coherent33-sdk-job-event-directory.xml ------
+=========================== short test summary info ============================
+FAILED tests/integration/test_network_directory.py::test_native_cli_admission_pagination_and_runtime_grants
+FAILED tests/integration/test_network_directory.py::test_publication_quota_is_per_authenticated_publisher
+=================== 2 failed, 4 passed in 251.43s (0:04:11) ====================

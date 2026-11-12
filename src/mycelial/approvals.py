@@ -15,6 +15,19 @@ def validate_binding(value: dict[str, Any]) -> dict[str, Any]:
     binding = bounded_model(value)
     validate_record("ApprovalBinding", binding)
     context = binding["context"]
+    if context["kind"] == "configuration":
+        # Configuration consent is separate from work execution and names the
+        # original authority and exact network recipient without a fictitious task.
+        if (
+            binding["operationKind"] not in {"configuration.publish", "configuration.backup"}
+            or context["authorityAgentId"] != binding["agentId"]
+            or binding["recipientRef"] != "network:" + context["networkId"]
+            or binding["dataSha256"] != context["configurationRef"]["sha256"]
+            or (binding["operationKind"] == "configuration.backup") != ("backupId" in context)
+        ):
+            raise ServiceFault("invalid_request", 400)
+    elif binding["operationKind"] in {"configuration.publish", "configuration.backup"}:
+        raise ServiceFault("invalid_request", 400)
     local = context.get("taskRef", context.get("goalRef", context.get("rootGoalRef")))
     # Original disclosure and a provider's decision about a foreign request are
     # legitimate owner operations. Neither exception grants foreign execution.

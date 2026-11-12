@@ -1,0 +1,58 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 12 items
+
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[null] SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_batch'}
+PASSED
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[zero] SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_batch'}
+PASSED
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_rejects_unbounded_or_invalid_runtime_batches[above-64] SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_batch'}
+PASSED
+tests/integration/test_network_configuration_sql.py::test_network_cleanup_reclaims_only_original_publisher_quota_once PASSED
+tests/integration/test_backup_storage_postgres.py::test_shared_pool_counts_opaque_bytes_and_preserves_latest_authenticated_backup PASSED
+tests/integration/test_network_retention_postgres.py::test_network_maintenance_preserves_copy_clocks_and_shares_one_cleanup_budget PASSED
+tests/integration/test_backup_jobs_cli.py::test_host_backup_round_runs_registered_profiles_through_installed_cli PASSED
+tests/integration/test_configuration_backup_identity_postgres.py::test_owner_backup_approval_is_single_use_for_one_exact_oidc_copy_action FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_backup_identity_postgres.py::test_owner_backup_approval_is_single_use_for_one_exact_oidc_copy_action
+tests/integration/test_configuration_backup_identity_postgres.py:433: in test_owner_backup_approval_is_single_use_for_one_exact_oidc_copy_action
+    approvals.change(
+.venv/lib/python3.14/site-packages/mycelial/services/approvals.py:256: in change
+    validate_record("ApprovalCommand", command)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+
+tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+tests/integration/test_network_backup_export_postgres.py:46: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    from mycelial.services.network_backup_source import NetworkBackupSource
+E   ModuleNotFoundError: No module named 'mycelial.services.network_backup_source'
+
+tests/integration/test_network_directory.py::test_administrator_admission_and_exact_published_contracts SKIPPED
+tests/integration/test_control_backup_export_postgres.py::test_network_metadata_export_preserves_identity_pins_without_copying_capability_body SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema payload'}
+PASSED
+tests/integration/test_network_configuration_receiver.py::test_registered_owner_configuration_is_published_through_distinct_network_identity PASSED
+
+=================================== FAILURES ===================================
+___ test_owner_backup_approval_is_single_use_for_one_exact_oidc_copy_action ____
+tests/integration/test_configuration_backup_identity_postgres.py:433: in test_owner_backup_approval_is_single_use_for_one_exact_oidc_copy_action
+    approvals.change(
+.venv/lib/python3.14/site-packages/mycelial/services/approvals.py:256: in change
+    validate_record("ApprovalCommand", command)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+_ test_network_export_obtains_fresh_backup_claim_before_copying_known_capability _
+tests/integration/test_network_backup_export_postgres.py:46: in test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+    from mycelial.services.network_backup_source import NetworkBackupSource
+E   ModuleNotFoundError: No module named 'mycelial.services.network_backup_source'
+---- generated xml file: /tmp/30-boundaries-green-backup-directory-red.xml -----
+=========================== short test summary info ============================
+SKIPPED [1] tests/integration/test_network_directory.py:70: requires explicit real network PostgreSQL/Keycloak qualification
+FAILED tests/integration/test_configuration_backup_identity_postgres.py::test_owner_backup_approval_is_single_use_for_one_exact_oidc_copy_action
+FAILED tests/integration/test_network_backup_export_postgres.py::test_network_export_obtains_fresh_backup_claim_before_copying_known_capability
+============== 2 failed, 9 passed, 1 skipped in 416.96s (0:06:56) ==============

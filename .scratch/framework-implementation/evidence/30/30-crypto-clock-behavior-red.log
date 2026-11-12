@@ -1,0 +1,20 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collecting ... collected 1 item
+
+tests/integration/test_backup_crypto_cli.py::test_verification_finishing_after_expiry_returns_no_authenticated_result FAILED [100%]
+
+=================================== FAILURES ===================================
+___ test_verification_finishing_after_expiry_returns_no_authenticated_result ___
+tests/integration/test_backup_crypto_cli.py:220: in test_verification_finishing_after_expiry_returns_no_authenticated_result
+    with pytest.raises(ServiceFault, match="^backup_expired$"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+------ generated xml file: /private/tmp/30-crypto-clock-behavior-red.xml -------
+=========================== short test summary info ============================
+FAILED tests/integration/test_backup_crypto_cli.py::test_verification_finishing_after_expiry_returns_no_authenticated_result
+============================== 1 failed in 1.66s ===============================

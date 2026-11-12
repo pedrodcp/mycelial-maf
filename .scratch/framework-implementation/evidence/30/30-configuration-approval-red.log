@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 1 item
+
+tests/test_configuration_approval.py F                                   [100%]
+
+=================================== FAILURES ===================================
+_ test_configuration_approval_cannot_authorise_execution_or_foreign_owner_content _
+tests/test_configuration_approval.py:33: in test_configuration_approval_cannot_authorise_execution_or_foreign_owner_content
+    assert validate_binding(binding) == binding
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/approvals.py:16: in validate_binding
+    validate_record("ApprovalBinding", binding)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+------ generated xml file: /private/tmp/30-configuration-approval-red.xml ------
+=========================== short test summary info ============================
+FAILED tests/test_configuration_approval.py::test_configuration_approval_cannot_authorise_execution_or_foreign_owner_content
+============================== 1 failed in 1.22s ===============================

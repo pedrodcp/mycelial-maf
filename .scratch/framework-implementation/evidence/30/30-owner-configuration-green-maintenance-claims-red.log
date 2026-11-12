@@ -1,0 +1,54 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_network_configuration_provenance.py::test_owner_registers_exact_capability_but_cannot_register_another_provider PASSED
+tests/integration/test_configuration_retention_postgres.py::test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_retention_postgres.py::test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget
+tests/integration/test_configuration_retention_postgres.py:427: in test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget
+    assert bodies <= observed
+E   AssertionError: assert {'09380963-71...5820cd4', ...} <= set()
+E     
+E     Extra items in the left set:
+E     '6ed57680-83a0-4d9f-ba3e-5851eedb8729'
+E     '1608602f-0c2e-435b-b7b1-98189e8a12c9'
+E     'd5b81df1-7a4c-4a9a-b6c3-41f6994149de'
+E     '6599c107-7a65-4f3c-a0a1-fee689a3e6cc'
+E     '78386199-b480-46d8-a928-62407eb0a346'...
+E     
+E     ...Full output truncated, use '-vv' to show
+
+tests/integration/test_configuration_claims_postgres.py::test_network_claim_requires_owning_policy_exact_content_and_distinct_network_actor FAILED
+QUALIFICATION FAILURE: tests/integration/test_configuration_claims_postgres.py::test_network_claim_requires_owning_policy_exact_content_and_distinct_network_actor
+tests/integration/test_configuration_claims_postgres.py:38: in test_network_claim_requires_owning_policy_exact_content_and_distinct_network_actor
+    from mycelial.services.configuration_claims import ConfigurationClaimStore
+E   ModuleNotFoundError: No module named 'mycelial.services.configuration_claims'
+
+
+=================================== FAILURES ===================================
+_ test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget _
+tests/integration/test_configuration_retention_postgres.py:427: in test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget
+    assert bodies <= observed
+E   AssertionError: assert {'09380963-71...5820cd4', ...} <= set()
+E     
+E     Extra items in the left set:
+E     '6ed57680-83a0-4d9f-ba3e-5851eedb8729'
+E     '1608602f-0c2e-435b-b7b1-98189e8a12c9'
+E     'd5b81df1-7a4c-4a9a-b6c3-41f6994149de'
+E     '6599c107-7a65-4f3c-a0a1-fee689a3e6cc'
+E     '78386199-b480-46d8-a928-62407eb0a346'...
+E     
+E     ...Full output truncated, use '-vv' to show
+_ test_network_claim_requires_owning_policy_exact_content_and_distinct_network_actor _
+tests/integration/test_configuration_claims_postgres.py:38: in test_network_claim_requires_owning_policy_exact_content_and_distinct_network_actor
+    from mycelial.services.configuration_claims import ConfigurationClaimStore
+E   ModuleNotFoundError: No module named 'mycelial.services.configuration_claims'
+- generated xml file: /tmp/30-owner-configuration-green-maintenance-claims-red.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_configuration_retention_postgres.py::test_owner_configuration_preview_and_maintenance_share_one_bounded_cleanup_budget
+FAILED tests/integration/test_configuration_claims_postgres.py::test_network_claim_requires_owning_policy_exact_content_and_distinct_network_actor
+=================== 2 failed, 1 passed in 144.58s (0:02:24) ====================

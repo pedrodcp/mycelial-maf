@@ -1,0 +1,34 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items
+
+tests/integration/test_control_backup_export_postgres.py::test_operator_export_streams_bound_configuration_and_denies_private_base_tables SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema payload'}
+SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema payload'}
+SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema control'}
+SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for schema control'}
+PASSED
+tests/integration/test_control_backup_export_postgres.py::test_configuration_export_tracks_operator_shortening_without_resetting_original_clock PASSED
+tests/integration/test_control_backup_export_postgres.py::test_operator_shortening_after_stream_prevents_publication_of_stale_snapshot PASSED
+tests/integration/test_control_backup_export_postgres.py::test_owner_capability_configuration_is_included_with_its_original_bound FAILED
+QUALIFICATION FAILURE: tests/integration/test_control_backup_export_postgres.py::test_owner_capability_configuration_is_included_with_its_original_bound
+tests/integration/test_control_backup_export_postgres.py:340: in test_owner_capability_configuration_is_included_with_its_original_bound
+    assert any(record["row"].get("body") == body for record in records)
+E   assert False
+E    +  where False = any(<generator object test_owner_capability_configuration_is_included_with_its_original_bound.<locals>.<genexpr> at 0xf3a5302052a0>)
+
+tests/integration/test_backup_creation_postgres.py::test_operator_creates_authenticated_encrypted_snapshot_without_plaintext_archive PASSED
+
+=================================== FAILURES ===================================
+___ test_owner_capability_configuration_is_included_with_its_original_bound ____
+tests/integration/test_control_backup_export_postgres.py:340: in test_owner_capability_configuration_is_included_with_its_original_bound
+    assert any(record["row"].get("body") == body for record in records)
+E   assert False
+E    +  where False = any(<generator object test_owner_capability_configuration_is_included_with_its_original_bound.<locals>.<genexpr> at 0xf3a5302052a0>)
+- generated xml file: /tmp/30-exporter-race-creation-green-eligibility-red.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_control_backup_export_postgres.py::test_owner_capability_configuration_is_included_with_its_original_bound
+==================== 1 failed, 4 passed in 96.82s (0:01:36) ====================

@@ -1,0 +1,79 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items
+
+tests/integration/test_control_backup_export_postgres.py::test_configuration_export_tracks_operator_shortening_without_resetting_original_clock SQL_DIAGNOSTIC {'state': None, 'table': None, 'column': None, 'constraint': None, 'message': None}
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_control_backup_export_postgres.py::test_configuration_export_tracks_operator_shortening_without_resetting_original_clock
+tests/integration/test_control_backup_export_postgres.py:198: in test_configuration_export_tracks_operator_shortening_without_resetting_original_clock
+    with StreamingSnapshot(
+.venv/lib/python3.14/site-packages/mycelial/services/control_exports.py:254: in __enter__
+    raise ServiceFault("backup_export_unavailable") from None
+E   mycelial.services.settings.ServiceFault: backup_export_unavailable
+
+tests/integration/test_configuration_retention_postgres.py::test_expired_configuration_cleanup_removes_only_body_and_preserves_authority_markers PASSED
+tests/integration/test_network_configuration_provenance.py::test_owner_registers_exact_capability_but_cannot_register_another_provider FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_configuration_provenance.py::test_owner_registers_exact_capability_but_cannot_register_another_provider
+tests/integration/test_network_configuration_provenance.py:44: in test_owner_registers_exact_capability_but_cannot_register_another_provider
+    e.store.register(
+.venv/lib/python3.14/site-packages/mycelial/services/policy.py:114: in register
+    reference = self._validate(registration)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy.py:84: in _validate
+    validate_record("DefinitionRegistration", registration)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+
+tests/integration/test_control_backup_export_postgres.py::test_operator_shortening_after_stream_prevents_publication_of_stale_snapshot FAILED
+QUALIFICATION FAILURE: tests/integration/test_control_backup_export_postgres.py::test_operator_shortening_after_stream_prevents_publication_of_stale_snapshot
+tests/integration/test_control_backup_export_postgres.py:284: in test_operator_shortening_after_stream_prevents_publication_of_stale_snapshot
+    with pytest.raises(ServiceFault, match="backup_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+
+tests/integration/test_backup_creation_postgres.py::test_operator_creates_authenticated_encrypted_snapshot_without_plaintext_archive FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_creation_postgres.py::test_operator_creates_authenticated_encrypted_snapshot_without_plaintext_archive
+tests/integration/test_backup_creation_postgres.py:32: in test_operator_creates_authenticated_encrypted_snapshot_without_plaintext_archive
+    from mycelial.services.backup_creation import create_backup
+E   ModuleNotFoundError: No module named 'mycelial.services.backup_creation'
+
+
+=================================== FAILURES ===================================
+_ test_configuration_export_tracks_operator_shortening_without_resetting_original_clock _
+tests/integration/test_control_backup_export_postgres.py:198: in test_configuration_export_tracks_operator_shortening_without_resetting_original_clock
+    with StreamingSnapshot(
+.venv/lib/python3.14/site-packages/mycelial/services/control_exports.py:254: in __enter__
+    raise ServiceFault("backup_export_unavailable") from None
+E   mycelial.services.settings.ServiceFault: backup_export_unavailable
+__ test_owner_registers_exact_capability_but_cannot_register_another_provider __
+tests/integration/test_network_configuration_provenance.py:44: in test_owner_registers_exact_capability_but_cannot_register_another_provider
+    e.store.register(
+.venv/lib/python3.14/site-packages/mycelial/services/policy.py:114: in register
+    reference = self._validate(registration)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy.py:84: in _validate
+    validate_record("DefinitionRegistration", registration)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+_ test_operator_shortening_after_stream_prevents_publication_of_stale_snapshot _
+tests/integration/test_control_backup_export_postgres.py:284: in test_operator_shortening_after_stream_prevents_publication_of_stale_snapshot
+    with pytest.raises(ServiceFault, match="backup_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault
+_ test_operator_creates_authenticated_encrypted_snapshot_without_plaintext_archive _
+tests/integration/test_backup_creation_postgres.py:32: in test_operator_creates_authenticated_encrypted_snapshot_without_plaintext_archive
+    from mycelial.services.backup_creation import create_backup
+E   ModuleNotFoundError: No module named 'mycelial.services.backup_creation'
+---- generated xml file: /tmp/30-owner-configuration-red-cleanup-green.xml -----
+=========================== short test summary info ============================
+FAILED tests/integration/test_control_backup_export_postgres.py::test_configuration_export_tracks_operator_shortening_without_resetting_original_clock
+FAILED tests/integration/test_network_configuration_provenance.py::test_owner_registers_exact_capability_but_cannot_register_another_provider
+FAILED tests/integration/test_control_backup_export_postgres.py::test_operator_shortening_after_stream_prevents_publication_of_stale_snapshot
+FAILED tests/integration/test_backup_creation_postgres.py::test_operator_creates_authenticated_encrypted_snapshot_without_plaintext_archive
+=================== 4 failed, 1 passed in 238.05s (0:03:58) ====================

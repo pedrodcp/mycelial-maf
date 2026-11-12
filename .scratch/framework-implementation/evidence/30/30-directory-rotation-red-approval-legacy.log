@@ -1,0 +1,39 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_network_directory.py::test_administrator_admission_and_exact_published_contracts FAILED
+QUALIFICATION FAILURE: tests/integration/test_network_directory.py::test_administrator_admission_and_exact_published_contracts
+tests/integration/test_network_directory.py:150: in test_administrator_admission_and_exact_published_contracts
+    assert agent.publish_capability(definition).publication() == publication
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: NetworkClient.publish_capability() missing 1 required keyword-only argument: 'command_id'
+
+tests/integration/test_backup_storage_postgres.py::test_operator_rotates_authenticated_older_copy_preserving_latest_and_opaque_pool_bytes FAILED
+QUALIFICATION FAILURE: tests/integration/test_backup_storage_postgres.py::test_operator_rotates_authenticated_older_copy_preserving_latest_and_opaque_pool_bytes
+tests/integration/test_backup_storage_postgres.py:86: in test_operator_rotates_authenticated_older_copy_preserving_latest_and_opaque_pool_bytes
+    from mycelial.services.backup_rotation import rotate_backups
+E   ModuleNotFoundError: No module named 'mycelial.services.backup_rotation'
+
+tests/integration/test_configuration_backup_identity_postgres.py::test_owner_backup_approval_is_single_use_for_one_exact_oidc_copy_action PASSED
+tests/integration/test_network_retention_postgres.py::test_pre31_legacy_capability_upgrade_never_invents_copy_provenance PASSED
+
+=================================== FAILURES ===================================
+__________ test_administrator_admission_and_exact_published_contracts __________
+tests/integration/test_network_directory.py:150: in test_administrator_admission_and_exact_published_contracts
+    assert agent.publish_capability(definition).publication() == publication
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: NetworkClient.publish_capability() missing 1 required keyword-only argument: 'command_id'
+_ test_operator_rotates_authenticated_older_copy_preserving_latest_and_opaque_pool_bytes _
+tests/integration/test_backup_storage_postgres.py:86: in test_operator_rotates_authenticated_older_copy_preserving_latest_and_opaque_pool_bytes
+    from mycelial.services.backup_rotation import rotate_backups
+E   ModuleNotFoundError: No module named 'mycelial.services.backup_rotation'
+---- generated xml file: /tmp/30-directory-rotation-red-approval-legacy.xml ----
+=========================== short test summary info ============================
+FAILED tests/integration/test_network_directory.py::test_administrator_admission_and_exact_published_contracts
+FAILED tests/integration/test_backup_storage_postgres.py::test_operator_rotates_authenticated_older_copy_preserving_latest_and_opaque_pool_bytes
+=================== 2 failed, 2 passed in 216.71s (0:03:36) ====================

@@ -468,14 +468,9 @@ def test_owner_event_http_sdk_cli_fresh_proof_and_receipt_semantics(
             ),
             {"id": UUID(int=304)},
         )
-        connection.execute(
-            text(
-                "INSERT INTO control.event_sources SELECT "
-                ":id,source_id,type_name,type_version,payload_schema "
-                "FROM control.event_sources WHERE principal_id=:human"
-            ),
-            {"id": UUID(int=304), "human": UUID(int=301)},
-        )
+    from mycelial.services.operator import register_event_source
+
+    register_event_source(operator, UUID(int=304), "source", "changed", "1", {"enum": [1, 2]})
     container = start_service(delivery_fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
     proof_key = ECKey.generate_key("P-256")
     tokens = ServiceTokenClient(

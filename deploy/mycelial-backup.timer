@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly Mycelial control backup round
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+AccuracySec=1s
+Unit=mycelial-backup.service
+
+[Install]
+WantedBy=timers.target

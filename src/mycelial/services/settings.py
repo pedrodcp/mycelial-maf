@@ -152,6 +152,7 @@ class ServiceSettings(BaseModel):
     result_retention_seconds: int = Field(default=604800, ge=1, le=2147483647)
     knowledge_retention_seconds: int = Field(default=604800, ge=1, le=2147483647)
     history_retention_seconds: int = Field(default=2592000, ge=1, le=2147483647)
+    configuration_retention_seconds: int | None = Field(default=None, ge=1, le=2147483647)
 
     peer_issuer: str | None = None
     peer_authorities: dict[str, str] = {}

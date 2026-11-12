@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="4" time="186.737" timestamp="2026-11-12T13:00:49.810628+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_configuration_retention_postgres" name="test_event_source_configuration_expires_before_schema_use_and_cannot_be_refreshed" time="44.557" /><testcase classname="tests.integration.test_control_backup_export_postgres" name="test_event_source_configuration_export_requires_original_bound_and_excludes_legacy_schema" time="44.835"><failure message="mycelial.services.settings.ServiceFault: backup_source_schema_incompatible">tests/integration/test_control_backup_export_postgres.py:714: in test_event_source_configuration_export_requires_original_bound_and_excludes_legacy_schema
+    with StreamingSnapshot(
+.venv/lib/python3.14/site-packages/mycelial/services/control_exports.py:202: in __enter__
+    raise ServiceFault("backup_source_schema_incompatible")
+E   mycelial.services.settings.ServiceFault: backup_source_schema_incompatible</failure></testcase><testcase classname="tests.integration.test_backup_creation_postgres" name="test_failed_creation_preserves_foreign_object_that_won_temporary_name_collision" time="44.509"><failure message="mycelial.services.settings.ServiceFault: backup_source_schema_incompatible">tests/integration/test_backup_creation_postgres.py:273: in test_failed_creation_preserves_foreign_object_that_won_temporary_name_collision
+    with StreamingSnapshot(
+.venv/lib/python3.14/site-packages/mycelial/services/control_exports.py:202: in __enter__
+    raise ServiceFault("backup_source_schema_incompatible")
+E   mycelial.services.settings.ServiceFault: backup_source_schema_incompatible</failure></testcase><testcase classname="tests.integration.test_configuration_claims_postgres" name="test_retention_metadata_survives_owner_shortening_and_body_cleanup_without_copy_permission" time="51.783"><failure message="TypeError: 'ConfigurationRetention' object is not callable">tests/integration/test_configuration_claims_postgres.py:282: in test_retention_metadata_survives_owner_shortening_and_body_cleanup_without_copy_permission
+    initial = metadata.retention(case.publisher, rfc8785.dumps(lookup))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: 'ConfigurationRetention' object is not callable</failure></testcase></testsuite></testsuites>
