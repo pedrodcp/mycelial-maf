@@ -66,6 +66,42 @@ def _read_object(directory: int, name: str, limit: int) -> bytes:
     return value
 
 
+def _authenticate_envelope(
+    settings: BackupSettings, backup_id: UUID, directory: int
+) -> dict[str, Any]:
+    """Authenticate detached metadata; callers still check ciphertext and content-use authority."""
+    raw = _read_object(directory, f"{backup_id}.manifest.json", 1048576)
+    envelope = decode_body(raw)
+    if set(envelope) != {"manifest", "configurationBindings"} or rfc8785.dumps(envelope) != raw:
+        raise ServiceFault("invalid_backup_manifest", 400)
+    manifest = envelope["manifest"]
+    if not isinstance(manifest, dict):
+        raise ServiceFault("invalid_backup_manifest", 400)
+    validate_record("BackupControlManifest", manifest)
+    if manifest["backupId"] != str(backup_id) or manifest["authorityRef"] != {
+        "kind": settings.authority_kind,
+        "id": settings.authority_id,
+    }:
+        raise ServiceFault("backup_authority_mismatch", 403)
+    signer = next(
+        (
+            key
+            for key in trusted_backup_signers(settings)
+            if key.key_id == manifest["signingKeyId"]
+            and key.authority_kind == settings.authority_kind
+            and key.authority_id == settings.authority_id
+        ),
+        None,
+    )
+    if signer is None:
+        raise ServiceFault("untrusted_backup_signer", 403)
+    signature = _read_object(directory, f"{backup_id}.sig", 64)
+    if len(signature) != 64:
+        raise ServiceFault("invalid_backup_signature", 403)
+    Ed25519PublicKey.from_public_bytes(signer.public_key).verify(signature, SIGNATURE_DOMAIN + raw)
+    return envelope
+
+
 def inspect_backup(
     settings: BackupSettings,
     backup_id: UUID,
@@ -94,37 +130,8 @@ def inspect_backup(
             or stat.S_IMODE(info.st_mode) & 0o022
         ):
             raise ServiceFault("unsafe_backup_directory", 400)
-        raw = _read_object(directory, f"{backup_id}.manifest.json", 1048576)
-        envelope = decode_body(raw)
-        if set(envelope) != {"manifest", "configurationBindings"} or rfc8785.dumps(envelope) != raw:
-            raise ServiceFault("invalid_backup_manifest", 400)
+        envelope = _authenticate_envelope(settings, backup_id, directory)
         manifest = envelope["manifest"]
-        if not isinstance(manifest, dict):
-            raise ServiceFault("invalid_backup_manifest", 400)
-        validate_record("BackupControlManifest", manifest)
-        if manifest["backupId"] != str(backup_id) or manifest["authorityRef"] != {
-            "kind": settings.authority_kind,
-            "id": settings.authority_id,
-        }:
-            raise ServiceFault("backup_authority_mismatch", 403)
-        signer = next(
-            (
-                key
-                for key in trusted_backup_signers(settings)
-                if key.key_id == manifest["signingKeyId"]
-                and key.authority_kind == settings.authority_kind
-                and key.authority_id == settings.authority_id
-            ),
-            None,
-        )
-        if signer is None:
-            raise ServiceFault("untrusted_backup_signer", 403)
-        signature = _read_object(directory, f"{backup_id}.sig", 64)
-        if len(signature) != 64:
-            raise ServiceFault("invalid_backup_signature", 403)
-        Ed25519PublicKey.from_public_bytes(signer.public_key).verify(
-            signature, SIGNATURE_DOMAIN + raw
-        )
         created = datetime.fromisoformat(manifest["createdAt"])
         expires = datetime.fromisoformat(manifest["deleteBy"])
         now = clock()

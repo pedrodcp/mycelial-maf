@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 17 items
+
+tests/integration/test_backup_crypto_cli.py ssssssssss                   [ 58%]
+tests/integration/test_backup_expiry_storage.py s                        [ 64%]
+tests/test_backup_profile.py ....                                        [ 88%]
+tests/test_configuration_approval.py ..                                  [100%]
+
+------ generated xml file: /private/tmp/31-native-auth-age-regression.xml ------
+=========================== short test summary info ============================
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:131: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:142: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:157: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:167: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:187: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:198: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:210: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:228: requires an explicitly provisioned maintained age binary
+SKIPPED [2] tests/integration/test_backup_crypto_cli.py:246: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_expiry_storage.py:25: requires an explicitly provisioned maintained age binary
+======================== 6 passed, 11 skipped in 1.78s =========================

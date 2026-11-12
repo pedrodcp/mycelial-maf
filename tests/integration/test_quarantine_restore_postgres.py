@@ -1,0 +1,323 @@
+"""Restore authenticated control DTOs into an isolated, non-operational target."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import platform
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+import pytest
+import rfc8785
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+
+from mycelial.policy import definition_reference
+from mycelial.services.backup_creation import create_backup
+from mycelial.services.backup_crypto import verify_backup
+from mycelial.services.control_exports import StreamingSnapshot
+from mycelial.services.database import create_pool
+from mycelial.services.operator import configure_retention, provision_database
+from mycelial.services.settings import ServiceFault
+from tests.integration.test_backup_creation_postgres import creation_inputs
+from tests.integration.test_policy_postgres import environment, policy
+from tools.identity_fixture import write_private
+
+__all__ = ["creation_inputs", "environment"]
+pytestmark = [
+    pytest.mark.acceptance("A55", "A77", "A82"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_RESTORE_INTEGRATION") != "1" or platform.system() != "Linux",
+        reason="requires installed PostgreSQL, maintained age and protected restore fixture",
+    ),
+]
+
+
+def test_operator_restores_only_safe_control_into_readonly_quarantine(
+    creation_inputs: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    """Real encryption and an empty DB precede the new public restore command."""
+    inputs = creation_inputs
+    e = inputs["environment"]
+    private_value = "excluded-restore-value-" + uuid4().hex
+    private_configuration = "unusable-restored-configuration-" + uuid4().hex
+    body = policy(e)
+    body["rules"][0]["when"]["value"] = private_configuration
+    reference = definition_reference(body)
+    e.store.register(
+        e.identity,
+        rfc8785.dumps({"commandId": str(uuid4()), "kind": "policy", "body": body}),
+    )
+    action, claim = uuid4(), uuid4()
+    raw_intent = rfc8785.dumps({"parameters": {"private_value": private_value}})
+    digest = hashlib.sha256(raw_intent).hexdigest()
+    with e.operator.begin() as connection:
+        # Synthetic durable control expresses unresolved effects/capacity. It is
+        # not a claim that this fixture started a worker or sent a remote action.
+        connection.execute(
+            text(
+                "UPDATE control.work_capacity SET pending=0,running=2,"
+                "return_reserved=2 WHERE singleton"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.broker_actions(action_id,job_id,task_id,operation_id,"
+                "generation,action_key_sha256,request_sha256,body_sha256,"
+                "claim_id,claimed_at,state) "
+                "VALUES(:action,:job,:task,:operation,1,:digest,:digest,:digest,:claim,"
+                "clock_timestamp(),'uncertain')"
+            ),
+            {
+                "action": action,
+                "job": uuid4(),
+                "task": uuid4(),
+                "operation": uuid4(),
+                "digest": digest,
+                "claim": claim,
+            },
+        )
+        connection.execute(
+            text(
+                "INSERT INTO payload.broker_actions(action_id,body) "
+                "VALUES(:action,CAST(:body AS jsonb))"
+            ),
+            {"action": action, "body": raw_intent.decode()},
+        )
+        connection.execute(
+            text(
+                "UPDATE control.storage_usage SET control_bytes=control_bytes+4096,"
+                "payload_bytes=payload_bytes+:size WHERE singleton"
+            ),
+            {"size": len(raw_intent)},
+        )
+    backup = inputs["settings"].model_copy(
+        update={
+            "configuration_database": inputs["exporter"],
+            "configuration_retention_seconds": e.settings.configuration_retention_seconds,
+        }
+    )
+    with StreamingSnapshot(
+        inputs["exporter"],
+        configuration_seconds=e.settings.configuration_retention_seconds,
+        lock_file=inputs["lock_file"],
+    ) as snapshot:
+        assert any(
+            binding["sha256"] == reference["sha256"] for binding in snapshot.configuration_bindings
+        )
+        created = create_backup(
+            snapshot,
+            backup,
+            age_binary=inputs["age"],
+            recipients=(inputs["recipient"],),
+            signing_key_file=inputs["signing_key"],
+            signing_key_id="creation-owner-2026",
+        )
+    backup_id = UUID(created["backupId"])
+    plaintext = subprocess.run(
+        [
+            str(inputs["age"]),
+            "-d",
+            "-i",
+            str(inputs["identity"]),
+            str(inputs["directory"] / f"{backup_id}.age"),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    ).stdout
+    assert private_value.encode() not in plaintext
+    assert private_configuration.encode() in plaintext
+    del plaintext
+
+    suffix = "restore_" + uuid4().hex[:12]
+    reader_password, writer_password = (
+        tmp_path / f"{suffix}.{kind}.password" for kind in ("reader", "writer")
+    )
+    write_private(reader_password, secrets.token_urlsafe(32))
+    write_private(writer_password, secrets.token_urlsafe(32))
+    reader = e.settings.database.model_copy(
+        update={
+            "name": suffix,
+            "role": f"reader_{suffix}",
+            "password_file": str(reader_password),
+        }
+    )
+    writer = reader.model_copy(
+        update={
+            "role": f"writer_{suffix}",
+            "password_file": str(writer_password),
+        }
+    )
+    # Existing operator provisioning creates roles/DB only: no source migrations,
+    # ordinary control schema, runtime loop or implicit trust is installed.
+    provision_database(e.fixture.operator_settings(), reader, writer)
+    marker = tmp_path / "restore-target.json"
+    config = tmp_path / "restore.toml"
+    lines = [
+        "version = 1",
+        'mode = "quarantine"',
+        f"age_binary = {json.dumps(str(inputs['age']))}",
+        f"identity_file = {json.dumps(str(inputs['identity']))}",
+        f"target_marker_file = {json.dumps(str(marker))}",
+        "",
+        "[backup]",
+    ]
+    backup_fields = backup.model_dump(exclude_none=True)
+    source_database = backup_fields.pop("configuration_database")
+    for key, value in backup_fields.items():
+        lines.append(f"{key} = {json.dumps(value)}")
+    for name, values in (
+        ("backup.configuration_database", source_database),
+        ("writer_database", writer.model_dump()),
+        ("reader_database", reader.model_dump()),
+    ):
+        lines.extend(["", f"[{name}]"])
+        lines.extend(f"{key} = {json.dumps(value)}" for key, value in values.items())
+    write_private(config, "\n".join(lines) + "\n")
+    with e.operator.begin() as connection:
+        configure_retention(
+            connection, e.settings.model_copy(update={"configuration_retention_seconds": None})
+        )
+    try:
+        # Normal verification still refuses fresh content use without current
+        # policy. Restore must authenticate separately and omit every body frame.
+        with pytest.raises(ServiceFault, match="backup_configuration_unavailable"):
+            verify_backup(backup, backup_id)
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "mycelial",
+                "backup",
+                "restore",
+                "--quarantine",
+                "--config",
+                str(config),
+                "--backup-id",
+                str(backup_id),
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        assert result.returncode == 0, result.stderr
+        restored = json.loads(result.stdout)
+        assert restored["backupId"] == str(backup_id)
+        assert restored["authorityRef"] == {"kind": "agent", "id": e.settings.instance_id}
+        assert restored["state"] == "quarantined" and not restored["ready"]
+        assert not restored["dispatchAllowed"] and not restored["egressAllowed"]
+        assert restored["configurationBodiesUnavailable"] >= 1
+        assert {
+            "deletion",
+            "revocation",
+            "fencing",
+            "accounting",
+            "action",
+            "child",
+            "session",
+            "delivery",
+        } <= set(restored["missingEvidenceScopes"])
+        assert marker.is_file() and marker.stat().st_mode & 0o077 == 0
+
+        hidden_identity = Path(str(inputs["identity"]) + ".unavailable")
+        hidden_writer = writer_password.with_suffix(".unavailable")
+        Path(inputs["identity"]).rename(hidden_identity)
+        writer_password.rename(hidden_writer)
+        try:
+            # Inspection must never load a writer/decryption credential or fall
+            # back to it: only the separately provisioned reader may connect.
+            def inspect(family: str, limit: int = 25) -> dict[str, Any]:
+                response = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "mycelial",
+                        "backup",
+                        "restore-inspect",
+                        "--config",
+                        str(config),
+                        "--family",
+                        family,
+                        "--limit",
+                        str(limit),
+                    ],
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                    timeout=30,
+                )
+                assert response.returncode == 0, response.stderr
+                return dict(json.loads(response.stdout))
+
+            definitions = inspect("definitions", 1)
+            assert len(definitions["items"]) <= 1
+            assert any(item["sha256"] == reference["sha256"] for item in definitions["items"])
+            capacity = inspect("work_capacity")["items"]
+            assert capacity == [
+                {
+                    "singleton": True,
+                    "pending": 0,
+                    "running": 2,
+                    "return_reserved": 2,
+                    "revision": 1,
+                }
+            ]
+            actions = inspect("broker_actions")["items"]
+            retained_action = next(item for item in actions if item["action_id"] == str(action))
+            assert retained_action["claim_id"] == str(claim)
+            assert retained_action["state"] == "uncertain"
+            database = create_pool(reader, 1, control=False)
+            try:
+                with database.begin() as connection:
+                    assert (
+                        connection.execute(
+                            text(
+                                "SELECT nspname FROM pg_namespace "
+                                "WHERE nspname IN ('control','payload')"
+                            )
+                        ).all()
+                        == []
+                    )
+                    records = (
+                        connection.execute(text("SELECT record FROM quarantine.control_records"))
+                        .scalars()
+                        .all()
+                    )
+                    serialized = json.dumps(records, sort_keys=True)
+                    assert (
+                        private_value not in serialized and private_configuration not in serialized
+                    )
+                    assert (
+                        connection.execute(
+                            text(
+                                "SELECT has_table_privilege(current_user,"
+                                "'quarantine.control_records',"
+                                "'INSERT,UPDATE,DELETE')"
+                            )
+                        ).scalar_one()
+                        is False
+                    )
+                with pytest.raises(DBAPIError) as mutation:
+                    with database.begin() as connection:
+                        connection.execute(text("DELETE FROM quarantine.control_records"))
+                assert getattr(mutation.value.orig, "sqlstate", None) == "42501"
+                with pytest.raises(DBAPIError):
+                    with database.begin() as connection:
+                        connection.execute(text("SELECT body FROM payload.broker_actions"))
+            finally:
+                database.dispose()
+        finally:
+            hidden_identity.rename(Path(inputs["identity"]))
+            hidden_writer.rename(writer_password)
+    finally:
+        with e.operator.begin() as connection:
+            configure_retention(connection, e.settings)
