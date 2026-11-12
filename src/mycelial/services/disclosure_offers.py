@@ -81,8 +81,7 @@ class DisclosureInbox:
         if self.outgoing_guard is not None:
             self.outgoing_guard(connection)
 
-    @staticmethod
-    def _load(connection: Connection, receipt: UUID) -> dict[str, Any]:
+    def _load(self, connection: Connection, receipt: UUID) -> dict[str, Any]:
         row = (
             connection.execute(
                 text(
@@ -97,7 +96,11 @@ class DisclosureInbox:
         if row is None:
             raise ServiceFault("not_found", 404)
         require_history(
-            connection, row["received_at"], pinned=row["history_delete_by"], until=row["expires_at"]
+            connection,
+            row["received_at"],
+            pinned=row["history_delete_by"],
+            local_seconds=self.store.settings.history_retention_seconds,
+            until=row["expires_at"],
         )
         if row["offer"] is None:
             raise ServiceFault("content_expired", 410)

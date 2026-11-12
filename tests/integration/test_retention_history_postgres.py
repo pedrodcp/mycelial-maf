@@ -240,3 +240,64 @@ def test_expired_pending_event_never_runs_and_cleanup_releases_only_its_slot(
     finally:
         pools.close()
         operator.dispose()
+
+
+@pytest.mark.parametrize("work_environment", [60], indirect=True)
+def test_shorter_runtime_history_denies_a_still_retained_disclosure_offer(
+    work_environment: WorkEnvironment,
+) -> None:
+    import hashlib
+
+    from mycelial.identity.models import AuthenticatedIdentity
+    from mycelial.services.database import DatabasePools
+    from mycelial.services.disclosure_offers import DisclosureInbox
+    from tests.integration.test_work_postgres import request_with_disclosure
+
+    e = work_environment
+    message, receipt = request_with_disclosure(e, accept_seconds=60)
+    protected = {
+        key: message["payload"][key] for key in ("decisionMetadata", "inputDelivery", "constraints")
+    }
+    body_sha = hashlib.sha256(rfc8785.dumps(protected)).hexdigest()
+    with e.operator.begin() as connection:
+        principal = connection.execute(
+            text(
+                "SELECT principal_id FROM control.principals WHERE kind='agent' "
+                "AND agent_id=:sender AND client_id=:client"
+            ),
+            {"sender": UUID(message["senderAgentId"]), "client": e.requester.client_id},
+        ).scalar_one()
+    identity = AuthenticatedIdentity(
+        principal,
+        UUID(e.settings.instance_id),
+        "harness",
+        "fresh",
+        scopes=frozenset({"peer:message:deliver"}),
+    )
+    settings = e.settings.model_copy(update={"history_retention_seconds": 1})
+    pools = DatabasePools(settings.database, "agent")
+    try:
+        inbox = DisclosureInbox(ControlStore(pools, settings), {}, None)
+        time.sleep(1.1)
+        with e.operator.begin() as connection:
+            assert connection.execute(
+                text(
+                    "SELECT c.received_at < clock_timestamp()-interval '1 second' "
+                    "AND c.history_delete_by > clock_timestamp()+interval '5 seconds' "
+                    "AND c.expires_at > clock_timestamp()+interval '5 seconds' "
+                    "AND control.retention_history_bound(c.received_at) "
+                    "> clock_timestamp()+interval '5 seconds' AND p.offer IS NOT NULL "
+                    "FROM control.disclosure_offers c JOIN payload.disclosure_offers p "
+                    "USING(receipt_id) WHERE receipt_id=:id"
+                ),
+                {"id": receipt},
+            ).scalar_one()
+        # The retained offer must reach external verification under the original
+        # runtime ceiling, so another expiry cannot mask the shorter local guard.
+        baseline = DisclosureInbox(ControlStore(pools, e.settings), {}, None)
+        with pytest.raises(ServiceFault, match="disclosure_authority_unavailable"):
+            baseline.authorize(identity, receipt, body_sha)
+        with pytest.raises(ServiceFault, match="content_expired"):
+            inbox.authorize(identity, receipt, body_sha)
+    finally:
+        pools.close()
