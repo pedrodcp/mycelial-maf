@@ -548,8 +548,10 @@ def upgrade() -> None:
                 DELETE FROM payload.work_requests p WHERE p.requester_id::text|| '/'
                     ||p.request_id::text=candidate.record_key ;
                 GET DIAGNOSTICS changed=ROW_COUNT;
-                UPDATE control.work_requests SET delete_by=least(delete_by,candidate.delete_by)
-                    WHERE requester_id::text||'/'||request_id::text=candidate.record_key;
+                UPDATE control.work_requests AS request
+                    SET delete_by=least(request.delete_by,candidate.delete_by)
+                    WHERE request.requester_id::text||'/'||request.request_id::text
+                        =candidate.record_key;
                 WHEN 'task_input' THEN
                 SELECT control.retention_json_bytes(p.input) INTO amount
                     FROM payload.work_tasks p WHERE p.task_id::text=candidate.record_key;
@@ -640,9 +642,9 @@ def upgrade() -> None:
                 GET DIAGNOSTICS changed=ROW_COUNT;
                 WHEN 'performance' THEN
                 amount:=0; -- Retained control accounting is conservatively not reclaimed.
-                UPDATE control.performance_samples SET record=NULL,
-                    delete_by=least(delete_by,candidate.delete_by)
-                    WHERE sample_id::text=candidate.record_key AND record IS NOT NULL;
+                UPDATE control.performance_samples AS sample SET record=NULL,
+                    delete_by=least(sample.delete_by,candidate.delete_by)
+                    WHERE sample.sample_id::text=candidate.record_key AND sample.record IS NOT NULL;
                 GET DIAGNOSTICS changed=ROW_COUNT;
                 WHEN 'inbox','outbox' THEN
                 SELECT control.retention_json_bytes(p.body) INTO amount

@@ -2,21 +2,32 @@
 
 from __future__ import annotations
 
+import copy
+import json
 import os
 import platform
+import secrets
 import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from mycelial.services import database
+from mycelial.services.database import create_pool, migrate
+from mycelial.services.operator import provision_database
 from mycelial.services.origins import OriginStore
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from tests.integration.test_policy_postgres import Environment, environment
 from tests.integration.test_retention_postgres import retained_owner
+from tools.identity_fixture import write_private
 
 __all__ = ["environment", "retained_owner"]
 pytestmark = [
@@ -124,6 +135,15 @@ def test_runtime_cannot_delete_directly_or_request_unbounded_cleanup(
             connection.execute(
                 text(
                     "SELECT has_table_privilege(current_user,'control.retention_removals','INSERT')"
+                )
+            ).scalar_one()
+            is False
+        )
+        assert (
+            connection.execute(
+                text(
+                    "SELECT has_table_privilege(current_user,"
+                    "'payload.quarantined_control_reasons','SELECT')"
                 )
             ).scalar_one()
             is False
@@ -410,3 +430,177 @@ def test_operator_decrease_then_raise_cannot_revive_existing_content(
                 text("UPDATE control.retention_policy SET input_seconds=:seconds WHERE singleton"),
                 {"seconds": previous},
             )
+
+
+def test_legacy_cancellation_reason_upgrade_preserves_stopping_and_is_idempotent(
+    retained_owner: Environment,
+) -> None:
+    """Exercise the real forward data migration, starting at its preceding schema."""
+    fixture = retained_owner.fixture
+    suffix = f"legacy_reason_{uuid4().hex[:12]}"
+    runtime_password = fixture.directory / f"{suffix}.runtime.password"
+    migrator_password = fixture.directory / f"{suffix}.migrator.password"
+    write_private(runtime_password, secrets.token_urlsafe(32))
+    write_private(migrator_password, secrets.token_urlsafe(32))
+    runtime = fixture.operator_settings().model_copy(
+        update={
+            "name": f"service_{suffix}",
+            "role": f"runtime_{suffix}",
+            "password_file": str(runtime_password),
+        }
+    )
+    migrator = runtime.model_copy(
+        update={"role": f"migrator_{suffix}", "password_file": str(migrator_password)}
+    )
+    # The fixture owns this isolated PostgreSQL cluster and its teardown. Provision
+    # through the same operator boundary, without migrating backwards or patching code.
+    provision_database(fixture.operator_settings(), runtime, migrator)
+    operator = create_pool(migrator, 1, control=False)
+    legacy_task, fixed_task, requester, provider = uuid4(), uuid4(), uuid4(), uuid4()
+    private_reason = "legacy peer explanation requiring private quarantine"
+    first_time = "2026-11-01T12:34:56Z"
+    legacy_record: dict[str, Any] = {
+        "taskRef": {"agentId": str(provider), "taskId": str(legacy_task)},
+        "requesterAgentId": str(requester),
+        "revision": 17,
+        "updatedAt": first_time,
+        "lifecycle": "open",
+        "progress": "recovering",
+        "waitReasons": [],
+        "executionObservation": {"state": "unknown", "observedAt": first_time},
+        "cancellation": {
+            "state": "unconfirmed",
+            "childrenStopState": "unconfirmed",
+            "reason": private_reason,
+            "updatedAt": first_time,
+        },
+        "externalEffectState": "unknown",
+    }
+    fixed_record = copy.deepcopy(legacy_record)
+    fixed_record["taskRef"]["taskId"] = str(fixed_task)
+    fixed_record["cancellation"]["reason"] = "owner_cancelled"
+    try:
+        with operator.begin() as connection:
+            connection.execute(text("CREATE SCHEMA control"))
+            connection.execute(text("REVOKE ALL ON SCHEMA control FROM PUBLIC"))
+            config = Config()
+            config.set_main_option(
+                "script_location", str(Path(database.__file__).with_name("migrations"))
+            )
+            config.attributes["connection"] = connection
+            command.upgrade(config, "0024_retention")
+            assert (
+                connection.execute(
+                    text("SELECT version_num FROM control.alembic_version")
+                ).scalar_one()
+                == "0024_retention"
+            )
+            for task, record in ((legacy_task, legacy_record), (fixed_task, fixed_record)):
+                connection.execute(
+                    text(
+                        "INSERT INTO control.work_tasks(task_id,requester_id,request_id,"
+                        "input_received,record) VALUES(:task,:requester,:request,false,"
+                        "CAST(:record AS jsonb))"
+                    ),
+                    {
+                        "task": task,
+                        "requester": requester,
+                        "request": uuid4(),
+                        "record": json.dumps(record),
+                    },
+                )
+            connection.execute(
+                text(
+                    "UPDATE control.work_capacity SET pending=3,running=2,return_reserved=2 "
+                    "WHERE singleton"
+                )
+            )
+            connection.execute(
+                text(
+                    "UPDATE control.delivery_usage SET inbox=11,outbox=13,receipt_sequence=29 "
+                    "WHERE singleton"
+                )
+            )
+            connection.execute(
+                text(
+                    "UPDATE control.storage_usage SET control_bytes=32768,payload_bytes=0 "
+                    "WHERE singleton"
+                )
+            )
+            before = {
+                row["task_id"]: dict(row)
+                for row in connection.execute(text("SELECT * FROM control.work_tasks")).mappings()
+            }
+            capacity = connection.execute(text("SELECT * FROM control.work_capacity")).one()
+            delivery = connection.execute(text("SELECT * FROM control.delivery_usage")).one()
+        migrate(migrator)
+        with operator.begin() as connection:
+            after = {
+                row["task_id"]: dict(row)
+                for row in connection.execute(text("SELECT * FROM control.work_tasks")).mappings()
+            }
+            expected = copy.deepcopy(before)
+            expected[legacy_task]["record"]["cancellation"]["reason"] = "legacy_cancelled"
+            expected[legacy_task]["record"]["revision"] += 1
+            assert after == expected
+            assert after[fixed_task] == before[fixed_task]
+            quarantine = connection.execute(
+                text(
+                    "SELECT task_id,reason,original_clock,original_bound "
+                    "FROM payload.quarantined_control_reasons"
+                )
+            ).one()
+            assert quarantine == (legacy_task, private_reason, None, None)
+            marker = connection.execute(
+                text(
+                    "SELECT kind,record_key,reason,recorded_at "
+                    "FROM control.retention_quarantine "
+                    "WHERE kind='cancellation_reason'"
+                )
+            ).one()
+            assert marker[:3] == (
+                "cancellation_reason",
+                str(legacy_task),
+                "original_expiry_unknown",
+            )
+            assert connection.execute(text("SELECT * FROM control.work_capacity")).one() == capacity
+            assert (
+                connection.execute(text("SELECT * FROM control.delivery_usage")).one() == delivery
+            )
+            usage = connection.execute(text("SELECT * FROM control.storage_usage")).one()
+            assert usage.control_bytes > 32768 and usage.payload_bytes > 0
+            assert private_reason not in json.dumps([row["record"] for row in after.values()])
+        # A repeated public upgrade must neither recharge quarantine nor create a
+        # new provenance clock, modify task revisions or settle any uncertainty.
+        migrate(migrator)
+        with operator.begin() as connection:
+            assert {
+                row["task_id"]: dict(row)
+                for row in connection.execute(text("SELECT * FROM control.work_tasks")).mappings()
+            } == after
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT task_id,reason,original_clock,original_bound "
+                        "FROM payload.quarantined_control_reasons"
+                    )
+                ).one()
+                == quarantine
+            )
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT kind,record_key,reason,recorded_at "
+                        "FROM control.retention_quarantine "
+                        "WHERE kind='cancellation_reason'"
+                    )
+                ).one()
+                == marker
+            )
+            assert connection.execute(text("SELECT * FROM control.storage_usage")).one() == usage
+            assert connection.execute(text("SELECT * FROM control.work_capacity")).one() == capacity
+            assert (
+                connection.execute(text("SELECT * FROM control.delivery_usage")).one() == delivery
+            )
+    finally:
+        operator.dispose()
