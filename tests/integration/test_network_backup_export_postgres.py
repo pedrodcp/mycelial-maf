@@ -59,6 +59,8 @@ def environment(request: pytest.FixtureRequest) -> Iterator[Environment]:
         "owner_expiry",
         "owner_expiry_unconfigured",
         "owner_expiry_unsynchronised",
+        "receiver_expiry_unconfigured",
+        "receiver_expiry_unsynchronised",
     }
     factory = cast(Callable[[], Iterator[Environment]], inspect.unwrap(authority_environment))
     yield from factory()
@@ -125,6 +127,8 @@ def _require_backup_approval(backup: BackupOidcCase) -> None:
         ("owner_expiry", "owner_expiry"),
         ("owner_expiry_unconfigured", "owner_expiry_unconfigured"),
         ("owner_expiry_unsynchronised", "owner_expiry_unsynchronised"),
+        ("receiver_expiry_unconfigured", "receiver_expiry_unconfigured"),
+        ("receiver_expiry_unsynchronised", "receiver_expiry_unsynchronised"),
     ],
     indirect=["environment"],
     ids=[
@@ -134,6 +138,8 @@ def _require_backup_approval(backup: BackupOidcCase) -> None:
         "owner_expiry",
         "owner_expiry_unconfigured",
         "owner_expiry_unsynchronised",
+        "receiver_expiry_unconfigured",
+        "receiver_expiry_unsynchronised",
     ],
 )
 def test_network_export_obtains_fresh_backup_claim_before_copying_known_capability(
@@ -525,7 +531,13 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
         assert claims[-1]["state"] == "claimed"
         assert claims[-1]["recipientPrincipalId"] == str(backup.principal_id)
         assert claims[-1]["operation"] == "configuration.backup"
-        if scenario in {"owner_expiry", "owner_expiry_unconfigured", "owner_expiry_unsynchronised"}:
+        if scenario in {
+            "owner_expiry",
+            "owner_expiry_unconfigured",
+            "owner_expiry_unsynchronised",
+            "receiver_expiry_unconfigured",
+            "receiver_expiry_unsynchronised",
+        }:
             from mycelial.services.backup_rotation import rotate_backups
 
             lookup = {"networkId": configured.network_id, "configurationRef": reference}
@@ -544,6 +556,8 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
             )
             unconfigured = scenario == "owner_expiry_unconfigured"
             unsynchronised = scenario == "owner_expiry_unsynchronised"
+            receiver_unconfigured = scenario == "receiver_expiry_unconfigured"
+            receiver_unsynchronised = scenario == "receiver_expiry_unsynchronised"
             source_after = restored
             expected_state = "expired"
             if unconfigured:
@@ -602,7 +616,38 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
                 assert datetime.fromisoformat(expired_metadata["deleteBy"]) < datetime.now(UTC)
                 assert datetime.fromisoformat(expired_metadata["deleteBy"]) == floor_before
                 assert datetime.fromisoformat(created["deleteBy"]) > datetime.now(UTC)
-                if unconfigured or unsynchronised:
+                if receiver_unconfigured or receiver_unsynchronised:
+                    receiver_period = None if receiver_unconfigured else 1200
+                    # Change only the operator's SQL profile. The verifier's
+                    # protected local profile stays at 600, with unchanged
+                    # receiver original/effective floors still in the future.
+                    with operator.begin() as connection:
+                        configure_retention(
+                            connection,
+                            configured.model_copy(
+                                update={"configuration_retention_seconds": receiver_period}
+                            ),
+                        )
+                        assert (
+                            connection.execute(
+                                text(
+                                    "SELECT configuration_seconds FROM control.retention_policy "
+                                    "WHERE singleton"
+                                )
+                            ).scalar_one()
+                            == receiver_period
+                        )
+                    assert settings.configuration_retention_seconds == 600
+                    assert stored["effective_delete_by"] > datetime.now(UTC)
+                    reason = (
+                        "configuration_retention_unconfigured"
+                        if receiver_unconfigured
+                        else "configuration_policy_sync_required"
+                    )
+                    with pytest.raises(ServiceFault, match=reason) as receiver_denied:
+                        verify_backup(settings, UUID(created["backupId"]))
+                    assert receiver_denied.value.status == 503
+                elif unconfigured or unsynchronised:
                     with pytest.raises(
                         ServiceFault, match="backup_configuration_unavailable"
                     ) as denied:
@@ -654,6 +699,8 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
                 # source floor to this one fixture copy and use fixed cleanup.
                 # Never retrofit original clocks or rebind an unknown legacy row.
                 with operator.begin() as connection:
+                    if receiver_unconfigured or receiver_unsynchronised:
+                        configure_retention(connection, configured)
                     connection.execute(
                         text(
                             "UPDATE control.network_configuration_retention SET "

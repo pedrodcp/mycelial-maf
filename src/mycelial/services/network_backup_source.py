@@ -112,7 +112,7 @@ class NetworkBackupSource:
         if self._closed or time.monotonic() >= self._deadline:
             raise ServiceFault("backup_network_configuration_unavailable")
 
-    def _state(self, connection: Connection) -> dict[str, Any]:
+    def _state(self, connection: Connection, *, allow_expired: bool = False) -> dict[str, Any]:
         """Require an exact narrow identity distinct from network administration/publication."""
         header = (
             connection.execute(
@@ -132,9 +132,12 @@ class NetworkBackupSource:
         ):
             raise ServiceFault("backup_network_identity_mismatch")
         seconds = header["configuration_seconds"]
-        if type(seconds) is not int or seconds < 1:
+        if seconds is None:
+            if not allow_expired:
+                raise ServiceFault("configuration_retention_unconfigured")
+        elif type(seconds) is not int or seconds < 1:
             raise ServiceFault("configuration_retention_unconfigured")
-        if self._local_seconds < seconds:
+        elif self._local_seconds < seconds and not allow_expired:
             raise ServiceFault("configuration_policy_sync_required")
         principal = (
             connection.execute(
@@ -206,6 +209,7 @@ class NetworkBackupSource:
         token_subject: str | None = None,
         cleanup: bool = False,
         retained: bool = False,
+        allow_expired: bool = False,
     ) -> tuple[dict[str, Any], list[dict[str, Any]], str | None]:
         """Dispose the metadata engine before returning to any HTTP operation."""
         self._live()
@@ -235,7 +239,7 @@ class NetworkBackupSource:
                     ).scalar_one()
                     if role is not True:
                         raise ServiceFault("backup_exporter_overprivileged")
-                    identity = self._state(connection)
+                    identity = self._state(connection, allow_expired=allow_expired)
                     if token_subject is not None and token_subject != identity["subject"]:
                         raise ServiceFault("backup_network_identity_mismatch")
                     if trust is not None:
@@ -571,9 +575,12 @@ class NetworkBackupSource:
     ) -> datetime:
         """Match immutable copy pins and apply the current receiver's finite ceiling."""
         seconds = row["configuration_seconds"]
-        if type(seconds) is not int or seconds < 1:
+        if seconds is None:
+            if not allow_expired:
+                raise ServiceFault("backup_configuration_unavailable")
+        elif type(seconds) is not int or seconds < 1:
             raise ServiceFault("backup_configuration_unavailable")
-        if self._local_seconds < seconds:
+        elif self._local_seconds < seconds and not allow_expired:
             raise ServiceFault("configuration_policy_sync_required")
         if (
             binding["kind"] != "capability"
@@ -594,20 +601,26 @@ class NetworkBackupSource:
             or not isinstance(row["effective_delete_by"], datetime)
         ):
             raise ServiceFault("backup_configuration_unavailable")
-        bound: datetime = min(
+        known_bounds = [
             row["source_original_delete_by"],
             row["original_delete_by"],
             row["effective_delete_by"],
-            row["collected_at"] + timedelta(seconds=seconds),
             datetime.fromisoformat(binding["deleteBy"]),
-        )
+        ]
+        if seconds is not None:
+            known_bounds.append(row["collected_at"] + timedelta(seconds=seconds))
+        # Missing current policy adds no invented local-profile ceiling. The
+        # persisted receiver/source floors and archive ceiling still apply.
+        bound: datetime = min(known_bounds)
         if bound <= now and not allow_expired:
             raise ServiceFault("backup_expired", 410)
         if row["quarantined"]:
             raise ServiceFault("backup_configuration_unavailable")
         return bound
 
-    def _source_retention(self, row: dict[str, Any], origin: str) -> dict[str, Any]:
+    def _source_retention(
+        self, row: dict[str, Any], origin: str, *, allow_expired: bool = False
+    ) -> dict[str, Any]:
         """Authenticate a cleanup-only request without acquiring another copy grant."""
         session = self.session
         if session is None:
@@ -631,7 +644,11 @@ class NetworkBackupSource:
             except ValueError, TypeError, KeyError, UnicodeError, IndexError:
                 raise ServiceFault("backup_network_identity_mismatch") from None
             _, _, current = self._read(
-                candidate=row, trust=trust, token_subject=subject, cleanup=True
+                candidate=row,
+                trust=trust,
+                token_subject=subject,
+                cleanup=True,
+                allow_expired=allow_expired,
             )
             if current != origin:
                 raise ServiceFault("backup_network_authority_unavailable")
@@ -652,7 +669,9 @@ class NetworkBackupSource:
             client.close()
         if not issued:
             raise ServiceFault("backup_network_identity_mismatch")
-        _, _, current = self._read(candidate=row, trust=issued[-1], cleanup=True)
+        _, _, current = self._read(
+            candidate=row, trust=issued[-1], cleanup=True, allow_expired=allow_expired
+        )
         if current != origin:
             raise ServiceFault("backup_network_authority_unavailable")
         return result
@@ -691,7 +710,7 @@ class NetworkBackupSource:
         wanted = {value["bodyId"]: value for value in bindings}
         if len(wanted) != len(bindings):
             raise ServiceFault("invalid_backup_bindings", 400)
-        identity, rows, _ = self._read(retained=True)
+        identity, rows, _ = self._read(retained=True, allow_expired=allow_expired)
         self._identity = identity
         selected = {str(row["body_id"]): row for row in rows if str(row["body_id"]) in wanted}
         if set(selected) != set(wanted):
@@ -702,7 +721,7 @@ class NetworkBackupSource:
                 expires,
                 self._retention_bound(row, wanted[identifier], now, allow_expired=allow_expired),
             )
-            _, _, origin = self._read(candidate=row, cleanup=True)
+            _, _, origin = self._read(candidate=row, cleanup=True, allow_expired=allow_expired)
             if origin is None:
                 raise ServiceFault("backup_network_authority_unavailable")
             origins[identifier] = origin
@@ -715,7 +734,7 @@ class NetworkBackupSource:
                 self.tls,
             )
         for identifier, row in selected.items():
-            result = self._source_retention(row, origins[identifier])
+            result = self._source_retention(row, origins[identifier], allow_expired=allow_expired)
             if (
                 result["originalOwnerId"] != str(row["source_owner_id"])
                 or result["recipientPrincipalId"] != str(self.profile.principal_id)
@@ -743,7 +762,7 @@ class NetworkBackupSource:
             if source_bound <= observed_now and not allow_expired:
                 raise ServiceFault("backup_expired", 410)
             expires = min(expires, source_bound)
-        _, current, _ = self._read(retained=True)
+        _, current, _ = self._read(retained=True, allow_expired=allow_expired)
         refreshed = {str(row["body_id"]): row for row in current if str(row["body_id"]) in wanted}
         if set(refreshed) != set(wanted):
             raise ServiceFault("backup_configuration_unavailable")
@@ -757,7 +776,7 @@ class NetworkBackupSource:
                     allow_expired=allow_expired,
                 ),
             )
-            _, _, origin = self._read(candidate=row, cleanup=True)
+            _, _, origin = self._read(candidate=row, cleanup=True, allow_expired=allow_expired)
             if origin != origins[identifier]:
                 raise ServiceFault("backup_network_authority_unavailable")
         return expires
