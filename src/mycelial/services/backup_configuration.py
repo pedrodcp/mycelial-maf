@@ -217,6 +217,24 @@ def read_configuration_index(directory: int, backup_id: UUID, value: Any) -> lis
         raise ServiceFault("invalid_backup_bindings", 400) from None
 
 
+def _current_period(value: object, local_seconds: int, *, allow_expired: bool) -> int | None:
+    """Separate content-use gates from authentication of previously recorded floors.
+
+    Maintenance can authenticate known clocks when policy is unset or the local
+    profile needs synchronisation. It never infers a new floor from that profile,
+    and normal verification continues to require a configured, synchronised policy.
+    """
+    if value is None:
+        if allow_expired:
+            return None
+        raise ServiceFault("backup_configuration_unavailable")
+    if type(value) is not int or value < 1:
+        raise ServiceFault("backup_configuration_unavailable")
+    if local_seconds < value and not allow_expired:
+        raise ServiceFault("configuration_policy_sync_required")
+    return value
+
+
 def current_configuration_deadline(
     settings: BackupSettings,
     bindings: list[dict[str, Any]],
@@ -301,11 +319,11 @@ def current_configuration_deadline(
                     or str(header["instance_id"]) != settings.authority_id
                 ):
                     raise ServiceFault("backup_configuration_unavailable")
-                seconds = header["configuration_seconds"]
-                if type(seconds) is not int or seconds < 1:
-                    raise ServiceFault("backup_configuration_unavailable")
-                if settings.configuration_retention_seconds < seconds:
-                    raise ServiceFault("configuration_policy_sync_required")
+                _current_period(
+                    header["configuration_seconds"],
+                    settings.configuration_retention_seconds,
+                    allow_expired=allow_expired,
+                )
                 found: set[str] = set()
                 rows = connection.execution_options(yield_per=64).execute(
                     text(
@@ -324,11 +342,11 @@ def current_configuration_deadline(
                         if identifier not in wanted:
                             continue
                         binding = wanted[identifier]
-                        current_seconds = row["configuration_seconds"]
-                        if type(current_seconds) is not int or current_seconds < 1:
-                            raise ServiceFault("backup_configuration_unavailable")
-                        if settings.configuration_retention_seconds < current_seconds:
-                            raise ServiceFault("configuration_policy_sync_required")
+                        current_seconds = _current_period(
+                            row["configuration_seconds"],
+                            settings.configuration_retention_seconds,
+                            allow_expired=allow_expired,
+                        )
                         if (
                             row["quarantined"]
                             or any(
@@ -344,8 +362,11 @@ def current_configuration_deadline(
                         bound = min(
                             row["original_delete_by"],
                             row["effective_delete_by"],
-                            row["collected_at"] + timedelta(seconds=current_seconds),
                         )
+                        if current_seconds is not None:
+                            bound = min(
+                                bound, row["collected_at"] + timedelta(seconds=current_seconds)
+                            )
                         if bound <= now and not allow_expired:
                             raise ServiceFault("backup_expired", 410)
                         expires = min(expires, bound)

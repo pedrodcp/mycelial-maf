@@ -54,7 +54,12 @@ pytestmark = [
 @pytest.fixture(scope="module")
 def environment(request: pytest.FixtureRequest) -> Iterator[Environment]:
     """Isolate destructive source expiry using the unchanged real authority harness."""
-    assert request.param in {"shared", "owner_expiry"}
+    assert request.param in {
+        "shared",
+        "owner_expiry",
+        "owner_expiry_unconfigured",
+        "owner_expiry_unsynchronised",
+    }
     factory = cast(Callable[[], Iterator[Environment]], inspect.unwrap(authority_environment))
     yield from factory()
 
@@ -118,9 +123,18 @@ def _require_backup_approval(backup: BackupOidcCase) -> None:
         ("scheduled_job", "shared"),
         ("approval_resume", "shared"),
         ("owner_expiry", "owner_expiry"),
+        ("owner_expiry_unconfigured", "owner_expiry_unconfigured"),
+        ("owner_expiry_unsynchronised", "owner_expiry_unsynchronised"),
     ],
     indirect=["environment"],
-    ids=["snapshot_sdk", "scheduled_job", "approval_resume", "owner_expiry"],
+    ids=[
+        "snapshot_sdk",
+        "scheduled_job",
+        "approval_resume",
+        "owner_expiry",
+        "owner_expiry_unconfigured",
+        "owner_expiry_unsynchronised",
+    ],
 )
 def test_network_export_obtains_fresh_backup_claim_before_copying_known_capability(
     backup_oidc_case: BackupOidcCase,
@@ -511,7 +525,7 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
         assert claims[-1]["state"] == "claimed"
         assert claims[-1]["recipientPrincipalId"] == str(backup.principal_id)
         assert claims[-1]["operation"] == "configuration.backup"
-        if scenario == "owner_expiry":
+        if scenario in {"owner_expiry", "owner_expiry_unconfigured", "owner_expiry_unsynchronised"}:
             from mycelial.services.backup_rotation import rotate_backups
 
             lookup = {"networkId": configured.network_id, "configurationRef": reference}
@@ -528,6 +542,22 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
             restored = e.agent_settings.model_copy(
                 update={"configuration_retention_seconds": source_period}
             )
+            unconfigured = scenario == "owner_expiry_unconfigured"
+            unsynchronised = scenario == "owner_expiry_unsynchronised"
+            source_after = restored
+            expected_state = "expired"
+            if unconfigured:
+                source_after = restored.model_copy(update={"configuration_retention_seconds": None})
+                expected_state = "unconfigured"
+            elif unsynchronised:
+                local_period = backup.settings.configuration_retention_seconds
+                assert type(local_period) is int
+                raised_period = max(source_period, local_period) * 2
+                assert raised_period <= 2147483647
+                source_after = restored.model_copy(
+                    update={"configuration_retention_seconds": raised_period}
+                )
+                expected_state = "policy_sync_required"
             try:
                 with e.operator.begin() as connection:
                     configure_retention(connection, shorter)
@@ -554,19 +584,34 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
                         == 0
                     )
                 with e.operator.begin() as connection:
-                    configure_retention(connection, restored)
+                    floor_before = connection.execute(
+                        text(
+                            "SELECT effective_delete_by FROM control.configuration_retention "
+                            "WHERE body_id=:body"
+                        ),
+                        {"body": original["body_id"]},
+                    ).scalar_one()
+                    configure_retention(connection, source_after)
                 expired_metadata = backup.client.retention(lookup)
-                assert expired_metadata["state"] == "expired"
+                assert expired_metadata["state"] == expected_state
                 assert (
                     expired_metadata["originalCollectedAt"]
                     == initial_metadata["originalCollectedAt"]
                 )
                 assert expired_metadata["originalDeleteBy"] == initial_metadata["originalDeleteBy"]
                 assert datetime.fromisoformat(expired_metadata["deleteBy"]) < datetime.now(UTC)
+                assert datetime.fromisoformat(expired_metadata["deleteBy"]) == floor_before
                 assert datetime.fromisoformat(created["deleteBy"]) > datetime.now(UTC)
-                with pytest.raises(ServiceFault, match="backup_expired") as expired:
-                    verify_backup(settings, UUID(created["backupId"]))
-                assert expired.value.status == 410
+                if unconfigured or unsynchronised:
+                    with pytest.raises(
+                        ServiceFault, match="backup_configuration_unavailable"
+                    ) as denied:
+                        verify_backup(settings, UUID(created["backupId"]))
+                    assert denied.value.status == 503
+                else:
+                    with pytest.raises(ServiceFault, match="backup_expired") as expired:
+                        verify_backup(settings, UUID(created["backupId"]))
+                    assert expired.value.status == 410
                 with e.operator.begin() as connection:
                     assert (
                         connection.execute(
@@ -581,13 +626,18 @@ def test_network_export_obtains_fresh_backup_claim_before_copying_known_capabili
                     )
                     source_clocks = connection.execute(
                         text(
-                            "SELECT collected_at,original_delete_by FROM "
-                            "control.configuration_retention WHERE body_id=:body"
+                            "SELECT collected_at,original_delete_by,effective_delete_by,"
+                            "EXISTS(SELECT 1 FROM control.retention_quarantine q "
+                            "WHERE q.kind='configuration_body' AND q.record_key=:key) "
+                            "AS quarantined "
+                            "FROM control.configuration_retention WHERE body_id=:body"
                         ),
-                        {"body": original["body_id"]},
+                        {"body": original["body_id"], "key": str(original["body_id"])},
                     ).one()
                     assert source_clocks.collected_at == original["collected_at"]
                     assert source_clocks.original_delete_by == original["original_delete_by"]
+                    assert source_clocks.effective_delete_by == floor_before
+                    assert source_clocks.quarantined is False
                 with operator.begin() as connection:
                     receiver_clocks = connection.execute(
                         text(

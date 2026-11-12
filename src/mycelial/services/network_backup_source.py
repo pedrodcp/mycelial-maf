@@ -730,7 +730,13 @@ class NetworkBackupSource:
                 raise ServiceFault("backup_configuration_unavailable")
             source_bound = datetime.fromisoformat(result["deleteBy"])
             observed_now = max(now, datetime.now(UTC))
-            if result["state"] not in {"active", "expired"} or (
+            # Unconfigured/unsynchronised policy prevents using content, but
+            # does not erase an authenticated persisted deletion floor. Only
+            # maintenance may authenticate that floor for archive erasure.
+            allowed_states = {"active", "expired"}
+            if allow_expired:
+                allowed_states.update({"unconfigured", "policy_sync_required"})
+            if result["state"] not in allowed_states or (
                 result["state"] == "expired" and source_bound > observed_now
             ):
                 raise ServiceFault("backup_configuration_unavailable")

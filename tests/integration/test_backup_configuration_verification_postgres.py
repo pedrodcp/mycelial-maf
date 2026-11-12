@@ -28,8 +28,10 @@ pytestmark = [
 ]
 
 
+@pytest.mark.parametrize("policy_state", ["configured", "unconfigured", "unsynchronised"])
 def test_configuration_backup_verification_obeys_current_operator_shortening(
     creation_inputs: dict[str, Any],
+    policy_state: str,
 ) -> None:
     from mycelial.services.backup_creation import create_backup
     from mycelial.services.backup_crypto import verify_backup
@@ -78,6 +80,21 @@ def test_configuration_backup_verification_obeys_current_operator_shortening(
             configure_retention(connection, e.settings)
         with pytest.raises(ServiceFault, match="backup_expired"):
             verify_backup(settings, identifier)
+        if policy_state == "unconfigured":
+            with e.operator.begin() as connection:
+                configure_retention(
+                    connection,
+                    e.settings.model_copy(update={"configuration_retention_seconds": None}),
+                )
+            # A missing active policy closes use, but cannot postpone an already known floor.
+            with pytest.raises(ServiceFault) as unavailable:
+                verify_backup(settings, identifier)
+            assert unavailable.value.code in {"backup_expired", "backup_configuration_unavailable"}
+        elif policy_state == "unsynchronised":
+            settings = settings.model_copy(update={"configuration_retention_seconds": 1})
+            # A stricter local profile closes use until sync, without erasing the past floor.
+            with pytest.raises(ServiceFault, match="^configuration_policy_sync_required$"):
+                verify_backup(settings, identifier)
         with e.operator.connect() as connection:
             clocks = connection.execute(
                 text(

@@ -153,11 +153,21 @@ mycelial network members --profile administrator.json --network-id 00000000-0000
 mycelial membership approve --profile administrator.json --network-id 00000000-0000-4000-8000-000000000400 --url https://network.example.test:8444/ --agent-id 00000000-0000-4000-8000-000000000402 --expected-revision 1 --reason-code registration_reviewed --command-id 00000000-0000-4000-8000-000000000602 --json
 ```
 
+Before publication, the source owner registers the exact capability definition
+through authenticated definition registration. Both services need explicit finite
+configuration-retention periods. The network uses its primary service identity to
+request current `configuration.publish` permission from that owner; the operator
+pins the source control origin rather than trusting an advertisement. Missing
+provenance or permission blocks publication, and unbound legacy bodies remain
+quarantined. [Backup jobs](backups.md) use a separately registered recipient and
+separate permission.
+
 After approval, publish a `CapabilityBody` file, then a complete
-`DirectoryPublication` file containing its exact returned reference:
+`DirectoryPublication` file containing its exact returned reference. Retain the
+capability command UUID and exact body for uncertain retries:
 
 ```sh
-mycelial capability publish --agent-profile agent.json --url https://network.example.test:8443/ --body capability-body.json --json
+mycelial capability publish --agent-profile agent.json --url https://network.example.test:8443/ --body capability-body.json --command-id 00000000-0000-4000-8000-000000000603 --json
 mycelial network publish --agent-profile agent.json --url https://network.example.test:8443/ --publication directory-publication.json --json
 mycelial network directory --agent-profile agent.json --url https://network.example.test:8443/ --name example.operation --version 1 --limit 25 --json
 mycelial capability fetch --agent-profile agent.json --url https://network.example.test:8443/ --provider-agent-id 00000000-0000-4000-8000-000000000402 --name example.operation --version 1 --sha256 EXACT_RETURNED_DIGEST --json

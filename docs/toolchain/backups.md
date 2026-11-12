@@ -95,6 +95,9 @@ Every network archive obtains current permission from each included original
 owner. Verification rechecks source and receiver retention metadata without
 claiming another copy. Missing or unknown provenance blocks use; original clocks
 and committed shorter bounds survive body removal and later policy increases.
+Unsetting a policy or leaving a profile out of sync does not extend a recorded
+deadline. Verification continues to deny use; cleanup can still authenticate the
+known expiry without granting content access or inventing a replacement lifetime.
 
 When an owner requires approval, `backup create` returns the fixed
 `backup_approval_required` failure. Status reports `pending_approval`,
