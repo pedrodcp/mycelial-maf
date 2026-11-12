@@ -308,10 +308,14 @@ def upgrade() -> None:
     END $$;
     REVOKE ALL ON FUNCTION control.retention_ref_bound(jsonb) FROM PUBLIC;
 
+    -- This bounded metadata query runs frequently on the component profile.
+    -- Compiling its many provenance branches adds no useful work for small
+    -- batches and can exhaust PostgreSQL memory during overlapping previews.
+    -- Keep the optimizer setting local; never weaken deadlines or resource caps.
     CREATE FUNCTION control.retention_candidates()
     RETURNS TABLE(kind text,record_key text,delete_by timestamptz,
         source_known boolean,removal_blocked boolean)
-    LANGUAGE SQL STABLE SECURITY DEFINER SET search_path=pg_catalog,control AS $$
+    LANGUAGE SQL STABLE SECURITY DEFINER SET search_path=pg_catalog,control SET jit=off AS $$
         WITH candidates AS (
             SELECT 'registered_content' ::text AS kind,p.artifact_id::text AS
                 record_key,control.retention_bound(p.artifact_id) AS
