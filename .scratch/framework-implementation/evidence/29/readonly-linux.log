@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 41 items / 29 deselected / 12 selected
+
+tests/integration/test_retention_postgres.py::test_custom_event_source_cannot_accept_arbitrary_content PASSED [  8%]
+tests/integration/test_retention_postgres.py::test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources PASSED [ 16%]
+tests/integration/test_retention_postgres.py::test_file_artifacts_use_their_class_and_recheck_tightened_owner_lifetime PASSED [ 25%]
+tests/integration/test_retention_postgres.py::test_shortened_source_lifetime_blocks_existing_derived_content PASSED [ 33%]
+tests/integration/test_retention_postgres.py::test_generic_outbox_cannot_store_unbound_work_content PASSED [ 41%]
+tests/integration/test_retention_postgres.py::test_shorter_knowledge_policy_expires_observation_without_expiring_input_source PASSED [ 50%]
+tests/integration/test_retention_cleanup_postgres.py::test_expired_content_preview_never_claims_approved_cleanup PASSED [ 58%]
+tests/integration/test_retention_cleanup_postgres.py::test_owner_denials_and_preview_binding PASSED [ 66%]
+tests/integration/test_retention_cleanup_postgres.py::test_maintenance_progress_and_owner_pagination_reach_later_candidates PASSED [ 75%]
+tests/integration/test_validation_postgres.py::test_missing_private_journal_preserves_validation_identity PASSED [ 83%]
+tests/integration/test_validation_postgres.py::test_shorter_source_policy_blocks_private_validation_journal_read PASSED [ 91%]
+tests/integration/test_performance_postgres.py::test_shorter_history_policy_hides_samples_without_refreshing_their_clocks PASSED [100%]
+
+------------------- generated xml file: /tmp/29-readonly.xml -------------------
+================ 12 passed, 29 deselected in 269.74s (0:04:29) =================

@@ -15,10 +15,12 @@ from sqlalchemy import text
 
 from mycelial.policy import definition_reference
 from mycelial.services.goals import GoalStore
+from mycelial.services.origins import OriginStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.planning import PlanningStore
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_catalog import WorkerCatalog
+from tests.integration.retention_fixtures import RegisteredValues
 from tests.integration.test_planning_postgres import condition_window as _condition_window
 from tests.integration.test_policy_postgres import Environment
 from tests.integration.test_policy_postgres import environment as _environment
@@ -56,6 +58,43 @@ def close_goals(environment: Environment, condition_window: Any) -> Iterator[Non
             )
 
 
+def ensure_retention_owner(e: Environment) -> None:
+    """Provision this synthetic owner's actual ingestion role and policy explicitly."""
+    from tests.integration.test_policy_postgres import activate, policy
+
+    with e.operator.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE control.principals SET scopes=array_append(scopes,'owner:artifact:manage') "
+                "WHERE principal_id=:id AND NOT ('owner:artifact:manage'=ANY(scopes))"
+            ),
+            {"id": e.identity.principal_id},
+        )
+        active = connection.execute(
+            text("SELECT 1 FROM control.activation_slots WHERE slot='policy'")
+        ).scalar_one_or_none()
+    if active is None:
+        activate(e, policy(e))
+
+
+@pytest.fixture(scope="module")
+def goal_values(environment: Environment) -> RegisteredValues:
+    """Pre-register finite snapshots before any callback holds the authority lock."""
+    ensure_retention_owner(environment)
+    return RegisteredValues(
+        OriginStore(environment.store.store),
+        environment.identity,
+        (
+            {"observed": True},
+            {"ready": False},
+            {"ready": True},
+            {"providerCompleted": True},
+            {"version": 0},
+            {"version": 1},
+        ),
+    )
+
+
 def prepare(
     e: Environment,
     expression: str = "{'outcome': 'matched', 'reasonCode': 'ok'}",
@@ -64,6 +103,7 @@ def prepare(
     failure_expression: str | None = None,
     deadline_seconds: float | None = None,
 ) -> tuple[UUID, PlanningStore, dict[str, Any]]:
+    ensure_retention_owner(e)
     handler = installed(e.fixture.directory, "goal_check", expression)
     registration = handler.registration
     registration["handlerRef"]["name"] += uuid4().hex
@@ -131,12 +171,18 @@ def test_missing_evidence_blocks_and_never_claims_achievement(environment: Envir
 
 def test_declared_check_confirms_finite_achievement_without_spending_work(
     environment: Environment,
+    goal_values: RegisteredValues,
 ) -> None:
     from mycelial.services.goal_outcomes import GoalEvidence, GoalOutcomeStore
 
     e = environment
     identifier, planner, _ = prepare(e)
-    evidence = GoalEvidence({"observed": True}, (), datetime.now(UTC) + timedelta(minutes=2), False)
+    evidence = GoalEvidence(
+        {"observed": True},
+        (goal_values.reference({"observed": True}),),
+        datetime.now(UTC) + timedelta(minutes=2),
+        False,
+    )
     outcomes = GoalOutcomeStore(planner, evidence=lambda *_: evidence)
     result = outcomes.evaluate(e.identity, identifier)
     assert result["lifecycle"] == "achieved"
@@ -162,12 +208,20 @@ def command(e: Environment, planner: PlanningStore, identifier: UUID, operation:
     )
 
 
-def test_rejection_is_retained_without_refreshing_its_check_time(environment: Environment) -> None:
+def test_rejection_is_retained_without_refreshing_its_check_time(
+    environment: Environment,
+    goal_values: RegisteredValues,
+) -> None:
     from mycelial.services.goal_outcomes import GoalEvidence, GoalOutcomeStore
 
     e = environment
     identifier, planner, _ = prepare(e, "{'outcome': 'not_matched', 'reasonCode': 'no'}")
-    facts = GoalEvidence({"ready": False}, (), datetime.now(UTC) + timedelta(minutes=2), False)
+    facts = GoalEvidence(
+        {"ready": False},
+        (goal_values.reference({"ready": False}),),
+        datetime.now(UTC) + timedelta(minutes=2),
+        False,
+    )
     first = GoalOutcomeStore(planner, evidence=lambda *_: facts).evaluate(e.identity, identifier)
     assert first["lifecycle"] == "blocked"
     assert first["satisfaction"]["state"] == "unsatisfied"
@@ -177,6 +231,7 @@ def test_rejection_is_retained_without_refreshing_its_check_time(environment: En
 
 def test_changed_current_evidence_clears_a_blocker_but_cannot_resume_suspension(
     environment: Environment,
+    goal_values: RegisteredValues,
 ) -> None:
     from mycelial.services.goal_outcomes import GoalEvidence, GoalOutcomeStore
 
@@ -186,7 +241,10 @@ def test_changed_current_evidence_clears_a_blocker_but_cannot_resume_suspension(
     progress = False
     expires = datetime.now(UTC) + timedelta(minutes=2)
     outcomes = GoalOutcomeStore(
-        planner, evidence=lambda *_: GoalEvidence(dict(facts), (), expires, progress)
+        planner,
+        evidence=lambda *_: GoalEvidence(
+            dict(facts), (goal_values.reference(dict(facts)),), expires, progress
+        ),
     )
     assert outcomes.evaluate(e.identity, identifier)["lifecycle"] == "blocked"
     progress = True
@@ -279,7 +337,10 @@ def test_event_controller_checks_criteria_before_attempting_another_plan(
     assert not controller.tick(identifier)
 
 
-def test_revoked_check_cannot_be_replaced_by_provider_completion(environment: Environment) -> None:
+def test_revoked_check_cannot_be_replaced_by_provider_completion(
+    environment: Environment,
+    goal_values: RegisteredValues,
+) -> None:
     from mycelial.services.goal_outcomes import GoalEvidence, GoalOutcomeStore
 
     e = environment
@@ -292,7 +353,10 @@ def test_revoked_check_cannot_be_replaced_by_provider_completion(environment: En
         command_id=uuid4(),
     )
     facts = GoalEvidence(
-        {"providerCompleted": True}, (), datetime.now(UTC) + timedelta(minutes=2), False
+        {"providerCompleted": True},
+        (goal_values.reference({"providerCompleted": True}),),
+        datetime.now(UTC) + timedelta(minutes=2),
+        False,
     )
     result = GoalOutcomeStore(planner, evidence=lambda *_: facts).evaluate(e.identity, identifier)
     assert result["lifecycle"] == "blocked"
@@ -303,6 +367,7 @@ def test_revoked_check_cannot_be_replaced_by_provider_completion(environment: En
 def test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline(
     environment: Environment,
     change: str,
+    goal_values: RegisteredValues,
 ) -> None:
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -337,7 +402,10 @@ def test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline(
     current = {"version": 0}
     expires = datetime.now(UTC) + timedelta(minutes=2)
     outcomes = GoalOutcomeStore(
-        planner, evidence=lambda *_: GoalEvidence(dict(current), (), expires, False)
+        planner,
+        evidence=lambda *_: GoalEvidence(
+            dict(current), (goal_values.reference(dict(current)),), expires, False
+        ),
     )
     with ThreadPoolExecutor(max_workers=1) as pool:
         checking = pool.submit(outcomes.evaluate, e.identity, identifier)
@@ -363,7 +431,10 @@ def test_check_commit_is_fenced_against_owner_commands_evidence_and_deadline(
     if change == "evidence":
         assert (
             GoalOutcomeStore(
-                planner, evidence=lambda *_: GoalEvidence(dict(current), (), expires, False)
+                planner,
+                evidence=lambda *_: GoalEvidence(
+                    dict(current), (goal_values.reference(dict(current)),), expires, False
+                ),
             ).evaluate(e.identity, identifier)["lifecycle"]
             == "achieved"
         )

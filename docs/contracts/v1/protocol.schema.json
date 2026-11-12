@@ -744,8 +744,16 @@
           "$ref": "#/$defs/Time"
         },
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "owner_cancelled",
+            "requester_cancelled",
+            "goal_cancelled",
+            "security_restricted",
+            "input_missing",
+            "deadline_elapsed",
+            "content_expired",
+            "legacy_cancelled"
+          ]
         },
         "childrenStopState": {
           "enum": [
@@ -2158,6 +2166,14 @@
         },
         "correlationId": {
           "$ref": "#/$defs/Id"
+        },
+        "contentRefs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactRef"
+          },
+          "maxItems": 16,
+          "uniqueItems": true
         }
       },
       "required": [
@@ -2258,8 +2274,16 @@
           "$ref": "#/$defs/Id"
         },
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "requester_withdrawn",
+            "goal_stopped",
+            "goal_cancelled",
+            "owner_cancelled"
+          ]
+        },
+        "reasonRef": {
+          "$ref": "#/$defs/ArtifactRef",
+          "description": "Opaque reference to an explanation. It grants no access and cancellation never dereferences it."
         }
       },
       "required": [
@@ -2274,8 +2298,16 @@
           "$ref": "#/$defs/TaskRef"
         },
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "requester_cancelled",
+            "goal_cancelled",
+            "owner_cancelled",
+            "security_restricted"
+          ]
+        },
+        "reasonRef": {
+          "$ref": "#/$defs/ArtifactRef",
+          "description": "Opaque reference to an explanation. It grants no access and cancellation never dereferences it."
         }
       },
       "required": [
@@ -3829,8 +3861,12 @@
           "$ref": "#/$defs/DefinitionRef"
         },
         "reason": {
-          "type": "string",
-          "minLength": 1
+          "enum": [
+            "checkpoint_required",
+            "validated_continuation",
+            "legacy_recovery",
+            "validated_new_attempt"
+          ]
         }
       },
       "required": [
@@ -4244,6 +4280,10 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "reasonAvailable": {
+          "type": "boolean",
+          "description": "False when the retained control membership remains valid but its private reason is expired or unavailable."
         }
       },
       "required": [
@@ -6696,9 +6736,13 @@
           "const": "cancel"
         },
         "reasonCode": {
-          "type": "string",
-          "minLength": 1,
-          "maxLength": 512
+          "enum": [
+            "owner_cancelled"
+          ]
+        },
+        "reasonRef": {
+          "$ref": "#/$defs/ArtifactRef",
+          "description": "Opaque authorised-content reference retained only in the bounded private command body."
         }
       },
       "required": [
@@ -8359,6 +8403,159 @@
         "nextCursor": {
           "type": "string",
           "maxLength": 4096
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "RetentionStatus": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "state": {
+          "enum": [
+            "not_checked",
+            "cleanup_approval_required",
+            "cleanup_failed",
+            "policy_sync_required",
+            "provenance_quarantined",
+            "healthy",
+            "cleanup_pending"
+          ]
+        },
+        "checkedAt": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time"
+        },
+        "cleaned": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failures": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pending": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number observed in the last bounded maintenance batch, not a global total."
+        },
+        "quarantined": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "requiresApproval": {
+          "const": false
+        },
+        "pendingTruncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agentId",
+        "state",
+        "checkedAt",
+        "cleaned",
+        "failures",
+        "pending",
+        "quarantined",
+        "requiresApproval",
+        "pendingTruncated"
+      ],
+      "additionalProperties": false
+    },
+    "RetentionPreview": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "$ref": "#/$defs/Id"
+        },
+        "generatedAt": {
+          "$ref": "#/$defs/Time"
+        },
+        "state": {
+          "enum": [
+            "ready",
+            "policy_sync_required"
+          ]
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "items": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "maxLength": 64
+              },
+              "recordKey": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "deleteBy": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              },
+              "sourceKnown": {
+                "type": "boolean"
+              },
+              "removalBlocked": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "kind",
+              "recordKey",
+              "deleteBy",
+              "sourceKnown",
+              "removalBlocked"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        }
+      },
+      "required": [
+        "agentId",
+        "generatedAt",
+        "state",
+        "truncated",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "DeletionReportPage": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "$ref": "#/$defs/DeletionReport"
+          }
+        },
+        "nextCursor": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
         }
       },
       "required": [

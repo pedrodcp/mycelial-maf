@@ -5,7 +5,7 @@ Status: ready-for-agent
 Blocked by: 29
 Milestone: M5
 Execution: Not started.
-Updated: 2026-11-05
+Updated: 2026-11-12
 
 **What to build:** An operator creates a bounded, encrypted and authenticated control-only backup whose contents and permitted lifetime are independently verifiable.
 
@@ -38,3 +38,5 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-12: User selects explicit retention bounds for control-definition bodies, with only eligible configuration included in the default encrypted control backup. Existing storage in the payload schema is not blanket export permission; keep raw work/value payloads excluded, enforce the definition lifetime, and make archive expiry no later than every included bound. References/activation state alone are not the approved replacement for eligible definition bodies. Implementation follows ticket 29 final validation.

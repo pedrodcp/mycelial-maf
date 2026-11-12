@@ -1,0 +1,37 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 25 items
+
+tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60] PASSED
+tests/integration/test_work_retention_postgres.py::test_result_clock_survives_restart_and_expiry_preserves_task_history[60] PASSED
+tests/integration/test_work_retention_postgres.py::test_existing_input_cannot_run_after_owner_shortens_local_lifetime[runtime-60] PASSED
+tests/integration/test_work_retention_postgres.py::test_existing_input_cannot_run_after_owner_shortens_local_lifetime[operator-60] PASSED
+tests/integration/test_work_retention_postgres.py::test_registered_worker_input_reference_cannot_substitute_different_bytes[60] PASSED
+tests/integration/test_work_retention_postgres.py::test_checkpoint_expiry_blocks_continuation_without_reopening_or_replay[60] PASSED
+tests/integration/test_cancellation_postgres.py::test_owner_pending_cancel_is_revision_bound_and_never_reopens[60] PASSED
+tests/integration/test_cancellation_postgres.py::test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop[60] PASSED
+tests/integration/test_cancellation_postgres.py::test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity[60] PASSED
+tests/integration/test_cancellation_postgres.py::test_running_cancel_and_late_completion_cannot_override_stop[60] PASSED
+tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[False-60] FAILED
+QUALIFICATION FAILURE: tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[False-60]
+tests/integration/test_cancellation_postgres.py:281: in test_input_and_capacity_waits_expire_under_original_deadline
+    identifier = UUID(accepted["taskRef"]["taskId"])
+                      ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'taskRef'
+
+
+=================================== FAILURES ===================================
+____ test_input_and_capacity_waits_expire_under_original_deadline[False-60] ____
+tests/integration/test_cancellation_postgres.py:281: in test_input_and_capacity_waits_expire_under_original_deadline
+    identifier = UUID(accepted["taskRef"]["taskId"])
+                      ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'taskRef'
+----------- generated xml file: /tmp/29-approved-final-remaining.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[False-60]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 10 passed in 613.14s (0:10:13) ===================

@@ -22,6 +22,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.history_retention import pin_history
 from mycelial.services.peer_access import require_peer
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -112,6 +113,9 @@ class DeliveryStore:
                 if grant is None:
                     raise ServiceFault("forbidden", 403)
             # Expensive validation is outside the transaction and bounded separately.
+            from mycelial.services.signal_events import validate_signal_source
+
+            validate_signal_source(grant)
             validate_instance(grant, event.body["payload"])
             permit = (
                 authority.verify(sender, UUID(self.store.settings.instance_id))
@@ -158,12 +162,36 @@ class DeliveryStore:
         *,
         safety: bool = False,
     ) -> dict[str, Any]:
-        """Persist a peer envelope inside a trusted caller's authorised transaction.
+        """Retain control-only envelopes; generic delivery cannot admit unbound work content."""
+        return self._receive_peer_message(connection, identity, content, safety=safety)
 
-        Compatibility harness only until 07/13: callers must verify fresh DPoP,
-        live membership, kind-specific scopes and request relationships before use.
-        Production HTTP deliberately does not expose this lower-level boundary.
+    def _receive_work_message(
+        self,
+        connection: Connection,
+        identity: AuthenticatedIdentity,
+        content: bytes,
+        *,
+        safety: bool = False,
+    ) -> dict[str, Any]:
+        """Record WorkStore's validated transaction without exposing a generic wire bypass.
+
+        Content-bearing kinds additionally require the exact immutable request
+        payload/disclosure association or input-transfer binding written by WorkStore
+        in this transaction. This method does not create acceptance or authority.
         """
+        return self._receive_peer_message(
+            connection, identity, content, safety=safety, validated_work=True
+        )
+
+    def _receive_peer_message(
+        self,
+        connection: Connection,
+        identity: AuthenticatedIdentity,
+        content: bytes,
+        *,
+        safety: bool = False,
+        validated_work: bool = False,
+    ) -> dict[str, Any]:
         body = decode_body(content)
         validate_record("ProtocolMessage", body)
         principal = (
@@ -195,6 +223,44 @@ class DeliveryStore:
         ):
             raise ServiceFault("forbidden", 403)
         require_schema(connection, runtime=True)
+        if body["kind"] not in {"work.withdraw", "task.cancel"}:
+            if not validated_work:
+                raise ServiceFault("content_reference_required", 403)
+            if body["kind"] == "work.request":
+                proof = connection.execute(
+                    text(
+                        "SELECT 1 FROM control.work_requests r JOIN control.disclosure_offers o "
+                        "ON o.receipt_id=r.disclosure_receipt_id AND o.sender_id=r.requester_id "
+                        "WHERE r.requester_id=:sender AND r.request_id=:request "
+                        "AND r.request_sha256=:digest"
+                    ),
+                    {
+                        "sender": UUID(body["senderAgentId"]),
+                        "request": UUID(body["payload"]["requestId"]),
+                        "digest": hashlib.sha256(rfc8785.dumps(body["payload"])).hexdigest(),
+                    },
+                ).scalar_one_or_none()
+            elif body["kind"] == "task.input":
+                proof = connection.execute(
+                    text(
+                        "SELECT 1 FROM control.work_tasks t JOIN payload.work_tasks p "
+                        "USING(task_id) WHERE t.requester_id=:sender AND t.task_id=:task "
+                        "AND t.input_received AND t.input_sha256=:digest AND "
+                        "p.provenance->'input'->>'transferId'=:message"
+                    ),
+                    {
+                        "sender": UUID(body["senderAgentId"]),
+                        "task": UUID(body["payload"]["taskRef"]["taskId"]),
+                        "digest": hashlib.sha256(
+                            rfc8785.dumps(body["payload"]["delivery"])
+                        ).hexdigest(),
+                        "message": body["messageId"],
+                    },
+                ).scalar_one_or_none()
+            else:
+                proof = None
+            if proof is None:
+                raise ServiceFault("content_reference_required", 403)
         return self._receive(
             connection,
             identity,
@@ -242,7 +308,8 @@ class DeliveryStore:
                 raise ServiceFault("conflict", 409)
             return dict(existing["receipt"])
         receipt_id = uuid4()
-        now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        collected = datetime.now(UTC)
+        now = collected.isoformat().replace("+00:00", "Z")
         sequence = connection.execute(
             text(
                 "UPDATE control.delivery_usage SET receipt_sequence=receipt_sequence+1 "
@@ -282,12 +349,35 @@ class DeliveryStore:
             text("INSERT INTO payload.deliveries VALUES (:id,CAST(:body AS jsonb))"),
             {"id": receipt_id, "body": encoded.decode()},
         )
+        history_until = pin_history(
+            connection, collected, self.store.settings.history_retention_seconds
+        )
+        if channel == "event" and body.get("expiresAt"):
+            history_until = min(history_until, datetime.fromisoformat(body["expiresAt"]))
+        if channel == "message" and body["kind"] == "work.request":
+            source_until = connection.execute(
+                text(
+                    "SELECT delete_by FROM control.work_requests WHERE requester_id=:sender "
+                    "AND request_id=:request"
+                ),
+                {
+                    "sender": UUID(body["senderAgentId"]),
+                    "request": UUID(body["payload"]["requestId"]),
+                },
+            ).scalar_one()
+            history_until = min(history_until, source_until)
+        elif channel == "message" and body["kind"] == "task.input":
+            source_until = connection.execute(
+                text("SELECT input_delete_by FROM control.work_tasks WHERE task_id=:task"),
+                {"task": UUID(body["payload"]["taskRef"]["taskId"])},
+            ).scalar_one()
+            history_until = min(history_until, source_until)
         connection.execute(
             text(
                 "INSERT INTO control.inbox(receipt_id,principal_id,channel,source_id,external_id,"
-                "body_sha256,receipt,sequence,state) "
+                "body_sha256,receipt,sequence,state,history_delete_by) "
                 "VALUES (:id,:principal,:channel,:source,:external,"
-                ":digest,CAST(:receipt AS jsonb),:sequence,:state)"
+                ":digest,CAST(:receipt AS jsonb),:sequence,:state,:history_until)"
             ),
             {
                 **key,
@@ -295,6 +385,7 @@ class DeliveryStore:
                 "digest": digest,
                 "receipt": rfc8785.dumps(receipt).decode(),
                 "sequence": sequence,
+                "history_until": history_until,
                 "state": "processed" if safety else "pending",
             },
         )

@@ -103,8 +103,9 @@ def test_owner_pending_cancel_is_revision_bound_and_never_reopens(
         cmd = uuid4()
         requested = client.cancel(identifier, before["revision"], command_id=cmd)
         assert requested["cancellation"]["state"] == "requested"
+        assert requested["cancellation"]["reason"] == "owner_cancelled"
         assert client.cancel(identifier, before["revision"], command_id=cmd) == requested
-        with pytest.raises(ServiceFault, match="conflict"):
+        with pytest.raises(ServiceFault, match="invalid_request"):
             client.cancel(identifier, before["revision"], command_id=cmd, reason="changed")
         with pytest.raises(ServiceFault, match="conflict"):
             client.cancel(identifier, before["revision"], command_id=uuid4())
@@ -135,6 +136,11 @@ def test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop(
     template["payload"] = {
         "taskRef": {"agentId": e.settings.instance_id, "taskId": str(identifier)}
     }
+    # Requester labels cannot forge provider deadline evidence.
+    template["payload"]["reason"] = "deadline_elapsed"
+    with pytest.raises(ServiceFault, match="invalid_request"):
+        e.client.deliver(template)
+    template["payload"]["reason"] = "requester_cancelled"
     receipt = e.client.deliver(template)
     assert receipt["state"] == "recorded"
     assert e.client.deliver(template) == receipt
@@ -149,6 +155,8 @@ def test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop(
             break
         time.sleep(0.5)
     assert view["cancellation"]["state"] == "confirmed"
+    assert view["cancellation"]["reason"] == "requester_cancelled"
+    assert view["lifecycle"] == "cancelled"
 
 
 @pytest.mark.parametrize("work_environment", [60], indirect=True)
@@ -265,17 +273,21 @@ def test_input_and_capacity_waits_expire_under_original_deadline(
 ) -> None:
     e = work_environment
     fixture = e.disclosure.case[0].fixture
+    # Real disclosure and admission exceeded the old ten-second setup window
+    # on the component VM. Set the original terms before sending; this test
+    # measures expiry of accepted work, not reference-host admission latency.
     message, permission = request_with_disclosure(
-        e, accept_seconds=10, input_seconds=20, complete_seconds=25
+        e, accept_seconds=30, input_seconds=40, complete_seconds=45
     )
     e.client.deliver(message, disclosure_receipt=permission)
     accepted = decided(e, UUID(message["payload"]["requestId"]))
+    assert accepted["decision"] == "accepted", accepted.get("decline", accepted["decision"])
     identifier = UUID(accepted["taskRef"]["taskId"])
     original = e.client.task(identifier)["acceptedTerms"]["completeBy"]
     if ready:
         delivery, permission = input_with_disclosure(e, e.client.task(identifier))
         e.client.deliver(delivery, disclosure_receipt=permission)
-    deadline = time.monotonic() + 35
+    deadline = time.monotonic() + 55
     while time.monotonic() < deadline:
         view = e.client.task(identifier)
         if view["lifecycle"] == "expired" and view["cancellation"]["state"] == "confirmed":

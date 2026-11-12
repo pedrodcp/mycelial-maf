@@ -1,0 +1,36 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_broker_postgres.py::test_durable_intent_single_claim_and_lost_reply_never_repeat_effect SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for table compatibility_broker_jobs'}
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_broker_postgres.py::test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+tests/integration/test_broker_postgres.py:347: in test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+    first = e.broker.execute(e.session, key, reference, "/effects/lost", {"amount": 1})
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_broker_postgres.py:103: in execute
+    return super().execute(
+.venv/lib/python3.14/site-packages/mycelial/services/broker.py:551: in execute
+    raise ServiceFault("storage_unavailable") from None
+E   mycelial.services.settings.ServiceFault: storage_unavailable
+
+
+=================================== FAILURES ===================================
+_____ test_durable_intent_single_claim_and_lost_reply_never_repeat_effect ______
+tests/integration/test_broker_postgres.py:347: in test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+    first = e.broker.execute(e.session, key, reference, "/effects/lost", {"amount": 1})
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_broker_postgres.py:103: in execute
+    return super().execute(
+.venv/lib/python3.14/site-packages/mycelial/services/broker.py:551: in execute
+    raise ServiceFault("storage_unavailable") from None
+E   mycelial.services.settings.ServiceFault: storage_unavailable
+-------------- generated xml file: /tmp/29-broker-diagnostic.xml ---------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_broker_postgres.py::test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 53.00s ==============================

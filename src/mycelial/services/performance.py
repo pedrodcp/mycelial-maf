@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -19,6 +19,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.decisions import DecisionStore
 from mycelial.services.goals import GoalStore, timestamp
+from mycelial.services.history_retention import history_available, pin_history
 from mycelial.services.pagination import PageQuery
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -229,14 +230,26 @@ class PerformanceStore:
         if existing is not None:
             if existing["binding_sha256"] != fingerprint:
                 raise ServiceFault("performance_conflict", 409)
-            if existing["delete_by"] <= now:
+            previous = existing["record"]
+            if previous is None or not history_available(
+                connection,
+                datetime.fromisoformat(previous.get("settledAt", previous["requestedAt"])),
+                pinned=existing["delete_by"],
+                local_seconds=self.store.settings.history_retention_seconds,
+            ):
                 raise ServiceFault("content_expired", 410)
             return dict(existing["record"])
-        record = dict(
-            binding_record,
-            sampleId=str(uuid4()),
-            deleteBy=timestamp(min(delete_by, now + timedelta(days=30))),
+        history_ends = min(
+            delete_by,
+            pin_history(
+                connection,
+                settled_at or requested_at,
+                self.store.settings.history_retention_seconds,
+            ),
         )
+        if history_ends <= now:
+            raise ServiceFault("content_expired", 410)
+        record = dict(binding_record, sampleId=str(uuid4()), deleteBy=timestamp(history_ends))
         validate_record("PerformanceSample", record)
         if len(rfc8785.dumps(record)) > 4096:
             raise ServiceFault("payload_too_large", 413)
@@ -256,6 +269,15 @@ class PerformanceStore:
         )
         return record
 
+    def _history_seconds(self, connection: Connection) -> int:
+        """Require the current operator ceiling before exposing private outcome history."""
+        seconds = connection.execute(
+            text("SELECT history_seconds FROM control.retention_policy WHERE singleton")
+        ).scalar_one_or_none()
+        if type(seconds) is not int or seconds < 1:
+            raise ServiceFault("retention_unavailable")
+        return min(seconds, self.store.settings.history_retention_seconds)
+
     def page(self, identity: AuthenticatedIdentity, query: PageQuery) -> dict[str, Any]:
         """Inspect one owner-private bounded page, excluding expired evidence."""
         with self.store.pools.control.begin() as connection:
@@ -263,13 +285,21 @@ class PerformanceStore:
             network = UUID(self.store.settings.network_id)
             kind = "performance:" + self.store.settings.instance_id
             after = query.after(identity.principal_id, network, kind)
+            history_seconds = self._history_seconds(connection)
             rows = list(
                 connection.execute(
                     text(
                         "SELECT * FROM control.performance_samples WHERE sample_id>:after "
-                        "AND delete_by>now() ORDER BY sample_id LIMIT :limit"
+                        "AND record IS NOT NULL AND delete_by>now() AND "
+                        "COALESCE(record->>'settledAt',record->>'requestedAt')::timestamptz "
+                        "+ :history * interval '1 second'>now() "
+                        "ORDER BY sample_id LIMIT :limit"
                     ),
-                    {"after": after, "limit": query.page.limit + 1},
+                    {
+                        "after": after,
+                        "limit": query.page.limit + 1,
+                        "history": history_seconds,
+                    },
                 ).mappings()
             )
             items = [dict(row["record"]) for row in rows[: query.page.limit]]
@@ -278,7 +308,13 @@ class PerformanceStore:
                 if record["observerAgentId"] != self.store.settings.instance_id:
                     raise ServiceFault("performance_unavailable")
             sample_count = connection.execute(
-                text("SELECT count(*) FROM control.performance_samples WHERE delete_by>now()")
+                text(
+                    "SELECT count(*) FROM control.performance_samples "
+                    "WHERE record IS NOT NULL AND delete_by>now() AND "
+                    "COALESCE(record->>'settledAt',record->>'requestedAt')::timestamptz "
+                    "+ :history * interval '1 second'>now()"
+                ),
+                {"history": history_seconds},
             ).scalar_one()
             result: dict[str, Any] = {
                 "items": items,
@@ -325,6 +361,7 @@ class PerformanceStore:
             if registration["role"] != "ranker":
                 raise ServiceFault("invalid_ranker", 403)
             samples = []
+            history_seconds = self._history_seconds(connection)
             for contract in contracts:
                 rows = list(
                     connection.execute(
@@ -332,10 +369,15 @@ class PerformanceStore:
                             "SELECT record,count(*) OVER() AS total "
                             "FROM control.performance_samples "
                             "WHERE record->'contractRef'=CAST(:contract AS jsonb) "
-                            "AND delete_by>now() "
+                            "AND record IS NOT NULL AND delete_by>now() AND "
+                            "COALESCE(record->>'settledAt',record->>'requestedAt')::timestamptz "
+                            "+ :history * interval '1 second'>now() "
                             "ORDER BY sample_id LIMIT 16"
                         ),
-                        {"contract": rfc8785.dumps(contract).decode()},
+                        {
+                            "contract": rfc8785.dumps(contract).decode(),
+                            "history": history_seconds,
+                        },
                     ).mappings()
                 )
                 samples.append(

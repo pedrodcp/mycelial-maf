@@ -52,6 +52,7 @@ class MembershipRecord(TypedDict):
     changedAt: str
     changedByPrincipalId: str
     reasonCode: str
+    reasonAvailable: NotRequired[bool]
 
 
 class MembershipPage(TypedDict):

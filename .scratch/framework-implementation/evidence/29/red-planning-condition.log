@@ -1,0 +1,58 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 58 items
+
+tests/integration/test_broker_postgres.py::test_durable_intent_single_claim_and_lost_reply_never_repeat_effect PASSED [  1%]
+tests/integration/test_broker_postgres.py::test_success_and_invalid_sessions_or_schema_keep_effects_separate PASSED [  3%]
+tests/integration/test_broker_postgres.py::test_new_broker_and_replacement_job_return_retained_action_without_redispatch PASSED [  5%]
+tests/integration/test_broker_postgres.py::test_missing_or_substituted_restored_body_never_reopens_a_claim PASSED [  6%]
+tests/integration/test_broker_postgres.py::test_overlapping_submissions_share_one_durable_action_and_one_effect PASSED [  8%]
+tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[policy] PASSED [ 10%]
+tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[approval] PASSED [ 12%]
+tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[job_generation] PASSED [ 13%]
+tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[deadline] PASSED [ 15%]
+tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[principal] PASSED [ 17%]
+tests/integration/test_broker_postgres.py::test_tighter_limits_after_claim_use_original_context_start PASSED [ 18%]
+tests/integration/test_broker_postgres.py::test_inspection_preserves_canonical_utc_under_database_session_timezone PASSED [ 20%]
+tests/integration/test_broker_postgres.py::test_malformed_standalone_response_never_becomes_successful_json PASSED [ 22%]
+tests/integration/test_broker_postgres.py::test_default_boundary_is_closed_and_http_failure_keeps_effect_unknown PASSED [ 24%]
+tests/integration/test_broker_postgres.py::test_membership_suspension_after_claim_prevents_the_effect PASSED [ 25%]
+tests/integration/test_broker_postgres.py::test_after_effect_crash_retains_a_non_reclaimable_unknown_claim PASSED [ 27%]
+tests/integration/test_broker_postgres.py::test_storage_quota_denial_rolls_back_before_any_effect PASSED [ 29%]
+tests/integration/test_broker_postgres.py::test_unbound_parameter_values_cannot_create_a_protected_effect PASSED [ 31%]
+tests/integration/test_broker_postgres.py::test_registered_reference_does_not_grant_an_unrelated_job_access PASSED [ 32%]
+tests/integration/test_broker_postgres.py::test_expired_parameters_after_https_preserve_safe_receipt_and_spent_claim PASSED [ 34%]
+tests/integration/test_planning_postgres.py::test_plan_is_atomic_durable_and_parallel_without_implying_goal_satisfaction PASSED [ 36%]
+tests/integration/test_planning_postgres.py::test_missing_method_is_a_durable_obstacle_and_repeated_invocation_cannot_reset_usage PASSED [ 37%]
+tests/integration/test_planning_postgres.py::test_concurrent_planning_activates_one_revision PASSED [ 39%]
+tests/integration/test_planning_postgres.py::test_interrupted_attempt_stays_spent_and_stale_runtime_cannot_activate PASSED [ 41%]
+tests/integration/test_planning_postgres.py::test_exact_revocation_and_opt_out_block_plan_work PASSED [ 43%]
+tests/integration/test_planning_postgres.py::test_revision_exhaustion_and_suspension_cannot_be_bypassed_by_fresh_attempts PASSED [ 44%]
+tests/integration/test_planning_postgres.py::test_owner_api_inspects_the_same_plan_and_rejects_foreign_goal PASSED [ 46%]
+tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch FAILED [ 48%]
+QUALIFICATION FAILURE: tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+tests/integration/test_planning_postgres.py:335: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    plan = runtime.plan(e.identity, identifier)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:469: in plan
+    raise ServiceFault(reason, 409)
+E   mycelial.services.settings.ServiceFault: planning_unavailable
+
+
+=================================== FAILURES ===================================
+_ test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch _
+tests/integration/test_planning_postgres.py:335: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    plan = runtime.plan(e.identity, identifier)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:469: in plan
+    raise ServiceFault(reason, 409)
+E   mycelial.services.settings.ServiceFault: planning_unavailable
+------------------- generated xml file: /tmp/29-bindings.xml -------------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 27 passed in 171.62s (0:02:51) ===================

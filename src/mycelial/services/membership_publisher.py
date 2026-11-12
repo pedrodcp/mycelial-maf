@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import ssl
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -17,6 +18,7 @@ from mycelial.identity._wire import canonical_uri
 from mycelial.services.agent_configuration import load_token_client
 from mycelial.services.database import require_schema
 from mycelial.services.delivery_client import DeliveryClient
+from mycelial.services.history_retention import pin_history
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.transport import issued_token_trust
@@ -67,7 +69,7 @@ def load_publisher_profile(path: Path) -> PublisherProfile:
 
 
 def record_membership_change(
-    connection: Connection, record: dict[str, Any], *, safety: bool
+    connection: Connection, record: dict[str, Any], *, safety: bool, history_seconds: int
 ) -> None:
     """Commit the immutable event with the administrator's exact membership revision.
 
@@ -75,6 +77,7 @@ def record_membership_change(
     or prevents this state change; delivery waits for explicit operator provisioning.
     """
     event_id = uuid4()
+    recorded_at = datetime.now(UTC)
     body = {
         "sourceId": record["networkId"],
         "eventId": str(event_id),
@@ -90,14 +93,17 @@ def record_membership_change(
     )
     connection.execute(
         text(
-            "INSERT INTO control.membership_change_events(event_id,agent_id,revision,body_sha256) "
-            "VALUES (:id,:agent,:revision,:digest)"
+            "INSERT INTO control.membership_change_events(event_id,agent_id,revision,body_sha256,"
+            "recorded_at,history_delete_by) VALUES "
+            "(:id,:agent,:revision,:digest,:recorded,:deadline)"
         ),
         {
             "id": event_id,
             "agent": UUID(record["agentId"]),
             "revision": record["revision"],
             "digest": hashlib.sha256(encoded).hexdigest(),
+            "recorded": recorded_at,
+            "deadline": pin_history(connection, recorded_at, history_seconds),
         },
     )
 
@@ -142,10 +148,15 @@ class MembershipPublisher:
                             "control.membership_receivers r "
                             "USING(agent_id) JOIN payload.membership_change_events p "
                             "ON p.event_id=e.event_id WHERE e.state<>'recorded' AND "
+                            "e.history_delete_by IS NOT NULL AND "
+                            "e.recorded_at IS NOT NULL AND "
+                            "least(e.history_delete_by,control.retention_history_bound(e.recorded_at),"
+                            "e.recorded_at+:history*interval '1 second')>clock_timestamp() AND "
                             "e.due_at<=clock_timestamp() "
                             "AND e.claim_until<=clock_timestamp() ORDER BY "
                             "e.due_at,e.event_id LIMIT 1"
-                        )
+                        ),
+                        {"history": self.store.settings.history_retention_seconds},
                     )
                     .mappings()
                     .one_or_none()
@@ -200,9 +211,17 @@ class MembershipPublisher:
                             "claim_until=clock_timestamp()+interval '10 seconds',attempt=attempt+1,"
                             "due_at=clock_timestamp()+interval '1 second' WHERE event_id=:id "
                             "AND state<>'recorded' AND "
+                            "history_delete_by IS NOT NULL AND "
+                            "recorded_at IS NOT NULL AND "
+                            "least(history_delete_by,control.retention_history_bound(recorded_at),"
+                            "recorded_at+:history*interval '1 second')>clock_timestamp() AND "
                             "claim_until<=clock_timestamp() RETURNING event_id"
                         ),
-                        {"id": row["event_id"], "claim": claim},
+                        {
+                            "id": row["event_id"],
+                            "claim": claim,
+                            "history": self.store.settings.history_retention_seconds,
+                        },
                     ).scalar_one_or_none()
                     if accepted is None:
                         raise ServiceFault("publisher_fenced")

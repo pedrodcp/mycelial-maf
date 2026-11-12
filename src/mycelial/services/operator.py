@@ -226,9 +226,26 @@ def bootstrap(
                     ),
                     {"admin": administrator_id, "service": network_service_id},
                 )
+            configure_retention(connection, settings)
             grant_runtime(connection, runtime_role)
     except SQLAlchemyError:
         raise ServiceFault("operator_bootstrap_failed") from None
+
+
+def configure_retention(connection: Connection, settings: ServiceSettings) -> None:
+    """Apply cleanup policy using the separately privileged operator, never runtime DDL."""
+    connection.execute(
+        text(
+            "UPDATE control.retention_policy SET input_seconds=:input,result_seconds=:result,"
+            "knowledge_seconds=:knowledge,history_seconds=:history WHERE singleton"
+        ),
+        {
+            "input": settings.input_retention_seconds,
+            "result": settings.result_retention_seconds,
+            "knowledge": settings.knowledge_retention_seconds,
+            "history": settings.history_retention_seconds,
+        },
+    )
 
 
 def grant_runtime(connection: Connection, runtime_role: str) -> None:
@@ -287,6 +304,17 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT,UPDATE ON control.goal_renewal_policies TO {role}",
         f"GRANT SELECT,INSERT ON control.goal_renewals TO {role}",
         f"GRANT SELECT,INSERT ON control.performance_samples TO {role}",
+        f"GRANT SELECT ON control.retained_contents,control.retention_policy TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.retention_bindings TO {role}",
+        "GRANT SELECT,INSERT ON control.retention_quarantine,"
+        f"control.worker_result_retention TO {role}",
+        f"GRANT SELECT,INSERT,UPDATE ON control.deletion_reports TO {role}",
+        f"GRANT SELECT,UPDATE ON control.retention_health TO {role}",
+        f"GRANT EXECUTE ON FUNCTION control.retention_bound(uuid) TO {role}",
+        f"GRANT SELECT ON control.retention_removals,control.delivery_tombstones TO {role}",
+        f"GRANT EXECUTE ON FUNCTION control.retention_history_bound(timestamptz),"
+        f"control.retention_candidates(),control.cleanup_expired_payloads(integer),"
+        f"control.finish_artifact_cleanup(uuid,uuid) TO {role}",
         f"GRANT SELECT,INSERT ON control.observations TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.selection_cursors TO {role}",
         f"GRANT SELECT,INSERT ON control.result_validations TO {role}",
@@ -368,6 +396,9 @@ def register_event_source(
         for value in (source_id, type_name, type_version)
     ):
         raise ServiceFault("invalid_event_source", 400)
+    from mycelial.services.signal_events import validate_signal_source
+
+    validate_signal_source(payload_schema)
     validate_schemas([payload_schema])
     values: dict[str, Any] = {
         "principal": principal_id,

@@ -67,6 +67,7 @@ class WorkerClient:
         *,
         command_id: UUID,
         reason: str = "owner_cancelled",
+        reason_ref: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Record a revision-bound request; read task() separately for later stopping evidence."""
         import rfc8785
@@ -80,6 +81,9 @@ class WorkerClient:
             command="cancel",
             reasonCode=reason,
         )
+        if reason_ref is not None:
+            validate_record("ArtifactRef", reason_ref)
+            body["reasonRef"] = dict(reason_ref)
         validate_record("TaskControlCommand", body)
         result = authenticated_request(
             self._http,

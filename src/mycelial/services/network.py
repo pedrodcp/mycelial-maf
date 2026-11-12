@@ -18,6 +18,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
+from mycelial.services.history_retention import pin_history
 from mycelial.services.membership_publisher import record_membership_change
 from mycelial.services.pagination import PageQuery
 from mycelial.services.records import PrincipalRegistration
@@ -143,10 +144,21 @@ class NetworkStore:
             charge(connection, len(record_bytes) + len(entry_bytes), len(reason_bytes))
             connection.execute(
                 text(
-                    "INSERT INTO payload.membership_reasons VALUES "
-                    "(:agent,1,CAST(:reason AS jsonb),:size)"
+                    "INSERT INTO payload.membership_reasons(agent_id,revision,reason,"
+                    "logical_bytes,recorded_at,history_delete_by) VALUES "
+                    "(:agent,1,CAST(:reason AS jsonb),:size,:recorded,:deadline)"
                 ),
-                {"agent": agent, "reason": reason_bytes.decode(), "size": len(reason_bytes)},
+                {
+                    "agent": agent,
+                    "reason": reason_bytes.decode(),
+                    "size": len(reason_bytes),
+                    "recorded": datetime.fromisoformat(observed),
+                    "deadline": pin_history(
+                        connection,
+                        datetime.fromisoformat(observed),
+                        self.store.settings.history_retention_seconds,
+                    ),
+                },
             )
             connection.execute(
                 text(
@@ -235,14 +247,21 @@ class NetworkStore:
             )
             connection.execute(
                 text(
-                    "INSERT INTO payload.membership_reasons VALUES "
-                    "(:agent,:revision,CAST(:reason AS jsonb),:size)"
+                    "INSERT INTO payload.membership_reasons(agent_id,revision,reason,"
+                    "logical_bytes,recorded_at,history_delete_by) VALUES "
+                    "(:agent,:revision,CAST(:reason AS jsonb),:size,:recorded,:deadline)"
                 ),
                 {
                     "agent": agent,
                     "revision": record["revision"],
                     "reason": reason_bytes.decode(),
                     "size": len(reason_bytes),
+                    "recorded": datetime.fromisoformat(record["changedAt"]),
+                    "deadline": pin_history(
+                        connection,
+                        datetime.fromisoformat(record["changedAt"]),
+                        self.store.settings.history_retention_seconds,
+                    ),
                 },
             )
             connection.execute(
@@ -259,7 +278,10 @@ class NetworkStore:
                 },
             )
             record_membership_change(
-                connection, record, safety=body["state"] in {"suspended", "removed"}
+                connection,
+                record,
+                safety=body["state"] in {"suspended", "removed"},
+                history_seconds=self.store.settings.history_retention_seconds,
             )
             return record
 
@@ -276,7 +298,12 @@ class NetworkStore:
                 rows = (
                     connection.execute(
                         text(
-                            "SELECT m.agent_id,CASE WHEN r.reason IS NULL THEN NULL "
+                            "SELECT m.agent_id,CASE WHEN r.reason IS NULL OR "
+                            "r.history_delete_by IS NULL OR r.recorded_at IS NULL OR "
+                            "least(r.history_delete_by,control.retention_history_bound(r.recorded_at),"
+                            "r.recorded_at+:history*interval '1 second')<=clock_timestamp() "
+                            "THEN m.record || jsonb_build_object('reasonCode','reason_unavailable',"
+                            "'reasonAvailable',false) "
                             "ELSE m.record || r.reason END AS record FROM control.memberships m "
                             "LEFT JOIN payload.membership_reasons r ON r.agent_id=m.agent_id "
                             "AND r.revision=m.revision WHERE m.agent_id>:after "
@@ -285,6 +312,7 @@ class NetworkStore:
                         {
                             "after": query.after(identity.principal_id, self.network, "membership"),
                             "limit": query.page.limit + 1,
+                            "history": self.store.settings.history_retention_seconds,
                         },
                     )
                     .mappings()
@@ -377,6 +405,8 @@ class NetworkStore:
         size = 1024  # Retain space for envelope and a bounded continuation token.
         for row in rows[: query.page.limit]:
             if row["record"] is None:
+                if kind == "membership":
+                    raise ServiceFault("content_expired", 410)
                 raise ServiceFault("stored_payload_unavailable")
             record = dict(row["record"])
             record_bytes = len(rfc8785.dumps(record))

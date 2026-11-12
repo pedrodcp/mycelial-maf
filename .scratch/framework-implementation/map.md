@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–27 integrated (ticket 27 via PR #28 at `cd114da`). Ticket 28 is implemented and independently reviewed: native/Linux full quality each 231 passed / 370 explicit skips; 13 Linux component cases pass. Feature integration pending. Ticket 29 is in progress in an isolated checkout; the user selects signal-only events with separately authorised content references. No hosted Actions were used.
+Updated: 2026-11-12. User-approved breakdown: 40 implementation tickets.
+Status: tickets 01–28 integrated. Ticket 29 approved expiry-only cleanup is implemented, reviewed and locally component-validated; PR #30 is ready for integration. Ticket 30 follows that integration, with explicit retention bounds for eligible control-definition backups approved by the user. Later tickets remain dependency-ordered. No hosted Actions are used.
 
 ## Source and working rules
 

@@ -1,0 +1,35 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 29 items
+
+tests/integration/test_retention_sql_cleanup_postgres.py::test_expired_inline_content_is_removed_once_and_live_content_is_untouched PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_runtime_cannot_delete_directly_or_request_unbounded_cleanup SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_limit'}
+SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_limit'}
+PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_unknown_history_stays_quarantined_and_is_not_erased PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_history_cleanup_requires_original_pin_and_preserves_command_fences PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_expired_uncertain_stop_body_is_redacted_without_settling_claim_or_capacity PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_first_operator_class_ceiling_cannot_be_extended_by_later_policy_raise PASSED
+tests/integration/test_retention_files_postgres.py::test_expiry_cleanup_preserves_tombstone_and_never_follows_symlinks FAILED
+QUALIFICATION FAILURE: tests/integration/test_retention_files_postgres.py::test_expiry_cleanup_preserves_tombstone_and_never_follows_symlinks
+tests/integration/test_retention_files_postgres.py:60: in test_expiry_cleanup_preserves_tombstone_and_never_follows_symlinks
+    assert not result.removed and token_file.is_symlink()
+E   AssertionError: assert (not True)
+E    +  where True = ArtifactCleanupResult(artifact_id=UUID('c069ca14-cdd6-4deb-baac-343bf2ab1eec'), delete_by=datetime.datetime(2026, 11, 11, 17, 43, 4, 962605, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC')), removed=True, reason_code='durable_local_removal').removed
+
+
+=================================== FAILURES ===================================
+______ test_expiry_cleanup_preserves_tombstone_and_never_follows_symlinks ______
+tests/integration/test_retention_files_postgres.py:60: in test_expiry_cleanup_preserves_tombstone_and_never_follows_symlinks
+    assert not result.removed and token_file.is_symlink()
+E   AssertionError: assert (not True)
+E    +  where True = ArtifactCleanupResult(artifact_id=UUID('c069ca14-cdd6-4deb-baac-343bf2ab1eec'), delete_by=datetime.datetime(2026, 11, 11, 17, 43, 4, 962605, tzinfo=zoneinfo.ZoneInfo(key='Etc/UTC')), removed=True, reason_code='durable_local_removal').removed
+--------------- generated xml file: /tmp/29-approved-widened.xml ---------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_retention_files_postgres.py::test_expiry_cleanup_preserves_tombstone_and_never_follows_symlinks
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 6 passed in 122.19s (0:02:02) ====================

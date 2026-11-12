@@ -1,0 +1,33 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch FAULT_DIAGNOSTIC condition_evidence_changed _approved
+FAULT_DIAGNOSTIC planning_unavailable plan
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+tests/integration/test_planning_postgres.py:335: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    plan = runtime.plan(e.identity, identifier)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:469: in plan
+    raise ServiceFault(reason, 409)
+E   mycelial.services.settings.ServiceFault: planning_unavailable
+
+
+=================================== FAILURES ===================================
+_ test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch _
+tests/integration/test_planning_postgres.py:335: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    plan = runtime.plan(e.identity, identifier)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:469: in plan
+    raise ServiceFault(reason, 409)
+E   mycelial.services.settings.ServiceFault: planning_unavailable
+------------- generated xml file: /tmp/29-planning-diagnostic.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 56.15s ==============================

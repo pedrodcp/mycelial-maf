@@ -1,0 +1,37 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[False-60] DEBUG-29-CANCEL request_with_disclosure 3.158 remaining {'acceptBy': 6.875, 'inputDueBy': 16.875, 'completeBy': 21.875}
+DEBUG-29-CANCEL before_deliver remaining {'acceptBy': 6.875, 'inputDueBy': 16.875, 'completeBy': 21.875}
+DEBUG-29-CANCEL deliver 4.613 state recorded
+DEBUG-29-CANCEL stored_clock after_deliver {'decision': 'pending', 'decline_code': None, 'has_task': False, 'received_age_seconds': 0.06163, 'accept_remaining_seconds': 2.259032, 'input_remaining_seconds': 12.259031, 'complete_remaining_seconds': 17.25903, 'stored_accept_minus_original_seconds': 0.0}
+DEBUG-29-CANCEL decided 2.739 decision declined decline_code policy_denied has_task False
+DEBUG-29-CANCEL stored_clock after_decided {'decision': 'declined', 'decline_code': 'policy_denied', 'has_task': False, 'received_age_seconds': 2.803099, 'accept_remaining_seconds': -0.482432, 'input_remaining_seconds': 9.517567, 'complete_remaining_seconds': 14.517566, 'stored_accept_minus_original_seconds': 0.0}
+DEBUG-29-CANCEL same_request_poll decision declined decline_code policy_denied has_task False
+DEBUG-29-CANCEL same_request_poll decision declined decline_code policy_denied has_task False
+DEBUG-29-CANCEL same_request_poll decision declined decline_code policy_denied has_task False
+DEBUG-29-CANCEL stored_clock after_warm_polls {'decision': 'declined', 'decline_code': 'policy_denied', 'has_task': False, 'received_age_seconds': 5.387719, 'accept_remaining_seconds': -3.067052, 'input_remaining_seconds': 6.932946, 'complete_remaining_seconds': 11.932945, 'stored_accept_minus_original_seconds': 0.0}
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[False-60]
+tests/integration/test_cancellation_postgres.py:281: in test_input_and_capacity_waits_expire_under_original_deadline
+    identifier = UUID(accepted["taskRef"]["taskId"])
+                      ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'taskRef'
+
+
+=================================== FAILURES ===================================
+____ test_input_and_capacity_waits_expire_under_original_deadline[False-60] ____
+tests/integration/test_cancellation_postgres.py:281: in test_input_and_capacity_waits_expire_under_original_deadline
+    identifier = UUID(accepted["taskRef"]["taskId"])
+                      ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'taskRef'
+-------------- generated xml file: /tmp/29-cancellation-probe.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[False-60]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed in 83.33s (0:01:23) =========================

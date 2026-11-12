@@ -24,6 +24,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.origins import OriginStore
 from mycelial.services.pagination import PageQuery
+from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body, decode_value
@@ -204,8 +205,8 @@ class KnowledgeStore:
                 except ValueError, TypeError:
                     raise ServiceFault("invalid_request", 400) from None
                 validate_instance(decode_body(fact.schema), value)
-                until_delete = min(
-                    datetime.fromisoformat(retained.retention["deleteBy"]), now + timedelta(days=7)
+                until_delete = self._knowledge_expiry(
+                    connection, now, datetime.fromisoformat(retained.retention["deleteBy"])
                 )
                 assessment, until = assess_time(fact, observed_at, now, until_delete)
                 trusted = checked and source_kind != "peer_report" and source in fact.sources
@@ -263,8 +264,8 @@ class KnowledgeStore:
                 connection.execute(
                     text(
                         "INSERT INTO control.observations(observation_id,bucket,record,"
-                        "binding_sha256,source_rank) VALUES "
-                        "(:id,:bucket,CAST(:record AS jsonb),:binding,:rank)"
+                        "binding_sha256,source_rank,retention_delete_by) VALUES "
+                        "(:id,:bucket,CAST(:record AS jsonb),:binding,:rank,:delete_by)"
                     ),
                     dict(
                         id=observation,
@@ -272,6 +273,7 @@ class KnowledgeStore:
                         record=encoded.decode(),
                         binding=fingerprint,
                         rank=rank,
+                        delete_by=until_delete,
                     ),
                 )
                 row = self._load(connection, observation)
@@ -305,6 +307,28 @@ class KnowledgeStore:
             raise ServiceFault("knowledge_unavailable")
         return dict(row)
 
+    def _knowledge_expiry(
+        self, connection: Connection, received_at: datetime, original_bound: datetime
+    ) -> datetime:
+        """Apply the observation's own operator/runtime ceiling from its first receipt.
+
+        A value can be registered under another content class. That registration
+        cannot substitute its lifetime for the independent observation lifetime.
+        The initial result is pinned in the immutable observation record.
+        """
+        operator_seconds = connection.execute(
+            text("SELECT knowledge_seconds FROM control.retention_policy WHERE singleton")
+        ).scalar_one_or_none()
+        if type(operator_seconds) is not int or operator_seconds < 1:
+            raise ServiceFault("retention_unavailable")
+        return min(
+            original_bound,
+            received_at
+            + timedelta(
+                seconds=min(operator_seconds, self.store.settings.knowledge_retention_seconds)
+            ),
+        )
+
     def _resolve(
         self, connection: Connection, bucket: str
     ) -> tuple[list[dict[str, Any]], dict[str, tuple[str, Any]]]:
@@ -337,10 +361,27 @@ class KnowledgeStore:
             state = (
                 "available" if row["present"] and row["control_retention_allowed"] else "missing"
             )
-            if now >= datetime.fromisoformat(record["retention"]["deleteBy"]) or (
-                row["origin_delete_by"] is not None and now >= row["origin_delete_by"]
-            ):
-                state = "expired"
+            try:
+                if not isinstance(row["retention_delete_by"], datetime):
+                    raise ServiceFault("source_evidence_missing", 409)
+                effective = min(
+                    RetentionLedger(self.store).bound(connection, UUID(record["contentId"])),
+                    row["retention_delete_by"],
+                )
+            except ServiceFault:
+                state = "missing"
+            else:
+                knowledge_ends = self._knowledge_expiry(
+                    connection,
+                    datetime.fromisoformat(record["receivedAt"]),
+                    datetime.fromisoformat(record["retention"]["deleteBy"]),
+                )
+                if now >= min(
+                    datetime.fromisoformat(record["retention"]["deleteBy"]),
+                    effective,
+                    knowledge_ends,
+                ):
+                    state = "expired"
             contents[record["observationId"]] = state, row["content_sha256"]
         current = [
             row

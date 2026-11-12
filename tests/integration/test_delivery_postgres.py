@@ -54,7 +54,7 @@ def prepare(
         )
     from mycelial.services.operator import register_event_source
 
-    register_event_source(operator, UUID(int=301), "source", "changed", "1", {"type": "integer"})
+    register_event_source(operator, UUID(int=301), "source", "changed", "1", {"enum": [1, 2]})
     pools = DatabasePools(settings.database, "agent")
     store = DeliveryStore(ControlStore(pools, settings))
     identity = AuthenticatedIdentity(UUID(int=301), UUID(settings.instance_id), "harness", "fresh")
@@ -724,7 +724,7 @@ def test_peer_envelope_receipt_binding_and_owner_read(delivery_fixture: ServiceF
         assert "accepted" not in receipt and "taskId" not in receipt
         with pools.ordinary.begin() as connection:
             assert store.receive_message(connection, identity, rfc8785.dumps(body)) == receipt
-        changed = {**body, "payload": {**body["payload"], "reason": "changed"}}
+        changed = {**body, "payload": {**body["payload"], "reason": "requester_withdrawn"}}
         with pytest.raises(ServiceFault, match="conflict"):
             with pools.ordinary.begin() as connection:
                 store.receive_message(connection, identity, rfc8785.dumps(changed))
@@ -734,6 +734,38 @@ def test_peer_envelope_receipt_binding_and_owner_read(delivery_fixture: ServiceF
                     store.receive_message(
                         connection, identity, rfc8785.dumps({**body, field: str(uuid4())})
                     )
+        # Even a correctly scoped peer cannot bypass WorkStore provenance by
+        # sending content through the generic receipt boundary.
+        import json
+
+        examples = json.loads(Path("docs/contracts/v1/examples.json").read_text())
+        work = next(
+            case["data"]
+            for case in examples["valid"]
+            if case["schema"] == "ProtocolMessage" and case["data"]["kind"] == "work.request"
+        )
+        work = {
+            **work,
+            "senderAgentId": str(sender),
+            "networkId": settings.network_id,
+            "recipientAgentId": settings.instance_id,
+        }
+        with pytest.raises(ServiceFault, match="content_reference_required"):
+            with pools.ordinary.begin() as connection:
+                store.receive_message(connection, identity, rfc8785.dumps(work))
+        from mycelial.services.coordinator import DeliveryCoordinator, OutgoingDelivery
+
+        processed: list[str] = []
+        coordinator = DeliveryCoordinator(store, compatibility_only=True)
+        assert coordinator.acquire()
+
+        def handle_message(value: dict[str, Any], connection: Connection) -> list[OutgoingDelivery]:
+            processed.append(value["kind"])
+            return []
+
+        assert coordinator.process_one(handle_message)
+        assert processed == ["work.withdraw"]
+        assert not coordinator.process_one(handle_message)
         assert store.read_owner_receipt(owner, UUID(body["messageId"])) == receipt
         with pytest.raises(ServiceFault, match="not_found"):
             store.read_owner_receipt(owner, uuid4())

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="56.156" timestamp="2026-11-11T16:21:30.781000+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_planning_postgres" name="test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch" time="55.315"><failure message="mycelial.services.settings.ServiceFault: planning_unavailable">tests/integration/test_planning_postgres.py:335: in test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch
+    plan = runtime.plan(e.identity, identifier)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/planning.py:469: in plan
+    raise ServiceFault(reason, 409)
+E   mycelial.services.settings.ServiceFault: planning_unavailable</failure></testcase></testsuite></testsuites>

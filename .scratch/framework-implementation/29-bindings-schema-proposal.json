@@ -1,0 +1,10 @@
+{
+  "definitions": {},
+  "notes": [
+    "No global protocol definition changes required: ActionIntent.parametersRef is already a required ArtifactRef in the baseline schema; it now names the real registered parameter content rather than a synthetic action ID.",
+    "Broker callback result contentRef is internal payload.broker_actions.result JSON, not an ActionReceipt field. BrokerRecord.result_available is installed Python compatibility metadata, not a wire record.",
+    "Plan payload wrapper gains internal inputRefs next to plan and parents; PlanRevision wire fields remain unchanged.",
+    "PlanningStore.resolve_input and condition_input callbacks now return existing ArtifactRef records rather than raw JSON. StepEvidence.output_ref is an installed dataclass field, not a wire record.",
+    "GoalEvidence nonempty values require an existing exact registered ArtifactRef in references. Empty static {} with no references carries no external raw data."
+  ]
+}

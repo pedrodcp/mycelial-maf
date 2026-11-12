@@ -431,3 +431,138 @@ def test_pinned_check_runs_in_real_restricted_launcher(
         assert result["attempts"][-1]["checkReason"] == "fixture_checked"
     finally:
         rootless["server"].agents[certificate] = rootless["agent"]
+
+
+def test_missing_private_journal_preserves_validation_identity(
+    environment: Environment,
+    checks: Any,
+) -> None:
+    e, (store, _) = environment, checks
+    record, _ = pin(e, checks, expression=None)
+    identifier = UUID(record["validationId"])
+    with e.operator.begin() as connection:
+        connection.execute(
+            text("DELETE FROM payload.result_validations WHERE validation_id=:id"),
+            {"id": identifier},
+        )
+    with pytest.raises(ServiceFault, match="content_expired"):
+        store.read(e.identity, identifier)
+    with pytest.raises(ServiceFault, match="not_found"):
+        store.read(e.identity, uuid4())
+
+
+def test_shorter_source_policy_blocks_private_validation_journal_read(
+    environment: Environment,
+    checks: Any,
+) -> None:
+    import time
+
+    from mycelial.services.store import ControlStore
+
+    e = environment
+    record, _ = pin(e, checks, expression=None)
+    shorter = ValidationStore(
+        ControlStore(e.pools, e.settings.model_copy(update={"input_retention_seconds": 1}))
+    )
+    time.sleep(1.1)
+    with pytest.raises(ServiceFault, match="content_expired"):
+        shorter.read(e.identity, UUID(record["validationId"]))
+    identifier = UUID(record["validationId"])
+    with e.operator.begin() as connection:
+        original_seconds = connection.execute(
+            text("SELECT input_seconds FROM control.retention_policy WHERE singleton")
+        ).scalar_one()
+    try:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.retention_policy SET input_seconds=1 WHERE singleton")
+            )
+        with e.pools.ordinary.begin() as connection:
+            removed = list(
+                connection.execute(
+                    text("SELECT * FROM control.cleanup_expired_payloads(64)")
+                ).mappings()
+            )
+            assert any(
+                row["kind"] == "validation"
+                and row["record_key"] == str(identifier)
+                and row["removed"]
+                for row in removed
+            )
+            assert (
+                connection.execute(
+                    text("SELECT 1 FROM payload.result_validations WHERE validation_id=:id"),
+                    {"id": identifier},
+                ).scalar_one_or_none()
+                is None
+            )
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT binding_sha256 FROM control.result_validations "
+                        "WHERE validation_id=:id"
+                    ),
+                    {"id": identifier},
+                ).scalar_one()
+                == record["bindingSha256"]
+            )
+            proof = (
+                connection.execute(
+                    text(
+                        "SELECT delete_by,removed_at FROM control.retention_removals "
+                        "WHERE kind='validation' AND record_key=:id"
+                    ),
+                    {"id": str(identifier)},
+                )
+                .mappings()
+                .one()
+            )
+            assert proof["removed_at"] >= proof["delete_by"]
+        # Raising the policy and rebuilding the service cannot resurrect the
+        # erased journal or turn its retained identity into a new attempt.
+        with e.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.retention_policy SET input_seconds=:seconds WHERE singleton"),
+                {"seconds": original_seconds},
+            )
+        store, _ = checks
+        restarted = ValidationStore(ControlStore(e.pools, e.settings), store.decisions)
+        with pytest.raises(ServiceFault, match="content_expired") as expired_read:
+            restarted.read(e.identity, identifier)
+        assert expired_read.value.status == 410
+        with pytest.raises(ServiceFault, match="content_expired") as expired_attempt:
+            restarted.execute(identifier)
+        assert expired_attempt.value.status == 410
+        with e.pools.ordinary.begin() as connection:
+            repeated = list(
+                connection.execute(
+                    text("SELECT * FROM control.cleanup_expired_payloads(64)")
+                ).mappings()
+            )
+            assert not any(
+                row["kind"] == "validation" and row["record_key"] == str(identifier)
+                for row in repeated
+            )
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM payload.result_validations WHERE validation_id=:id"),
+                    {"id": identifier},
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM control.retention_removals "
+                        "WHERE kind='validation' AND record_key=:id"
+                    ),
+                    {"id": str(identifier)},
+                ).scalar_one()
+                == 1
+            )
+    finally:
+        with e.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.retention_policy SET input_seconds=:seconds WHERE singleton"),
+                {"seconds": original_seconds},
+            )

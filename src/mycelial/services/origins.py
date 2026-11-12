@@ -22,6 +22,8 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.policy import PolicyStore
+from mycelial.services.retention_ledger import RetentionLedger
+from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -139,8 +141,27 @@ class OriginStore:
             or reference not in body["retention"]["originRefs"]
         ):
             raise ServiceFault("origin_unavailable")
-        if datetime.now(UTC) >= datetime.fromisoformat(body["retention"]["deleteBy"]):
+        until = content_expiry(
+            self.store.settings,
+            body.get("contentClass", "input"),
+            datetime.fromisoformat(body["retention"]["collectedAt"]),
+            datetime.fromisoformat(body["retention"]["deleteBy"]),
+        )
+        # Minimal immutable lineage survives raw source deletion. Neither missing
+        # metadata nor a copied old deadline can renew a derived value's lifetime.
+        until = min(until, RetentionLedger(self.store).bound(connection, artifact))
+        if datetime.now(UTC) >= until:
             raise ServiceFault("content_expired", 410)
+        if until < datetime.fromisoformat(body["retention"]["deleteBy"]):
+            # This is a stricter receiver view, not an identity/retention rewrite.
+            body = {
+                **body,
+                "retention": {
+                    **body["retention"],
+                    "deleteBy": until.isoformat().replace("+00:00", "Z"),
+                },
+            }
+            metadata = rfc8785.dumps(body)
         return RegisteredContent(
             artifact, data, metadata, row["revision"], row["control_retention_allowed"]
         )
@@ -154,6 +175,7 @@ class OriginStore:
         classification: str,
         delete_by: datetime,
         allow_minimal_control: bool = False,
+        content_class: ContentClass = "input",
     ) -> RegisteredContent:
         """Register owner-ingested original data, never a peer's portable origin assertion."""
         return self._register_content(
@@ -163,6 +185,7 @@ class OriginStore:
             classification=classification,
             delete_by=delete_by,
             allow_minimal_control=allow_minimal_control,
+            content_class=content_class,
         )
 
     def register_derived(
@@ -175,6 +198,7 @@ class OriginStore:
         classification: str,
         delete_by: datetime,
         allow_minimal_control: bool = False,
+        content_class: ContentClass = "input",
     ) -> RegisteredContent:
         """Preserve every registered source authority and its earlier deletion bound."""
         if not sources or len(sources) > 64 or len(set(sources)) != len(sources):
@@ -187,6 +211,7 @@ class OriginStore:
             classification=classification,
             delete_by=delete_by,
             allow_minimal_control=allow_minimal_control,
+            content_class=content_class,
         )
 
     def _register_content(
@@ -199,13 +224,15 @@ class OriginStore:
         classification: str,
         delete_by: datetime,
         allow_minimal_control: bool = False,
+        content_class: ContentClass = "input",
         task_source: UUID | None = None,
     ) -> RegisteredContent:
         """Register exact owner data; consent defaults denied and cannot be asserted by a peer."""
         if type(data) is not bytes or len(data) > INLINE_CONTENT_BYTES:
             raise ServiceFault("payload_too_large", 413)
         if (
-            type(allow_minimal_control) is not bool
+            content_class not in {"input", "result", "knowledge"}
+            or type(allow_minimal_control) is not bool
             or delete_by.tzinfo is None
             or datetime.now(UTC) >= delete_by
         ):
@@ -222,7 +249,8 @@ class OriginStore:
                     task = (
                         connection.execute(
                             text(
-                                "SELECT t.input_delete_by,p.provenance FROM control.work_tasks t "
+                                "SELECT t.input_delete_by,t.input_collected_at,p.provenance "
+                                "FROM control.work_tasks t "
                                 "JOIN payload.work_tasks p USING(task_id) WHERE task_id=:task"
                             ),
                             {"task": task_source},
@@ -232,6 +260,17 @@ class OriginStore:
                     )
                     if task is None:
                         raise ServiceFault("not_found", 404)
+                    if task["input_collected_at"] is None or task["input_delete_by"] is None:
+                        raise ServiceFault("source_evidence_missing", 409)
+                    source_ends = content_expiry(
+                        self.store.settings,
+                        "input",
+                        task["input_collected_at"],
+                        task["input_delete_by"],
+                    )
+                    if datetime.now(UTC) >= source_ends:
+                        raise ServiceFault("content_expired", 410)
+                    delete_by = min(delete_by, source_ends)
                     provenance = task["provenance"]
                     bindings = (
                         (provenance["request"], provenance["input"])
@@ -287,6 +326,9 @@ class OriginStore:
                     if existing is not None
                     else datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 )
+                delete_by = content_expiry(
+                    self.store.settings, content_class, datetime.fromisoformat(collected), delete_by
+                )
                 retention: dict[str, Any] = {
                     "originalOwnerId": self.store.settings.owner_id,
                     "collectedAt": collected,
@@ -305,6 +347,12 @@ class OriginStore:
                     "retention": retention,
                     "initialControlRetentionAllowed": allow_minimal_control,
                 }
+                # Old registrations retain their original identity for the input
+                # class; they cannot silently be reclassified to gain lifetime.
+                if existing is None or "contentClass" in existing:
+                    metadata["contentClass"] = content_class
+                elif content_class != "input":
+                    raise ServiceFault("conflict", 409)
                 encoded = rfc8785.dumps(metadata)
                 if len(encoded) > ORIGIN_METADATA_BYTES:
                     raise ServiceFault("payload_too_large", 413)
@@ -355,6 +403,7 @@ class OriginStore:
         classification: str,
         delete_by: datetime,
         allow_minimal_control: bool = False,
+        content_class: ContentClass = "input",
     ) -> RegisteredContent:
         """Register owner-derived bytes with every origin from actual accepted task provenance.
 
@@ -369,6 +418,7 @@ class OriginStore:
             classification=classification,
             delete_by=delete_by,
             allow_minimal_control=allow_minimal_control,
+            content_class=content_class,
             task_source=task,
         )
 

@@ -1,0 +1,33 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60] DEBUG-29-NOLOCALS offer_load {'age_seconds': 1.177386, 'pinned_remaining_seconds': 2591998.82261, 'offer_remaining_seconds': 55.722045, 'operator_remaining_seconds': 2591998.822367, 'body_present': True} local_seconds 1
+DEBUG-29-NOLOCALS offer_load_outcome ok
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60]
+tests/integration/test_retention_history_postgres.py:282: in test_shorter_runtime_history_denies_a_still_retained_disclosure_offer
+    with pytest.raises(ServiceFault, match="content_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'content_expired'
+E     Actual message: 'disclosure_authority_unavailable'
+
+
+=================================== FAILURES ===================================
+__ test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60] ___
+tests/integration/test_retention_history_postgres.py:282: in test_shorter_runtime_history_denies_a_still_retained_disclosure_offer
+    with pytest.raises(ServiceFault, match="content_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'content_expired'
+E     Actual message: 'disclosure_authority_unavailable'
+------------------ generated xml file: /tmp/29-offer-warm.xml ------------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed in 91.86s (0:01:31) =========================

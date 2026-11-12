@@ -1,0 +1,38 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 11 items
+
+tests/integration/test_retention_sql_cleanup_postgres.py::test_expired_inline_content_is_removed_once_and_live_content_is_untouched PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_runtime_cannot_delete_directly_or_request_unbounded_cleanup SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_limit'}
+SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_limit'}
+PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_unknown_history_stays_quarantined_and_is_not_erased PASSED
+tests/integration/test_retention_files_postgres.py::test_expiry_cleanup_preserves_tombstone_and_never_follows_symlinks PASSED
+tests/integration/test_retention_files_postgres.py::test_failed_removal_preserves_quota_and_restart_finishes_missing_names[unlink] PASSED
+tests/integration/test_retention_files_postgres.py::test_failed_removal_preserves_quota_and_restart_finishes_missing_names[fsync] PASSED
+tests/integration/test_retention_files_postgres.py::test_database_finalization_failure_rolls_back_reservation_until_retry SQL_DIAGNOSTIC {'state': 'P0001', 'table': None, 'column': None, 'constraint': None, 'message': 'injected cleanup fault'}
+PASSED
+tests/integration/test_retention_files_postgres.py::test_interrupted_staging_keeps_reservation_until_fixed_admission_deadline PASSED
+tests/integration/test_retention_cleanup_postgres.py::test_expired_content_cleanup_reports_logical_removal_without_physical_erasure_claims PASSED
+tests/integration/test_retention_cleanup_postgres.py::test_owner_denials_and_preview_binding PASSED
+tests/integration/test_retention_cleanup_postgres.py::test_maintenance_progress_and_owner_pagination_reach_later_candidates FAILED
+QUALIFICATION FAILURE: tests/integration/test_retention_cleanup_postgres.py::test_maintenance_progress_and_owner_pagination_reach_later_candidates
+tests/integration/test_retention_cleanup_postgres.py:140: in test_maintenance_progress_and_owner_pagination_reach_later_candidates
+    assert ("registered_content", str(artifact)) in observed
+E   AssertionError: assert ('registered_content', '1640b851-70cf-4b46-9ce1-3d6b54aa928b') in {('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-000'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-001'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-002'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-003'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-004'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-005'), ...}
+
+
+=================================== FAILURES ===================================
+____ test_maintenance_progress_and_owner_pagination_reach_later_candidates _____
+tests/integration/test_retention_cleanup_postgres.py:140: in test_maintenance_progress_and_owner_pagination_reach_later_candidates
+    assert ("registered_content", str(artifact)) in observed
+E   AssertionError: assert ('registered_content', '1640b851-70cf-4b46-9ce1-3d6b54aa928b') in {('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-000'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-001'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-002'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-003'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-004'), ('aaa_cursor', '4ea1bfce01d942ffb3695809dee09348-005'), ...}
+---------------- generated xml file: /tmp/29-approved-core.xml -----------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_retention_cleanup_postgres.py::test_maintenance_progress_and_owner_pagination_reach_later_candidates
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 10 passed in 168.49s (0:02:48) ===================

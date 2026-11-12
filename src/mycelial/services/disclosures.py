@@ -20,6 +20,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.approvals import ApprovalStore
 from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
+from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
 from mycelial.services.policy import PolicyStore
@@ -75,6 +76,14 @@ class DisclosureStore:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
+        require_history(
+            connection,
+            row["created_at"],
+            pinned=row["history_delete_by"],
+            local_seconds=self.store.settings.history_retention_seconds,
+            until=row["expires_at"],
+            origin=row["origin_artifact_id"],
+        )
         if row["request"] is None:
             raise ServiceFault("content_expired", 410)
         result = dict(row)
@@ -331,6 +340,9 @@ class DisclosureStore:
                     "authority_ends_at": ends,
                     "claimed_at": None,
                     "request": request,
+                    "history_delete_by": pin_history(
+                        connection, now, self.store.settings.history_retention_seconds
+                    ),
                 }
                 self._record(row)
                 if row["approval_id"] is not None:
@@ -340,13 +352,17 @@ class DisclosureStore:
                 charge(connection, DISCLOSURE_CONTROL_BYTES, len(rfc8785.dumps(request)))
                 connection.execute(
                     text(
-                        "INSERT INTO control.disclosure_decisions VALUES "
+                        "INSERT INTO control.disclosure_decisions(disclosure_id,sender_id,"
+                        "recipient_id,action_id,transfer_id,origin_artifact_id,request_sha256,"
+                        "origin_revision,policy_activation_id,policy_revision,policy_ref,"
+                        "approval_id,claim_id,state,revision,created_at,expires_at,"
+                        "authority_ends_at,claimed_at,history_delete_by) VALUES "
                         "(:disclosure_id,:sender_id,:recipient_id,:action_id,:transfer_id,"
                         ":origin_artifact_id,"
                         ":request_sha256,:origin_revision,:policy_activation_id,:policy_revision,"
                         "CAST(:policy_ref AS jsonb),"
                         ":approval_id,:claim_id,:state,:revision,:created_at,:expires_at,"
-                        ":authority_ends_at,:claimed_at)"
+                        ":authority_ends_at,:claimed_at,:history_delete_by)"
                     ),
                     {**row, "policy_ref": rfc8785.dumps(row["policy_ref"]).decode()},
                 )

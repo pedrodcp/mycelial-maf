@@ -13,7 +13,7 @@ from typing import Literal, Self
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy import URL
 
 from mycelial.identity import IssuerProfile
@@ -147,6 +147,12 @@ class ServiceSettings(BaseModel):
     work_contract_profile: str | None = None
     worker_catalog: str | None = None
     launcher_connection: str | None = None
+    artifact_volume: str | None = None
+    input_retention_seconds: int = Field(default=86400, ge=1, le=2147483647)
+    result_retention_seconds: int = Field(default=604800, ge=1, le=2147483647)
+    knowledge_retention_seconds: int = Field(default=604800, ge=1, le=2147483647)
+    history_retention_seconds: int = Field(default=2592000, ge=1, le=2147483647)
+
     peer_issuer: str | None = None
     peer_authorities: dict[str, str] = {}
     peer_ca_file: str | None = None

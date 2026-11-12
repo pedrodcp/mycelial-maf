@@ -50,6 +50,10 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
 ) -> None:
     e = work_environment
     base, goals, owner, peer, _, _ = e.disclosure.case
+    # This composite harness shares PostgreSQL across issuer/network/agent DBs.
+    # Its 256 MiB fixture cap killed a backend during concurrent decision guards;
+    # use an explicit bounded component profile, not a release-capacity claim.
+    base.fixture.docker("update", "--memory", "512m", base.fixture.containers[0])
     policies = e.disclosure.policies
     checker = installed(
         base.fixture.directory, "goal_check", "{'outcome': 'matched', 'reasonCode': 'ok'}"
@@ -281,14 +285,29 @@ def test_plan_dispatch_rechecks_authority_and_requires_requester_validation(
     )
     # Explicit requester-evidence compatibility seam. This does not qualify a
     # provider worker or ticket 27's validator trust-selection integration.
+    checked_output = e.disclosure.origins.register_derived(
+        owner,
+        uuid4(),
+        rfc8785.dumps({"message": "hello"}),
+        sources=(artifact,),
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=10),
+        content_class="result",
+        allow_minimal_control=True,
+    )
+    checked_output_ref = dict(
+        ownerAgentId=base.agent_settings.instance_id,
+        artifactId=str(checked_output.artifact_id),
+        sha256=checked_output.origin_ref["sha256"],
+    )
     observations["sub/first"] = StepEvidence(
-        result["taskRef"], True, True, False, False, {"message": "hello"}
+        result["taskRef"], True, True, False, False, {"message": "hello"}, checked_output_ref
     )
     assert runtime.ready(owner, identifier) == ["probe"]
     with pytest.raises(ServiceFault, match="plan_dependency_unverified"):
         runtime.prepare_step(owner, identifier, "after", artifact)
     observations["sub/first"] = StepEvidence(
-        result["taskRef"], True, True, True, False, {"message": "hello"}
+        result["taskRef"], True, True, True, False, {"message": "hello"}, checked_output_ref
     )
     assert runtime.ready(owner, identifier) == ["sub", "probe"]
     catalog.pause = True

@@ -26,10 +26,17 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.decisions import DecisionStore
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.origins import OriginStore
+from mycelial.services.registered_bindings import (
+    bind_journal,
+    registered_content,
+    require_journal,
+    snapshot_reference,
+)
 from mycelial.services.requester import WorkRequester, WorkSearchScope
+from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
-from mycelial.services.wire import decode_body
+from mycelial.services.wire import decode_body, decode_value
 from mycelial.services.work import digest
 from mycelial.services.worker_catalog import WorkerCatalog
 
@@ -57,6 +64,7 @@ class StepEvidence:
     application_passed: bool
     settled: bool
     output: Any
+    output_ref: dict[str, Any] | None = None
 
 
 class PlanningStore:
@@ -74,6 +82,8 @@ class PlanningStore:
         peer_identity: AuthenticatedIdentity | None = None,
         enabled: bool = True,
         strategy: Callable[[list[dict[str, str]]], list[dict[str, str]]] | None = None,
+        retain_plan: Callable[[bytes, tuple[dict[str, Any], ...], datetime], dict[str, Any]]
+        | None = None,
     ) -> None:
         """Install trusted adapters explicitly; disable or replace default method ordering.
 
@@ -87,7 +97,7 @@ class PlanningStore:
             evidence,
             peer_identity,
         )
-        self.enabled, self.strategy = enabled, strategy
+        self.enabled, self.strategy, self.retain_plan = enabled, strategy, retain_plan
         self.condition_input = condition_input
         self.decisions = (
             DecisionStore(self.policy, catalog, self.condition_guard, launcher=launcher)
@@ -126,16 +136,98 @@ class PlanningStore:
         )
         return dict(row) if row else None
 
-    def _input(self, connection: Connection, row: dict[str, Any]) -> Any:
+    def _input_content(
+        self, connection: Connection, row: dict[str, Any]
+    ) -> tuple[Any, tuple[dict[str, Any], ...]]:
         if row["input_id"] is None:
-            return {}
+            return {}, ()
         ref = connection.execute(
             text("SELECT input_ref FROM payload.goal_inputs WHERE input_id=:id"),
             {"id": row["input_id"]},
         ).scalar_one_or_none()
-        if ref is None or self.resolve_input is None:
+        if ref is None:
             raise ServiceFault("input_evidence_missing", 409)
-        return bounded_model({"input": self.resolve_input(connection, ref)})["input"]
+        declared = snapshot_reference(ref)
+        if UUID(declared["ownerAgentId"]) != UUID(self.store.settings.instance_id):
+            # A remote pointer needs a separately authenticated copy/ingestion
+            # seam; a resolver cannot invent a local alias for another owner.
+            raise ServiceFault("registered_content_required", 403)
+        original = OriginStore(self.store).load(connection, UUID(declared["artifactId"]))
+        reference = dict(
+            ownerAgentId=self.store.settings.instance_id,
+            artifactId=str(original.artifact_id),
+            sha256=original.origin_ref["sha256"],
+        )
+        if "sha256" in declared and declared["sha256"] != reference["sha256"]:
+            raise ServiceFault("input_evidence_changed", 409)
+        if self.resolve_input is not None:
+            resolved = snapshot_reference(self.resolve_input(connection, dict(reference)))
+            if (
+                UUID(resolved["ownerAgentId"]) != UUID(reference["ownerAgentId"])
+                or UUID(resolved["artifactId"]) != original.artifact_id
+                or resolved.get("sha256", reference["sha256"]) != reference["sha256"]
+            ):
+                raise ServiceFault("input_evidence_changed", 409)
+        # Recheck after the installed callback. It may materialise the same
+        # immutable identity, never replace a declared input or change its bytes.
+        content = registered_content(self.store, connection, reference)
+        return bounded_model({"input": decode_value(content.data)})["input"], (reference,)
+
+    def _input(self, connection: Connection, row: dict[str, Any]) -> Any:
+        return self._input_content(connection, row)[0]
+
+    def _condition_content(
+        self, connection: Connection, goal: UUID, check: dict[str, str]
+    ) -> tuple[Any, tuple[dict[str, Any], ...]]:
+        if self.condition_input is None:
+            return {}, ()
+        reference = snapshot_reference(self.condition_input(connection, goal, check))
+        content = registered_content(self.store, connection, reference)
+        return bounded_model({"input": decode_value(content.data)})["input"], (reference,)
+
+    def _retain_plan_content(
+        self,
+        identity: AuthenticatedIdentity,
+        encoded: bytes,
+        references: tuple[dict[str, Any], ...],
+        until: datetime,
+        classification: str,
+    ) -> dict[str, Any]:
+        # This owner-authorised ingestion is outside the planning lock. It cannot
+        # borrow the goal role to bypass owner:artifact:manage, and activation
+        # repeats all authority/source checks after it returns.
+        if self.retain_plan is not None:
+            try:
+                return snapshot_reference(self.retain_plan(encoded, references, until))
+            except Exception:
+                # Installed callback failures may contain private values; never
+                # copy their exception text into owner state or ordinary logs.
+                raise ServiceFault("registered_plan_unavailable") from None
+        origins = OriginStore(self.store)
+        if references:
+            content = origins.register_derived(
+                identity,
+                uuid4(),
+                encoded,
+                sources=tuple(UUID(ref["artifactId"]) for ref in references),
+                classification=classification,
+                delete_by=until,
+                allow_minimal_control=True,
+            )
+        else:
+            content = origins.register_original(
+                identity,
+                uuid4(),
+                encoded,
+                classification=classification,
+                delete_by=until,
+                allow_minimal_control=True,
+            )
+        return dict(
+            ownerAgentId=self.store.settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
 
     def _types(
         self, connection: Connection, references: list[dict[str, str]], *, pinned: bool
@@ -182,13 +274,20 @@ class PlanningStore:
                 )
                 if handler["role"] != "planning_condition":
                     raise ServiceFault("condition_unavailable", 403)
-                supplied = (
-                    self.condition_input(connection, run["goal_id"], check)
-                    if self.condition_input
-                    else {}
-                )
-                if run.get("condition_inputs", {}).get(check["sha256"]) != digest(supplied):
+                supplied, references = self._condition_content(connection, run["goal_id"], check)
+                if run.get("condition_inputs", {}).get(check["sha256"]) != digest(
+                    {"value": supplied, "references": list(references)}
+                ):
                     raise ServiceFault("condition_evidence_changed", 403)
+        if run["state"] == "active":
+            require_journal(self.store, connection, "plan_body", run["attempt_id"])
+            stored = connection.execute(
+                text("SELECT body FROM payload.plan_bodies WHERE attempt_id=:id"),
+                {"id": run["attempt_id"]},
+            ).scalar_one_or_none()
+            _, references = self._input_content(connection, row)
+            if stored is None or stored.get("inputRefs") != list(references):
+                raise ServiceFault("input_evidence_changed", 409)
         limits = self.policy.limits(connection, [row["inherited_limits"]])
         if len(graph.steps) > limits["expandedPlanSteps"]:
             raise ServiceFault("plan_step_limit", 403)
@@ -200,14 +299,19 @@ class PlanningStore:
                 if depth > min(8, limits["methodDepth"]):
                     raise ServiceFault("method_depth", 403)
 
-    @staticmethod
-    def _body(connection: Connection, run: dict[str, Any]) -> tuple[dict[str, Any], ExpandedPlan]:
+    def _body(
+        self, connection: Connection, run: dict[str, Any]
+    ) -> tuple[dict[str, Any], ExpandedPlan]:
+        identifiers = require_journal(self.store, connection, "plan_body", run["attempt_id"])
         stored = connection.execute(
             text("SELECT body FROM payload.plan_bodies WHERE attempt_id=:id"),
             {"id": run["attempt_id"]},
         ).scalar_one_or_none()
         if stored is None:
             raise ServiceFault("plan_unavailable", 404)
+        content = OriginStore(self.store).load(connection, identifiers[0])
+        if content.data != rfc8785.dumps(stored):
+            raise ServiceFault("plan_content_mismatch", 409)
         record = dict(stored["plan"])
         validate_record("PlanRevision", record)
         graph = ExpandedPlan(record["steps"], stored["parents"], record["methodRefs"])
@@ -317,13 +421,10 @@ class PlanningStore:
                     with self.store.pools.ordinary.begin() as connection:
                         self.goals.lock(connection)
                         self._attempt(connection, run["attempt_id"])
-                        supplied = (
-                            self.condition_input(connection, goal, check)
-                            if self.condition_input
-                            else {}
+                        supplied, references = self._condition_content(connection, goal, check)
+                        condition_inputs[check["sha256"]] = digest(
+                            {"value": supplied, "references": list(references)}
                         )
-                        supplied = bounded_model({"input": supplied})["input"]
-                        condition_inputs[check["sha256"]] = digest(supplied)
                     result = self.decisions.execute(
                         uuid4(),
                         check,
@@ -345,7 +446,17 @@ class PlanningStore:
                 reason = (
                     error.code
                     if error.code
-                    in {"method_not_applicable", "input_evidence_missing", "method_unavailable"}
+                    in {
+                        "method_not_applicable",
+                        "input_evidence_missing",
+                        "method_unavailable",
+                        "registered_content_required",
+                        "registered_plan_unavailable",
+                        "content_quarantined",
+                        "source_evidence_missing",
+                        "content_expired",
+                        "input_evidence_changed",
+                    }
                     else "planning_unavailable"
                 )
                 self.abandon(identity, run["attempt_id"], reason)
@@ -423,15 +534,16 @@ class PlanningStore:
                     revision=budget["revisionsUsed"],
                     complete_by=complete,
                     evaluation_id=evaluation,
+                    created_at=datetime.now(UTC),
                 )
                 charge(connection, 4096, 0)
                 connection.execute(
                     text(
                         "INSERT INTO "
                         "control.plan_runs(attempt_id,goal_id,holder,state,plan_id,"
-                        "revision,complete_by,evaluation_id) "
+                        "revision,complete_by,evaluation_id,created_at) "
                         "VALUES (:attempt_id,:goal_id,:holder,:state,:plan_id,"
-                        ":revision,:complete_by,:evaluation_id)"
+                        ":revision,:complete_by,:evaluation_id,:created_at)"
                     ),
                     run,
                 )
@@ -459,6 +571,8 @@ class PlanningStore:
             or datetime.now(UTC) >= row["complete_by"]
         ):
             raise ServiceFault("planning_authority_unavailable", 403)
+        if row["created_at"] is None:
+            raise ServiceFault("content_quarantined", 409)
         self._goal(connection, row["goal_id"])
         return dict(row)
 
@@ -485,11 +599,14 @@ class PlanningStore:
         condition_inputs: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Commit a validated expansion atomically with its goal reference; no wire proposals."""
+        # Retention runs outside the transaction. Keep the originally observed
+        # pins independent of both the caller's mapping and the reloaded run.
+        observed_conditions = dict(condition_inputs or {})
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             run = self._attempt(connection, attempt)
             validate_graph(graph.steps)
-            run["condition_inputs"] = condition_inputs or {}
+            run["condition_inputs"] = observed_conditions
             self._approved(connection, run, graph)
             if not graph.method_refs:
                 raise ServiceFault("unapproved_plan", 403)
@@ -522,6 +639,64 @@ class PlanningStore:
             encoded = rfc8785.dumps({"plan": record, "parents": graph.parents})
             if len(encoded) > 262144:
                 raise ServiceFault("payload_too_large", 413)
+            _, input_refs = self._input_content(connection, row)
+            references = list(input_refs)
+            for definition in definitions:
+                for check in definition["conditionRefs"]:
+                    _, supplied_refs = self._condition_content(connection, run["goal_id"], check)
+                    references.extend(supplied_refs)
+            references = list({rfc8785.dumps(ref): ref for ref in references}.values())
+            sources = tuple(registered_content(self.store, connection, ref) for ref in references)
+            until = min(
+                [
+                    run["created_at"]
+                    + timedelta(seconds=self.store.settings.input_retention_seconds),
+                    *(
+                        RetentionLedger(self.store).bound(connection, source.artifact_id)
+                        for source in sources
+                    ),
+                ]
+            )
+            classification = sources[0].retention["classification"] if sources else "internal"
+            encoded = rfc8785.dumps(
+                {"plan": record, "parents": graph.parents, "inputRefs": list(input_refs)}
+            )
+            if len(encoded) > 262144:
+                raise ServiceFault("payload_too_large", 413)
+            snapshot = decode_body(encoded)
+            record = dict(snapshot["plan"])
+            graph = ExpandedPlan(record["steps"], snapshot["parents"], record["methodRefs"])
+        reference = self._retain_plan_content(
+            identity, encoded, tuple(references), until, classification
+        )
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            run = self._attempt(connection, attempt)
+            run["condition_inputs"] = observed_conditions
+            self._approved(connection, run, graph)
+            row = self._goal(connection, run["goal_id"])
+            _, current_input_refs = self._input_content(connection, row)
+            if current_input_refs != input_refs:
+                raise ServiceFault("input_evidence_changed", 409)
+            current_sources = tuple(
+                registered_content(self.store, connection, ref) for ref in references
+            )
+            content = registered_content(
+                self.store,
+                connection,
+                reference,
+                expected=snapshot,
+                check_value=True,
+                sources=current_sources,
+            )
+            bind_journal(
+                self.store,
+                connection,
+                "plan_body",
+                attempt,
+                (content,),
+                first_collected_at=run["created_at"],
+            )
             charge(connection, 4096, len(encoded))
             connection.execute(
                 text("INSERT INTO payload.plan_bodies VALUES (:id,CAST(:body AS jsonb))"),
@@ -555,6 +730,12 @@ class PlanningStore:
                 "method_not_applicable",
                 "input_evidence_missing",
                 "method_unavailable",
+                "registered_content_required",
+                "registered_plan_unavailable",
+                "content_quarantined",
+                "source_evidence_missing",
+                "content_expired",
+                "input_evidence_changed",
             }
             blockers = [
                 reason
@@ -736,9 +917,23 @@ class PlanningStore:
                 self._release_step(connection, run["attempt_id"], name)
             elif not row["released"]:
                 occupied += 1
-            if observed.execution_completed and observed.schema_passed:
+            if (
+                observed.execution_completed
+                and observed.schema_passed
+                and observed.output_ref is not None
+            ):
+                try:
+                    content = registered_content(
+                        self.store,
+                        connection,
+                        observed.output_ref,
+                        expected=observed.output,
+                        check_value=True,
+                    )
+                except ServiceFault:
+                    continue
                 outcomes[name] = "application" if observed.application_passed else "schema_only"
-                outputs[name] = bounded_model({"output": observed.output})["output"]
+                outputs[name] = bounded_model({"output": decode_value(content.data)})["output"]
         if not include_checks:
             return outcomes, outputs, occupied
         checks = list(

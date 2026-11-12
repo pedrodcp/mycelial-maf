@@ -1,0 +1,164 @@
+{
+  "uniqueSuccessfulCases": 87,
+  "finalRuntimeCases": 45,
+  "inheritedUnchangedCases": 42,
+  "cohorts": [
+    {
+      "sourceXml": "core-disk-pressure.xml",
+      "runtimeSourceCommit": "be5113d",
+      "fixtureCommit": "be5113d",
+      "originalSummary": {
+        "tests": 21,
+        "passed": 20,
+        "failures": 0,
+        "errors": 1,
+        "skipped": 0
+      },
+      "selectedCaseIds": [
+        "tests/integration/test_retention_cleanup_postgres.py::test_expired_content_cleanup_reports_logical_removal_without_physical_erasure_claims",
+        "tests/integration/test_retention_cleanup_postgres.py::test_maintenance_progress_and_owner_pagination_reach_later_candidates",
+        "tests/integration/test_retention_cleanup_postgres.py::test_owner_denials_and_preview_binding",
+        "tests/integration/test_retention_files_postgres.py::test_database_finalization_failure_rolls_back_reservation_until_retry",
+        "tests/integration/test_retention_files_postgres.py::test_expiry_cleanup_preserves_tombstone_and_never_follows_symlinks",
+        "tests/integration/test_retention_files_postgres.py::test_failed_removal_preserves_quota_and_restart_finishes_missing_names[fsync]",
+        "tests/integration/test_retention_files_postgres.py::test_failed_removal_preserves_quota_and_restart_finishes_missing_names[unlink]",
+        "tests/integration/test_retention_files_postgres.py::test_interrupted_staging_keeps_reservation_until_fixed_admission_deadline",
+        "tests/integration/test_retention_files_postgres.py::test_policy_decrease_during_upload_cannot_be_undone_before_publish",
+        "tests/integration/test_retention_history_postgres.py::test_erased_accepted_request_keeps_control_identity_claim_and_charged_budget[work_environment0]",
+        "tests/integration/test_retention_history_postgres.py::test_expired_command_result_preserves_binding_and_never_repeats_mutation[False]",
+        "tests/integration/test_retention_history_postgres.py::test_expired_command_result_preserves_binding_and_never_repeats_mutation[True]",
+        "tests/integration/test_retention_history_postgres.py::test_expired_pending_event_never_runs_and_cleanup_releases_only_its_slot",
+        "tests/integration/test_retention_sql_cleanup_postgres.py::test_expired_inline_content_is_removed_once_and_live_content_is_untouched",
+        "tests/integration/test_retention_sql_cleanup_postgres.py::test_expired_uncertain_stop_body_is_redacted_without_settling_claim_or_capacity",
+        "tests/integration/test_retention_sql_cleanup_postgres.py::test_first_operator_class_ceiling_cannot_be_extended_by_later_policy_raise",
+        "tests/integration/test_retention_sql_cleanup_postgres.py::test_history_cleanup_requires_original_pin_and_preserves_command_fences",
+        "tests/integration/test_retention_sql_cleanup_postgres.py::test_operator_decrease_then_raise_cannot_revive_existing_content",
+        "tests/integration/test_retention_sql_cleanup_postgres.py::test_unknown_history_stays_quarantined_and_is_not_erased"
+      ]
+    },
+    {
+      "sourceXml": "29-approved-final-remaining.xml",
+      "runtimeSourceCommit": "be5113d",
+      "fixtureCommit": "be5113d",
+      "originalSummary": {
+        "tests": 11,
+        "passed": 10,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0
+      },
+      "selectedCaseIds": [
+        "tests/integration/test_cancellation_postgres.py::test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity[60]",
+        "tests/integration/test_cancellation_postgres.py::test_owner_pending_cancel_is_revision_bound_and_never_reopens[60]",
+        "tests/integration/test_cancellation_postgres.py::test_requester_cancel_uses_recorded_relationship_and_receipt_is_not_stop[60]",
+        "tests/integration/test_cancellation_postgres.py::test_running_cancel_and_late_completion_cannot_override_stop[60]",
+        "tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60]",
+        "tests/integration/test_work_retention_postgres.py::test_existing_input_cannot_run_after_owner_shortens_local_lifetime[runtime-60]",
+        "tests/integration/test_work_retention_postgres.py::test_registered_worker_input_reference_cannot_substitute_different_bytes[60]"
+      ]
+    },
+    {
+      "sourceXml": "performance-cleanup-name-collision.xml",
+      "runtimeSourceCommit": "be5113d",
+      "fixtureCommit": "a950114",
+      "originalSummary": {
+        "tests": 17,
+        "passed": 16,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0
+      },
+      "selectedCaseIds": [
+        "tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[False-60]",
+        "tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[True-60]",
+        "tests/integration/test_performance_postgres.py::test_shorter_history_policy_hides_samples_without_refreshing_their_clocks[operator]",
+        "tests/integration/test_performance_postgres.py::test_shorter_history_policy_hides_samples_without_refreshing_their_clocks[runtime]",
+        "tests/integration/test_retention_membership_postgres.py::test_membership_state_survives_private_reason_expiry_and_cleanup",
+        "tests/integration/test_retention_postgres.py::test_custom_event_source_cannot_accept_arbitrary_content",
+        "tests/integration/test_retention_postgres.py::test_file_artifacts_use_their_class_and_recheck_tightened_owner_lifetime",
+        "tests/integration/test_retention_postgres.py::test_generic_outbox_cannot_store_unbound_work_content",
+        "tests/integration/test_retention_postgres.py::test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources",
+        "tests/integration/test_retention_postgres.py::test_original_operator_knowledge_ceiling_survives_policy_raise_and_repeated_receipt",
+        "tests/integration/test_retention_postgres.py::test_shortened_source_lifetime_blocks_existing_derived_content",
+        "tests/integration/test_retention_postgres.py::test_shorter_knowledge_policy_expires_observation_without_expiring_input_source[operator]",
+        "tests/integration/test_retention_postgres.py::test_shorter_knowledge_policy_expires_observation_without_expiring_input_source[runtime]",
+        "tests/integration/test_validation_postgres.py::test_shorter_source_policy_blocks_private_validation_journal_read",
+        "tests/integration/test_work_retention_postgres.py::test_checkpoint_expiry_blocks_continuation_without_reopening_or_replay[60]",
+        "tests/integration/test_work_retention_postgres.py::test_result_clock_survives_restart_and_expiry_preserves_task_history[60]"
+      ]
+    },
+    {
+      "sourceXml": "29-approved-final-sql.xml",
+      "runtimeSourceCommit": "1828343",
+      "fixtureCommit": "de5a14a",
+      "originalSummary": {
+        "tests": 5,
+        "passed": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "selectedCaseIds": [
+        "tests/integration/test_delivery_postgres.py::test_peer_envelope_receipt_binding_and_owner_read",
+        "tests/integration/test_performance_postgres.py::test_original_operator_history_ceiling_survives_raise_without_recreating_sample",
+        "tests/integration/test_retention_sql_cleanup_postgres.py::test_legacy_cancellation_reason_upgrade_preserves_stopping_and_is_idempotent",
+        "tests/integration/test_retention_sql_cleanup_postgres.py::test_runtime_cannot_delete_directly_or_request_unbounded_cleanup",
+        "tests/integration/test_work_retention_postgres.py::test_existing_input_cannot_run_after_owner_shortens_local_lifetime[operator-60]"
+      ]
+    },
+    {
+      "sourceXml": "29-approved-final-roles.xml",
+      "runtimeSourceCommit": "1828343",
+      "fixtureCommit": "de5a14a",
+      "originalSummary": {
+        "tests": 40,
+        "passed": 40,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "selectedCaseIds": [
+        "tests/integration/test_broker_postgres.py::test_after_effect_crash_retains_a_non_reclaimable_unknown_claim",
+        "tests/integration/test_broker_postgres.py::test_default_boundary_is_closed_and_http_failure_keeps_effect_unknown",
+        "tests/integration/test_broker_postgres.py::test_durable_intent_single_claim_and_lost_reply_never_repeat_effect",
+        "tests/integration/test_broker_postgres.py::test_expired_parameters_after_https_preserve_safe_receipt_and_spent_claim",
+        "tests/integration/test_broker_postgres.py::test_inspection_preserves_canonical_utc_under_database_session_timezone",
+        "tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[approval]",
+        "tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[deadline]",
+        "tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[job_generation]",
+        "tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[policy]",
+        "tests/integration/test_broker_postgres.py::test_live_authority_withdrawal_after_claim_stops_http_dispatch[principal]",
+        "tests/integration/test_broker_postgres.py::test_malformed_standalone_response_never_becomes_successful_json",
+        "tests/integration/test_broker_postgres.py::test_membership_suspension_after_claim_prevents_the_effect",
+        "tests/integration/test_broker_postgres.py::test_missing_or_substituted_restored_body_never_reopens_a_claim",
+        "tests/integration/test_broker_postgres.py::test_new_broker_and_replacement_job_return_retained_action_without_redispatch",
+        "tests/integration/test_broker_postgres.py::test_overlapping_submissions_share_one_durable_action_and_one_effect",
+        "tests/integration/test_broker_postgres.py::test_registered_reference_does_not_grant_an_unrelated_job_access",
+        "tests/integration/test_broker_postgres.py::test_result_journal_role_expires_even_when_retainer_registers_knowledge[False]",
+        "tests/integration/test_broker_postgres.py::test_result_journal_role_expires_even_when_retainer_registers_knowledge[True]",
+        "tests/integration/test_broker_postgres.py::test_storage_quota_denial_rolls_back_before_any_effect",
+        "tests/integration/test_broker_postgres.py::test_success_and_invalid_sessions_or_schema_keep_effects_separate",
+        "tests/integration/test_broker_postgres.py::test_tighter_limits_after_claim_use_original_context_start",
+        "tests/integration/test_broker_postgres.py::test_unbound_parameter_values_cannot_create_a_protected_effect",
+        "tests/integration/test_planning_postgres.py::test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds",
+        "tests/integration/test_planning_postgres.py::test_activation_cannot_substitute_another_approved_goal_types_method",
+        "tests/integration/test_planning_postgres.py::test_concurrent_planning_activates_one_revision",
+        "tests/integration/test_planning_postgres.py::test_exact_revocation_and_opt_out_block_plan_work",
+        "tests/integration/test_planning_postgres.py::test_input_resolver_can_materialise_the_same_digest_and_ignore_media_labels",
+        "tests/integration/test_planning_postgres.py::test_input_resolver_cannot_replace_the_declared_registered_identity[declared_digest]",
+        "tests/integration/test_planning_postgres.py::test_input_resolver_cannot_replace_the_declared_registered_identity[declared_owner]",
+        "tests/integration/test_planning_postgres.py::test_input_resolver_cannot_replace_the_declared_registered_identity[different_id]",
+        "tests/integration/test_planning_postgres.py::test_interrupted_attempt_stays_spent_and_stale_runtime_cannot_activate",
+        "tests/integration/test_planning_postgres.py::test_missing_method_is_a_durable_obstacle_and_repeated_invocation_cannot_reset_usage",
+        "tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch[False]",
+        "tests/integration/test_planning_postgres.py::test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch[True]",
+        "tests/integration/test_planning_postgres.py::test_owner_api_inspects_the_same_plan_and_rejects_foreign_goal",
+        "tests/integration/test_planning_postgres.py::test_plan_is_atomic_durable_and_parallel_without_implying_goal_satisfaction",
+        "tests/integration/test_planning_postgres.py::test_plan_journal_input_role_expires_despite_registered_knowledge_retainer",
+        "tests/integration/test_planning_postgres.py::test_planner_rejects_raw_adapter_values_without_registered_provenance",
+        "tests/integration/test_planning_postgres.py::test_quarantined_plan_keeps_usage_and_cannot_be_read_as_fresh",
+        "tests/integration/test_planning_postgres.py::test_revision_exhaustion_and_suspension_cannot_be_bypassed_by_fresh_attempts"
+      ]
+    }
+  ]
+}

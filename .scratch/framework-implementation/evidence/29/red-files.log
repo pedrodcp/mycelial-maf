@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items / 2 deselected / 1 selected
+
+tests/integration/test_retention_postgres.py::test_file_artifacts_use_their_class_and_recheck_tightened_owner_lifetime FAILED [100%]
+
+=================================== FAILURES ===================================
+___ test_file_artifacts_use_their_class_and_recheck_tightened_owner_lifetime ___
+tests/integration/test_retention_postgres.py:131: in test_file_artifacts_use_their_class_and_recheck_tightened_owner_lifetime
+    record = put(e, artifacts, content_class="result")
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_artifacts_postgres.py:93: in put
+    return artifacts.put(e.identity, artifact or uuid4(), io.BytesIO(data), **options)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: ArtifactStore.put() got an unexpected keyword argument 'content_class'
+=========================== short test summary info ============================
+FAILED tests/integration/test_retention_postgres.py::test_file_artifacts_use_their_class_and_recheck_tightened_owner_lifetime
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================= 1 failed, 2 deselected in 44.29s =======================

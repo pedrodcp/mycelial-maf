@@ -19,6 +19,7 @@ from sqlalchemy import Connection, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance, validate_schemas
 from mycelial.services.contracts import validate_record
+from mycelial.services.retention_ledger import require_not_quarantined
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.wire import decode_value
@@ -133,6 +134,21 @@ class ExecutionRecovery:
             )
             ledger, refs = self.ledger(connection, task["task_id"])
             identifier = uuid4()
+            sources = self.workers.output_sources(connection, context.job)
+            if sources is None:
+                raise ServiceFault("checkpoint_source_unavailable", 409)
+            source_ids, source_bound = sources
+            created = datetime.now(UTC)
+            until = self.workers.output_expiry(
+                connection,
+                task,
+                "knowledge",
+                created,
+                min(task["input_delete_by"], source_bound)
+                if source_bound
+                else task["input_delete_by"],
+                source_ids,
+            )
             record = dict(
                 checkpointId=str(identifier),
                 agentId=self.store.settings.instance_id,
@@ -145,7 +161,7 @@ class ExecutionRecovery:
                     "artifactId": str(identifier),
                 },
                 stateSha256=hashlib.sha256(content).hexdigest(),
-                createdAt=timestamp(datetime.now(UTC)),
+                createdAt=timestamp(created),
                 validation="validated",
                 validatorRef=reference,
                 actionReceiptRefs=refs,
@@ -157,8 +173,9 @@ class ExecutionRecovery:
                 text(
                     "INSERT INTO control.worker_checkpoints "
                     "(checkpoint_id,task_id,job_id,record,input_sha256,"
-                    "ledger_sha256,profile_sha256,delete_by) "
-                    "VALUES (:id,:task,:job,CAST(:record AS jsonb),:input,:ledger,:profile,:delete)"
+                    "ledger_sha256,profile_sha256,delete_by,source_ids) "
+                    "VALUES (:id,:task,:job,CAST(:record AS jsonb),"
+                    ":input,:ledger,:profile,:delete,:sources)"
                 ),
                 {
                     "id": identifier,
@@ -168,7 +185,8 @@ class ExecutionRecovery:
                     "input": digest(task["input"]),
                     "ledger": ledger,
                     "profile": reference["sha256"],
-                    "delete": task["input_delete_by"],
+                    "delete": until,
+                    "sources": list(source_ids),
                 },
             )
             connection.execute(
@@ -296,6 +314,13 @@ class ExecutionRecovery:
         self, connection: Connection, task: dict[str, Any], mode: str, reason: str, **fields: Any
     ) -> dict[str, Any]:
         """Retain a bounded decision without changing task terms or observations."""
+        # These controls outlive private explanations; installed callers may
+        # select only a fixed observation rather than retain arbitrary content.
+        if (mode, reason) not in {
+            ("wait_for_evidence", "checkpoint_required"),
+            ("continue_checkpoint", "validated_continuation"),
+        }:
+            raise ServiceFault("invalid_request", 400)
         terms = task["record"]["acceptedTerms"]
         now = datetime.now(UTC)
         record = dict(
@@ -397,6 +422,7 @@ class CheckpointLaunch:
             or evidence["state"] not in {"stopped", "yielded", "never_started"}
         ):
             raise ServiceFault("supervisor_stop_unknown", 409)
+        require_not_quarantined(connection, "worker_checkpoints", str(self.checkpoint))
         checkpoint = (
             connection.execute(
                 text(
@@ -421,6 +447,16 @@ class CheckpointLaunch:
             raise ServiceFault("checkpoint_unavailable", 409)
         record = checkpoint["record"]
         validate_record("CheckpointRecord", record)
+        until = self.recovery.workers.output_expiry(
+            connection,
+            task,
+            "knowledge",
+            datetime.fromisoformat(record["createdAt"]),
+            checkpoint["delete_by"],
+            tuple(checkpoint["source_ids"]),
+        )
+        if datetime.now(UTC) >= until:
+            raise ServiceFault("checkpoint_unavailable", 409)
         content = bytes(checkpoint["content"])
         ledger, refs = self.recovery.ledger(connection, task["task_id"])
         if (

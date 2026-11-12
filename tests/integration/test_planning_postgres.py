@@ -30,6 +30,16 @@ pytestmark = [
 
 
 def goal(e: Environment) -> tuple[UUID, dict[str, Any]]:
+    # Installed owner planning now retains registered plan content under its
+    # explicit artifact-management role and an activated local owner policy.
+    with e.pools.control.begin() as connection:
+        active_policy = connection.execute(
+            text("SELECT 1 FROM control.activation_slots WHERE slot='policy'")
+        ).scalar_one_or_none()
+    if active_policy is None:
+        from tests.integration.test_policy_postgres import activate, policy
+
+        activate(e, policy(e))
     check = installed(
         e.fixture.directory, "goal_check", "{'outcome': 'matched', 'reasonCode': 'ok'}"
     )
@@ -50,7 +60,9 @@ def goal(e: Environment) -> tuple[UUID, dict[str, Any]]:
     with e.operator.begin() as connection:
         connection.execute(
             text(
-                "UPDATE control.principals SET scopes=array_append(scopes,'owner:goal:manage') "
+                "UPDATE control.principals SET "
+                "scopes=array_append(array_append(scopes,'owner:goal:manage'),"
+                "'owner:artifact:manage') "
                 "WHERE principal_id=:id"
             ),
             {"id": e.identity.principal_id},
@@ -67,6 +79,27 @@ def goal(e: Environment) -> tuple[UUID, dict[str, Any]]:
         ),
     )
     return identifier, definition
+
+
+def registered_value(e: Environment, value: Any) -> dict[str, Any]:
+    """Register a fixture's exact owner value outside any adapter transaction."""
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.services.origins import OriginStore
+
+    content = OriginStore(e.store.store).register_original(
+        e.identity,
+        uuid4(),
+        rfc8785.dumps(value),
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=10),
+        allow_minimal_control=True,
+    )
+    return dict(
+        ownerAgentId=e.settings.instance_id,
+        artifactId=str(content.artifact_id),
+        sha256=content.origin_ref["sha256"],
+    )
 
 
 def activate_method(
@@ -265,9 +298,14 @@ def close_test_goals(environment: Environment) -> Any:
 
 
 @pytest.mark.usefixtures("condition_window")
+@pytest.mark.parametrize("change_during_retention", [False, True])
 def test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_dispatch(
     environment: Environment,
+    change_during_retention: bool,
 ) -> None:
+    from datetime import datetime
+
+    from mycelial.services.origins import OriginStore
     from mycelial.services.planning import PlanningStore
     from mycelial.services.worker_catalog import WorkerCatalog
 
@@ -278,8 +316,11 @@ def test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_
         "planning_condition",
         "{'outcome': 'matched', 'reasonCode': 'observed'}",
     )
-    ref = handler.registration["handlerRef"]
-    e.client.register("custom_handler", handler.registration, command_id=uuid4())
+    registration = handler.registration
+    registration["handlerRef"]["name"] += uuid4().hex
+    registration["handlerRef"] = definition_reference(registration)
+    ref = registration["handlerRef"]
+    e.client.register("custom_handler", registration, command_id=uuid4())
     e.client.change("custom_handler", ref, 0, command_id=uuid4())
     method = {
         "definitionRef": {"name": "conditioned-" + uuid4().hex, "version": "1", "sha256": "0" * 64},
@@ -293,16 +334,55 @@ def test_observation_condition_uses_isolated_worker_and_changed_evidence_blocks_
     e.client.change("planning_method", method["definitionRef"], 0, command_id=uuid4())
     catalog = WorkerCatalog(None)
     catalog.decisions[ref["sha256"]] = handler
-    permitted = {"available": True}
+    permitted = registered_value(e, {"available": True})
+    changed = registered_value(e, {"available": False})
+
+    def retain_and_change(
+        encoded: bytes, references: tuple[dict[str, Any], ...], until: datetime
+    ) -> dict[str, Any]:
+        content = OriginStore(e.store.store).register_derived(
+            e.identity,
+            uuid4(),
+            encoded,
+            sources=tuple(UUID(reference["artifactId"]) for reference in references),
+            classification="internal",
+            delete_by=until,
+            allow_minimal_control=True,
+        )
+        permitted.clear()
+        permitted.update(changed)
+        return dict(
+            ownerAgentId=e.settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+
     runtime = PlanningStore(
         GoalStore(e.store.store),
         catalog=catalog,
         condition_input=lambda connection, goal, check: dict(permitted),
+        retain_plan=retain_and_change if change_during_retention else None,
     )
+    if change_during_retention:
+        with pytest.raises(ServiceFault, match="planning_unavailable"):
+            runtime.plan(e.identity, identifier)
+        with e.pools.control.begin() as connection:
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM control.plan_runs "
+                        "WHERE goal_id=:goal AND state='active'"
+                    ),
+                    {"goal": identifier},
+                ).scalar_one()
+                == 0
+            )
+        return
     plan = runtime.plan(e.identity, identifier)
     assert plan["methodRefs"] == [method["definitionRef"]]
     assert runtime.ready(e.identity, identifier) == ["observe"]
-    permitted["available"] = False
+    permitted.clear()
+    permitted.update(changed)
     with pytest.raises(ServiceFault, match="condition_evidence_changed"):
         runtime.ready(e.identity, identifier)
 
@@ -416,3 +496,260 @@ def test_activation_cannot_substitute_another_approved_goal_types_method(
     with pytest.raises(ServiceFault, match="plan_unavailable"):
         runtime.read(e.identity, first)
     runtime.abandon(e.identity, attempt["attempt_id"])
+
+
+def test_planner_rejects_raw_adapter_values_without_registered_provenance(
+    environment: Environment,
+) -> None:
+    from mycelial.services.planning import PlanningStore
+
+    e = environment
+    _, definition = goal(e)
+    activate_method(e, definition, [step("bounded")])
+    identifier = uuid4()
+    GoalStore(e.store.store).submit(
+        e.identity,
+        rfc8785.dumps(
+            dict(
+                commandId=str(uuid4()),
+                goalId=str(identifier),
+                goalTypeRef=definition["definitionRef"],
+                inputRef=registered_value(e, {"raw": "private"}),
+            )
+        ),
+    )
+    planner = PlanningStore(
+        GoalStore(e.store.store), resolve_input=lambda connection, ref: {"raw": "private"}
+    )
+    with pytest.raises(ServiceFault):
+        planner.plan(e.identity, identifier)
+    with pytest.raises(ServiceFault, match="plan_unavailable"):
+        planner.read(e.identity, identifier)
+    assert planner.goals.read(e.identity, identifier)["workBudget"]["revisionsUsed"] == 1
+
+
+def test_quarantined_plan_keeps_usage_and_cannot_be_read_as_fresh(environment: Environment) -> None:
+    from mycelial.services.planning import PlanningStore
+
+    e = environment
+    identifier, definition = goal(e)
+    activate_method(e, definition, [step("bounded")])
+    planner = PlanningStore(GoalStore(e.store.store))
+    plan = planner.plan(e.identity, identifier)
+    before = planner.goals.read(e.identity, identifier)["workBudget"]
+    with e.operator.begin() as connection:
+        attempt = connection.execute(
+            text("SELECT attempt_id FROM control.plan_runs WHERE plan_id=:id"),
+            {"id": UUID(plan["planId"])},
+        ).scalar_one()
+        connection.execute(
+            text(
+                "INSERT INTO control.retention_quarantine(kind,record_key,reason) "
+                "VALUES('plan_body',:key,'unbound_legacy_content')"
+            ),
+            {"key": str(attempt)},
+        )
+    with pytest.raises(ServiceFault, match="content_quarantined"):
+        planner.read(e.identity, identifier)
+    with pytest.raises(ServiceFault, match="content_quarantined"):
+        planner.plan(e.identity, identifier)
+    assert planner.goals.read(e.identity, identifier)["workBudget"] == before
+
+
+@pytest.mark.parametrize("mismatch", ["different_id", "declared_digest", "declared_owner"])
+def test_input_resolver_cannot_replace_the_declared_registered_identity(
+    environment: Environment,
+    mismatch: str,
+) -> None:
+    from mycelial.services.planning import PlanningStore
+
+    e = environment
+    _, definition = goal(e)
+    activate_method(e, definition, [step("bounded")])
+    declared = registered_value(e, {"value": "same bytes"})
+    resolved = dict(declared)
+    if mismatch == "different_id":
+        # Both objects really exist and even have identical bytes. Their IDs
+        # still name distinct input identities and cannot silently alias.
+        resolved = registered_value(e, {"value": "same bytes"})
+    elif mismatch == "declared_digest":
+        declared["sha256"] = "0" * 64
+    else:
+        declared["ownerAgentId"] = str(uuid4())
+    identifier = uuid4()
+    goals = GoalStore(e.store.store)
+    goals.submit(
+        e.identity,
+        rfc8785.dumps(
+            dict(
+                commandId=str(uuid4()),
+                goalId=str(identifier),
+                goalTypeRef=definition["definitionRef"],
+                inputRef=declared,
+            )
+        ),
+    )
+    planner = PlanningStore(goals, resolve_input=lambda connection, reference: dict(resolved))
+    with pytest.raises(ServiceFault, match="input_evidence_changed|registered_content_required"):
+        planner.plan(e.identity, identifier)
+    with pytest.raises(ServiceFault, match="plan_unavailable"):
+        planner.read(e.identity, identifier)
+    assert goals.read(e.identity, identifier)["workBudget"]["revisionsUsed"] == 1
+
+
+def test_input_resolver_can_materialise_the_same_digest_and_ignore_media_labels(
+    environment: Environment,
+) -> None:
+    from mycelial.services.planning import PlanningStore
+
+    e = environment
+    _, definition = goal(e)
+    activate_method(e, definition, [step("bounded")])
+    actual = registered_value(e, {"value": "declared"})
+    declared = {key: value for key, value in actual.items() if key != "sha256"}
+    identifier = uuid4()
+    goals = GoalStore(e.store.store)
+    goals.submit(
+        e.identity,
+        rfc8785.dumps(
+            dict(
+                commandId=str(uuid4()),
+                goalId=str(identifier),
+                goalTypeRef=definition["definitionRef"],
+                inputRef=declared,
+            )
+        ),
+    )
+    planner = PlanningStore(
+        goals,
+        resolve_input=lambda connection, reference: {**reference, "mediaType": "application/json"},
+    )
+    planner.plan(e.identity, identifier)
+    assert planner.ready(e.identity, identifier) == ["bounded"]
+
+
+def test_plan_journal_input_role_expires_despite_registered_knowledge_retainer(
+    environment: Environment,
+) -> None:
+    import time
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.services.origins import OriginStore
+    from mycelial.services.planning import PlanningStore
+    from mycelial.services.store import ControlStore
+
+    e = environment
+    identifier, definition = goal(e)
+    activate_method(e, definition, [step("role_bound")])
+
+    def retain_as_knowledge(
+        encoded: bytes, references: tuple[dict[str, Any], ...], until: datetime
+    ) -> dict[str, Any]:
+        assert not references
+        content = OriginStore(e.store.store).register_original(
+            e.identity,
+            uuid4(),
+            encoded,
+            classification="internal",
+            content_class="knowledge",
+            delete_by=datetime.now(UTC) + timedelta(seconds=30),
+            allow_minimal_control=True,
+        )
+        return dict(
+            ownerAgentId=e.settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+
+    configured = ControlStore(e.pools, e.settings.model_copy(update={"input_retention_seconds": 3}))
+    planner = PlanningStore(GoalStore(configured), retain_plan=retain_as_knowledge)
+    planner.plan(e.identity, identifier)
+    assert planner.ready(e.identity, identifier) == ["role_bound"]
+    before = planner.goals.read(e.identity, identifier)
+    used = before["workBudget"]["revisionsUsed"]
+    time.sleep(3.1)
+    with pytest.raises(ServiceFault, match="content_expired"):
+        PlanningStore(GoalStore(e.store.store)).ready(e.identity, identifier)
+    assert planner.goals.read(e.identity, identifier)["workBudget"]["revisionsUsed"] == used
+    with e.pools.ordinary.begin() as connection:
+        assert (
+            connection.execute(
+                text(
+                    "SELECT bool_and(source_known AND delete_by<=clock_timestamp()) "
+                    "FROM control.retention_candidates() WHERE kind='plan_body' "
+                    "AND record_key=(SELECT attempt_id::text FROM control.plan_runs "
+                    "WHERE goal_id=:goal AND state='active')"
+                ),
+                {"goal": identifier},
+            ).scalar_one()
+            is True
+        )
+        run_before = dict(
+            connection.execute(
+                text(
+                    "SELECT attempt_id,plan_id,revision,state,created_at FROM control.plan_runs "
+                    "WHERE goal_id=:goal AND state='active'"
+                ),
+                {"goal": identifier},
+            )
+            .mappings()
+            .one()
+        )
+        connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM payload.plan_bodies WHERE attempt_id=:attempt"),
+                {"attempt": run_before["attempt_id"]},
+            ).scalar_one()
+            == 0
+        )
+        assert (
+            dict(
+                connection.execute(
+                    text(
+                        "SELECT attempt_id,plan_id,revision,state,created_at "
+                        "FROM control.plan_runs "
+                        "WHERE goal_id=:goal AND state='active'"
+                    ),
+                    {"goal": identifier},
+                )
+                .mappings()
+                .one()
+            )
+            == run_before
+        )
+        proof = dict(
+            connection.execute(
+                text(
+                    "SELECT * FROM control.retention_removals "
+                    "WHERE kind='plan_body' AND record_key=:key"
+                ),
+                {"key": str(run_before["attempt_id"])},
+            )
+            .mappings()
+            .one()
+        )
+        assert proof["delete_by"] <= proof["removed_at"]
+        connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+        assert (
+            dict(
+                connection.execute(
+                    text(
+                        "SELECT * FROM control.retention_removals "
+                        "WHERE kind='plan_body' AND record_key=:key"
+                    ),
+                    {"key": str(run_before["attempt_id"])},
+                )
+                .mappings()
+                .one()
+            )
+            == proof
+        )
+    restarted = PlanningStore(GoalStore(e.store.store))
+    with pytest.raises(ServiceFault, match="content_expired"):
+        restarted.ready(e.identity, identifier)
+    with pytest.raises(ServiceFault, match="content_expired"):
+        restarted.read(e.identity, identifier)
+    current = restarted.goals.read(e.identity, identifier)
+    assert current["workBudget"] == before["workBudget"]
+    assert current["lifecycle"] == before["lifecycle"]

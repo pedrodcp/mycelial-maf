@@ -25,12 +25,14 @@ from mycelial.services.goal_client import GoalClient
 from mycelial.services.goal_outcomes import GoalEvidence, GoalOutcomeStore
 from mycelial.services.goal_work import GoalWorkStore, GoalWorkTracker
 from mycelial.services.goals import GoalStore
+from mycelial.services.origins import OriginStore
 from mycelial.services.planning import PlanningStore, PlanStepSession
 from mycelial.services.requester import WorkPeer, WorkRequester
 from mycelial.services.settings import ServiceFault
 from mycelial.services.work_client import WorkClient
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.retention_fixtures import RegisteredValues
 from tests.integration.test_work_postgres import WorkEnvironment, session
 from tests.integration.test_work_postgres import allocation_case as _allocation_case
 from tests.integration.test_work_postgres import authority_environment as _authority_environment
@@ -341,12 +343,14 @@ def test_root_outcome_preserves_live_work_and_independent_stopping(
             task = provider.task(task_id)
         assert task.get("progress") == "running", task
         case.tracker.reconcile(case.goal, request_id)
+        value = {
+            "satisfied": outcome in {"achieved", "explicit_cancel"},
+            "failed": outcome == "failed",
+        }
+        registered = RegisteredValues(OriginStore(case.goals.store), case.owner, (value,))
         facts = GoalEvidence(
-            {
-                "satisfied": outcome in {"achieved", "explicit_cancel"},
-                "failed": outcome == "failed",
-            },
-            (),
+            value,
+            (registered.reference(value),),
             datetime.now(UTC) + timedelta(minutes=2),
             False,
         )

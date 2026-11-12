@@ -21,9 +21,11 @@ from mycelial.broker import OperationManifest, OperationRegistry
 from mycelial.broker_http import BrokerHttp
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import definition_reference, parse_policy_toml
-from mycelial.services.broker import BrokerContext, ProtectedBroker
+from mycelial.services.broker import BrokerContext, BrokerRecord, ProtectedBroker
+from mycelial.services.origins import OriginStore
 from mycelial.services.policy import PolicyStore
 from mycelial.services.settings import ServiceFault
+from mycelial.services.store import ControlStore
 from tests.integration.test_live_authority import Environment as AuthorityEnvironment
 from tests.integration.test_live_authority import environment as _authority_environment
 from tools.broker_fixture import EffectLedger
@@ -75,7 +77,109 @@ def context_authority(
         allowed_adapters=tuple(row["allowedAdapters"]),
         trusted_facts={"/data/classification": "internal"},
         authority_started_at=datetime.fromisoformat(row["startedAt"]),
+        allowed_content_refs=tuple(row.get("allowedContentRefs", [])),
     )
+
+
+class RegisteredBrokerHarness(ProtectedBroker):
+    """Provision real owner-registered values at the installed application seam."""
+
+    owner_environment: AuthorityEnvironment
+
+    def execute(
+        self,
+        session: object,
+        action_key: str,
+        adapter_ref: dict[str, str],
+        path: str,
+        parameters: Any,
+        *,
+        purpose: str = "work",
+        parameters_ref: dict[str, Any] | None = None,
+    ) -> BrokerRecord:
+        try:
+            return super().execute(
+                session,
+                action_key,
+                adapter_ref,
+                path,
+                parameters,
+                purpose=purpose,
+                parameters_ref=parameters_ref,
+            )
+        except ServiceFault as error:
+            if error.code != "registered_content_required" or parameters_ref is not None:
+                raise
+        e = self.owner_environment
+        identity = AuthenticatedIdentity(
+            UUID(int=301), UUID(e.agent_settings.instance_id), "harness", "fresh"
+        )
+        content = OriginStore(self.store).register_original(
+            identity,
+            uuid4(),
+            rfc8785.dumps(parameters),
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=10),
+            allow_minimal_control=True,
+        )
+        reference = dict(
+            ownerAgentId=e.agent_settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+        with e.operator.begin() as connection:
+            row = connection.execute(
+                text(
+                    "SELECT record FROM payload.compatibility_broker_jobs "
+                    "WHERE session_sha256=:sha FOR UPDATE"
+                ),
+                {"sha": hashlib.sha256(str(session).encode()).hexdigest()},
+            ).scalar_one()
+            row.setdefault("allowedContentRefs", []).append(reference)
+            connection.execute(
+                text(
+                    "UPDATE payload.compatibility_broker_jobs SET record=CAST(:body AS jsonb) "
+                    "WHERE session_sha256=:sha"
+                ),
+                {"sha": hashlib.sha256(str(session).encode()).hexdigest(), "body": json.dumps(row)},
+            )
+        return super().execute(
+            session,
+            action_key,
+            adapter_ref,
+            path,
+            parameters,
+            purpose=purpose,
+            parameters_ref=reference,
+        )
+
+
+def result_retainer(e: AuthorityEnvironment) -> Any:
+    """Retain an exact response as a real owner-derived result outside broker locks."""
+
+    def retain(
+        data: bytes, references: tuple[dict[str, Any], ...], until: datetime
+    ) -> dict[str, Any]:
+        identity = AuthenticatedIdentity(
+            UUID(int=301), UUID(e.agent_settings.instance_id), "harness", "fresh"
+        )
+        content = OriginStore(e.authority.store).register_derived(
+            identity,
+            uuid4(),
+            data,
+            sources=tuple(UUID(ref["artifactId"]) for ref in references),
+            classification="internal",
+            delete_by=until,
+            content_class="result",
+            allow_minimal_control=True,
+        )
+        return dict(
+            ownerAgentId=e.agent_settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+
+    return retain
 
 
 @pytest.fixture(scope="module")
@@ -142,7 +246,8 @@ def environment(
             connection.execute(
                 text(
                     "UPDATE control.principals SET "
-                    "scopes=array_append(scopes,'owner:policy:manage') "
+                    "scopes=array_append(array_append(scopes,'owner:policy:manage'),"
+                    "'owner:artifact:manage') "
                     "WHERE principal_id=:id"
                 ),
                 {"id": UUID(int=301)},
@@ -214,7 +319,7 @@ def environment(
             ),
         )
         http = BrokerHttp(tls=destination.tls)
-        broker = ProtectedBroker(
+        broker = RegisteredBrokerHarness(
             e.authority.store,
             registry,
             http,
@@ -222,7 +327,9 @@ def environment(
             context_authority=lambda connection, value: context_authority(e, connection, value),
             secret_resolver=lambda handle: "synthetic-secret" if handle == "ledger" else None,
             compatibility_only=True,
+            retain_result=result_retainer(e),
         )
+        broker.owner_environment = e
         try:
             yield Environment(e, destination, broker, manifest, session, policy_store, job)
         finally:
@@ -303,10 +410,12 @@ def test_new_broker_and_replacement_job_return_retained_action_without_redispatc
             )
 
 
-def make_broker(e: Environment, http: BrokerHttp) -> ProtectedBroker:
+def make_broker(
+    e: Environment, http: BrokerHttp, *, store: ControlStore | None = None
+) -> ProtectedBroker:
     """Create a new installed broker with no retained per-action memory."""
-    return ProtectedBroker(
-        e.authority.authority.store,
+    broker = RegisteredBrokerHarness(
+        store or e.authority.authority.store,
         e.broker.registry,
         http,
         authority=e.authority.gate,
@@ -315,7 +424,151 @@ def make_broker(e: Environment, http: BrokerHttp) -> ProtectedBroker:
         ),
         secret_resolver=lambda handle: "synthetic-secret" if handle == "ledger" else None,
         compatibility_only=True,
+        retain_result=result_retainer(e.authority),
     )
+    broker.owner_environment = e.authority
+    return broker
+
+
+@pytest.mark.parametrize("delay_retention", [False, True])
+def test_result_journal_role_expires_even_when_retainer_registers_knowledge(
+    environment: Environment,
+    delay_retention: bool,
+) -> None:
+    import time
+
+    e = environment
+    original = e.authority.authority.store
+    configured = ControlStore(
+        original.pools, original.settings.model_copy(update={"result_retention_seconds": 3})
+    )
+    http = BrokerHttp(tls=e.destination.tls)
+    owner = AuthenticatedIdentity(
+        UUID(int=301), UUID(e.authority.agent_settings.instance_id), "harness", "fresh"
+    )
+
+    def retain_as_knowledge(
+        data: bytes, references: tuple[dict[str, Any], ...], until: datetime
+    ) -> dict[str, Any]:
+        if delay_retention:
+            time.sleep(3.1)
+        content = OriginStore(original).register_derived(
+            owner,
+            uuid4(),
+            data,
+            sources=tuple(UUID(ref["artifactId"]) for ref in references),
+            classification="internal",
+            content_class="knowledge",
+            delete_by=datetime.now(UTC) + timedelta(seconds=30),
+            allow_minimal_control=True,
+        )
+        return dict(
+            ownerAgentId=original.settings.instance_id,
+            artifactId=str(content.artifact_id),
+            sha256=content.origin_ref["sha256"],
+        )
+
+    try:
+        broker = make_broker(e, http, store=configured)
+        broker.retain_result = retain_as_knowledge
+        key = "role-result-" + uuid4().hex
+        ref = definition_reference(e.manifest.model_dump(mode="json"))
+        before = len(e.destination.effects)
+        record = broker.execute(e.session, key, ref, "/effects/role", {"amount": 829})
+        assert record.result_available is not delay_retention
+        action = UUID(record.intent["actionId"])
+        if not delay_retention:
+            time.sleep(3.1)
+        restored = make_broker(e, http)
+        expired = restored.execute(e.session, key, ref, "/effects/role", {"amount": 829})
+        assert not expired.result_available
+        assert expired.receipt == record.receipt
+        assert len(e.destination.effects) == before + 1
+        if delay_retention:
+            return
+        with original.pools.ordinary.begin() as connection:
+            candidate = (
+                connection.execute(
+                    text(
+                        "SELECT source_known,delete_by<=clock_timestamp() AS expired "
+                        "FROM control.retention_candidates() "
+                        "WHERE kind='broker_action' AND record_key=:key"
+                    ),
+                    {"key": str(action)},
+                )
+                .mappings()
+                .one()
+            )
+            assert candidate["source_known"] and candidate["expired"]
+            control_before = dict(
+                connection.execute(
+                    text(
+                        "SELECT claim_id,claimed_at,state,receipt,response_status,result_sha256 "
+                        "FROM control.broker_actions WHERE action_id=:id"
+                    ),
+                    {"id": action},
+                )
+                .mappings()
+                .one()
+            )
+            assert control_before["claim_id"] is not None
+            connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM payload.broker_actions WHERE action_id=:id"),
+                    {"id": action},
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                dict(
+                    connection.execute(
+                        text(
+                            "SELECT claim_id,claimed_at,state,receipt,response_status,"
+                            "result_sha256 "
+                            "FROM control.broker_actions WHERE action_id=:id"
+                        ),
+                        {"id": action},
+                    )
+                    .mappings()
+                    .one()
+                )
+                == control_before
+            )
+            proof = dict(
+                connection.execute(
+                    text(
+                        "SELECT * FROM control.retention_removals "
+                        "WHERE kind='broker_action' AND record_key=:key"
+                    ),
+                    {"key": str(action)},
+                )
+                .mappings()
+                .one()
+            )
+            assert proof["delete_by"] <= proof["removed_at"]
+            connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+            assert (
+                dict(
+                    connection.execute(
+                        text(
+                            "SELECT * FROM control.retention_removals "
+                            "WHERE kind='broker_action' AND record_key=:key"
+                        ),
+                        {"key": str(action)},
+                    )
+                    .mappings()
+                    .one()
+                )
+                == proof
+            )
+        cleaned = restored.execute(e.session, key, ref, "/effects/role", {"amount": 829})
+        assert not cleaned.content_available and not cleaned.result_available
+        assert cleaned.receipt == record.receipt
+        assert restored.inspect(e.session, action) == cleaned
+        assert len(e.destination.effects) == before + 1
+    finally:
+        http.close()
 
 
 def test_missing_or_substituted_restored_body_never_reopens_a_claim(
@@ -763,3 +1016,168 @@ def test_storage_quota_denial_rolls_back_before_any_effect(environment: Environm
             )
     e.broker.execute(e.session, key, reference, "/effects/add", {"amount": 13})
     assert e.destination.effects == before + [{"amount": 13}]
+
+
+def test_unbound_parameter_values_cannot_create_a_protected_effect(
+    environment: Environment,
+) -> None:
+    e = environment
+    plain = ProtectedBroker(
+        e.authority.authority.store,
+        e.broker.registry,
+        e.broker.http,
+        authority=e.authority.gate,
+        context_authority=lambda connection, supplied: context_authority(
+            e.authority, connection, supplied
+        ),
+        compatibility_only=True,
+    )
+    before = list(e.destination.effects)
+    with pytest.raises(ServiceFault, match="registered_content_required"):
+        plain.execute(
+            e.session,
+            uuid4().hex,
+            definition_reference(e.manifest.model_dump(mode="json")),
+            "/effects/add",
+            {"amount": 777},
+        )
+    assert e.destination.effects == before
+
+
+def test_registered_reference_does_not_grant_an_unrelated_job_access(
+    environment: Environment,
+) -> None:
+    e = environment
+    identity = AuthenticatedIdentity(
+        UUID(int=301), UUID(e.authority.agent_settings.instance_id), "harness", "fresh"
+    )
+    content = OriginStore(e.authority.authority.store).register_original(
+        identity,
+        uuid4(),
+        b'{"amount":778}',
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(minutes=1),
+        allow_minimal_control=True,
+    )
+    reference = dict(
+        ownerAgentId=e.authority.agent_settings.instance_id,
+        artifactId=str(content.artifact_id),
+        sha256=content.origin_ref["sha256"],
+    )
+    before = list(e.destination.effects)
+    with pytest.raises(ServiceFault, match="registered_content_scope_denied"):
+        e.broker.execute(
+            e.session,
+            uuid4().hex,
+            definition_reference(e.manifest.model_dump(mode="json")),
+            "/effects/add",
+            {"amount": 778},
+            parameters_ref=reference,
+        )
+    assert e.destination.effects == before
+
+
+def test_expired_parameters_after_https_preserve_safe_receipt_and_spent_claim(
+    environment: Environment,
+) -> None:
+    import time
+    from collections.abc import Callable
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from mycelial.broker_http import BrokerResponse, SendAuthority
+
+    class ResponseGate(BrokerHttp):
+        """Hold an actual received HTTPS response, without delaying its authorised send."""
+
+        def __init__(self) -> None:
+            super().__init__(tls=environment.destination.tls)
+            self.received, self.release = Event(), Event()
+
+        def send(
+            self,
+            manifest: OperationManifest,
+            path: str,
+            content: bytes,
+            authority_ends: datetime,
+            before_send: Callable[[], SendAuthority],
+        ) -> BrokerResponse:
+            response = super().send(manifest, path, content, authority_ends, before_send)
+            self.received.set()
+            if not self.release.wait(12):
+                raise ServiceFault("fixture_response_timeout")
+            return response
+
+    e = environment
+    http = ResponseGate()
+    broker = make_broker(e, http)
+    owner = AuthenticatedIdentity(
+        UUID(int=301), UUID(e.authority.agent_settings.instance_id), "harness", "fresh"
+    )
+    expires = datetime.now(UTC) + timedelta(seconds=6)
+    source = OriginStore(e.authority.authority.store).register_original(
+        owner,
+        uuid4(),
+        b'{"amount":779}',
+        classification="internal",
+        delete_by=expires,
+        allow_minimal_control=True,
+    )
+    source_ref = dict(
+        ownerAgentId=e.authority.agent_settings.instance_id,
+        artifactId=str(source.artifact_id),
+        sha256=source.origin_ref["sha256"],
+    )
+    with e.authority.operator.begin() as connection:
+        row = connection.execute(
+            text(
+                "SELECT record FROM payload.compatibility_broker_jobs "
+                "WHERE session_sha256=:sha FOR UPDATE"
+            ),
+            {"sha": hashlib.sha256(e.session.encode()).hexdigest()},
+        ).scalar_one()
+        row.setdefault("allowedContentRefs", []).append(source_ref)
+        connection.execute(
+            text(
+                "UPDATE payload.compatibility_broker_jobs SET record=CAST(:record AS jsonb) "
+                "WHERE session_sha256=:sha"
+            ),
+            {"sha": hashlib.sha256(e.session.encode()).hexdigest(), "record": json.dumps(row)},
+        )
+    key = uuid4().hex
+    adapter = definition_reference(e.manifest.model_dump(mode="json"))
+    before = list(e.destination.effects)
+    try:
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(
+                broker.execute,
+                e.session,
+                key,
+                adapter,
+                "/effects/add",
+                {"amount": 779},
+                parameters_ref=source_ref,
+            )
+            try:
+                assert http.received.wait(10)
+                assert e.destination.effects == before + [{"amount": 779}]
+                remaining = (expires - datetime.now(UTC)).total_seconds()
+                if remaining > 0:
+                    time.sleep(remaining + 0.05)
+            finally:
+                http.release.set()
+            finished = pending.result(timeout=15)
+        assert not finished.content_available and not finished.result_available
+        assert finished.result is None and finished.response_status == 200
+        assert finished.receipt is not None
+        assert finished.receipt["outcome"] == finished.receipt["effectState"] == "unknown"
+        assert finished.intent["state"] == "uncertain" and "dispatchedAt" in finished.intent
+        assert "actionKey" not in finished.intent and "parametersRef" not in finished.intent
+        identifier = UUID(finished.intent["actionId"])
+        inspected = broker.inspect(e.session, identifier)
+        duplicate = broker.execute(e.session, key, adapter, "/effects/add", {"amount": 779})
+        assert inspected == duplicate == finished
+        assert e.destination.effects == before + [{"amount": 779}]
+    finally:
+        http.release.set()
+        http.close()

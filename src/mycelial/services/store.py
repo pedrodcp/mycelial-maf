@@ -202,6 +202,15 @@ class ControlStore:
                         ('control.disclosure_decisions',ARRAY['SELECT','INSERT','UPDATE']),
                         ('payload.disclosure_decisions',ARRAY['SELECT','INSERT']),
                         ('control.performance_samples',ARRAY['SELECT','INSERT']),
+                        ('control.retained_contents',ARRAY['SELECT']),
+                        ('control.retention_policy',ARRAY['SELECT']),
+                        ('control.retention_bindings',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.retention_quarantine',ARRAY['SELECT','INSERT']),
+                        ('control.worker_result_retention',ARRAY['SELECT','INSERT']),
+                        ('control.deletion_reports',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.retention_health',ARRAY['SELECT','UPDATE']),
+                        ('control.retention_removals',ARRAY['SELECT']),
+                        ('control.delivery_tombstones',ARRAY['SELECT']),
                         ('control.selection_cursors',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.result_validations',ARRAY['SELECT','INSERT']),
                         ('payload.result_validations',ARRAY['SELECT','INSERT','UPDATE']),
@@ -248,8 +257,29 @@ class ControlStore:
                     CROSS JOIN LATERAL unnest(p.operations) AS u(operation)
                 """)
                 ).scalar_one()
+                cleanup_grants = connection.execute(
+                    text("""
+                        SELECT bool_and(has_function_privilege(current_user,p.signature,'EXECUTE'))
+                        FROM (VALUES
+                            ('control.retention_bound(uuid)'),
+                            ('control.retention_history_bound(timestamptz)'),
+                            ('control.retention_candidates()'),
+                            ('control.cleanup_expired_payloads(integer)'),
+                            ('control.finish_artifact_cleanup(uuid,uuid)')
+                        ) AS p(signature)
+                    """)
+                ).scalar_one()
+                private_proof_access = connection.execute(
+                    text(
+                        "SELECT has_function_privilege(current_user,"
+                        "'control.prove_retention_removal(text,text,timestamptz,bigint)',"
+                        "'EXECUTE')"
+                    )
+                ).scalar_one()
                 if (
-                    grants is not True
+                    cleanup_grants is not True
+                    or private_proof_access is not False
+                    or grants is not True
                     or connection.execute(
                         text("""
                             SELECT bool_or(has_table_privilege(current_user,t.name,o.operation))

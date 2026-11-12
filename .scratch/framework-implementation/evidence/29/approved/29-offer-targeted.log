@@ -1,0 +1,53 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60] DEBUG-29-NOLOCALS policy_register 0.265 ok
+DEBUG-29-NOLOCALS policy_register 1.113 temporarily_unavailable
+ERROR
+QUALIFICATION FAILURE: tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60]
+tests/integration/test_work_postgres.py:399: in work_environment
+    source_policy = activate_sharing(e)
+                    ^^^^^^^^^^^^^^^^^^^
+tests/integration/test_disclosure_postgres.py:333: in activate_sharing
+    e.policies.register("policy", body, command_id=uuid4())
+/tmp/29-targeted.py:16: in register
+    return register_original(self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:87: in register
+    result = self._request("POST", "definitions", "ApiReceipt", 201, encoded)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:62: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable
+
+
+==================================== ERRORS ====================================
+_ ERROR at setup of test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60] _
+tests/integration/test_work_postgres.py:399: in work_environment
+    source_policy = activate_sharing(e)
+                    ^^^^^^^^^^^^^^^^^^^
+tests/integration/test_disclosure_postgres.py:333: in activate_sharing
+    e.policies.register("policy", body, command_id=uuid4())
+/tmp/29-targeted.py:16: in register
+    return register_original(self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:87: in register
+    result = self._request("POST", "definitions", "ApiReceipt", 201, encoded)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:62: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable
+---------------- generated xml file: /tmp/29-offer-targeted.xml ----------------
+=========================== short test summary info ============================
+ERROR tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 error in 79.72s (0:01:19) ==========================

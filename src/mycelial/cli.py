@@ -24,6 +24,7 @@ from mycelial.services import (
     network_cli,
     performance_cli,
     policy_cli,
+    retention_cli,
     validation_cli,
     worker_cli,
 )
@@ -35,6 +36,7 @@ from mycelial.services.goal_client import GoalClient
 from mycelial.services.knowledge_client import KnowledgeClient
 from mycelial.services.performance_client import PerformanceClient
 from mycelial.services.policy_client import PolicyClient
+from mycelial.services.retention_client import RetentionClient
 from mycelial.services.server import serve
 from mycelial.services.settings import (
     ServiceFault,
@@ -111,6 +113,7 @@ def main() -> int:
     knowledge_cli.register(commands)
     performance_cli.register(commands)
     validation_cli.register(commands)
+    retention_cli.register(commands)
     worker_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
@@ -218,6 +221,15 @@ def main() -> int:
                 print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
             finally:
                 knowledge_client.close()
+        elif args.command == "retention":
+            if isinstance(credentials, EphemeralCredentials):
+                browser_login(login)
+            retention_client = RetentionClient(args.url, args.agent_id, login, tls=tls)
+            try:
+                value = retention_cli.execute(args, retention_client)
+                print(json.dumps(value, sort_keys=True, indent=None if args.json else 2))
+            finally:
+                retention_client.close()
         elif args.command == "validation":
             if isinstance(credentials, EphemeralCredentials):
                 browser_login(login)

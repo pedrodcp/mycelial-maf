@@ -1,0 +1,53 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_retention_cleanup_postgres.py::test_maintenance_progress_and_owner_pagination_reach_later_candidates DEBUG-29-JIT original_plan {'total_cost': 1500942.53, 'jit': {'Functions': 273, 'Options': {'Inlining': True, 'Optimization': True, 'Expressions': True, 'Deforming': True}}, 'node_count': 98, 'hash_nodes': 32, 'sort_nodes': 0, 'jit_setting': 'on'}
+DEBUG-29-JIT scoped_function_setting_applied
+DEBUG-29-JIT public_preview 0.131 count 25 has_cursor False
+DEBUG-29-JIT exact_direct_preview 0.008 count 25
+DEBUG-29-JIT public_preview 0.106 count 25 has_cursor True
+DEBUG-29-JIT memory_summary {'samples': 15, 'min_current': 216010752, 'max_current': 224759808, 'max_peak': 225017856}
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_retention_cleanup_postgres.py::test_maintenance_progress_and_owner_pagination_reach_later_candidates
+/tmp/29-pagination-jit-probe.py:50: in diagnostic_test
+    original_test(e)
+tests/integration/test_retention_cleanup_postgres.py:153: in test_maintenance_progress_and_owner_pagination_reach_later_candidates
+    page = client.preview(PageRequest(25, page["nextCursor"]))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/tmp/29-pagination-jit-probe.py:64: in preview
+    direct=RetentionStore(e.store.store).preview(e.identity,PageQuery(page or PageRequest()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/retention.py:435: in preview
+    after = self._preview_after(identity, query)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/retention.py:137: in _preview_after
+    raise ServiceFault("invalid_request", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_request
+
+
+=================================== FAILURES ===================================
+____ test_maintenance_progress_and_owner_pagination_reach_later_candidates _____
+/tmp/29-pagination-jit-probe.py:50: in diagnostic_test
+    original_test(e)
+tests/integration/test_retention_cleanup_postgres.py:153: in test_maintenance_progress_and_owner_pagination_reach_later_candidates
+    page = client.preview(PageRequest(25, page["nextCursor"]))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/tmp/29-pagination-jit-probe.py:64: in preview
+    direct=RetentionStore(e.store.store).preview(e.identity,PageQuery(page or PageRequest()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/retention.py:435: in preview
+    after = self._preview_after(identity, query)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/retention.py:137: in _preview_after
+    raise ServiceFault("invalid_request", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_request
+------------- generated xml file: /tmp/29-pagination-jit-probe.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_retention_cleanup_postgres.py::test_maintenance_progress_and_owner_pagination_reach_later_candidates
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 47.19s ==============================

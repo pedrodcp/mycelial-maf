@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -27,7 +28,10 @@ from mycelial.launcher_http import LauncherClient, RestrictedProcess
 from mycelial.schema_validation import validate_instance
 from mycelial.services.broker import BrokerContext, ProtectedBroker
 from mycelial.services.contracts import validate_record
+from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
+from mycelial.services.registered_bindings import require_journal
+from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.scheduling import WorkScheduler
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
@@ -54,10 +58,17 @@ class WorkerStore:
     """Persist launch intent before process creation and retain observed outcomes."""
 
     def __init__(
-        self, work: WorkStore, catalog: WorkerCatalog, *, launcher: LauncherClient | None = None
+        self,
+        work: WorkStore,
+        catalog: WorkerCatalog,
+        *,
+        launcher: LauncherClient | None = None,
+        input_refs: Callable[[Connection, dict[str, Any]], tuple[dict[str, Any], ...]]
+        | None = None,
     ) -> None:
         """Bind one runtime incarnation to a finite installed catalog; default broker denies."""
         self.work, self.store, self.catalog = work, work.store, catalog
+        self.input_refs = input_refs
         self.holder = uuid4()
         self.broker: ProtectedBroker = ProtectedBroker(
             self.store,
@@ -93,6 +104,7 @@ class WorkerStore:
         *,
         pinned: bool,
     ) -> tuple[WorkerHandler, dict[str, Any]]:
+        self.work._advance_task(connection, task)
         view, now = task["record"], datetime.now(UTC)
         terms = view["acceptedTerms"]
         if view["cancellation"]["state"] != "none":
@@ -102,6 +114,7 @@ class WorkerStore:
             or not task["input_received"]
             or now >= datetime.fromisoformat(terms["completeBy"])
             or task["input_delete_by"] is None
+            or task["input_collected_at"] is None
             or now >= task["input_delete_by"]
             or task["contract"] is None
         ):
@@ -129,6 +142,120 @@ class WorkerStore:
         limits = self.work.continuation(connection, task)
         return handler, limits
 
+    def _registered_inputs(
+        self,
+        connection: Connection,
+        task: dict[str, Any],
+        references: tuple[dict[str, Any], ...] | None = None,
+    ) -> tuple[tuple[dict[str, Any], ...], datetime | None]:
+        """Pin registered bytes to actual accepted input, never mint authority from worker JSON.
+
+        The optional resolver is installed trusted code. It must perform only
+        bounded local reads in the supplied transaction, not ingestion or I/O.
+        Pure capability jobs need no registered action parameters and keep an
+        empty reference set. Their protected actions consequently fail closed.
+        """
+        if references is None:
+            references = () if self.input_refs is None else self.input_refs(connection, task)
+        if not isinstance(references, tuple) or len(references) > 16:
+            raise ServiceFault("invalid_input_references", 400)
+        encoded = rfc8785.dumps(task["input"])
+        required: set[bytes] = set()
+        provenance = task["provenance"]
+        bindings = (
+            (provenance["request"], provenance["input"])
+            if "request" in provenance
+            else (provenance,)
+        )
+        for binding in bindings:
+            required.update(rfc8785.dumps(origin) for origin in binding["originRefs"])
+        seen: set[bytes] = set()
+        bound = None
+        copies = []
+        for reference in references:
+            validate_record("ArtifactRef", reference)
+            identity = rfc8785.dumps(reference)
+            if identity in seen or reference["ownerAgentId"] != self.store.settings.instance_id:
+                raise ServiceFault("invalid_input_references", 403)
+            seen.add(identity)
+            retained = OriginStore(self.store).load(connection, UUID(reference["artifactId"]))
+            if (
+                not retained.control_retention_allowed
+                or retained.data != encoded
+                or reference.get("sha256") != hashlib.sha256(encoded).hexdigest()
+                or not required.issubset(
+                    {rfc8785.dumps(origin) for origin in retained.retention["originRefs"]}
+                )
+            ):
+                raise ServiceFault("input_reference_mismatch", 403)
+            until = datetime.fromisoformat(retained.retention["deleteBy"])
+            bound = until if bound is None else min(bound, until)
+            copies.append(dict(reference))
+        return tuple(copies), bound
+
+    def output_sources(
+        self, connection: Connection, job: dict[str, Any]
+    ) -> tuple[tuple[UUID, ...], datetime | None] | None:
+        """Conservatively inherit registered input and broker-response bounds.
+
+        A capability can copy a broker response into its result/checkpoint. Keep
+        those original bounds even after restart; a receipt without retained
+        response bytes does not introduce an unbound content source.
+        """
+        identifiers = {UUID(ref["artifactId"]) for ref in job["inputRefs"]}
+        rows = list(
+            connection.execute(
+                text(
+                    "SELECT b.record_key,b.delete_by FROM control.retention_bindings b "
+                    "JOIN control.broker_actions a ON b.record_key=a.action_id::text "
+                    "WHERE b.kind='broker_result' AND a.job_id=:job LIMIT 65"
+                ),
+                {"job": UUID(job["jobId"])},
+            ).mappings()
+        )
+        if len(rows) > 64:
+            return None
+        until = None
+        try:
+            for row in rows:
+                identifiers.update(
+                    require_journal(
+                        self.store, connection, "broker_result", UUID(row["record_key"])
+                    )
+                )
+                until = row["delete_by"] if until is None else min(until, row["delete_by"])
+                if len(identifiers) > 64:
+                    return None
+            for identifier in identifiers:
+                source_expiry = RetentionLedger(self.store).bound(connection, identifier)
+                until = source_expiry if until is None else min(until, source_expiry)
+        except ServiceFault:
+            return None
+        return tuple(sorted(identifiers)), until
+
+    def output_expiry(
+        self,
+        connection: Connection,
+        task: dict[str, Any],
+        content_class: str,
+        created_at: datetime,
+        delete_by: datetime,
+        source_ids: tuple[UUID, ...],
+    ) -> datetime:
+        """Recheck current local policy and inherited sources without renewing clocks."""
+        input_expiry = self.work.input_expiry(connection, task)
+        if input_expiry is None:
+            raise ServiceFault("source_evidence_missing", 409)
+        until = min(
+            input_expiry,
+            self.work._content_expiry(connection, content_class, created_at, delete_by),
+        )
+        if len(source_ids) > 64:
+            raise ServiceFault("source_evidence_missing", 409)
+        for identifier in source_ids:
+            until = min(until, RetentionLedger(self.store).bound(connection, identifier))
+        return until
+
     def prepare(
         self, task_id: UUID, *, recovery: CheckpointLaunch | None = None
     ) -> tuple[WorkerSession, WorkerHandler, dict[str, Any], Any]:
@@ -139,6 +266,7 @@ class WorkerStore:
             task, request = self._task(connection, task_id)
             handler, _ = self._requirements(connection, task, request, pinned=False)
             value = task["input"]
+            input_refs, _ = self._registered_inputs(connection, task)
             if recovery is not None:
                 if recovery.recovery.workers is not self:
                     raise ServiceFault("recovery_boundary_unavailable", 403)
@@ -153,6 +281,7 @@ class WorkerStore:
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             task, request = self._task(connection, task_id)
             handler, limits = self._requirements(connection, task, request, pinned=False)
+            input_refs, reference_expiry = self._registered_inputs(connection, task, input_refs)
             self.work._current(connection, permit)
             previous = None
             if recovery is not None:
@@ -184,6 +313,8 @@ class WorkerStore:
                 task["input_delete_by"],
                 request["received_at"] + timedelta(seconds=limits["completionSeconds"]),
             )
+            if reference_expiry is not None:
+                deadline = min(deadline, reference_expiry)
             if previous is not None:
                 deadline = min(deadline, datetime.fromisoformat(previous["job"]["completeBy"]))
             terms = task["record"]["acceptedTerms"]
@@ -205,7 +336,7 @@ class WorkerStore:
                 handlerRef=handler.registration["handlerRef"],
                 launchProfileRef=handler.registration["launchProfileRef"],
                 contractRef=terms["capabilityRef"],
-                inputRefs=[],
+                inputRefs=list(input_refs),
                 state="starting",
                 createdAt=timestamp(now),
                 updatedAt=timestamp(now),
@@ -322,12 +453,17 @@ class WorkerStore:
             raise ServiceFault("job_authority_unavailable", 403)
         task, request = self._task(connection, row["task_id"])
         handler, limits = self._requirements(connection, task, request, pinned=True)
+        registered_refs, _ = self._registered_inputs(connection, task, tuple(job["inputRefs"]))
+        sources = self.output_sources(connection, job)
+        if sources is None or (sources[1] is not None and datetime.now(UTC) >= sources[1]):
+            raise ServiceFault("job_content_expired", 403)
         return BrokerContext(
             job=job,
             identity=self.work._identity(request),
             peer_agent=task["requester_id"],
             allowed_adapters=handler.adapters,
             trusted_facts={},
+            allowed_content_refs=registered_refs,
             authority_started_at=request["received_at"],
             inherited_limits=({key: value for key, value in limits.items() if type(value) is int},),
         )
@@ -384,7 +520,7 @@ class WorkerStore:
 
     def action(self, session: WorkerSession, proposal: dict[str, Any]) -> Any:
         """Route only typed operation selections to the broker; never execute stdout commands."""
-        if set(proposal) != {"actionKey", "adapterRef", "path", "parameters"}:
+        if set(proposal) != {"actionKey", "adapterRef", "path", "parameters", "parametersRef"}:
             raise ServiceFault("invalid_request", 400)
         result = self.broker.execute(
             session,
@@ -392,8 +528,16 @@ class WorkerStore:
             proposal["adapterRef"],
             proposal["path"],
             proposal["parameters"],
+            parameters_ref=proposal["parametersRef"],
         )
-        return {"intent": result.intent, "receipt": result.receipt, "result": result.result}
+        return {
+            "intent": result.intent,
+            "receipt": result.receipt,
+            "result": result.result,
+            "resultAvailable": result.result_available,
+            "contentAvailable": result.content_available,
+            "responseStatus": result.response_status,
+        }
 
     def execute(self, task_id: UUID) -> None:
         """Run one prepared task; failures never turn into an automatic second attempt."""
@@ -508,12 +652,41 @@ class WorkerStore:
             task, _ = self._task(connection, row["task_id"])
             self.work._advance_task(connection, task)
             now = timestamp(datetime.now(UTC))
-            if (
-                encoded is not None
-                and task["record"]["lifecycle"] == "open"
-                and task["record"]["cancellation"]["state"] == "none"
-                and datetime.now(UTC) < row["delete_by"]
-            ):
+            created = datetime.now(UTC)
+            sources = self.output_sources(connection, row["job"])
+            result_expiry = None
+            source_ids: tuple[UUID, ...] = ()
+            if sources is not None:
+                source_ids, source_bound = sources
+                try:
+                    result_expiry = self.output_expiry(
+                        connection,
+                        task,
+                        "result",
+                        created,
+                        min(row["delete_by"], source_bound) if source_bound else row["delete_by"],
+                        source_ids,
+                    )
+                except ServiceFault:
+                    # Execution/stopping is still recorded. Missing or expired
+                    # content evidence cannot preserve output bytes or rerun work.
+                    pass
+            if encoded is not None and result_expiry is not None and created < result_expiry:
+                # A terminal/expired task may return late content while its input
+                # authority permits retention. Saving bytes never reopens pursuit.
+                connection.execute(
+                    text(
+                        "INSERT INTO control.worker_result_retention"
+                        "(task_id,created_at,delete_by,source_ids) VALUES "
+                        "(:task,:created,:delete_by,:sources)"
+                    ),
+                    {
+                        "task": row["task_id"],
+                        "created": created,
+                        "delete_by": result_expiry,
+                        "sources": list(source_ids),
+                    },
+                )
                 connection.execute(
                     text("INSERT INTO payload.worker_results VALUES (:task,:content)"),
                     {"task": row["task_id"], "content": encoded},
@@ -528,7 +701,7 @@ class WorkerStore:
             stopping = view["cancellation"]["state"] != "none"
             view["executionObservation"].update(
                 state=("not_started" if outcome.execution == "not_started" else "stopped")
-                if stopping
+                if stopping and outcome.execution != "completed"
                 else outcome.execution,
                 observedAt=now,
             )
@@ -727,18 +900,44 @@ class WorkerStore:
             self.work._advance_task(connection, task)
             if not result:
                 return self.work.cancellation.view(connection, task)
-            content = connection.execute(
-                text(
-                    "SELECT r.content,j.delete_by FROM payload.worker_results r "
-                    "JOIN control.worker_jobs j USING(task_id) WHERE task_id=:id"
-                ),
-                {"id": task_id},
-            ).one_or_none()
-            if content is None:
+            retained = (
+                connection.execute(
+                    text("SELECT * FROM control.worker_result_retention WHERE task_id=:id"),
+                    {"id": task_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if retained is None:
+                present = connection.execute(
+                    text("SELECT 1 FROM payload.worker_results WHERE task_id=:id"),
+                    {"id": task_id},
+                ).scalar_one_or_none()
+                if present is not None:
+                    raise ServiceFault("content_quarantined", 409)
+                if (
+                    "resultRef" in task["record"]
+                    or task["record"]["executionObservation"]["state"] == "completed"
+                ):
+                    raise ServiceFault("content_expired", 410)
                 raise ServiceFault("not_found", 404)
-            if datetime.now(UTC) >= content.delete_by:
+            until = self.output_expiry(
+                connection,
+                task,
+                "result",
+                retained["created_at"],
+                retained["delete_by"],
+                tuple(retained["source_ids"]),
+            )
+            if datetime.now(UTC) >= until:
                 raise ServiceFault("content_expired", 410)
-            return bytes(content.content)
+            content = connection.execute(
+                text("SELECT content FROM payload.worker_results WHERE task_id=:id"),
+                {"id": task_id},
+            ).scalar_one_or_none()
+            if content is None:
+                raise ServiceFault("content_expired", 410)
+            return bytes(content)
 
     def close(self) -> None:
         """Close the owned broker transport after executor shutdown."""

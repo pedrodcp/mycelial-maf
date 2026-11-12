@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import require_schema
+from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body
@@ -109,7 +110,8 @@ class CommandLedger:
                 existing = (
                     connection.execute(
                         text(
-                            "SELECT c.body_sha256,coalesce(r.body,s.body) AS body "
+                            "SELECT c.body_sha256,c.recorded_at,c.history_delete_by,"
+                            "coalesce(r.body,s.body) AS body "
                             "FROM control.commands c "
                             "LEFT JOIN payload.command_results r USING(result_id) "
                             "LEFT JOIN payload.safety_command_results s USING(result_id) WHERE "
@@ -123,8 +125,14 @@ class CommandLedger:
                 if existing is not None:
                     if existing["body_sha256"] != digest:
                         raise ServiceFault("conflict", 409)
+                    require_history(
+                        connection,
+                        existing["recorded_at"],
+                        pinned=existing["history_delete_by"],
+                        local_seconds=self.store.settings.history_retention_seconds,
+                    )
                     if existing["body"] is None:
-                        raise ServiceFault("storage_unavailable")
+                        raise ServiceFault("content_expired", 410)
                     return dict(existing["body"])
                 if lock_revision(connection) != expected:
                     raise ServiceFault("conflict", 409)
@@ -134,6 +142,9 @@ class CommandLedger:
                     raise ServiceFault("payload_too_large", 413)
                 result_id = uuid4()
                 recorded_at = datetime.now(UTC)
+                history_delete_by = pin_history(
+                    connection, recorded_at, self.store.settings.history_retention_seconds
+                )
                 metadata = {
                     "principalId": str(identity.principal_id),
                     "commandId": str(command_id),
@@ -160,8 +171,8 @@ class CommandLedger:
                     text(
                         "INSERT INTO "
                         "control.commands(principal_id,command_id,body_sha256,"
-                        "result_id,recorded_at) "
-                        "VALUES (:principal,:command,:digest,:result,:recorded)"
+                        "result_id,recorded_at,history_delete_by) "
+                        "VALUES (:principal,:command,:digest,:result,:recorded,:history_delete_by)"
                     ),
                     {
                         "principal": identity.principal_id,
@@ -169,6 +180,7 @@ class CommandLedger:
                         "digest": digest,
                         "result": result_id,
                         "recorded": recorded_at,
+                        "history_delete_by": history_delete_by,
                     },
                 )
             return result

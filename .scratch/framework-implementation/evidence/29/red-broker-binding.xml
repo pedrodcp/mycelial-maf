@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="5" time="297.171" timestamp="2026-11-11T16:08:09.430921+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_work_retention_postgres" name="test_result_clock_survives_restart_and_expiry_preserves_task_history[60]" time="120.252" /><testcase classname="tests.integration.test_work_retention_postgres" name="test_existing_input_cannot_run_after_owner_shortens_local_lifetime[60]" time="39.262" /><testcase classname="tests.integration.test_work_retention_postgres" name="test_registered_worker_input_reference_cannot_substitute_different_bytes[60]" time="39.382" /><testcase classname="tests.integration.test_work_retention_postgres" name="test_checkpoint_expiry_blocks_continuation_without_reopening_or_replay[60]" time="46.313" /><testcase classname="tests.integration.test_broker_postgres" name="test_durable_intent_single_claim_and_lost_reply_never_repeat_effect" time="50.696"><failure message="mycelial.services.settings.ServiceFault: storage_unavailable">tests/integration/test_broker_postgres.py:347: in test_durable_intent_single_claim_and_lost_reply_never_repeat_effect
+    first = e.broker.execute(e.session, key, reference, "/effects/lost", {"amount": 1})
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_broker_postgres.py:103: in execute
+    return super().execute(
+.venv/lib/python3.14/site-packages/mycelial/services/broker.py:551: in execute
+    raise ServiceFault("storage_unavailable") from None
+E   mycelial.services.settings.ServiceFault: storage_unavailable</failure></testcase></testsuite></testsuites>
