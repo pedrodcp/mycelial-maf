@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-12. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–29 integrated; ticket 29 merged via PR #30 at `0c99e3c`. Ticket 30 authenticated control-only backups is implemented, reviewed and component-validated; publication/integration follows, with explicit retention bounds for eligible configuration. Later tickets remain dependency-ordered. No hosted Actions are used.
+Status: tickets 01–30 integrated; ticket 30 merged through PR #31 at `21f93ad`. Ticket 31 restore/quarantine is in implementation, with user-approved independently retained signed journals, registered authorities and monotonic completeness checkpoints. Later tickets remain dependency-ordered. No hosted Actions are used.
 
 ## Source and working rules
 
@@ -523,3 +523,5 @@ See [PR evidence](30-pr.md), [qualification](evidence/30/qualification.json),
 [final review](reviews/30-final-review.md). Whole A77/A82, restore, reference-host
 RPO/RTO, topology, isolation, workload, soak and release gates remain separate.
 No hosted Actions dispatched. Ticket 31 follows integration.
+
+- 2026-11-12: Ticket 30 / PR #31 integrated at `21f93ad`; ticket 31 claimed on `codex/31-quarantine-restore`. Quarantine is the initial availability boundary; missing independent current evidence cannot enable fresh work.

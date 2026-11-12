@@ -1,0 +1,274 @@
+# 31: Quarantined control restore and independent recovery evidence
+
+Status: implementation design draft; no runtime implementation or qualification.
+Updated: 2026-11-12.
+Dependency satisfied: ticket 30 integrated at `21f93ad` through PR #31.
+
+## Approved direction and scope
+
+The user approved independently retained signed journals, operator-registered
+journal authorities, and monotonic completeness checkpoints. This supplements the
+approved restore procedure in `../framework/implementation-and-operations.md`:
+restore into isolated storage, keep dispatch/egress disabled, apply current
+revocation/deletion/fencing evidence, and reconcile accounting and effects before
+enabling affected operations. A backup is never proof of unused capacity or
+non-execution. Unknown effects retain their claims, reservations and tombstones.
+
+This design is general-purpose. It introduces no application-specific recovery
+rules and no new production-host prerequisite for component implementation. The
+specified disk-loss/RPO/read-only-RTO drill remains required ticket evidence;
+local component measurements do not establish later reference-host release gates.
+
+## First vertical slice
+
+Add a protected local operator SDK/CLI operation, provisionally
+`mycelial backup restore --quarantine --config PATH --backup-id UUID`, followed by
+bounded restore-status/control inspection. The operator supplies a fresh isolated
+target database, protected decryption identity and independently retained trust
+configuration; the archive supplies none of these choices.
+
+1. Authenticate the detached manifest against the existing external backup signer
+   registry; verify ciphertext digest, authority, absolute expiry and a supported
+   schema/table-set version. Stream decryption with the inspected executable held
+   open by descriptor. Never stage an unprotected plaintext archive.
+2. Parse only a closed versioned control DTO catalogue, with bounded records and
+   no archive-selected SQL, code, credentials, paths or endpoint registration.
+   Validate decrypted authority/schema/table-set against the signed manifest.
+   Unsupported fields, duplicates, inconsistent counts/digests and trailing data
+   reject the import transaction.
+3. Import safe control identities/accounting into isolated quarantine storage.
+   Excluded payloads remain absent. Configuration-body frames remain unavailable
+   until current deletion/retention and original-authority checks succeed; archive
+   inclusion alone grants no rehydration or additional-recipient permission.
+4. Make restored worker sessions and coordinator claims unusable locally. Preserve
+   old job/action identities, usage, capacities and unknown external effects.
+   Revoking a restored credential does not prove its old process stopped.
+5. Start only an explicit quarantine/read-only profile or entry point: no worker,
+   coordinator, planner, delivery transport, peer client, ordinary maintenance or
+   other mutation loop. Do not start the normal server with a nominal flag while
+   retaining its background writers. Readiness remains false; protected operator
+   control inspection can be available without enabling business authority.
+6. Produce a bounded report identifying missing payloads, evidence coverage and
+   quarantined families. Missing journals/checkpoints do not prevent safe staging
+   and inspection; they prevent affected authority from becoming usable.
+
+First real tracer: create a real encrypted backup containing known control and
+excluded private data, restore to a new isolated fixture DB, inspect its safe
+control records through SDK/CLI, and deny mutations/dispatch/private reads. Add
+signature, wrong-authority, expiry, schema, interrupted-import and restart cases.
+Record measured control RPO and read-only recovery time during the later disk-loss
+tracer; do not invent a deadline for reconciling unavailable external actors.
+
+`backup_crypto.inspect_backup` currently combines ciphertext authentication with
+live configuration-deadline checks. Preserve that public verification/new-copy
+behaviour. Restore needs a separate internal authentication result that cannot be
+mistaken for permission to use configuration content when the original DB is lost.
+Do not misuse its rotation-only expired inspection option to bypass restore gates.
+
+## Ownership seams to instrument subsequently
+
+| Owning code | Recovery-relevant transition | Evidence that must survive loss |
+| --- | --- | --- |
+| `operator.py`, `store.py`, `network.py` | identity revocation, membership change, protected operator fencing | Exact public identity reference, authority epoch, revision and effective denial; no credentials. |
+| `coordinator.py` | coordinator generation; inbox/outbox claims and recorded delivery | Stable intent/receipt/hash, generation, claim and uncertain/observed outcome. |
+| `goals.py`, `allocations.py` | cumulative issuance/consumption, allocation claim/closure | Goal/allocation/unit IDs, binding hashes, monotonically spent counts, continuation state. |
+| `approvals.py`, `broker.py` | approval consumption and irreversible broker dispatch claim | Exact approval/action/claim IDs, policy epoch and binding digest, immutable spent/uncertain state. |
+| `work.py`, `workers.py`, `recovery.py` | acceptance, worker session/generation, capacity reservation and observed stop | Stable task/job/session digests, counters, supervisor evidence reference and unknown stopping state. |
+| `requester.py`, `delegation_tracker.py` | outgoing request/child identity, ambiguous acceptance and child stopping | Parent/child/action/request IDs and uncertainty; timeout is not non-acceptance. |
+| `retention_ledger.py`, retention migrations/functions, `retention_files.py` | first content/configuration bounds, policy floors, blocked access and completed removal | Original clocks/classes/ancestry IDs, effective floors, deletion obligations and observed removal proofs. |
+
+The current broker commits `claim_id` and `state='uncertain'`, and consumes approval,
+before sending HTTPS. Preserve that boundary and add the independent journal
+barrier before the send. Allocation claims do not prove provider acceptance.
+`ExecutionRecovery.reconcile_stopped` releases running capacity only from the
+installed supervisor's stable-job evidence; no journal timeout replaces that check.
+
+## Independent custody and registered authority
+
+Use a separately provisioned journal custodian, initially a protected local Unix
+socket/process and independent durable storage. Source services cannot edit its
+segments, private signing keys, trust registry or accepted checkpoints. The storage
+must survive destruction of the primary DB volume in the drill; it is not an
+outbox in that DB and not a file inside the archive pool. This does not claim
+protection against a compromised trusted host operator or total host loss.
+
+An external protected registry version 1 contains at most 1,024 registrations:
+
+- `authorityRef`: closed `{kind: agent|network|identity, id: UUID}`;
+- `streamId: UUID`, positive `activeEpoch`, operator `registryRevision`;
+- public `keyId` (at most 128 characters), Ed25519 public key, explicit allowed
+  scopes and `active|retired|revoked` state;
+- exact allowed source-service identity/UID and independent checkpoint authority;
+- protected checkpoint locator and previous accepted epoch/head floors.
+
+Supported scopes are `deletion`, `revocation`, `fencing`, `accounting`, `action`,
+`child`, `session`, and `delivery`. Scopes are explicit and never inferred from a
+backup signer registration. A key may cover only operator-registered authority
+and scopes. Journal client credentials and decryption/signing secrets stay outside
+archives. Existing canonical JSON, Ed25519 and protected-file practices can be
+reused with separate registries and domain separation.
+
+Registry/key rotation requires an operator-authorized monotonic revision and
+explicit old/new epoch linkage. Keep historical public verification keys. A revoked
+or compromised key cannot authenticate an unanchored suffix by claiming an old
+wall-clock date. Unverifiable suffixes stay quarantined until independently
+reconciled; replacing a key does not reset usage or release unknown capacity.
+
+## Bounded typed journal interface
+
+All objects reject unknown keys and ambiguous JSON. IDs are canonical UUIDs;
+digests are lowercase SHA-256 hex; counters/sequences are integers in
+`0..2^63-1`; dates are explicit UTC instants. No raw payload, configuration schema,
+criteria, error text, secret, token, executable path or generic SQL after-image is
+permitted.
+
+`JournalRecordV1` has the following signed payload:
+
+```text
+version=1, authorityRef, streamId, epoch, sequence, previousHash,
+keyId, transactionId, phase, scopes, entities, bindingSha256, data
+```
+
+- `phase`: `epoch_open|intent|commit|abort|epoch_seal`.
+- `scopes`: a sorted nonempty subset of the eight registered scopes.
+- `entities`: at most 64 closed `{family, id, parentId?}` references. Families come
+  from the frozen control catalogue; this is not a table/path selector.
+- `data`: a phase-specific typed union, at most 64 transition entries. Each entry
+  is one of: retained-bound/floor, deletion-request/completion, identity-revoked,
+  authority-fenced, allocation-issued/claimed/closed, usage-increased,
+  approval-consumed, action-claimed/observed, task-accepted, child-observed,
+  session-revoked, coordinator-fenced, delivery-claimed/observed, or
+  capacity-observed. Each has only its named IDs, digests, revisions, counters,
+  known clocks and finite state/reason codes from the owning contract.
+- A commit capsule includes its exact intent hash and transaction binding, typed
+  before-revision and after-state/delta. Related approval/action or
+  allocation/usage changes belong to the same capsule. A completion records
+  observed evidence; an intent or claim never attests execution/cessation.
+- Retention policy decreases carry a typed floor and its covered mutation boundary,
+  so replay applies it only to existing collections. Increases never rewrite old
+  original bounds. Unknown original clocks remain unknown.
+
+Proposed parser limits: 32 KiB per entry, 1 MiB per transaction capsule, 64 entries
+per batch, 100,000 rows/128 MiB for a streamed safe baseline. A segment is at most
+128 MiB. The operator must configure finite total journal storage separately;
+there is no implied allocation from the 20 GiB backup budget. At capacity, deny
+new affected transitions and preserve the safety path/owner-visible fault; never
+silently evict unresolved records. Use generated identifiers for filenames and
+no-follow, ownership-checked descriptors.
+
+Sign canonical payload bytes with a journal-specific domain separator. Hash those
+same domain-separated bytes; the next record references that hash. Checkpoints
+use another domain separator and cannot be substituted for ordinary records.
+
+The custodian exposes only fixed typed operations:
+
+```text
+reserve_intent(authority, epoch, transactionId, binding, scopes, entities)
+commit_intent(intentReceipt, typedCapsule)
+abort_intent(intentReceipt, authenticatedDefiniteRollback)
+read_transaction(authority, epoch, transactionId)
+read_checkpoint(authority, freshChallenge)
+read_records(authority, epoch, afterSequence, limit<=64)
+```
+
+An append receipt binds authority/epoch/transaction, sequence and record hash.
+Duplicate exact requests return the same receipt; changed binding/content conflicts.
+No receipt is an action grant. Operator registration, epoch fencing and key changes
+are separate protected operations, unavailable to runtime/worker callers.
+
+## Durability ordering and uncertain commits
+
+An outbox alone cannot reveal a lost unexported tail after primary disk loss.
+Require an independently durable intent *before* every covered local mutation:
+
+1. Authenticate and shape-check the proposed operation; choose stable server IDs
+   and its binding. Reserve an intent with the custodian, which appends, fsyncs and
+   durably advances its protected head before acknowledging. Do not hold DB locks
+   during external I/O.
+2. Under the existing authority/storage locks, recheck identity, revision, epoch
+   and permissions. Commit the owning SQL mutation and its bounded typed journal
+   outbox/capsule atomically. The reservation alone never causes the mutation.
+3. Outside the DB transaction, append the commit capsule to the independent
+   custodian and obtain its durable receipt/checkpoint. Persist the local published
+   barrier idempotently. Only then return a success acknowledgement or permit
+   dependent dispatch, worker launch, disclosure or externally usable allocation.
+4. Every dependent fresh-use guard checks this barrier. Instrumenting only the
+   public command callback is insufficient: broker, operator, allocation, worker,
+   deletion and direct internal transactions require their own owning hooks.
+
+If DB commit succeeds but journaling fails, retain a pending barrier and deny the
+ack/effect; retry from the same outbox and transaction identity. If journaling
+succeeds but the receipt/local marker is lost, query the custodian and recover the
+same receipt without repeating business mutation or dispatch.
+
+An ambiguous COMMIT never becomes `abort` because a caller timed out. Resolve only
+against the still-authoritative primary DB after fencing old writer generations
+and establishing that an old transaction cannot still commit. A restored DB's
+missing row/outbox is not such evidence. Otherwise retain `uncertain`, quarantine
+the affected scope, and preserve obligations. An expired reservation or lease is
+not proof of rollback, non-execution or stopped work.
+
+Deletion needs distinct phases: durable access-denial/removal obligation, observed
+local deletion, then durable completion proof. A journal failure must not revive
+access or delay an already-required expiry. If deletion already occurred but its
+external proof is pending, keep the obligation uncertain and report failure; do
+not fabricate success or release physical/publisher quota from mere absence.
+
+## Completeness and anti-rollback
+
+`JournalCheckpointV1` is a separately signed closed object:
+
+```text
+version, authorityRef, streamId, epoch, keyId, checkpointRevision,
+headSequence, headHash, completeThrough, coverageScopes, baselineHash,
+stateRoot, unresolvedCount, previousCheckpointHash, challenge, issuedAt
+```
+
+`completeThrough` covers only a contiguous prefix whose intents have terminal,
+consistent commit/definite-abort outcomes. It cannot omit in-flight transactions.
+A signed head without capture coverage or completeness is not a current ledger.
+V1 may conservatively quarantine the whole authority when required scopes are
+incomplete; later per-entity relaxation needs explicit dependency closure.
+
+Maintain an independent protected latest-checkpoint anchor, outside backup and
+journal-segment restoration. A restore generates a fresh challenge and obtains
+current custody/checkpoint evidence, compares registered epoch/revision/head floors,
+validates every link from the trusted baseline, and rejects missing sequence,
+forked same-sequence hash, rollback, scope substitution and unexplained epoch reset.
+An archive-carried or replayed old signed checkpoint is never the current anchor.
+If current custody, anchor or covered suffix is unavailable, allow quarantine-only
+inspection; do not enable affected authority.
+
+Enroll capture with an explicit fenced epoch and a streamed safe baseline. Record
+which owning transitions were instrumented and from which epoch/sequence. A new
+signed snapshot does not make pre-instrumentation activity complete. Pre-existing
+unknown jobs/effects remain unknown. Compaction may replace a complete prefix only
+with an independently anchored safe state snapshot retaining all relevant spent
+IDs, floors, tombstones and unresolved obligations. It cannot discard an uncovered
+suffix or reset counters. An epoch rollover must link the prior final head or
+explicitly retain its unresolved obligations after protected fencing/retirement.
+
+## Reconciliation and implementation slices
+
+1. Quarantine import/authentication and protected read-only inspection; all scopes
+   without trustworthy current evidence remain blocked.
+2. Registered custodian, signed record/checkpoint parsers, independent intent and
+   commit barriers, replay/rollback/gap/fault/restart cases. No broad readiness claim.
+3. Instrument deletion/revocation/fencing/session transitions, then
+   accounting/approval/action/child/delivery transitions at the owning seams above.
+   Mark coverage only after each complete write and fresh-use path is qualified.
+4. Overlay current complete evidence on restored safe control state. Apply current
+   deletion, revocation and fencing; do not restore deleted content or lower spent
+   usage. Missing/latest-unknown ledgers quarantine their dependency closure.
+5. Requery live identity/membership and original-owner content authority; reconcile
+   supervisor, allocations, child tasks and external effects through the existing
+   authenticated adapters. Journals supply evidence, not new permission. Unknown
+   external outcomes keep reservations and spent claims. Only explicitly proven
+   safe operations may leave quarantine.
+6. Run the specified isolated disk-loss drill and record actual RPO/read-only RTO,
+   denial, fault, restart and later integrated qualification evidence.
+
+No further user decision blocks this design or the quarantine-first slice. Exact
+schemas, profile paths and adapter boundaries are routine implementation choices
+within the approved model. If an actual source cannot provide current independent
+capture coverage, the prescribed result is quarantine, not an inferred exception.

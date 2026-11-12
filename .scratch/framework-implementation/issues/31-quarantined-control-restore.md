@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 30
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-05
+Execution: In implementation on codex/31-quarantine-restore from develop 21f93ad.
+Updated: 2026-11-12
 
 **What to build:** An operator restores verified control records into isolated read-only service and enables only work whose current authority, accounting and effects can be reconciled.
 
@@ -38,3 +38,7 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+
+- 2026-11-12: User approved independently retained signed recovery journals with operator-registered authorities and monotonic completeness checkpoints. The implementation design is [31-design.md](../31-design.md). Backup signer registration alone does not authorize current journal/fencing evidence. Missing capture coverage, current checkpoints or unresolved transactions keep affected authority quarantined; intent must be independently durable before covered mutation/ack/effect. This is design preparation only: execution remains not started and blocked by ticket 30 integration.
+
+- 2026-11-12: Claimed after ticket 30 integrated through PR #31 at `21f93ad`. The first vertical slice restores a real authenticated encrypted archive into isolated read-only quarantine, inspects safe control records, and denies content use/mutation/dispatch. Tests use the already approved owner SDK/CLI and installed durable compatibility harness. Signed-journal custody/completeness and later reconciliation follow without inferring missing usage or stopping evidence. Existing backup verification/content-use gates remain unchanged.
