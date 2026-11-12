@@ -36,6 +36,15 @@ def register(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> N
     verify = operations.add_parser("verify")
     verify.add_argument("--config", type=Path, required=True)
     verify.add_argument("--backup-id", type=UUID, required=True)
+    restore = operations.add_parser("restore")
+    restore.add_argument("--config", type=Path, required=True)
+    restore.add_argument("--backup-id", type=UUID, required=True)
+    restore.add_argument("--quarantine", action="store_true", required=True)
+    inspect = operations.add_parser("restore-inspect")
+    inspect.add_argument("--config", type=Path, required=True)
+    inspect.add_argument("--family", required=True)
+    inspect.add_argument("--limit", type=int, default=25)
+    inspect.add_argument("--cursor")
 
 
 def execute(args: argparse.Namespace) -> int:
@@ -49,6 +58,20 @@ def execute(args: argparse.Namespace) -> int:
             result = backup_job_status(load_backup_job(args.config))
         elif args.operation == "abandon":
             result = abandon_backup_job(load_backup_job(args.config), args.backup_id)
+        elif args.operation in {"restore", "restore-inspect"}:
+            from mycelial.services.restore_quarantine import (
+                inspect_restore,
+                load_restore_settings,
+                restore_backup,
+            )
+
+            settings = load_restore_settings(args.config)
+            if args.operation == "restore":
+                result = restore_backup(settings, args.backup_id)
+            else:
+                result = inspect_restore(
+                    settings, args.family, limit=args.limit, cursor=args.cursor
+                )
         else:
             result = verify_backup(load_backup_settings(args.config), args.backup_id)
         print(json.dumps(result, sort_keys=True))

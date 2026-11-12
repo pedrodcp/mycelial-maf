@@ -1,0 +1,32 @@
+{
+  "ticket": 31,
+  "base": "21f93ad90fbda2338789fb32d32cdfe66b83e728",
+  "status": "first vertical slice only; journals/reconciliation/drill pending",
+  "firstTracer": {
+    "red": "31-first-quarantine-red.xml",
+    "redReason": "Unsupported restore CLI after real encryption and fresh DB provisioning",
+    "redSeconds": 56.77,
+    "intermediate": "31-capacity-expectation-red.xml",
+    "intermediateReason": "Fixture omitted existing capacity revision field; preserved runtime revision1 and corrected expectation",
+    "green": "31-first-quarantine-complete-green.xml",
+    "greenSeconds": 62.66,
+    "passed": 1
+  },
+  "nativeAuthenticationRegression": {
+    "status": "passed",
+    "testsPassed": 17,
+    "seconds": 14.993,
+    "junit": "31-native-auth-explicit-green.xml",
+    "log": "31-native-auth-explicit-green.log",
+    "environment": {
+      "MYCELIAL_BACKUP_INTEGRATION": "1",
+      "MYCELIAL_AGE_BINARY": "/private/tmp/mycelial-backup-toolchain/darwin-arm64/age/age"
+    },
+    "earlierRuns": "Both earlier 6-pass / 11-skip runs retained; neither counted as archive validation."
+  },
+  "qualificationLimits": [
+    "Fresh control-only quarantine; no fresh-work authority enabled.",
+    "Current signed journals, live reconciliation, fault/restart and disk-loss drill remain unimplemented/unqualified.",
+    "Local Linux component compatibility only; no reference-host release claims."
+  ]
+}

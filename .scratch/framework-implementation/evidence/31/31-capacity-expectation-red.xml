@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="62.311" timestamp="2026-11-12T18:14:37.402851+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_quarantine_restore_postgres" name="test_operator_restores_only_safe_control_into_readonly_quarantine" time="61.206"><failure message="AssertionError: assert [{'pending': ...ing': 2, ...}] == [{'singleton'...reserved': 2}]&#10;  &#10;  At index 0 diff: {'pending': 0, 'return_reserved': 2, 'revision': 1, 'running': 2, 'singleton': True} != {'singleton': True, 'pending': 0, 'running': 2, 'return_reserved': 2}&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    [&#10;        {&#10;  +         'pending': 0,...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_quarantine_restore_postgres.py:265: in test_operator_restores_only_safe_control_into_readonly_quarantine
+    assert capacity == [
+E   AssertionError: assert [{'pending': ...ing': 2, ...}] == [{'singleton'...reserved': 2}]
+E     
+E     At index 0 diff: {'pending': 0, 'return_reserved': 2, 'revision': 1, 'running': 2, 'singleton': True} != {'singleton': True, 'pending': 0, 'running': 2, 'return_reserved': 2}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       [
+E           {
+E     +         'pending': 0,...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>
