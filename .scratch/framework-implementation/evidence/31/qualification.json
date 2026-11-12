@@ -28,5 +28,20 @@
     "Fresh control-only quarantine; no fresh-work authority enabled.",
     "Current signed journals, live reconciliation, fault/restart and disk-loss drill remain unimplemented/unqualified.",
     "Local Linux component compatibility only; no reference-host release claims."
-  ]
+  ],
+  "lateChecksumGuard": {
+    "status": "passed existing guard; no runtime fix required",
+    "passed": 1,
+    "seconds": 57.558,
+    "junit": "31-plaintext-checksum-complete-green.xml",
+    "log": "31-plaintext-checksum-complete-green.log",
+    "setupCorrections": [
+      "O_EXCL helper cannot deliberately overwrite manifest; use owned fixture write_bytes",
+      "Backup CLI uses Backup operation prefix, not generic Service operation prefix"
+    ],
+    "preservedSetupFailures": [
+      "31-checksum-fixture-setup-red.xml",
+      "31-checksum-cli-expectation-red.xml"
+    ]
+  }
 }
