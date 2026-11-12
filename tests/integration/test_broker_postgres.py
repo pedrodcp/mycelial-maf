@@ -500,6 +500,73 @@ def test_result_journal_role_expires_even_when_retainer_registers_knowledge(
                 .one()
             )
             assert candidate["source_known"] and candidate["expired"]
+            control_before = dict(
+                connection.execute(
+                    text(
+                        "SELECT claim_id,claimed_at,state,receipt,response_status,result_sha256 "
+                        "FROM control.broker_actions WHERE action_id=:id"
+                    ),
+                    {"id": action},
+                )
+                .mappings()
+                .one()
+            )
+            assert control_before["claim_id"] is not None
+            connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM payload.broker_actions WHERE action_id=:id"),
+                    {"id": action},
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                dict(
+                    connection.execute(
+                        text(
+                            "SELECT claim_id,claimed_at,state,receipt,response_status,"
+                            "result_sha256 "
+                            "FROM control.broker_actions WHERE action_id=:id"
+                        ),
+                        {"id": action},
+                    )
+                    .mappings()
+                    .one()
+                )
+                == control_before
+            )
+            proof = dict(
+                connection.execute(
+                    text(
+                        "SELECT * FROM control.retention_removals "
+                        "WHERE kind='broker_action' AND record_key=:key"
+                    ),
+                    {"key": str(action)},
+                )
+                .mappings()
+                .one()
+            )
+            assert proof["delete_by"] <= proof["removed_at"]
+            connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+            assert (
+                dict(
+                    connection.execute(
+                        text(
+                            "SELECT * FROM control.retention_removals "
+                            "WHERE kind='broker_action' AND record_key=:key"
+                        ),
+                        {"key": str(action)},
+                    )
+                    .mappings()
+                    .one()
+                )
+                == proof
+            )
+        cleaned = restored.execute(e.session, key, ref, "/effects/role", {"amount": 829})
+        assert not cleaned.content_available and not cleaned.result_available
+        assert cleaned.receipt == record.receipt
+        assert restored.inspect(e.session, action) == cleaned
+        assert len(e.destination.effects) == before + 1
     finally:
         http.close()
 

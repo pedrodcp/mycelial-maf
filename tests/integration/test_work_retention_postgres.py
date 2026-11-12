@@ -39,6 +39,8 @@ pytestmark = [
 def test_result_clock_survives_restart_and_expiry_preserves_task_history(
     work_environment: WorkEnvironment,
 ) -> None:
+    from sqlalchemy import text
+
     e = work_environment
     fixture = e.disclosure.case[0].fixture
     settings, registration = install_worker(e, "echo")
@@ -68,6 +70,62 @@ def test_result_clock_survives_restart_and_expiry_preserves_task_history(
             state = restarted.owner_read(identity, identifier)
             assert state["lifecycle"] == "completed" and "resultRef" in state
             assert state["executionObservation"]["state"] == "completed"
+            capacity = restarted.scheduler.read(identity)
+            capacity.pop("observedAt")
+            with workers.store.pools.ordinary.begin() as connection:
+                assert (
+                    connection.execute(
+                        text("SELECT 1 FROM payload.worker_results WHERE task_id=:id"),
+                        {"id": identifier},
+                    ).scalar_one()
+                    == 1
+                )
+                connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+                assert (
+                    connection.execute(
+                        text("SELECT 1 FROM payload.worker_results WHERE task_id=:id"),
+                        {"id": identifier},
+                    ).scalar_one_or_none()
+                    is None
+                )
+                proof = connection.execute(
+                    text(
+                        "SELECT delete_by,removed_at,payload_bytes_reclaimed "
+                        "FROM control.retention_removals "
+                        "WHERE kind='worker_result' AND record_key=:key"
+                    ),
+                    {"key": str(identifier)},
+                ).one()
+                assert proof.removed_at >= proof.delete_by and proof.payload_bytes_reclaimed > 0
+            # Retrying cleanup cannot rewrite the deletion proof, reopen work,
+            # free another capacity reservation or make the old result readable.
+            with workers.store.pools.ordinary.begin() as connection:
+                retried = (
+                    connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)"))
+                    .mappings()
+                    .all()
+                )
+                assert not any(
+                    row["kind"] == "worker_result" and row["record_key"] == str(identifier)
+                    for row in retried
+                )
+                assert (
+                    connection.execute(
+                        text(
+                            "SELECT delete_by,removed_at,payload_bytes_reclaimed "
+                            "FROM control.retention_removals "
+                            "WHERE kind='worker_result' AND record_key=:key"
+                        ),
+                        {"key": str(identifier)},
+                    ).one()
+                    == proof
+                )
+            assert restarted.owner_read(identity, identifier) == state
+            after_capacity = restarted.scheduler.read(identity)
+            after_capacity.pop("observedAt")
+            assert after_capacity == capacity
+            with pytest.raises(ServiceFault, match="content_expired"):
+                restarted.owner_read(identity, identifier, result=True)
         finally:
             restarted.close()
 
@@ -176,6 +234,8 @@ def test_checkpoint_expiry_blocks_continuation_without_reopening_or_replay(
 ) -> None:
     from uuid import UUID
 
+    from sqlalchemy import text
+
     from mycelial.services.recovery import CheckpointProfile, ExecutionRecovery
     from mycelial.trusted_process import ProcessOutcome
 
@@ -202,3 +262,60 @@ def test_checkpoint_expiry_blocks_continuation_without_reopening_or_replay(
         state = workers.owner_read(owner(e), identifier)
         assert state["lifecycle"] == "open"
         assert state["executionObservation"]["state"] == "stopped"
+
+        identity = owner(e)
+        capacity = workers.scheduler.read(identity)
+        capacity.pop("observedAt")
+        checkpoint_id = UUID(checkpoint["checkpointId"])
+        with workers.store.pools.ordinary.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT 1 FROM payload.worker_checkpoints WHERE checkpoint_id=:id"),
+                    {"id": checkpoint_id},
+                ).scalar_one()
+                == 1
+            )
+            connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+            assert (
+                connection.execute(
+                    text("SELECT 1 FROM payload.worker_checkpoints WHERE checkpoint_id=:id"),
+                    {"id": checkpoint_id},
+                ).scalar_one_or_none()
+                is None
+            )
+            proof = connection.execute(
+                text(
+                    "SELECT delete_by,removed_at,payload_bytes_reclaimed "
+                    "FROM control.retention_removals "
+                    "WHERE kind='checkpoint' AND record_key=:key"
+                ),
+                {"key": str(checkpoint_id)},
+            ).one()
+            assert proof.removed_at >= proof.delete_by and proof.payload_bytes_reclaimed > 0
+        with workers.store.pools.ordinary.begin() as connection:
+            retried = (
+                connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)"))
+                .mappings()
+                .all()
+            )
+            assert not any(
+                row["kind"] == "checkpoint" and row["record_key"] == str(checkpoint_id)
+                for row in retried
+            )
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT delete_by,removed_at,payload_bytes_reclaimed "
+                        "FROM control.retention_removals "
+                        "WHERE kind='checkpoint' AND record_key=:key"
+                    ),
+                    {"key": str(checkpoint_id)},
+                ).one()
+                == proof
+            )
+        with pytest.raises(ServiceFault, match="checkpoint_unavailable"):
+            recovery.continue_checkpoint(identifier, checkpoint_id, profile)
+        assert workers.owner_read(identity, identifier) == state
+        after_capacity = workers.scheduler.read(identity)
+        after_capacity.pop("observedAt")
+        assert after_capacity == capacity

@@ -665,7 +665,8 @@ def test_plan_journal_input_role_expires_despite_registered_knowledge_retainer(
     planner = PlanningStore(GoalStore(configured), retain_plan=retain_as_knowledge)
     planner.plan(e.identity, identifier)
     assert planner.ready(e.identity, identifier) == ["role_bound"]
-    used = planner.goals.read(e.identity, identifier)["workBudget"]["revisionsUsed"]
+    before = planner.goals.read(e.identity, identifier)
+    used = before["workBudget"]["revisionsUsed"]
     time.sleep(3.1)
     with pytest.raises(ServiceFault, match="content_expired"):
         PlanningStore(GoalStore(e.store.store)).ready(e.identity, identifier)
@@ -683,3 +684,72 @@ def test_plan_journal_input_role_expires_despite_registered_knowledge_retainer(
             ).scalar_one()
             is True
         )
+        run_before = dict(
+            connection.execute(
+                text(
+                    "SELECT attempt_id,plan_id,revision,state,created_at FROM control.plan_runs "
+                    "WHERE goal_id=:goal AND state='active'"
+                ),
+                {"goal": identifier},
+            )
+            .mappings()
+            .one()
+        )
+        connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM payload.plan_bodies WHERE attempt_id=:attempt"),
+                {"attempt": run_before["attempt_id"]},
+            ).scalar_one()
+            == 0
+        )
+        assert (
+            dict(
+                connection.execute(
+                    text(
+                        "SELECT attempt_id,plan_id,revision,state,created_at "
+                        "FROM control.plan_runs "
+                        "WHERE goal_id=:goal AND state='active'"
+                    ),
+                    {"goal": identifier},
+                )
+                .mappings()
+                .one()
+            )
+            == run_before
+        )
+        proof = dict(
+            connection.execute(
+                text(
+                    "SELECT * FROM control.retention_removals "
+                    "WHERE kind='plan_body' AND record_key=:key"
+                ),
+                {"key": str(run_before["attempt_id"])},
+            )
+            .mappings()
+            .one()
+        )
+        assert proof["delete_by"] <= proof["removed_at"]
+        connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+        assert (
+            dict(
+                connection.execute(
+                    text(
+                        "SELECT * FROM control.retention_removals "
+                        "WHERE kind='plan_body' AND record_key=:key"
+                    ),
+                    {"key": str(run_before["attempt_id"])},
+                )
+                .mappings()
+                .one()
+            )
+            == proof
+        )
+    restarted = PlanningStore(GoalStore(e.store.store))
+    with pytest.raises(ServiceFault, match="content_expired"):
+        restarted.ready(e.identity, identifier)
+    with pytest.raises(ServiceFault, match="content_expired"):
+        restarted.read(e.identity, identifier)
+    current = restarted.goals.read(e.identity, identifier)
+    assert current["workBudget"] == before["workBudget"]
+    assert current["lifecycle"] == before["lifecycle"]

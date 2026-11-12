@@ -427,3 +427,76 @@ def test_original_operator_history_ceiling_survives_raise_without_recreating_sam
     with pytest.raises(ServiceFault, match="content_expired"):
         with e.pools.ordinary.begin() as connection:
             performance.observe(connection, **parameters)
+    with e.pools.ordinary.begin() as connection:
+        retained = dict(
+            connection.execute(
+                text(
+                    "SELECT sample_id,lineage,binding_sha256,delete_by "
+                    "FROM control.performance_samples WHERE sample_id=:sample"
+                ),
+                {"sample": UUID(sample["sampleId"])},
+            )
+            .mappings()
+            .one()
+        )
+        connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+        cleared = dict(
+            connection.execute(
+                text("SELECT * FROM control.performance_samples WHERE sample_id=:sample"),
+                {"sample": retained["sample_id"]},
+            )
+            .mappings()
+            .one()
+        )
+        assert cleared.pop("record") is None
+        assert cleared == retained
+        proof = dict(
+            connection.execute(
+                text(
+                    "SELECT * FROM control.retention_removals "
+                    "WHERE kind='performance' AND record_key=:key"
+                ),
+                {"key": sample["sampleId"]},
+            )
+            .mappings()
+            .one()
+        )
+        assert proof["delete_by"] <= proof["removed_at"]
+        assert proof["payload_bytes_reclaimed"] == 0
+        connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+        assert (
+            dict(
+                connection.execute(
+                    text(
+                        "SELECT * FROM control.retention_removals "
+                        "WHERE kind='performance' AND record_key=:key"
+                    ),
+                    {"key": sample["sampleId"]},
+                )
+                .mappings()
+                .one()
+            )
+            == proof
+        )
+    assert sample["sampleId"] not in {
+        item["sampleId"]
+        for item in performance.page(e.identity, PageQuery(PageRequest(100)))["items"]
+    }
+    with pytest.raises(ServiceFault, match="content_expired"):
+        with e.pools.ordinary.begin() as connection:
+            performance.observe(connection, **parameters)
+    with e.pools.ordinary.begin() as connection:
+        assert (
+            dict(
+                connection.execute(
+                    text(
+                        "SELECT sample_id,lineage,binding_sha256,delete_by "
+                        "FROM control.performance_samples WHERE lineage=:lineage"
+                    ),
+                    {"lineage": retained["lineage"]},
+                )
+                .mappings()
+                .one()
+            )
+            == retained
+        )
