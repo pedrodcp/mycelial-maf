@@ -31,6 +31,7 @@ from mycelial.policy import (
 )
 from mycelial.schema_validation import validate_schemas
 from mycelial.services.commands import CommandLedger, CommandTarget
+from mycelial.services.configuration_retention import ConfigurationRetention
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
@@ -127,22 +128,29 @@ class PolicyStore:
             ):
                 raise ServiceFault("conflict", 409)
             body_id = row["body_id"] if row is not None else uuid4()
-            present = connection.execute(
-                text("SELECT 1 FROM payload.definition_bodies WHERE body_id=:id"), {"id": body_id}
-            ).scalar_one_or_none()
-            if present is None:
-                charge(connection, 1024 if row is None else 0, len(encoded))
+            retention = ConfigurationRetention(self.store)
+            if row is not None:
+                retention.require(connection, body_id)
+                present = connection.execute(
+                    text("SELECT 1 FROM payload.definition_bodies WHERE body_id=:id"),
+                    {"id": body_id},
+                ).scalar_one_or_none()
+                if present is None:
+                    raise ServiceFault("definition_unavailable", 404)
+            else:
+                retention.seconds(connection)
+                charge(connection, 2048, len(encoded))
+                connection.execute(
+                    text(
+                        "INSERT INTO control.definitions(name,version,sha256,kind,body_id) "
+                        "VALUES (:name,:version,:sha256,:kind,:body)"
+                    ),
+                    {**reference, "kind": registration["kind"], "body": body_id},
+                )
+                retention.bind(connection, body_id)
                 connection.execute(
                     text("INSERT INTO payload.definition_bodies VALUES (:id,CAST(:body AS jsonb))"),
                     {"id": body_id, "body": encoded.decode()},
-                )
-            if row is None:
-                connection.execute(
-                    text(
-                        "INSERT INTO control.definitions VALUES "
-                        "(:name,:version,:sha256,:kind,:body)"
-                    ),
-                    {**reference, "kind": registration["kind"], "body": body_id},
                 )
             return {
                 "receiptId": str(uuid4()),
@@ -176,16 +184,24 @@ class PolicyStore:
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
-    @staticmethod
-    def _body(connection: Connection, reference: dict[str, str]) -> dict[str, Any]:
-        body = connection.execute(
-            text(
-                "SELECT b.registration FROM control.definitions d JOIN "
-                "payload.definition_bodies b USING(body_id) WHERE d.name=:name AND "
-                "d.version=:version AND d.sha256=:sha256 AND b.registration->>'kind'=d.kind"
-            ),
-            reference,
-        ).scalar_one_or_none()
+    def _body(self, connection: Connection, reference: dict[str, str]) -> dict[str, Any]:
+        retained = (
+            connection.execute(
+                text(
+                    "SELECT d.body_id,b.registration FROM control.definitions d LEFT JOIN "
+                    "payload.definition_bodies b USING(body_id) WHERE d.name=:name AND "
+                    "d.version=:version AND d.sha256=:sha256 "
+                    "AND (b.registration IS NULL OR b.registration->>'kind'=d.kind)"
+                ),
+                reference,
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if retained is None:
+            raise ServiceFault("definition_unavailable", 404)
+        ConfigurationRetention(self.store).require(connection, retained["body_id"])
+        body = retained["registration"]
         if body is None:
             raise ServiceFault("definition_unavailable", 404)
         try:

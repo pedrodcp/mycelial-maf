@@ -237,13 +237,15 @@ def configure_retention(connection: Connection, settings: ServiceSettings) -> No
     connection.execute(
         text(
             "UPDATE control.retention_policy SET input_seconds=:input,result_seconds=:result,"
-            "knowledge_seconds=:knowledge,history_seconds=:history WHERE singleton"
+            "knowledge_seconds=:knowledge,history_seconds=:history,"
+            "configuration_seconds=:configuration WHERE singleton"
         ),
         {
             "input": settings.input_retention_seconds,
             "result": settings.result_retention_seconds,
             "knowledge": settings.knowledge_retention_seconds,
             "history": settings.history_retention_seconds,
+            "configuration": settings.configuration_retention_seconds,
         },
     )
 
@@ -305,6 +307,7 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT SELECT,INSERT ON control.goal_renewals TO {role}",
         f"GRANT SELECT,INSERT ON control.performance_samples TO {role}",
         f"GRANT SELECT ON control.retained_contents,control.retention_policy TO {role}",
+        f"GRANT SELECT,INSERT ON control.configuration_retention TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.retention_bindings TO {role}",
         "GRANT SELECT,INSERT ON control.retention_quarantine,"
         f"control.worker_result_retention TO {role}",

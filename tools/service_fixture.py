@@ -229,6 +229,7 @@ class ServiceFixture(HumanIdentityFixture):
                 "tls_certificate": str(self.directory / "tls.crt"),
                 "tls_private_key": str(private_key),
                 "database": runtime.model_dump(),
+                "configuration_retention_seconds": 3600,
                 "trusts": [
                     {
                         "issuer": self.issuer,
