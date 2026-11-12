@@ -1,0 +1,58 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 45 items
+
+tests/integration/test_retention_sql_cleanup_postgres.py::test_expired_inline_content_is_removed_once_and_live_content_is_untouched PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_runtime_cannot_delete_directly_or_request_unbounded_cleanup SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_limit'}
+SQL_DIAGNOSTIC {'state': '22023', 'table': None, 'column': None, 'constraint': None, 'message': 'invalid_cleanup_limit'}
+PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_unknown_history_stays_quarantined_and_is_not_erased PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_history_cleanup_requires_original_pin_and_preserves_command_fences PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_expired_uncertain_stop_body_is_redacted_without_settling_claim_or_capacity PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_first_operator_class_ceiling_cannot_be_extended_by_later_policy_raise PASSED
+tests/integration/test_retention_sql_cleanup_postgres.py::test_operator_decrease_then_raise_cannot_revive_existing_content PASSED
+tests/integration/test_retention_files_postgres.py::test_expiry_cleanup_preserves_tombstone_and_never_follows_symlinks PASSED
+tests/integration/test_retention_files_postgres.py::test_failed_removal_preserves_quota_and_restart_finishes_missing_names[unlink] PASSED
+tests/integration/test_retention_files_postgres.py::test_failed_removal_preserves_quota_and_restart_finishes_missing_names[fsync] PASSED
+tests/integration/test_retention_files_postgres.py::test_database_finalization_failure_rolls_back_reservation_until_retry SQL_DIAGNOSTIC {'state': 'P0001', 'table': None, 'column': None, 'constraint': None, 'message': 'injected cleanup fault'}
+PASSED
+tests/integration/test_retention_files_postgres.py::test_interrupted_staging_keeps_reservation_until_fixed_admission_deadline PASSED
+tests/integration/test_retention_files_postgres.py::test_policy_decrease_during_upload_cannot_be_undone_before_publish PASSED
+tests/integration/test_retention_cleanup_postgres.py::test_expired_content_cleanup_reports_logical_removal_without_physical_erasure_claims PASSED
+tests/integration/test_retention_cleanup_postgres.py::test_owner_denials_and_preview_binding PASSED
+tests/integration/test_retention_cleanup_postgres.py::test_maintenance_progress_and_owner_pagination_reach_later_candidates PASSED
+tests/integration/test_retention_history_postgres.py::test_expired_command_result_preserves_binding_and_never_repeats_mutation[False] PASSED
+tests/integration/test_retention_history_postgres.py::test_expired_command_result_preserves_binding_and_never_repeats_mutation[True] PASSED
+tests/integration/test_retention_history_postgres.py::test_erased_accepted_request_keeps_control_identity_claim_and_charged_budget[work_environment0] PASSED
+tests/integration/test_retention_history_postgres.py::test_expired_pending_event_never_runs_and_cleanup_releases_only_its_slot PASSED
+tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60] ERROR
+QUALIFICATION FAILURE: tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60]
+tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:322: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80
+
+
+==================================== ERRORS ====================================
+_ ERROR at setup of test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60] _
+tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:322: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80
+------------- generated xml file: /tmp/29-approved-final-core.xml --------------
+=========================== short test summary info ============================
+ERROR tests/integration/test_retention_history_postgres.py::test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 20 passed, 1 error in 446.69s (0:07:26) ====================

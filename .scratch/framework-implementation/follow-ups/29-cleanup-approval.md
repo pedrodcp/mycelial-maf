@@ -1,10 +1,10 @@
 # Ticket 29: approved expiry-only cleanup scope
 
-Updated: 2026-11-11. User explicitly approved implementing and testing this exact
+Updated: 2026-11-12. User explicitly approved implementing and testing this exact
 scope with “yes” after reviewing draft PR #30 and this record. The previous
-automatic-review blocker is lifted for this fixed scope only. This records a concrete implementation blocker, not completed
-retention or release qualification. No destructive cleanup routines or broad
-runtime deletion grants were installed by these attempted changes.
+automatic-review blocker is lifted for this fixed scope only. This preserves the historical implementation blocker and the subsequent
+approval. The rejected batches installed no routines or broad deletion grants.
+The approved implementation and its local evidence are now complete.
 
 ## Automatic approval review
 
@@ -19,17 +19,18 @@ before execution; neither batch changed the checkout or database.
 
 The second rejection explicitly prohibited an indirect workaround or retry.
 The user has now authorised the fixed expiry-only implementation below. No broad
-DELETE grants are authorised. The historical pause ended with that approval. The current code contains only retention
-metadata, quarantine, read guards, owner status and metadata-only dry-run preview.
-Owner status says `cleanup_approval_required`; observations retain `present` or
-`failed`, report `cleaned=0`, and never claim physical removal or verified erasure.
+DELETE grants are authorised. The historical pause ended with that approval. Commit `d3b2622` implements the
+fixed expiry-only functions, anchored file cleanup, monotonic retention ceilings
+and proof-based owner reports. Final installed component validation is recorded in
+[qualification](../evidence/29/approved/qualification.json). No physical-media or
+external erasure is claimed.
 
-## Exact proposed expiry-only operations
+## Exact approved expiry-only operations
 
-The requested approval concerns implementing and testing the following fixed
+The user approval covers implementing and testing the following fixed
 operations against framework-owned storage, not unrelated databases or files:
 
-| Storage | Proposed removal/update | Required proof before action |
+| Storage | Approved removal/update | Required proof before action |
 | --- | --- | --- |
 | `payload.origin_contents` | Remove expired raw bytes and private provenance payload. | Immutable registered-content ledger, first collection, current operator profile, every local ancestor bound. |
 | Private artifact volume and `payload.artifacts` | Remove generated UUID `.partial`/`.blob` objects, then metadata and physical quota reservation. | Explicit operator-selected private volume; no peer paths; fixed transfer/retention deadline; durable observed unlink before quota release. |
@@ -57,14 +58,14 @@ reopen a terminal goal, or erase external effects. Local cleanup, backup copies
 and remote copies remain separately reported; no physical or external erasure is
 claimed from SQL removal or a peer acknowledgement.
 
-## Remaining validation
+## Completed local validation
 
-Only non-destructive metadata/read/denial/preview behavior can be qualified now.
-After explicit user approval, implement the fixed cleanup operations, then verify
-known expiry, reachable-local cleanup/deadline failure, filesystem durability,
-quota release only after confirmed removal, race/fault/restart behavior, accurate
-owner reports and preservation of every safety/accounting marker. Ticket 29 and
-its dependent tickets remain incomplete until that work and review pass.
+The approved fixed operations passed source-bound local component checks for
+known expiry, truthful failure reporting, file durability, quota release, races,
+restart and preserved safety/accounting state. Full native/Linux quality passed
+and both review axes reported no remaining findings. See
+[exact evidence](../evidence/29/approved/qualification.json). Backup/restore,
+reference-host workload and release qualification remain separate gates.
 
 ## Additional approved control-reason boundary
 

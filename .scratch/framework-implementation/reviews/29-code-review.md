@@ -102,3 +102,94 @@ bounded 512 MiB before composite work; the existing VM and agent/worker limits
 are unchanged. Both focused reviewers found no defect or Spec-claim issue with
 this fixture override, provided it is recorded as component validation only.
 Reference capacity and release qualification remain open.
+
+## Approved cleanup integrated review — 2026-11-12
+
+After explicit user approval, two independent read-only agents reviewed the
+integrated expiry-only cleanup against `434a93c`, including migration 0025,
+operator ceilings, private file durability, immutable clocks, preserved safety
+controls and truthful reports. Spec review reported no remaining findings.
+Standards review found one missing current runtime-history limit in disclosure
+offer loading. Commit `678663f` supplies that limit on every load path. Focused
+Standards rereview reported no remaining findings.
+
+The new installed regression reached the genuine old-source failure: an offer
+aged 1.177 seconds passed loading under a one-second local history limit while
+its body and other bounds remained live. Public authorization reached
+`disclosure_authority_unavailable` instead of the required `content_expired`.
+The final test asserts those retained bounds and checks a long-runtime baseline
+before testing the shortened guard. Its final green result is recorded in the
+approved evidence directory when complete.
+
+A separate intermittent policy-registration setup503 remains unexplained. Its
+logs are preserved; it is not labelled as the intended regression failure.
+Automatic review rejected broad debugger-local inspection because it could
+expose fixture secrets. Subsequent diagnostics used only fixed error codes,
+SQL metadata and numeric retention/timing measurements. No timeout or resource
+limit was changed to hide this setup failure.
+
+## Candidate query memory correction
+
+The installed public preview-pagination test then reproduced a PostgreSQL OOM
+at its unchanged 256 MiB fixture cap, twice. The first event timestamp matches
+the failed final-core run. A targeted plan inspection found estimated cost
+1,500,942.53 and 273 JIT functions. In a disposable fixture, function-local
+`jit=off` reduced the first two public page calls from approximately 1.4/1.2
+seconds (second call failed with OOM) to 0.131/0.106 seconds, with a measured
+peak of 225,017,856 bytes. The exploratory diagnostic later used the wrong
+principal for a direct cursor replay and failed `invalid_request`; it is not
+claimed as a complete passing regression.
+
+Commit `be5113d` scopes `SET jit=off` to `control.retention_candidates()`. No
+SQL predicates, provenance/expiry checks, permissions, resource caps or deadlines
+change. Independent Standards and Spec rereviews reported no findings. The
+unchanged public regression and the final installed cohorts must pass separately.
+This measured OOM does not establish the cause of earlier policy setup503s.
+
+## Actual private-journal removal coverage
+
+Test-only commit `452d6eb` extends the broker, planning, validation, worker-result,
+checkpoint and performance cases to call the fixed cleanup routine at proven
+expiry. They require raw removal, durable proof and idempotent repeat cleanup,
+then check public state/read/replay behavior with preserved identities, claims,
+budgets, stopping evidence and capacity. Independent Standards and Spec agents
+reported no findings; no prior expiry/error guard assertion was relaxed.
+Installed execution of these strengthened cases is recorded separately.
+
+A narrow observation-metadata audit found no new cleanup defect: Q5 deliberately
+retains consented minimal immutable ObservationRecord metadata while removing
+ObservationContent values. Installed adapters require opaque minimized labels;
+the closed record has no observation value or arbitrary evidence JSON. Preserving
+supersession metadata prevents expired corrections from reviving old evidence.
+This does not permit raw values in control backups.
+
+## Accepted-work deadline fixture
+
+The exact failing cancellation case created a ten-second request window, but
+measured preparation/delivery/decision totalled 10.51 seconds. The stored original
+deadline was unchanged; the public terminal `policy_denied` does not identify the
+precise underlying 403 path. Commit `a950114` creates new original 30/40/45-second
+terms and keeps the accepted-work expiry, confirmed stop, unchanged deadline and
+restart assertions. Both independent reviews found this an honest component
+fixture correction. No production limit or prior request is changed; reference
+admission/stop performance is not established by this test.
+
+## Final SQL namespace and legacy upgrade checks
+
+Actual performance cleanup exposed PostgreSQL42702: unqualified `delete_by`
+collided with the function output variable. Runtime commit `1828343` qualifies
+that read and the identical work-request read; both independent reviews found
+no remaining output-name collision or scope change. Fixture commit `de5a14a`
+adds actual request/input erasure checks with preserved acceptance/control state.
+The final targeted five-case run passes both changed branches, the populated
+0024→0025 upgrade, private quarantine denial and delivery. The 40-case broker/
+planner cohort also passes on the final runtime.
+
+Final native/Linux full quality each pass 231 with 424 explicit skips. All 155
+source/resource entries and native/Linux wheel hashes match. There are 87 unique
+successful installed cases across source-bound cohorts: 45 on final runtime and
+42 inherited unchanged cases. Original failed summaries remain intact and the
+selected cases/source rationale are in the approved qualification record.
+Standards: zero remaining findings. Spec: zero remaining findings in the ticket's
+local component scope. Later workload, topology, complete isolation, backup/
+restore and release gates are not established by this review.

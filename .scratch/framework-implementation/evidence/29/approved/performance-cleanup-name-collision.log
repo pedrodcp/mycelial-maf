@@ -1,0 +1,130 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 18 items
+
+tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[False-60] PASSED
+tests/integration/test_cancellation_postgres.py::test_input_and_capacity_waits_expire_under_original_deadline[True-60] PASSED
+tests/integration/test_work_retention_postgres.py::test_result_clock_survives_restart_and_expiry_preserves_task_history[60] PASSED
+tests/integration/test_work_retention_postgres.py::test_checkpoint_expiry_blocks_continuation_without_reopening_or_replay[60] PASSED
+tests/integration/test_validation_postgres.py::test_shorter_source_policy_blocks_private_validation_journal_read PASSED
+tests/integration/test_retention_membership_postgres.py::test_membership_state_survives_private_reason_expiry_and_cleanup PASSED
+tests/integration/test_retention_postgres.py::test_custom_event_source_cannot_accept_arbitrary_content PASSED
+tests/integration/test_retention_postgres.py::test_origin_lifetimes_are_separate_and_derived_content_cannot_extend_sources PASSED
+tests/integration/test_retention_postgres.py::test_file_artifacts_use_their_class_and_recheck_tightened_owner_lifetime PASSED
+tests/integration/test_retention_postgres.py::test_shortened_source_lifetime_blocks_existing_derived_content PASSED
+tests/integration/test_retention_postgres.py::test_generic_outbox_cannot_store_unbound_work_content PASSED
+tests/integration/test_retention_postgres.py::test_shorter_knowledge_policy_expires_observation_without_expiring_input_source[runtime] PASSED
+tests/integration/test_retention_postgres.py::test_shorter_knowledge_policy_expires_observation_without_expiring_input_source[operator] PASSED
+tests/integration/test_retention_postgres.py::test_original_operator_knowledge_ceiling_survives_policy_raise_and_repeated_receipt PASSED
+tests/integration/test_performance_postgres.py::test_shorter_history_policy_hides_samples_without_refreshing_their_clocks[runtime] PASSED
+tests/integration/test_performance_postgres.py::test_shorter_history_policy_hides_samples_without_refreshing_their_clocks[operator] PASSED
+tests/integration/test_performance_postgres.py::test_original_operator_history_ceiling_survives_raise_without_recreating_sample SQL_DIAGNOSTIC {'state': '42702', 'table': None, 'column': None, 'constraint': None, 'message': 'column reference "delete_by" is ambiguous'}
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_performance_postgres.py::test_original_operator_history_ceiling_survives_raise_without_recreating_sample
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   psycopg.errors.AmbiguousColumn: column reference "delete_by" is ambiguous
+E   LINE 2:                     delete_by=least(delete_by,candidate.dele...
+E                                               ^
+E   DETAIL:  It could refer to either a PL/pgSQL variable or a table column.
+E   QUERY:  UPDATE control.performance_samples SET record=NULL,
+E                       delete_by=least(delete_by,candidate.delete_by)
+E                       WHERE sample_id::text=candidate.record_key AND record IS NOT NULL
+E   CONTEXT:  PL/pgSQL function cleanup_expired_payloads(integer) line 123 at SQL statement
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_performance_postgres.py:442: in test_original_operator_history_ceiling_survives_raise_without_recreating_sample
+    connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1494: in execute
+    return meth(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   sqlalchemy.exc.ProgrammingError: (psycopg.errors.AmbiguousColumn) column reference "delete_by" is ambiguous
+E   LINE 2:                     delete_by=least(delete_by,candidate.dele...
+E                                               ^
+E   DETAIL:  It could refer to either a PL/pgSQL variable or a table column.
+E   QUERY:  UPDATE control.performance_samples SET record=NULL,
+E                       delete_by=least(delete_by,candidate.delete_by)
+E                       WHERE sample_id::text=candidate.record_key AND record IS NOT NULL
+E   CONTEXT:  PL/pgSQL function cleanup_expired_payloads(integer) line 123 at SQL statement
+E   [SQL: SELECT * FROM control.cleanup_expired_payloads(64)]
+E   (Background on this error at: https://sqlalche.me/e/21/f405)
+
+
+=================================== FAILURES ===================================
+_ test_original_operator_history_ceiling_survives_raise_without_recreating_sample _
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   psycopg.errors.AmbiguousColumn: column reference "delete_by" is ambiguous
+E   LINE 2:                     delete_by=least(delete_by,candidate.dele...
+E                                               ^
+E   DETAIL:  It could refer to either a PL/pgSQL variable or a table column.
+E   QUERY:  UPDATE control.performance_samples SET record=NULL,
+E                       delete_by=least(delete_by,candidate.delete_by)
+E                       WHERE sample_id::text=candidate.record_key AND record IS NOT NULL
+E   CONTEXT:  PL/pgSQL function cleanup_expired_payloads(integer) line 123 at SQL statement
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_performance_postgres.py:442: in test_original_operator_history_ceiling_survives_raise_without_recreating_sample
+    connection.execute(text("SELECT * FROM control.cleanup_expired_payloads(64)")).all()
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1494: in execute
+    return meth(
+.venv/lib/python3.14/site-packages/sqlalchemy/sql/elements.py:534: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1714: in _execute_clauseelement
+    ret = self._execute_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1868: in _execute_context
+    return self._exec_single_context(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1996: in _exec_single_context
+    self._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1977: in _exec_single_context
+    self.dialect.do_execute(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   sqlalchemy.exc.ProgrammingError: (psycopg.errors.AmbiguousColumn) column reference "delete_by" is ambiguous
+E   LINE 2:                     delete_by=least(delete_by,candidate.dele...
+E                                               ^
+E   DETAIL:  It could refer to either a PL/pgSQL variable or a table column.
+E   QUERY:  UPDATE control.performance_samples SET record=NULL,
+E                       delete_by=least(delete_by,candidate.delete_by)
+E                       WHERE sample_id::text=candidate.record_key AND record IS NOT NULL
+E   CONTEXT:  PL/pgSQL function cleanup_expired_payloads(integer) line 123 at SQL statement
+E   [SQL: SELECT * FROM control.cleanup_expired_payloads(64)]
+E   (Background on this error at: https://sqlalche.me/e/21/f405)
+------------- generated xml file: /tmp/29-approved-final-last.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_performance_postgres.py::test_original_operator_history_ceiling_survives_raise_without_recreating_sample
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 16 passed in 563.17s (0:09:23) ===================

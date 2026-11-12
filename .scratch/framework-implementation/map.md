@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-11. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–28 integrated. Ticket 29 expiry-only cleanup and additional fixed control reasons are explicitly authorised and in implementation/validation. Draft PR #30 remains unmerged until the approved cleanup and review pass; tickets 30–40 remain blocked on that completion. No hosted Actions are used.
+Updated: 2026-11-12. User-approved breakdown: 40 implementation tickets.
+Status: tickets 01–28 integrated. Ticket 29 approved expiry-only cleanup is implemented, reviewed and locally component-validated; PR #30 is ready for integration. Ticket 30 follows that integration, with explicit retention bounds for eligible control-definition backups approved by the user. Later tickets remain dependency-ordered. No hosted Actions are used.
 
 ## Source and working rules
 

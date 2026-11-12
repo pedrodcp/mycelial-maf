@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="83.336" timestamp="2026-11-12T09:49:15.115463+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_cancellation_postgres" name="test_input_and_capacity_waits_expire_under_original_deadline[False-60]" time="83.271"><failure message="KeyError: 'taskRef'">tests/integration/test_cancellation_postgres.py:281: in test_input_and_capacity_waits_expire_under_original_deadline
+    identifier = UUID(accepted["taskRef"]["taskId"])
+                      ^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'taskRef'</failure></testcase></testsuite></testsuites>

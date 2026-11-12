@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="91.862" timestamp="2026-11-12T09:09:57.699483+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_retention_history_postgres" name="test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60]" time="91.759"><failure message="AssertionError: Regex pattern did not match.&#10;  Expected regex: 'content_expired'&#10;  Actual message: 'disclosure_authority_unavailable'">tests/integration/test_retention_history_postgres.py:282: in test_shorter_runtime_history_denies_a_still_retained_disclosure_offer
+    with pytest.raises(ServiceFault, match="content_expired"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'content_expired'
+E     Actual message: 'disclosure_authority_unavailable'</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="79.722" timestamp="2026-11-12T09:06:17.874176+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_retention_history_postgres" name="test_shorter_runtime_history_denies_a_still_retained_disclosure_offer[60]" time="79.516"><error message="failed on setup with &quot;mycelial.services.settings.ServiceFault: temporarily_unavailable&quot;">tests/integration/test_work_postgres.py:399: in work_environment
+    source_policy = activate_sharing(e)
+                    ^^^^^^^^^^^^^^^^^^^
+tests/integration/test_disclosure_postgres.py:333: in activate_sharing
+    e.policies.register("policy", body, command_id=uuid4())
+/tmp/29-targeted.py:16: in register
+    return register_original(self, *args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:87: in register
+    result = self._request("POST", "definitions", "ApiReceipt", 201, encoded)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:62: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</error></testcase></testsuite></testsuites>

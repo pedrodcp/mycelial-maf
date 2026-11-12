@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="47.192" timestamp="2026-11-12T09:22:37.423886+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_retention_cleanup_postgres" name="test_maintenance_progress_and_owner_pagination_reach_later_candidates" time="47.119"><failure message="mycelial.services.settings.ServiceFault: invalid_request">/tmp/29-pagination-jit-probe.py:50: in diagnostic_test
+    original_test(e)
+tests/integration/test_retention_cleanup_postgres.py:153: in test_maintenance_progress_and_owner_pagination_reach_later_candidates
+    page = client.preview(PageRequest(25, page["nextCursor"]))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/tmp/29-pagination-jit-probe.py:64: in preview
+    direct=RetentionStore(e.store.store).preview(e.identity,PageQuery(page or PageRequest()))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/retention.py:435: in preview
+    after = self._preview_after(identity, query)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/retention.py:137: in _preview_after
+    raise ServiceFault("invalid_request", 400) from None
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase></testsuite></testsuites>
