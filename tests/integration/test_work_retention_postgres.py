@@ -162,6 +162,82 @@ def test_existing_input_cannot_run_after_owner_shortens_local_lifetime(
             assert state["outcomeReason"] == "content_expired"
             assert state["executionObservation"]["state"] == "not_started"
             if policy_source == "operator":
+                controls_sql = text(
+                    "SELECT t.task_id,t.requester_id,t.request_id,t.record,t.input_received,"
+                    "t.input_sha256,r.decision AS request_decision,r.reserved "
+                    "FROM control.work_tasks t JOIN control.work_requests r "
+                    "USING(requester_id,request_id) WHERE t.task_id=:id"
+                )
+                request_payload_sql = text(
+                    "SELECT 1 FROM payload.work_requests p JOIN control.work_tasks t "
+                    "USING(requester_id,request_id) WHERE t.task_id=:id"
+                )
+                with workers.store.pools.ordinary.begin() as connection:
+                    controls = dict(
+                        connection.execute(controls_sql, {"id": identifier}).mappings().one()
+                    )
+                    assert controls["request_decision"]["decision"] == "accepted"
+                    assert controls["input_received"] and controls["input_sha256"]
+                    assert (
+                        connection.execute(request_payload_sql, {"id": identifier}).scalar_one()
+                        == 1
+                    )
+                    assert connection.execute(
+                        text("SELECT input IS NOT NULL FROM payload.work_tasks WHERE task_id=:id"),
+                        {"id": identifier},
+                    ).scalar_one()
+                    request_key = str(controls["requester_id"]) + "/" + str(controls["request_id"])
+                    proof_sql = text(
+                        "SELECT kind,record_key,delete_by,removed_at,payload_bytes_reclaimed "
+                        "FROM control.retention_removals WHERE "
+                        "(kind='work_request' AND record_key=:request) OR "
+                        "(kind='task_input' AND record_key=:task) ORDER BY kind"
+                    )
+                    keys = {"request": request_key, "task": str(identifier)}
+                    connection.execute(
+                        text("SELECT * FROM control.cleanup_expired_payloads(64)")
+                    ).all()
+                    assert (
+                        connection.execute(
+                            request_payload_sql, {"id": identifier}
+                        ).scalar_one_or_none()
+                        is None
+                    )
+                    assert connection.execute(
+                        text("SELECT input IS NULL FROM payload.work_tasks WHERE task_id=:id"),
+                        {"id": identifier},
+                    ).scalar_one()
+                    proofs = connection.execute(proof_sql, keys).all()
+                    assert {proof.kind for proof in proofs} == {"work_request", "task_input"}
+                    assert all(
+                        proof.removed_at >= proof.delete_by and proof.payload_bytes_reclaimed > 0
+                        for proof in proofs
+                    )
+                    assert (
+                        dict(connection.execute(controls_sql, {"id": identifier}).mappings().one())
+                        == controls
+                    )
+                # Cleanup removes private bytes, preserving accepted intent,
+                # input receipt/hash, identity and the independent stopping record.
+                assert workers.owner_read(owner(e), identifier) == state
+                with workers.store.pools.ordinary.begin() as connection:
+                    retried = (
+                        connection.execute(
+                            text("SELECT * FROM control.cleanup_expired_payloads(64)")
+                        )
+                        .mappings()
+                        .all()
+                    )
+                    assert not any(
+                        (row["kind"], row["record_key"])
+                        in {("work_request", request_key), ("task_input", str(identifier))}
+                        for row in retried
+                    )
+                    assert connection.execute(proof_sql, keys).all() == proofs
+                    assert (
+                        dict(connection.execute(controls_sql, {"id": identifier}).mappings().one())
+                        == controls
+                    )
                 with e.operator.begin() as connection:
                     connection.execute(
                         text("UPDATE control.retention_policy SET input_seconds=:seconds"),
