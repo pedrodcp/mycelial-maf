@@ -118,5 +118,13 @@
     "seconds": 724.316,
     "log": "30-final-maintenance-components.log",
     "junit": "30-final-maintenance-components.xml"
+  },
+  "publication": {
+    "number": 31,
+    "url": "https://github.com/pedrodcp/mycelial-maf/pull/31",
+    "base": "develop",
+    "baseCommit": "0c99e3c1be25f56b00dcecca0bef8ca53ca44637",
+    "runtimeCandidate": "4a59687f7f35fb48552cd25fbceec48f3d32e26a",
+    "hostedChecks": []
   }
 }

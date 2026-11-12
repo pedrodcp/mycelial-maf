@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 29
 Milestone: M5
-Execution: Implemented, independently reviewed and locally component-validated; PR publication/integration follows.
+Execution: Implemented, independently reviewed and locally component-validated; PR #31 ready for integration.
 Updated: 2026-11-12
 
 **What to build:** An operator creates a bounded, encrypted and authenticated control-only backup whose contents and permitted lifetime are independently verifiable.
@@ -64,8 +64,7 @@ Both fresh independent review axes have zero actionable findings. All 183 instal
 source/resource entries and native/Linux wheel hashes match. The broad cohort at
 `3131934` passed 60 cases (1710.899s); final affected expiry/SDK/job/restart cases
 at `4a59687` passed all 11 cases (724.316s). Six genuine policy-state cleanup
-failures were preserved before their maintenance-only corrections. Integration
-follows publication. See [qualification](../evidence/30/qualification.json),
+failures were preserved before their maintenance-only corrections. PR #31 targets `develop` and is ready for integration. See [qualification](../evidence/30/qualification.json),
 [acceptance mapping](../evidence/30/acceptance-mapping.md),
 [review](../reviews/30-final-review.md) and [PR evidence](../30-pr.md).
 
@@ -73,3 +72,5 @@ Local 4 CPU / 6 GiB / 32 GiB VM results establish component behavior only. Hourl
 syntax was checked without installing a service or account. Restore, one-hour
 reference-host RPO/RTO, supported topology, isolation, workloads, soak and release
 qualification remain later gates. No hosted Actions dispatched.
+
+- 2026-11-12: Published [PR #31](https://github.com/pedrodcp/mycelial-maf/pull/31) against `develop`; code candidate `4a59687`, complete evidence and fresh reviews committed. Native/Linux quality each 238 passed / 491 skips; broad 60-case and final affected 11-case cohorts pass. No hosted Actions checks; mergeability is clean.
