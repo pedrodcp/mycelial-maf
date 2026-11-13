@@ -96,10 +96,10 @@ def require_accounting_profile(store: ControlStore, connection: Connection) -> N
         _profile(store, connection)
 
 
-def require_allocation_publication(
+def require_issued_allocation_publication(
     store: ControlStore, connection: Connection, allocation: UUID
 ) -> None:
-    """Gate fresh provider claims, never inspection, stopping or held-slot accounting."""
+    """Require issued-unit custody and closed-slot evidence, including for claim recovery."""
     pending = connection.execute(
         text(
             "SELECT terminal_receipt IS NULL FROM control.recovery_accounting_outbox "
@@ -120,6 +120,16 @@ def require_allocation_publication(
     _profile(store, connection)
     if pending:
         raise ServiceFault("journal_capture_pending")
+
+
+def require_allocation_publication(
+    store: ControlStore, connection: Connection, allocation: UUID
+) -> None:
+    """Gate general returned authority while allowing the claim publisher to resume itself."""
+    from mycelial.services.recovery_allocation_claim import require_allocation_claim_publication
+
+    require_issued_allocation_publication(store, connection, allocation)
+    require_allocation_claim_publication(store, connection, allocation)
 
 
 def _relay(connection: Connection, allocation: UUID) -> _Relay | None:

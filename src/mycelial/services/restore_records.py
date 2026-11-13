@@ -40,6 +40,7 @@ SUPPORTED_CATALOGS = {
     "0038_recovery_accounting": "control-v38",
     "0039_recovery_retention_floor": "control-v39",
     "0040_recovery_allocation_closure": "control-v40",
+    "0041_recovery_allocation_claim": "control-v41",
 }
 _METADATA_COLUMNS = (
     "body_id",

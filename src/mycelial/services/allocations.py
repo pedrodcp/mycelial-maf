@@ -507,14 +507,22 @@ class AllocationStore:
 
     def claim(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Claim at the original authority without fabricating provider acceptance."""
-        from mycelial.services.recovery_accounting import require_allocation_publication
+        from mycelial.services.recovery_accounting import (
+            require_accounting_profile,
+            require_allocation_publication,
+        )
 
         body = decode_body(content)
         validate_record("AllocationClaim", body)
         binding = body["binding"]
         self._binding(binding)
+        if self.store.settings.recovery_journal_profile is not None:
+            from mycelial.services.recovery_allocation_claim import AllocationClaimCapture
+
+            return AllocationClaimCapture(self).claim(identity, UUID(body["allocationId"]), binding)
         with self.store.pools.ordinary.begin() as connection:
             self._peer(connection, identity, "peer:budget:claim", binding["recipientAgentId"])
+            require_accounting_profile(self.store, connection)
             require_allocation_publication(self.store, connection, UUID(body["allocationId"]))
             existing = self._load(connection, UUID(body["allocationId"]))
             if existing["record"]["binding"] != binding:
@@ -525,6 +533,7 @@ class AllocationStore:
             with self.store.pools.ordinary.begin() as connection:
                 self._peer(connection, identity, "peer:budget:claim", binding["recipientAgentId"])
                 self._current(connection, permits)
+                require_accounting_profile(self.store, connection)
                 require_allocation_publication(self.store, connection, UUID(body["allocationId"]))
                 row = self._load(connection, UUID(body["allocationId"]))
                 record = row["record"]

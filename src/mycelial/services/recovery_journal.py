@@ -589,6 +589,120 @@ class AllocationClaimCloseIntentRequest(JournalModel):
         return self
 
 
+class AllocationClaimedCapsule(JournalModel):
+    """Pin first provider claim while retaining the original charge and reservation."""
+
+    kind: Literal["allocation_claimed"]
+    intentHash: Digest
+    goalId: Uuid
+    allocationId: Uuid
+    requesterAgentId: Uuid
+    requestId: Uuid
+    bindingSha256: Digest
+    claimedByAgentId: Uuid
+    beforeAllocationRevision: PositiveInt
+    afterAllocationRevision: PositiveInt
+    beforeRecordSha256: Digest
+    afterRecordSha256: Digest
+    expiresAt: str = Field(min_length=20, max_length=40)
+    claimedAt: str = Field(min_length=20, max_length=40)
+    minimumRequestsUsed: PositiveInt
+    reservationHeld: bool
+    unitsCharged: Annotated[int, Field(ge=1, le=1)]
+    inheritedLimitsSha256: Digest
+    policyRevision: SafeInt
+    limitsRevision: SafeInt
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require one held charged unit and a first claim before its absolute expiry."""
+        if (
+            self.reservationHeld is not True
+            or self.afterAllocationRevision != self.beforeAllocationRevision + 1
+            or _utc_instant(self.claimedAt) >= _utc_instant(self.expiresAt)
+        ):
+            raise ValueError("journal_invalid_allocation_claim")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the entire first plan except its intent transport link."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first plan despite later proposed clocks or policy snapshots.
+
+        Policy and limits revisions remain fully bound in the first plan. The
+        source must reject a stale plan, never replace it with a refreshed one.
+        """
+        return hashlib.sha256(
+            canonical(
+                self.model_dump(
+                    exclude={
+                        "intentHash",
+                        "claimedAt",
+                        "afterRecordSha256",
+                        "inheritedLimitsSha256",
+                        "policyRevision",
+                        "limitsRevision",
+                    }
+                )
+            )
+        ).hexdigest()
+
+
+def allocation_claim_transaction_id(authority: AuthorityRef, allocation_id: str) -> str:
+    """Use one authority/allocation/claim identity independent of time and producer."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="request_allocations", id=allocation_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-allocation-claim-v1",
+                    authority.model_dump(),
+                    allocation_id,
+                    "allocation_claim",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def validate_allocation_claim_issue(
+    claim: AllocationClaimedCapsule, issue: AllocationIssuedCapsule
+) -> None:
+    """Require the exact unchanged captured first issuance and addressed provider."""
+    if (
+        claim.goalId != issue.goalId
+        or claim.allocationId != issue.allocationId
+        or claim.requesterAgentId != issue.requesterAgentId
+        or claim.requestId != issue.requestId
+        or claim.bindingSha256 != issue.bindingSha256
+        or claim.expiresAt != issue.expiresAt
+        or claim.claimedByAgentId != issue.recipientAgentId
+        or claim.minimumRequestsUsed != issue.afterRequestsUsed
+        or claim.beforeAllocationRevision != 1
+        or claim.beforeRecordSha256 != issue.allocationRecordSha256
+        or _utc_instant(claim.claimedAt) < _utc_instant(issue.issuedAt)
+    ):
+        raise ValueError("journal_allocation_claim_issue_mismatch")
+
+
+class AllocationClaimIntentRequest(JournalModel):
+    """Propose a full first claim without letting retry clocks replace it."""
+
+    transactionId: TransactionId
+    claim: AllocationClaimedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the first plan proposal to be unlinked."""
+        if self.claim.intentHash != "0" * 64:
+            raise ValueError("journal_invalid_allocation_claim")
+        return self
+
+
 class OriginalRetentionFloor(JournalModel):
     """Bound one covered original-content class without arbitrary configuration JSON."""
 
@@ -669,6 +783,7 @@ TransitionCapsule = (
     | DeletionRemovalCapsule
     | AllocationIssuedCapsule
     | AllocationClaimClosedCapsule
+    | AllocationClaimedCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_TYPES = (
@@ -678,6 +793,7 @@ CAPSULE_TYPES = (
     DeletionRemovalCapsule,
     AllocationIssuedCapsule,
     AllocationClaimClosedCapsule,
+    AllocationClaimedCapsule,
     OriginalRetentionFloorCapsule,
 )
 CAPSULE_SCOPES = {
@@ -687,6 +803,7 @@ CAPSULE_SCOPES = {
     "content_local_removed": ("deletion", "registered_content"),
     "allocation_issued": ("accounting", "request_allocations"),
     "allocation_claim_closed": ("accounting", "request_allocations"),
+    "allocation_claimed": ("accounting", "request_allocations"),
     "original_retention_floor": ("deletion", "retention_policy"),
 }
 
@@ -926,6 +1043,34 @@ class AllocationClaimCloseIntent(JournalModel):
         return self
 
 
+class AllocationClaimIntent(JournalModel):
+    """Keep the complete first claim signed before the covered SQL mutation."""
+
+    kind: Literal["allocation_claim_planned"] = "allocation_claim_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=2, max_length=2)
+    claim: AllocationClaimedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind stable business facts separately from the complete first plan."""
+        if (
+            self.claim.intentHash != "0" * 64
+            or self.bindingSha256 != self.claim.transition_binding()
+            or self.requestBindingSha256 != self.claim.stable_binding()
+            or self.entities
+            != [
+                EntityRef(family="goals", id=self.claim.goalId),
+                EntityRef(family="request_allocations", id=self.claim.allocationId),
+            ]
+        ):
+            raise ValueError("journal_invalid_allocation_claim_intent")
+        return self
+
+
 class JournalRecord(JournalModel):
     """Chain a custody append to its verified producer and exact transaction."""
 
@@ -951,6 +1096,7 @@ class JournalRecord(JournalModel):
         | AllocationPlanIntent
         | OriginalRetentionFloorIntent
         | AllocationClaimCloseIntent
+        | AllocationClaimIntent
     )
 
     @model_validator(mode="after")
@@ -983,6 +1129,7 @@ class JournalRecord(JournalModel):
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
+                    AllocationClaimIntent,
                 ),
             )
             or self.data.transactionId != self.transactionId
@@ -1012,6 +1159,11 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.closure.allocationId
             ):
                 raise ValueError("journal_invalid_allocation_close_transaction")
+        elif self.phase == "intent" and isinstance(self.data, AllocationClaimIntent):
+            if self.transactionId != allocation_claim_transaction_id(
+                self.authorityRef, self.data.claim.allocationId
+            ):
+                raise ValueError("journal_invalid_allocation_claim_transaction")
         elif self.phase == "commit":
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
@@ -1021,7 +1173,8 @@ class JournalRecord(JournalModel):
             ):
                 raise ValueError("journal_deletion_entity_mismatch")
             if isinstance(
-                self.data, (AllocationIssuedCapsule, AllocationClaimClosedCapsule)
+                self.data,
+                (AllocationIssuedCapsule, AllocationClaimClosedCapsule, AllocationClaimedCapsule),
             ) and self.entities != [
                 EntityRef(family="goals", id=self.data.goalId),
                 EntityRef(family="request_allocations", id=self.data.allocationId),
@@ -1036,7 +1189,12 @@ class JournalRecord(JournalModel):
                 or not self.entities
                 or (
                     not isinstance(
-                        self.data, (AllocationIssuedCapsule, AllocationClaimClosedCapsule)
+                        self.data,
+                        (
+                            AllocationIssuedCapsule,
+                            AllocationClaimClosedCapsule,
+                            AllocationClaimedCapsule,
+                        ),
                     )
                     and any(entity.family != family for entity in self.entities)
                 )
@@ -1199,6 +1357,54 @@ class AllocationTransactionState(JournalModel):
             requestBindingSha256=self.requestBindingSha256,
             inputs=self.inputs,
             allocationPlan=self.allocationPlan,
+        )
+        return self
+
+
+class ReservedAllocationClaim(JournalModel):
+    """Return the independently pinned first claim and its exact receipt."""
+
+    kind: Literal["allocation_claim_reserved"] = "allocation_claim_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    claim: AllocationClaimedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require both retry identity and full first-plan receipt binding."""
+        receipt = self.intentReceipt
+        if (
+            self.claim.intentHash != "0" * 64
+            or receipt.phase != "intent"
+            or receipt.bindingSha256 != self.claim.transition_binding()
+            or self.requestBindingSha256 != self.claim.stable_binding()
+            or receipt.transactionId
+            != allocation_claim_transaction_id(receipt.authorityRef, self.claim.allocationId)
+        ):
+            raise ValueError("journal_invalid_allocation_claim_receipt")
+        return self
+
+
+class AllocationClaimTransactionState(JournalModel):
+    """Expose first claim state without changing historical transaction wire shapes."""
+
+    kind: Literal["allocation_claim_transaction"] = "allocation_claim_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    claim: AllocationClaimedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Retain lifecycle checks and the full first-plan receipt binding."""
+        TransactionState.model_validate(
+            self.model_dump(exclude={"kind", "requestBindingSha256", "claim"})
+        )
+        ReservedAllocationClaim(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            claim=self.claim,
         )
         return self
 
@@ -1417,6 +1623,27 @@ class SignedAllocationCloseRequest(JournalModel):
     signature: str
 
 
+class ReserveAllocationClaimRpcRequest(JournalModel):
+    """Select only the first-claim operation without extending historical requests."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_allocation_claim"]
+    claimRequest: AllocationClaimIntentRequest
+
+
+class SignedAllocationClaimRequest(JournalModel):
+    """Authenticate one closed first-claim proposal under current producer authority."""
+
+    request: ReserveAllocationClaimRpcRequest
+    signature: str
+
+
 class RpcResponse(JournalModel):
     """Authenticate a finite result/error to its exact canonical request hash."""
 
@@ -1432,6 +1659,8 @@ class RpcResponse(JournalModel):
         | CollectionTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
+        | ReservedAllocationClaim
+        | AllocationClaimTransactionState
         | None
     ) = None
     error: ErrorCode | None = None
@@ -1702,6 +1931,8 @@ class JournalClient:
         | CollectionTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
+        | ReservedAllocationClaim
+        | AllocationClaimTransactionState
     ):
         if self._closed:
             raise ServiceFault("journal_unavailable")
@@ -1724,6 +1955,7 @@ class JournalClient:
                 | ReserveAllocationPlanRpcRequest
                 | ReserveRetentionFloorRpcRequest
                 | ReserveAllocationCloseRpcRequest
+                | ReserveAllocationClaimRpcRequest
             )
             if operation == "reserve_collection_plan":
                 request = ReserveCollectionPlanRpcRequest.model_validate(value)
@@ -1733,6 +1965,8 @@ class JournalClient:
                 request = ReserveRetentionFloorRpcRequest.model_validate(value)
             elif operation == "reserve_allocation_close":
                 request = ReserveAllocationCloseRpcRequest.model_validate(value)
+            elif operation == "reserve_allocation_claim":
+                request = ReserveAllocationClaimRpcRequest.model_validate(value)
             else:
                 request = RpcRequest.model_validate(value)
             parent = os.stat(Path(profile.socketPath).parent, follow_symlinks=False)
@@ -1752,6 +1986,7 @@ class JournalClient:
                 | SignedAllocationPlanRequest
                 | SignedRetentionFloorRequest
                 | SignedAllocationCloseRequest
+                | SignedAllocationClaimRequest
             )
             if isinstance(request, ReserveCollectionPlanRpcRequest):
                 envelope = SignedCollectionPlanRequest(
@@ -1767,6 +2002,10 @@ class JournalClient:
                 )
             elif isinstance(request, ReserveAllocationCloseRpcRequest):
                 envelope = SignedAllocationCloseRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveAllocationClaimRpcRequest):
+                envelope = SignedAllocationClaimRequest(
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
             else:
@@ -1794,12 +2033,20 @@ class JournalClient:
             if isinstance(result, AppendReceipt):
                 _receipt(profile, result)
             elif isinstance(
-                result, (TransactionState, CollectionTransactionState, AllocationTransactionState)
+                result,
+                (
+                    TransactionState,
+                    CollectionTransactionState,
+                    AllocationTransactionState,
+                    AllocationClaimTransactionState,
+                ),
             ):
                 _receipt(profile, result.intentReceipt)
                 if result.terminalReceipt is not None:
                     _receipt(profile, result.terminalReceipt)
-            elif isinstance(result, (ReservedCollectionPlan, ReservedAllocationPlan)):
+            elif isinstance(
+                result, (ReservedCollectionPlan, ReservedAllocationPlan, ReservedAllocationClaim)
+            ):
                 _receipt(profile, result.intentReceipt)
             elif isinstance(result, JournalCheckpoint):
                 if not isinstance(request, RpcRequest):
@@ -1908,6 +2155,24 @@ class JournalClient:
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 
+    def reserve_allocation_claim(
+        self, request: AllocationClaimIntentRequest
+    ) -> ReservedAllocationClaim:
+        """Recover the first claim plan instead of refreshing its time on retry."""
+        request = AllocationClaimIntentRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != allocation_claim_transaction_id(
+            profile.authorityRef, request.claim.allocationId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_allocation_claim", claimRequest=request.model_dump())
+        if not isinstance(result, ReservedAllocationClaim) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.requestBindingSha256 != request.claim.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
     def commit_intent(self, receipt: AppendReceipt, capsule: TransitionCapsule) -> AppendReceipt:
         """Publish typed terminal evidence before dependent success or external effects."""
         receipt = AppendReceipt.model_validate(receipt.model_dump())
@@ -1929,12 +2194,23 @@ class JournalClient:
 
     def read_transaction(
         self, transaction_id: str
-    ) -> TransactionState | CollectionTransactionState | AllocationTransactionState:
+    ) -> (
+        TransactionState
+        | CollectionTransactionState
+        | AllocationTransactionState
+        | AllocationClaimTransactionState
+    ):
         """Recover an existing receipt without repeating a business mutation."""
         result = self._rpc("transaction", transactionId=transaction_id)
         if (
             not isinstance(
-                result, (TransactionState, CollectionTransactionState, AllocationTransactionState)
+                result,
+                (
+                    TransactionState,
+                    CollectionTransactionState,
+                    AllocationTransactionState,
+                    AllocationClaimTransactionState,
+                ),
             )
             or result.intentReceipt.transactionId != transaction_id
         ):

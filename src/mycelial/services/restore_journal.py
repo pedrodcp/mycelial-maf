@@ -20,6 +20,8 @@ from mycelial.services.recovery_journal import (
     RECORD_DOMAIN,
     AllocationClaimClosedCapsule,
     AllocationClaimCloseIntent,
+    AllocationClaimedCapsule,
+    AllocationClaimIntent,
     AllocationIssuedCapsule,
     AllocationPlanIntent,
     AuthorityRef,
@@ -33,11 +35,14 @@ from mycelial.services.recovery_journal import (
     OriginalRetentionFloorIntent,
     SignedRecord,
     allocation_capsule,
+    allocation_claim_transaction_id,
+    allocation_close_transaction_id,
     allocation_transaction_id,
     canonical,
     collection_capsule,
     digest,
     protected_json,
+    validate_allocation_claim_issue,
     validate_allocation_close_issue,
     verify,
 )
@@ -111,6 +116,12 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
         if capsule != planned.closure.model_copy(update={"intentHash": intent.recordHash}):
             raise ServiceFault("restore_journal_unavailable")
     elif isinstance(capsule, AllocationClaimClosedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+
+    if isinstance(planned, AllocationClaimIntent):
+        if capsule != planned.claim.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, AllocationClaimedCapsule):
         raise ServiceFault("restore_journal_unavailable")
 
 
@@ -200,6 +211,7 @@ def _read(
                             AllocationPlanIntent,
                             OriginalRetentionFloorIntent,
                             AllocationClaimCloseIntent,
+                            AllocationClaimIntent,
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
@@ -220,6 +232,30 @@ def _read(
                         ):
                             raise ServiceFault("restore_journal_unavailable")
                         validate_allocation_close_issue(closure, issue.record.data)
+                    if isinstance(record.data, AllocationClaimIntent):
+                        claim = record.data.claim
+                        issue_id = allocation_transaction_id(
+                            authority, claim.goalId, claim.requesterAgentId, claim.requestId
+                        )
+                        issue = terminals.get(issue_id)
+                        issue_intent = intents.get(issue_id)
+                        if (
+                            issue is None
+                            or issue_intent is None
+                            or not isinstance(issue_intent.record.data, AllocationPlanIntent)
+                            or not isinstance(issue.record.data, AllocationIssuedCapsule)
+                            or issue.record.producerServiceId != record.producerServiceId
+                            or issue.record.producerKeyId != record.producerKeyId
+                            or allocation_close_transaction_id(authority, claim.allocationId)
+                            in intents
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        validate_allocation_claim_issue(claim, issue.record.data)
+                    if isinstance(record.data, AllocationClaimCloseIntent) and (
+                        allocation_claim_transaction_id(authority, record.data.closure.allocationId)
+                        in intents
+                    ):
+                        raise ServiceFault("restore_journal_unavailable")
                     intents[record.transactionId] = signed
                 else:
                     intent = intents.get(record.transactionId)
