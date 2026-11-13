@@ -78,12 +78,18 @@
     "behavior": "Full spool denies new intents, preserves unresolved receipts across restart and permits every accepted terminal commit"
   },
   "coordinatorCapture": {
-    "status": "actual missing-guard red confirmed; implementation in progress",
+    "status": "passed; coordinator acquisition only, no completeness coverage",
     "setupFailure": "31-source-capture-fixture-time-red.xml",
     "setupReason": "Read PostgreSQL -infinity via timestamp loader; fixture now explicitly casts timestamp to text",
     "red": "31-source-capture-guard-red.xml",
     "redLog": "31-source-capture-guard-red.log",
     "redSeconds": 45.24,
-    "redReason": "Configured custodian unavailable but old acquire returned acquired/fenced true and generation1"
+    "redReason": "Configured custodian unavailable but old acquire returned acquired/fenced true and generation1",
+    "green": "31-source-capture-green.xml",
+    "greenLog": "31-source-capture-green.log",
+    "passed": 1,
+    "greenSeconds": 48.71,
+    "sourceSchema": "0034_recovery_capture",
+    "behavior": "Unavailable custody denies source change; successful generation SQL plus relay commits before independent terminal and usable lease"
   }
 }
