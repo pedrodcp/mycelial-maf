@@ -39,3 +39,13 @@ plus frozen catalogue compatibility (one case, 1.71s). Only this coherent candid
 was installed and built in Linux; unfinished v39 migrations were excluded.
 Raw logs/XML are in `evidence/31/`. Local component evidence establishes none of
 the later workload/sandbox/reference-host release gates. No whole-ticket pass.
+
+The next installed characterization passes on frozen v39 (one selected case,
+91.23s): observe the independently signed pending first plan while allocation SQL
+is blocked, kill the exact source container before releasing its SQL gate, observe
+the backend and allocation/relay disappear and the goal record roll back exactly,
+then retry the unchanged binding. The first identity, issuance clock and record
+hash survive; one charge commits and a further fresh process replays without any
+additional quota charge. Separate parameterized authority fixtures prevent a new
+journal from replacing another case's enrolled profile. No production correction
+was needed for this characterization; it is not presented as a new red/green.

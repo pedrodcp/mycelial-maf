@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -59,6 +61,12 @@ def identity(source):
 peer=identity(value['peerIdentity'])
 owner=identity(value['ownerIdentity'])
 try:
+    if value.get('gated'):
+        # Bound genuine fixture SQL gate waits, without mocking membership or custody.
+        with pools.ordinary.connect() as connection:
+            connection.exec_driver_sql("SET SESSION lock_timeout='15s'")
+            connection.exec_driver_sql("SET SESSION statement_timeout='20s'")
+            connection.commit()
     issued=allocations.allocate(peer,rfc8785.dumps({'binding':value['binding']}))
     goal=UUID(value['binding']['rootGoalRef']['goalId'])
     print(json.dumps({'allocation':issued,'goal':goals.read(owner,goal),
@@ -134,13 +142,10 @@ def source_network_profile(
         journal._run("volume", "rm", volume, check=False)
 
 
-def allocate_as_producer(
-    journal: RecoveryJournalFixture,
-    source_volume: str,
-    network_volume: str,
-    request: dict[str, Any],
-) -> dict[str, Any]:
-    """Use public LiveAuthority with real HTTPS/token calls outside allocation SQL locks."""
+def _allocation_arguments(
+    journal: RecoveryJournalFixture, source_volume: str, network_volume: str
+) -> list[str]:
+    """Use an identical producer sandbox for normal and interruptible source calls."""
     named = dict(
         zip(
             ("custodian", "anchors", "socket", "producer", "reader", "intruder"),
@@ -148,7 +153,7 @@ def allocate_as_producer(
             strict=True,
         )
     )
-    result = journal._run(
+    return [
         "run",
         "--rm",
         "--interactive",
@@ -183,6 +188,18 @@ def allocate_as_producer(
         "-I",
         "-c",
         _ALLOCATE,
+    ]
+
+
+def allocate_as_producer(
+    journal: RecoveryJournalFixture,
+    source_volume: str,
+    network_volume: str,
+    request: dict[str, Any],
+) -> dict[str, Any]:
+    """Use public LiveAuthority with real HTTPS/token calls outside allocation SQL locks."""
+    result = journal._run(
+        *_allocation_arguments(journal, source_volume, network_volume),
         content=json.dumps(request),
         check=False,
     )
@@ -194,3 +211,51 @@ def allocate_as_producer(
     if not isinstance(value, dict):
         raise RuntimeError("accounting_fixture_invalid_response")
     return value
+
+
+@dataclass
+class AllocationActor:
+    """Own one exact disposable producer container; never stop authority or custody."""
+
+    journal: RecoveryJournalFixture
+    name: str
+    process: subprocess.Popen[str]
+
+    def kill(self) -> None:
+        """Kill before unlocking SQL, so this process cannot issue COMMIT afterwards."""
+        self.journal._run("rm", "--force", self.name, check=False)
+        try:
+            self.process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.communicate(timeout=5)
+
+
+@contextmanager
+def allocation_actor(
+    journal: RecoveryJournalFixture,
+    source_volume: str,
+    network_volume: str,
+    request: dict[str, Any],
+) -> Iterator[AllocationActor]:
+    """Start a genuine interruptible public allocation call with protected source credentials."""
+    name = "mycelial-accounting-actor-" + uuid4().hex
+    arguments = _allocation_arguments(journal, source_volume, network_volume)
+    arguments[1:1] = ["--name", name]
+    process = subprocess.Popen(
+        [journal.engine, *arguments],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    actor = AllocationActor(journal, name, process)
+    try:
+        if process.stdin is None:
+            raise RuntimeError("accounting_fixture_missing_pipe")
+        process.stdin.write(json.dumps(request))
+        process.stdin.close()
+        process.stdin = None
+        yield actor
+    finally:
+        actor.kill()

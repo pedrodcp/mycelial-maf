@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items / 1 deselected / 1 selected
+
+tests/integration/test_recovery_accounting_postgres.py::test_first_allocation_plan_survives_source_crash_before_commit[accounting-crash] PASSED [100%]
+
+--------- generated xml file: /tmp/31-accounting-first-plan-crash.xml ----------
+================== 1 passed, 1 deselected in 91.23s (0:01:31) ==================
