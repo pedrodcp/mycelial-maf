@@ -145,5 +145,28 @@
     "seconds": 1.26,
     "command": ".venv/bin/python -m pytest tests/test_restore_catalog_compatibility.py -v --tb=short --no-showlocals --junitxml=/private/tmp/31-native-catalog-compatibility.xml",
     "behavior": "Exact recognized v33/v34 schema/table-set pairs parse closed fixture; mismatched/unknown pair denied"
+  },
+  "v34QuarantineRegression": {
+    "status": "passed after source snapshot fixture correction; no runtime change",
+    "junit": "31-v34-quarantine-complete.xml",
+    "log": "31-v34-quarantine-complete.log",
+    "passed": 3,
+    "seconds": 60.4,
+    "preservedFixtureFailure": "31-v34-quarantine-fixture-revision-red.xml",
+    "fixtureCorrection": "Expected full source capacity captured after this test own update, including current monotonic revision; no counter reset or ignored fields"
+  },
+  "journalRecordPages": {
+    "status": "actual missing SDK API red confirmed; implementation in progress",
+    "red": "31-journal-record-pages-red.xml",
+    "redLog": "31-journal-record-pages-red.log",
+    "seconds": 3.47,
+    "redReason": "Real installed JournalClient lacks iter_records after independent intent and commit are retained"
+  },
+  "operatorRevocation": {
+    "status": "actual missing scoped SDK interface red confirmed; source and typed protocol implementation pending",
+    "red": "31-operator-revocation-red.xml",
+    "redLog": "31-operator-revocation-red.log",
+    "seconds": 4.67,
+    "redReason": "Existing real revoke_identity SDK rejects recovery_journal_profile keyword before mutation"
   }
 }

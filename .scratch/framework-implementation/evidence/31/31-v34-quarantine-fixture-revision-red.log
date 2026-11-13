@@ -1,0 +1,46 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for table control_records'}
+SQL_DIAGNOSTIC {'state': '42P01', 'table': None, 'column': None, 'constraint': None, 'message': 'relation "payload.broker_actions" does not exist'}
+PASSED
+tests/integration/test_quarantine_restore_postgres.py::test_wrong_signed_plaintext_digest_cannot_commit_quarantine PASSED
+tests/integration/test_quarantine_restore_postgres.py::test_lost_restore_reply_is_recovered_by_reader_only_status FAILED
+QUALIFICATION FAILURE: tests/integration/test_quarantine_restore_postgres.py::test_lost_restore_reply_is_recovered_by_reader_only_status
+tests/integration/test_quarantine_restore_postgres.py:689: in test_lost_restore_reply_is_recovered_by_reader_only_status
+    assert capacity == {
+E   AssertionError: assert {'pending': 0...n': True, ...} == {'singleton':...rved': 2, ...}
+E     
+E     Omitting 4 identical items, use -vv to show
+E     Differing items:
+E     {'revision': 3} != {'revision': 1}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       {...
+E     
+E     ...Full output truncated, use '-vv' to show
+
+
+=================================== FAILURES ===================================
+__________ test_lost_restore_reply_is_recovered_by_reader_only_status __________
+tests/integration/test_quarantine_restore_postgres.py:689: in test_lost_restore_reply_is_recovered_by_reader_only_status
+    assert capacity == {
+E   AssertionError: assert {'pending': 0...n': True, ...} == {'singleton':...rved': 2, ...}
+E     
+E     Omitting 4 identical items, use -vv to show
+E     Differing items:
+E     {'revision': 3} != {'revision': 1}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       {...
+E     
+E     ...Full output truncated, use '-vv' to show
+---------- generated xml file: /tmp/31-v34-quarantine-regression.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_quarantine_restore_postgres.py::test_lost_restore_reply_is_recovered_by_reader_only_status
+==================== 1 failed, 2 passed in 62.21s (0:01:02) ====================

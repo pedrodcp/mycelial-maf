@@ -520,6 +520,9 @@ def test_lost_restore_reply_is_recovered_by_reader_only_status(
                 "WHERE singleton"
             )
         )
+        source_capacity = dict(
+            connection.execute(text("SELECT * FROM control.work_capacity")).mappings().one()
+        )
         connection.execute(
             text(
                 "INSERT INTO control.broker_actions(action_id,job_id,task_id,operation_id,"
@@ -686,13 +689,7 @@ def test_lost_restore_reply_is_recovered_by_reader_only_status(
                     .scalars()
                     .all()
                 )
-            assert capacity == {
-                "singleton": True,
-                "pending": 0,
-                "running": 2,
-                "return_reserved": 2,
-                "revision": 1,
-            }
+            assert capacity == source_capacity
             preserved = next(row for row in actions if row["action_id"] == str(action))
             assert preserved["claim_id"] == str(claim) and preserved["state"] == "uncertain"
             # Status observes durable quarantine only; a lost reply grants no
