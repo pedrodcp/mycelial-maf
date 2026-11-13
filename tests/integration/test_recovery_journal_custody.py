@@ -1,0 +1,155 @@
+"""Qualify independent signed intent custody without claiming source capture coverage."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import platform
+import secrets
+from collections.abc import Iterator
+from typing import Any
+from uuid import uuid4
+
+import pytest
+import rfc8785
+
+from tools.recovery_journal_fixture import RecoveryJournalFixture
+
+pytestmark = [
+    pytest.mark.acceptance("A55", "A77", "A82"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_RECOVERY_JOURNAL_INTEGRATION") != "1"
+        or platform.system() != "Linux",
+        reason="requires installed journal SDK and real distinct-UID Unix-socket custody",
+    ),
+]
+
+
+@pytest.fixture
+def journal() -> Iterator[RecoveryJournalFixture]:
+    """Provision genuine independent volumes and process UIDs before the feature import."""
+    fixture = RecoveryJournalFixture.start()
+    try:
+        yield fixture
+    finally:
+        fixture.close()
+
+
+def test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart(
+    journal: RecoveryJournalFixture,
+) -> None:
+    """Durable receipts are evidence, never coverage or a grant to execute fresh work."""
+    from mycelial.services.recovery_journal import EntityRef, FenceCapsule, IntentRequest
+
+    journal.start_custodian()
+    assert journal.cannot_read_custody(role="producer")
+    assert journal.cannot_read_custody(role="reader")
+    first_holder, second_holder = str(uuid4()), str(uuid4())
+    first_transition: dict[str, Any] = {
+        "kind": "coordinator_fenced",
+        "beforeGeneration": 0,
+        "afterGeneration": 1,
+        "holderId": first_holder,
+    }
+    second_transition: dict[str, Any] = {
+        "kind": "coordinator_fenced",
+        "beforeGeneration": 1,
+        "afterGeneration": 2,
+        "holderId": second_holder,
+    }
+    first = IntentRequest(
+        transactionId=str(uuid4()),
+        bindingSha256=hashlib.sha256(rfc8785.dumps(first_transition)).hexdigest(),
+        scopes=["fencing"],
+        entities=[EntityRef(family="coordinator", id=journal.authority_id)],
+    )
+    second = IntentRequest(
+        transactionId=str(uuid4()),
+        bindingSha256=hashlib.sha256(rfc8785.dumps(second_transition)).hexdigest(),
+        scopes=["fencing"],
+        entities=[EntityRef(family="coordinator", id=journal.authority_id)],
+    )
+    first_request = first.model_dump(mode="json", by_alias=True)
+    second_request = second.model_dump(mode="json", by_alias=True)
+    first_receipt = journal.sdk("reserve", request=first_request)
+    assert first_receipt["phase"] == "intent"
+    assert first_receipt["transactionId"] == first_request["transactionId"]
+    assert first_receipt["authorityRef"] == {"kind": "agent", "id": journal.authority_id}
+    assert first_receipt["streamId"] == journal.stream_id
+    assert first_receipt["epoch"] == 1
+    assert first_receipt["keyId"] == "journal-record-1"
+    journal.restart_custodian()
+    pending = journal.sdk("transaction", transactionId=first_request["transactionId"])
+    assert pending["state"] == "pending"
+    assert pending["intentReceipt"] == first_receipt
+    assert pending["terminalReceipt"] is None
+    assert journal.sdk("reserve", request=first_request) == first_receipt
+    changed = {**first_request, "bindingSha256": "f" * 64}
+    assert journal.sdk("reserve", request=changed) == {"error": "journal_conflict"}
+    # This process has the same synthetic producer key and connect-group access.
+    # Its genuine kernel peer UID differs, so the server must still deny it.
+    assert journal.sdk("reserve", request=first_request, role="intruder") == {
+        "error": "journal_identity_mismatch"
+    }
+    second_receipt = journal.sdk("reserve", request=second_request)
+    second_capsule = FenceCapsule(
+        intentHash=second_receipt["recordHash"],
+        **second_transition,
+    ).model_dump(mode="json", by_alias=True)
+    second_commit = journal.sdk("commit", receipt=second_receipt, capsule=second_capsule)
+    assert second_commit["phase"] == "commit"
+    assert second_commit["sequence"] > second_receipt["sequence"] > first_receipt["sequence"]
+    incomplete_challenge = secrets.token_hex(32)
+    incomplete = journal.sdk("checkpoint", role="reader", challenge=incomplete_challenge)
+    assert incomplete["challenge"] == incomplete_challenge
+    assert incomplete["headSequence"] == second_commit["sequence"]
+    assert incomplete["headHash"] == second_commit["recordHash"]
+    assert incomplete["completeThrough"] < first_receipt["sequence"]
+    assert incomplete["unresolvedCount"] == 1
+    assert incomplete["keyId"] == "journal-checkpoint-1"
+    first_capsule = FenceCapsule(
+        intentHash=first_receipt["recordHash"],
+        **first_transition,
+    ).model_dump(mode="json", by_alias=True)
+    # A's durable terminal acknowledgement arrives after B's. Journal append
+    # order is not a new claim about source business-revision/effect ordering.
+    first_commit = journal.sdk("commit", receipt=first_receipt, capsule=first_capsule)
+    assert first_commit["phase"] == "commit"
+    assert first_commit["sequence"] > second_commit["sequence"]
+    complete_challenge = secrets.token_hex(32)
+    complete = journal.sdk("checkpoint", role="reader", challenge=complete_challenge)
+    assert complete["challenge"] == complete_challenge
+    assert complete["completeThrough"] == complete["headSequence"] == first_commit["sequence"]
+    assert complete["headHash"] == first_commit["recordHash"]
+    assert complete["unresolvedCount"] == 0
+    assert complete["checkpointRevision"] > incomplete["checkpointRevision"]
+    journal.restart_custodian()
+    assert journal.sdk("commit", receipt=first_receipt, capsule=first_capsule) == first_commit
+    committed = journal.sdk("transaction", transactionId=first_request["transactionId"])
+    assert committed["state"] == "committed"
+    assert committed["intentReceipt"] == first_receipt
+    assert committed["terminalReceipt"] == first_commit
+    assert journal.sdk(
+        "commit", receipt=first_receipt, capsule={**first_capsule, "afterGeneration": 3}
+    ) == {"error": "journal_conflict"}
+    fresh_challenge = secrets.token_hex(32)
+    fresh = journal.sdk("checkpoint", role="reader", challenge=fresh_challenge)
+    assert fresh["challenge"] == fresh_challenge
+    assert fresh["headHash"] == first_commit["recordHash"]
+    assert fresh["headSequence"] == fresh["completeThrough"] == first_commit["sequence"]
+    assert fresh["checkpointRevision"] > complete["checkpointRevision"]
+    assert journal.sdk(
+        "verify_checkpoint",
+        role="reader",
+        checkpoint=complete,
+        challenge=fresh_challenge,
+    ) == {"error": "journal_checkpoint_challenge_mismatch"}
+    for checkpoint in (incomplete, complete, fresh):
+        assert checkpoint["authorityRef"] == {"kind": "agent", "id": journal.authority_id}
+        assert checkpoint["streamId"] == journal.stream_id
+        assert checkpoint["epoch"] == 1
+        assert checkpoint["coverageScopes"] == []
+        assert checkpoint["baselineHash"] is None
+        assert checkpoint["stateRoot"] is None
+    assert journal.cannot_read_custody(role="producer")
+    assert journal.cannot_read_custody(role="reader")

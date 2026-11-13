@@ -1,0 +1,806 @@
+"""Authenticate bounded independent custody without granting source execution authority.
+
+The Unix kernel pins peers; registered Ed25519 keys pin producers and custodians.
+Journal/checkpoint keys and domains are independent of backup signing. Initial
+checkpoints deliberately attest no captured source coverage or reconciled state.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import os
+import socket
+import stat
+import struct
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import TracebackType
+from typing import Annotated, Any, Literal, Self
+
+import rfc8785
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from mycelial.services.settings import ServiceFault, _read_file
+from mycelial.services.wire import decode_body
+
+MAX_SAFE = 2**53 - 1
+MAX_FRAME = 1048576
+MAX_CAPSULE = 1040000
+TERMINAL_RESERVE = MAX_FRAME + 65536
+CHECKPOINT_RESERVE = 65536
+REQUEST_DOMAIN = b"mycelial-recovery-journal-request-v1\x00"
+RESPONSE_DOMAIN = b"mycelial-recovery-journal-response-v1\x00"
+RECORD_DOMAIN = b"mycelial-recovery-journal-record-v1\x00"
+RECEIPT_DOMAIN = b"mycelial-recovery-journal-receipt-v1\x00"
+CHECKPOINT_DOMAIN = b"mycelial-recovery-journal-checkpoint-v1\x00"
+Version = Annotated[int, Field(ge=1, le=1)]
+SafeInt = Annotated[int, Field(ge=0, le=MAX_SAFE)]
+PositiveInt = Annotated[int, Field(ge=1, le=MAX_SAFE)]
+Uuid = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+]
+Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+Scope = Literal[
+    "deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"
+]
+ErrorCode = Literal[
+    "journal_conflict",
+    "journal_identity_mismatch",
+    "journal_unavailable",
+    "journal_capacity_exceeded",
+    "journal_invalid_request",
+    "journal_epoch_mismatch",
+    "journal_checkpoint_challenge_mismatch",
+    "journal_not_found",
+    "journal_forbidden",
+]
+
+
+class JournalModel(BaseModel):
+    """Reject unknown fields, coercion and changes after validation."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class AuthorityRef(JournalModel):
+    """Name one independently registered framework authority."""
+
+    kind: Literal["agent", "network", "identity"]
+    id: Uuid
+
+
+class KeyRegistration(JournalModel):
+    """Retain historical keys without allowing fresh revoked writes."""
+
+    keyId: KeyId
+    publicKey: str = Field(min_length=44, max_length=44)
+    state: Literal["active", "retired", "revoked"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require canonical raw Ed25519 public-key encoding."""
+        _public_key(self.publicKey)
+        return self
+
+
+class SourceRegistration(JournalModel):
+    """Pin the exact kernel UID, service identity and signing key."""
+
+    serviceId: Uuid
+    uid: int = Field(ge=0, le=2147483647)
+    keyId: KeyId
+    publicKey: str = Field(min_length=44, max_length=44)
+    role: Literal["producer", "reader"]
+    scopes: list[Scope] = Field(min_length=1, max_length=8)
+    state: Literal["active", "retired", "revoked"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep keys and explicit scopes canonical."""
+        _public_key(self.publicKey)
+        if self.scopes != sorted(set(self.scopes)):
+            raise ValueError("journal_scopes_not_canonical")
+        return self
+
+
+class AuthorityRegistration(JournalModel):
+    """Pin epochs and independent custody/checkpoint keys outside source storage."""
+
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    activeEpoch: PositiveInt
+    recordKeys: list[KeyRegistration] = Field(min_length=1, max_length=64)
+    checkpointKeys: list[KeyRegistration] = Field(min_length=1, max_length=64)
+    sources: list[SourceRegistration] = Field(min_length=1, max_length=1024)
+    minimumCheckpointRevision: SafeInt
+    minimumHeadSequence: SafeInt
+    minimumHeadHash: Digest
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Forbid interchangeable producer, record and checkpoint identities."""
+        keys: list[KeyRegistration | SourceRegistration] = [
+            *self.recordKeys,
+            *self.checkpointKeys,
+            *self.sources,
+        ]
+        if len({k.keyId for k in keys}) != len(keys) or len({k.publicKey for k in keys}) != len(
+            keys
+        ):
+            raise ValueError("journal_key_role_reuse")
+        return self
+
+
+class OperatorRegistry(JournalModel):
+    """Supply live operator trust independently of archive signer registration."""
+
+    version: Version
+    registryRevision: PositiveInt
+    authorities: list[AuthorityRegistration] = Field(min_length=1, max_length=1024)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep authority/stream lookup unambiguous."""
+        if len({(a.authorityRef.kind, a.authorityRef.id) for a in self.authorities}) != len(
+            self.authorities
+        ):
+            raise ValueError("journal_duplicate_authority")
+        if len({a.streamId for a in self.authorities}) != len(self.authorities):
+            raise ValueError("journal_duplicate_stream")
+        return self
+
+
+class CustodianSettings(JournalModel):
+    """Bound independent private storage and its protected local listener."""
+
+    version: Version
+    socketPath: str = Field(min_length=1, max_length=100)
+    custodianUid: int = Field(ge=0, le=2147483647)
+    socketGroup: int = Field(ge=0, le=2147483647)
+    storageDirectory: str = Field(min_length=1, max_length=4096)
+    anchorDirectory: str = Field(min_length=1, max_length=4096)
+    registryFile: str = Field(min_length=1, max_length=4096)
+    recordKeyFile: str = Field(min_length=1, max_length=4096)
+    recordKeyId: KeyId
+    checkpointKeyFile: str = Field(min_length=1, max_length=4096)
+    checkpointKeyId: KeyId
+    totalBytes: int = Field(ge=TERMINAL_RESERVE * 2, le=MAX_SAFE)
+    segmentBytes: int = Field(ge=MAX_FRAME, le=134217728)
+    maximumConnections: int = Field(ge=1, le=64)
+    requestSeconds: int = Field(ge=1, le=60)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Separate current anchors, segments, keys, registry and socket paths."""
+        values = (
+            self.socketPath,
+            self.storageDirectory,
+            self.anchorDirectory,
+            self.registryFile,
+            self.recordKeyFile,
+            self.checkpointKeyFile,
+        )
+        if any(not Path(v).is_absolute() or "\x00" in v for v in values):
+            raise ValueError("journal_absolute_paths_required")
+        store, anchor = Path(self.storageDirectory).resolve(), Path(self.anchorDirectory).resolve()
+        if store.is_relative_to(anchor) or anchor.is_relative_to(store):
+            raise ValueError("journal_anchor_not_independent")
+        for value in (
+            self.socketPath,
+            self.registryFile,
+            self.recordKeyFile,
+            self.checkpointKeyFile,
+        ):
+            path = Path(value).resolve()
+            if path.is_relative_to(store) or path.is_relative_to(anchor):
+                raise ValueError("journal_custody_overlap")
+        if self.recordKeyFile == self.checkpointKeyFile or self.recordKeyId == self.checkpointKeyId:
+            raise ValueError("journal_key_role_reuse")
+        if self.segmentBytes > self.totalBytes:
+            raise ValueError("journal_segment_exceeds_budget")
+        return self
+
+
+class ClientProfile(JournalModel):
+    """Select independently protected current custody trust, never archive paths."""
+
+    version: Version
+    socketPath: str = Field(min_length=1, max_length=100)
+    custodianUid: int = Field(ge=0, le=2147483647)
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    signingKeyFile: str = Field(min_length=1, max_length=4096)
+    recordKeys: list[KeyRegistration] = Field(min_length=1, max_length=64)
+    checkpointKeys: list[KeyRegistration] = Field(min_length=1, max_length=64)
+    minimumCheckpointRevision: SafeInt
+    minimumHeadSequence: SafeInt
+    minimumHeadHash: Digest
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject relative paths and key-role substitution."""
+        if not Path(self.socketPath).is_absolute() or not Path(self.signingKeyFile).is_absolute():
+            raise ValueError("journal_absolute_paths_required")
+        keys = [*self.recordKeys, *self.checkpointKeys]
+        if len({k.keyId for k in keys}) != len(keys) or len({k.publicKey for k in keys}) != len(
+            keys
+        ):
+            raise ValueError("journal_key_role_reuse")
+        return self
+
+
+class EntityRef(JournalModel):
+    """Name a supported control entity, never a table or executable path."""
+
+    family: Literal["coordinator"]
+    id: Uuid
+
+
+class IntentRequest(JournalModel):
+    """Reserve a stable transaction before covered source mutation."""
+
+    transactionId: Uuid
+    bindingSha256: Digest
+    scopes: list[Literal["fencing"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject duplicate entity bindings and oversized reservation input."""
+        if len({(e.family, e.id) for e in self.entities}) != len(self.entities):
+            raise ValueError("journal_duplicate_entity")
+        if len(canonical(self)) > 32768:
+            raise ValueError("journal_intent_too_large")
+        return self
+
+
+class FenceCapsule(JournalModel):
+    """Carry one typed source transition without claiming global capture coverage."""
+
+    kind: Literal["coordinator_fenced"]
+    intentHash: Digest
+    beforeGeneration: SafeInt
+    afterGeneration: PositiveInt
+    holderId: Uuid
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep business generations increasing and JSON safe."""
+        if self.afterGeneration <= self.beforeGeneration:
+            raise ValueError("journal_generation_not_increasing")
+        return self
+
+    def transition_binding(self) -> str:
+        """Hash the transition separately from its later intent transport link."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class EpochOpenData(JournalModel):
+    """Open a registered epoch without inventing a source baseline."""
+
+    kind: Literal["epoch_open"] = "epoch_open"
+    registryRevision: PositiveInt
+
+
+class JournalRecord(JournalModel):
+    """Chain a custody append to its verified producer and exact transaction."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    sequence: PositiveInt
+    previousHash: Digest
+    keyId: KeyId
+    transactionId: Uuid | None
+    producerServiceId: Uuid | None
+    producerKeyId: KeyId | None
+    phase: Literal["epoch_open", "intent", "commit"]
+    scopes: list[Scope] = Field(max_length=8)
+    entities: list[EntityRef] = Field(max_length=64)
+    bindingSha256: Digest
+    data: EpochOpenData | IntentRequest | FenceCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject inconsistent phase, data, producer and transaction identities."""
+        if self.scopes != sorted(set(self.scopes)):
+            raise ValueError("journal_scopes_not_canonical")
+        if self.phase == "epoch_open":
+            if (
+                not isinstance(self.data, EpochOpenData)
+                or self.transactionId is not None
+                or self.producerServiceId is not None
+                or self.producerKeyId is not None
+                or self.scopes
+                or self.entities
+            ):
+                raise ValueError("journal_invalid_epoch_open")
+        elif (
+            self.transactionId is None
+            or self.producerServiceId is None
+            or self.producerKeyId is None
+        ):
+            raise ValueError("journal_missing_producer")
+        elif self.phase == "intent" and (
+            not isinstance(self.data, IntentRequest)
+            or self.data.transactionId != self.transactionId
+            or self.data.bindingSha256 != self.bindingSha256
+            or self.data.scopes != self.scopes
+            or self.data.entities != self.entities
+        ):
+            raise ValueError("journal_invalid_intent")
+        elif self.phase == "commit" and not isinstance(self.data, FenceCapsule):
+            raise ValueError("journal_invalid_commit")
+        if len(canonical(self)) > MAX_CAPSULE:
+            raise ValueError("journal_record_too_large")
+        return self
+
+
+class SignedRecord(JournalModel):
+    """Retain the signed record and its domain-separated canonical chain hash."""
+
+    record: JournalRecord
+    signature: str
+    recordHash: Digest
+
+
+class AppendReceipt(JournalModel):
+    """Authenticate durable custody; a receipt grants no business permission."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    transactionId: Uuid
+    phase: Literal["intent", "commit"]
+    sequence: PositiveInt
+    recordHash: Digest
+    bindingSha256: Digest
+    keyId: KeyId
+    signature: str = ""
+
+
+class TransactionState(JournalModel):
+    """Keep unresolved custody explicit across caller and server restarts."""
+
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require exact matching terminal evidence for committed transactions."""
+        if self.intentReceipt.phase != "intent" or (
+            (self.state == "pending") != (self.terminalReceipt is None)
+        ):
+            raise ValueError("journal_invalid_transaction_state")
+        terminal = self.terminalReceipt
+        if terminal is not None and (
+            terminal.phase != "commit"
+            or terminal.transactionId != self.intentReceipt.transactionId
+            or terminal.bindingSha256 != self.intentReceipt.bindingSha256
+            or terminal.authorityRef != self.intentReceipt.authorityRef
+            or terminal.streamId != self.intentReceipt.streamId
+            or terminal.epoch != self.intentReceipt.epoch
+            or terminal.sequence <= self.intentReceipt.sequence
+        ):
+            raise ValueError("journal_invalid_terminal_receipt")
+        return self
+
+
+class JournalCheckpoint(JournalModel):
+    """Attest a challenged mechanical prefix, with no unqualified capture coverage."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    keyId: KeyId
+    checkpointRevision: PositiveInt
+    headSequence: SafeInt
+    headHash: Digest
+    completeThrough: SafeInt
+    coverageScopes: list[Scope] = Field(max_length=0)
+    baselineHash: None = None
+    stateRoot: None = None
+    unresolvedCount: SafeInt
+    previousCheckpointHash: Digest
+    challenge: Digest
+    issuedAt: str = Field(min_length=20, max_length=40)
+    signature: str = ""
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require coherent completeness and explicit UTC issuance."""
+        if self.completeThrough > self.headSequence or self.unresolvedCount > self.headSequence:
+            raise ValueError("journal_invalid_completeness")
+        if datetime.fromisoformat(self.issuedAt).utcoffset() != timedelta(0):
+            raise ValueError("journal_timezone_required")
+        return self
+
+
+class RpcRequest(JournalModel):
+    """Select a fixed operation without caller-asserted UIDs or raw payloads."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve", "commit", "transaction", "checkpoint"]
+    intent: IntentRequest | None = None
+    receipt: AppendReceipt | None = None
+    capsule: FenceCapsule | None = None
+    transactionId: Uuid | None = None
+    challenge: Digest | None = None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject unrelated or missing operation fields."""
+        selected = {
+            name
+            for name in ("intent", "receipt", "capsule", "transactionId", "challenge")
+            if getattr(self, name) is not None
+        }
+        expected = {
+            "reserve": {"intent"},
+            "commit": {"receipt", "capsule"},
+            "transaction": {"transactionId"},
+            "checkpoint": {"challenge"},
+        }
+        if selected != expected[self.operation]:
+            raise ValueError("journal_invalid_operation_fields")
+        return self
+
+
+class SignedRequest(JournalModel):
+    """Bind a request to the independently registered producer/reader key."""
+
+    request: RpcRequest
+    signature: str
+
+
+class RpcResponse(JournalModel):
+    """Authenticate a finite result/error to its exact canonical request hash."""
+
+    version: Version = 1
+    requestHash: Digest
+    keyId: KeyId
+    result: AppendReceipt | TransactionState | JournalCheckpoint | None = None
+    error: ErrorCode | None = None
+    signature: str = ""
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require exactly one typed result or fixed error."""
+        if (self.result is None) == (self.error is None):
+            raise ValueError("journal_invalid_response")
+        return self
+
+
+def canonical(value: BaseModel | dict[str, Any]) -> bytes:
+    """Canonicalize a validated model or explicit internal projection, including nulls."""
+    return rfc8785.dumps(value.model_dump(mode="json") if isinstance(value, BaseModel) else value)
+
+
+def unsigned(value: BaseModel) -> dict[str, Any]:
+    """Keep signature bytes outside their own signing payload."""
+    return value.model_dump(mode="json", exclude={"signature"})
+
+
+def digest(domain: bytes, value: BaseModel | dict[str, Any]) -> str:
+    """Hash exactly the domain-separated canonical bytes authenticated by signatures."""
+    return hashlib.sha256(domain + canonical(value)).hexdigest()
+
+
+def sign(key: Ed25519PrivateKey, domain: bytes, value: BaseModel | dict[str, Any]) -> str:
+    """Sign a journal-specific payload using an independently provisioned key."""
+    return base64.b64encode(key.sign(domain + canonical(value))).decode("ascii")
+
+
+def _public_key(value: str) -> Ed25519PublicKey:
+    content = base64.b64decode(value, validate=True)
+    if len(content) != 32 or base64.b64encode(content).decode("ascii") != value:
+        raise ValueError("journal_invalid_public_key")
+    return Ed25519PublicKey.from_public_bytes(content)
+
+
+def verify(
+    public_key: str, domain: bytes, value: BaseModel | dict[str, Any], signature: str
+) -> None:
+    """Deny wrong-key/domain/encoding signatures without backend exception details."""
+    try:
+        encoded = base64.b64decode(signature, validate=True)
+        if len(encoded) != 64 or base64.b64encode(encoded).decode("ascii") != signature:
+            raise ValueError
+        _public_key(public_key).verify(encoded, domain + canonical(value))
+    except InvalidSignature, ValueError, TypeError:
+        raise ServiceFault("journal_identity_mismatch", 403) from None
+
+
+def protected_json(path: Path, limit: int = MAX_FRAME) -> dict[str, Any]:
+    """Read absolute integrity-protected configuration with duplicate-key rejection."""
+    if not path.is_absolute():
+        raise ServiceFault("journal_invalid_request", 400)
+    return decode_body(_read_file(path, limit, private=False, integrity=True))
+
+
+def read_private_key(path: Path) -> Ed25519PrivateKey:
+    """Load only a current-UID-private canonical raw Ed25519 key."""
+    try:
+        if not path.is_absolute():
+            raise ValueError
+        content = _read_file(path, 256, private=True)
+        raw = base64.b64decode(content, validate=True)
+        if len(raw) != 32 or base64.b64encode(raw) != content:
+            raise ValueError
+        return Ed25519PrivateKey.from_private_bytes(raw)
+    except ValueError, TypeError:
+        raise ServiceFault("journal_identity_mismatch", 403) from None
+
+
+def secure_directory(path: Path) -> int:
+    """Anchor a private current-UID directory without following its final component."""
+    descriptor = -1
+    try:
+        if not path.is_absolute():
+            raise ValueError
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        info = os.fstat(descriptor)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError
+        return descriptor
+    except OSError, ValueError:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise ServiceFault("journal_unavailable") from None
+
+
+def _receive(sock: socket.socket, count: int) -> bytes:
+    result = bytearray()
+    while len(result) < count:
+        chunk = sock.recv(count - len(result))
+        if not chunk:
+            raise ServiceFault("journal_unavailable")
+        result.extend(chunk)
+    return bytes(result)
+
+
+def recv_frame(sock: socket.socket) -> dict[str, Any]:
+    """Reject oversized/truncated framed JSON before allocating its body."""
+    size = struct.unpack("!I", _receive(sock, 4))[0]
+    if not 1 <= size <= MAX_FRAME:
+        raise ServiceFault("journal_invalid_request", 400)
+    return decode_body(_receive(sock, size))
+
+
+def send_frame(sock: socket.socket, value: BaseModel | dict[str, Any]) -> None:
+    """Send one bounded canonical frame; each connection carries one operation."""
+    content = canonical(value)
+    if not 1 <= len(content) <= MAX_FRAME:
+        raise ServiceFault("journal_invalid_request", 400)
+    sock.sendall(struct.pack("!I", len(content)) + content)
+
+
+def peer_credentials(sock: socket.socket) -> tuple[int, int, int]:
+    """Read the actual Linux peer credentials; unsupported platforms fail closed."""
+    option = getattr(socket, "SO_PEERCRED", None)
+    if type(option) is not int:
+        raise ServiceFault("journal_unavailable")
+    pid, uid, gid = struct.unpack(
+        "3i", sock.getsockopt(socket.SOL_SOCKET, option, struct.calcsize("3i"))
+    )
+    return pid, uid, gid
+
+
+def _profile(path: Path) -> ClientProfile:
+    try:
+        profile = ClientProfile.model_validate(protected_json(path, 65536))
+        if profile.custodianUid == os.getuid():
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return profile
+    except ValueError, ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+
+
+def _registered_key(keys: list[KeyRegistration], identifier: str) -> KeyRegistration:
+    key = next((value for value in keys if value.keyId == identifier), None)
+    if key is None or key.state != "active":
+        raise ServiceFault("journal_identity_mismatch", 403)
+    return key
+
+
+def _receipt(profile: ClientProfile, receipt: AppendReceipt) -> None:
+    if (
+        receipt.authorityRef != profile.authorityRef
+        or receipt.streamId != profile.streamId
+        or receipt.epoch != profile.epoch
+    ):
+        raise ServiceFault("journal_identity_mismatch", 403)
+    key = _registered_key(profile.recordKeys, receipt.keyId)
+    verify(key.publicKey, RECEIPT_DOMAIN, unsigned(receipt), receipt.signature)
+
+
+def verify_checkpoint(
+    profile_file: Path, value: dict[str, Any], *, challenge: str
+) -> JournalCheckpoint:
+    """Verify pinned custody and the caller's fresh, unguessable recovery challenge.
+
+    An archive-selected/repeated old challenge is never current evidence. Empty
+    coverage remains empty even when the mechanical prefix happens to be complete.
+    """
+    try:
+        profile = _profile(profile_file)
+        checkpoint = JournalCheckpoint.model_validate(value)
+        key = _registered_key(profile.checkpointKeys, checkpoint.keyId)
+        verify(key.publicKey, CHECKPOINT_DOMAIN, unsigned(checkpoint), checkpoint.signature)
+        if checkpoint.challenge != challenge:
+            raise ServiceFault("journal_checkpoint_challenge_mismatch", 403)
+        if (
+            checkpoint.authorityRef != profile.authorityRef
+            or checkpoint.streamId != profile.streamId
+            or checkpoint.epoch != profile.epoch
+            or checkpoint.checkpointRevision < profile.minimumCheckpointRevision
+            or checkpoint.headSequence < profile.minimumHeadSequence
+            or (
+                checkpoint.headSequence == profile.minimumHeadSequence
+                and checkpoint.headHash != profile.minimumHeadHash
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return checkpoint
+    except ValueError, ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+
+
+class JournalClient:
+    """Expose fixed authenticated custody operations without persistent transport."""
+
+    def __init__(self, profile_file: Path) -> None:
+        """Load public trust and defer private signing-key reads until a call."""
+        _profile(profile_file)
+        self.profile_file = profile_file.resolve()
+        self._closed = False
+
+    def __enter__(self) -> JournalClient:
+        """Own a bounded lifetime, never a source DB or archive credential."""
+        if self._closed:
+            raise ServiceFault("journal_unavailable")
+        return self
+
+    def __exit__(
+        self,
+        exception_type: type[BaseException] | None,
+        exception: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Prevent reusing a completed client lifetime."""
+        self._closed = True
+
+    def _rpc(
+        self, operation: str, **fields: Any
+    ) -> AppendReceipt | TransactionState | JournalCheckpoint:
+        if self._closed:
+            raise ServiceFault("journal_unavailable")
+        try:
+            profile = _profile(self.profile_file)
+            request = RpcRequest.model_validate(
+                {
+                    "version": 1,
+                    "authorityRef": profile.authorityRef.model_dump(),
+                    "streamId": profile.streamId,
+                    "epoch": profile.epoch,
+                    "registryRevision": profile.registryRevision,
+                    "serviceId": profile.serviceId,
+                    "keyId": profile.keyId,
+                    "operation": operation,
+                    **fields,
+                }
+            )
+            parent = os.stat(Path(profile.socketPath).parent, follow_symlinks=False)
+            endpoint = os.stat(profile.socketPath, follow_symlinks=False)
+            if (
+                not stat.S_ISDIR(parent.st_mode)
+                or parent.st_uid != profile.custodianUid
+                or stat.S_IMODE(parent.st_mode) & 0o022
+                or not stat.S_ISSOCK(endpoint.st_mode)
+                or endpoint.st_uid != profile.custodianUid
+            ):
+                raise ServiceFault("journal_identity_mismatch", 403)
+            key = read_private_key(Path(profile.signingKeyFile))
+            envelope = SignedRequest(request=request, signature=sign(key, REQUEST_DOMAIN, request))
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.settimeout(5)
+                connection.connect(profile.socketPath)
+                _, uid, _ = peer_credentials(connection)
+                if uid != profile.custodianUid:
+                    raise ServiceFault("journal_identity_mismatch", 403)
+                send_frame(connection, envelope)
+                response = RpcResponse.model_validate(recv_frame(connection))
+            response_key = _registered_key(profile.recordKeys, response.keyId)
+            verify(response_key.publicKey, RESPONSE_DOMAIN, unsigned(response), response.signature)
+            if response.requestHash != digest(REQUEST_DOMAIN, request):
+                raise ServiceFault("journal_identity_mismatch", 403)
+            if response.error is not None:
+                status = 409 if response.error == "journal_conflict" else 403
+                if response.error in {"journal_unavailable", "journal_capacity_exceeded"}:
+                    status = 503
+                raise ServiceFault(response.error, status)
+            result = response.result
+            if isinstance(result, AppendReceipt):
+                _receipt(profile, result)
+            elif isinstance(result, TransactionState):
+                _receipt(profile, result.intentReceipt)
+                if result.terminalReceipt is not None:
+                    _receipt(profile, result.terminalReceipt)
+            elif isinstance(result, JournalCheckpoint):
+                verify_checkpoint(
+                    self.profile_file, result.model_dump(), challenge=request.challenge or ""
+                )
+            if result is None:
+                raise ServiceFault("journal_unavailable")
+            return result
+        except OSError:
+            raise ServiceFault("journal_unavailable") from None
+        except ValueError, TypeError, ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+
+    def reserve_intent(self, request: IntentRequest) -> AppendReceipt:
+        """Obtain independent intent custody before covered source mutation."""
+        request = IntentRequest.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or (
+                result.transactionId != request.transactionId
+                or result.bindingSha256 != request.bindingSha256
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def commit_intent(self, receipt: AppendReceipt, capsule: FenceCapsule) -> AppendReceipt:
+        """Publish typed terminal evidence before dependent success or external effects."""
+        receipt = AppendReceipt.model_validate(receipt.model_dump())
+        capsule = FenceCapsule.model_validate(capsule.model_dump())
+        result = self._rpc("commit", receipt=receipt.model_dump(), capsule=capsule.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "commit"
+            or (
+                result.transactionId != receipt.transactionId
+                or result.bindingSha256 != receipt.bindingSha256
+                or result.sequence <= receipt.sequence
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def read_transaction(self, transaction_id: str) -> TransactionState:
+        """Recover an existing receipt without repeating a business mutation."""
+        result = self._rpc("transaction", transactionId=transaction_id)
+        if (
+            not isinstance(result, TransactionState)
+            or result.intentReceipt.transactionId != transaction_id
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def read_checkpoint(self, challenge: str) -> JournalCheckpoint:
+        """Challenge current custody without inferring source capture coverage."""
+        result = self._rpc("checkpoint", challenge=challenge)
+        if not isinstance(result, JournalCheckpoint):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result

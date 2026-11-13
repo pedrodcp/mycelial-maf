@@ -1,0 +1,939 @@
+"""Retain typed recovery evidence independently of producers and source databases.
+
+This custodian attests durable journal mechanics only. It has no source database
+connection, capture baseline or permission to enable restored business authority.
+An unanchored suffix is preserved and rejected, never inferred to be a rollback.
+"""
+
+from __future__ import annotations
+
+import base64
+import fcntl
+import hashlib
+import os
+import re
+import socket
+import stat
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal, cast, get_args
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from mycelial.services.recovery_journal import (
+    CHECKPOINT_DOMAIN,
+    CHECKPOINT_RESERVE,
+    MAX_FRAME,
+    MAX_SAFE,
+    RECEIPT_DOMAIN,
+    RECORD_DOMAIN,
+    REQUEST_DOMAIN,
+    RESPONSE_DOMAIN,
+    TERMINAL_RESERVE,
+    AppendReceipt,
+    AuthorityRegistration,
+    CustodianSettings,
+    EpochOpenData,
+    ErrorCode,
+    FenceCapsule,
+    IntentRequest,
+    JournalCheckpoint,
+    JournalRecord,
+    OperatorRegistry,
+    RpcRequest,
+    RpcResponse,
+    SignedRecord,
+    SignedRequest,
+    SourceRegistration,
+    TransactionState,
+    canonical,
+    digest,
+    peer_credentials,
+    protected_json,
+    read_private_key,
+    recv_frame,
+    secure_directory,
+    send_frame,
+    sign,
+    verify,
+)
+from mycelial.services.settings import ServiceFault
+
+ZERO_HASH = "0" * 64
+MAX_RECORDS = 100000
+MAX_FILES = 100000
+
+
+class _Closed(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class _StoredEntry(_Closed):
+    signed: SignedRecord
+    receipt: AppendReceipt | None = None
+
+
+class _Anchor(_Closed):
+    version: Literal[1] = 1
+    streamId: str
+    epoch: int = Field(ge=1, le=MAX_SAFE)
+    headSequence: int = Field(ge=0, le=MAX_SAFE)
+    headHash: str
+    checkpointRevision: int = Field(default=0, ge=0, le=MAX_SAFE)
+    checkpointHash: str = ZERO_HASH
+    checkpoint: JournalCheckpoint | None = None
+
+
+class _RegisteredFloor(_Closed):
+    authorityKind: Literal["agent", "network", "identity"]
+    authorityId: str
+    streamId: str
+    epoch: int = Field(ge=1, le=MAX_SAFE)
+
+
+class _RegistryFloor(_Closed):
+    version: Literal[1] = 1
+    registryRevision: int = Field(ge=1, le=MAX_SAFE)
+    registrySha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    authorities: list[_RegisteredFloor] = Field(max_length=1024)
+
+
+@dataclass
+class _Transaction:
+    intent: _StoredEntry
+    terminal: _StoredEntry | None = None
+
+
+@dataclass
+class _Ledger:
+    registration: AuthorityRegistration
+    anchor: _Anchor
+    entries: list[_StoredEntry]
+    transactions: dict[str, _Transaction]
+    segments: list[str]
+
+    @property
+    def unresolved(self) -> int:
+        return sum(transaction.terminal is None for transaction in self.transactions.values())
+
+
+def _unsigned(model: BaseModel) -> dict[str, Any]:
+    return model.model_dump(mode="json", exclude={"signature"})
+
+
+class JournalCustodian:
+    """Serve bounded authenticated Unix requests with independently anchored receipts."""
+
+    def __init__(self, config: CustodianSettings) -> None:
+        """Require separate private custody, an external anchor and operator key registration."""
+        self.config = CustodianSettings.model_validate(config.model_dump())
+        if os.getuid() != self.config.custodianUid or os.getuid() == 0:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        storage, anchors = Path(config.storageDirectory), Path(config.anchorDirectory)
+        if (
+            storage.resolve() == anchors.resolve()
+            or storage.resolve().is_relative_to(anchors.resolve())
+            or anchors.resolve().is_relative_to(storage.resolve())
+        ):
+            raise ServiceFault("journal_unavailable")
+        self.storage = secure_directory(storage)
+        self.anchors = secure_directory(anchors)
+        self._closed = False
+        self._poisoned = False
+        self._listener: socket.socket | None = None
+        self._socket_identity: tuple[int, int] | None = None
+        self._ledgers: dict[tuple[str, int], _Ledger] = {}
+        self.record_key = read_private_key(Path(config.recordKeyFile))
+        self.checkpoint_key = read_private_key(Path(config.checkpointKeyFile))
+        if self.record_key.public_key().public_bytes_raw() == (
+            self.checkpoint_key.public_key().public_bytes_raw()
+        ):
+            raise ServiceFault("journal_unavailable")
+        self.lock = os.open(
+            ".custodian.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=self.storage
+        )
+        self._regular(self.lock)
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ServiceFault("journal_unavailable") from None
+        self._floor: _RegistryFloor | None = None
+        self._registry()
+
+    def _regular(self, descriptor: int) -> os.stat_result:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != self.config.custodianUid
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+        ):
+            raise ServiceFault("journal_unavailable")
+        return info
+
+    def _read_owned(self, directory: int, name: str, limit: int) -> bytes | None:
+        try:
+            descriptor = os.open(
+                name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+            )
+        except FileNotFoundError:
+            return None
+        try:
+            info = self._regular(descriptor)
+            if info.st_size > limit:
+                raise ServiceFault("journal_unavailable")
+            with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                value = stream.read(limit + 1)
+            if len(value) > limit:
+                raise ServiceFault("journal_unavailable")
+            return value
+        finally:
+            os.close(descriptor)
+
+    def _atomic(self, directory: int, name: str, model: BaseModel, limit: int) -> None:
+        content = canonical(model)
+        if len(content) > limit:
+            raise ServiceFault("journal_capacity_exceeded")
+        existing = self._read_owned(directory, name, limit)
+        del existing
+        temporary = f".{uuid4()}.part"
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+            os.fsync(directory)
+        except BaseException:
+            self._poisoned = True
+            raise
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+
+    def _usage(self) -> int:
+        total, count = 0, 0
+        for directory in (self.storage, self.anchors):
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    count += 1
+                    if count > MAX_FILES:
+                        raise ServiceFault("journal_capacity_exceeded")
+                    descriptor = os.open(
+                        entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+                    )
+                    try:
+                        total += self._regular(descriptor).st_size
+                    finally:
+                        os.close(descriptor)
+        return total
+
+    def _capacity(
+        self, additional: int, pending_delta: int = 0, *, additional_records: int = 0
+    ) -> None:
+        pending = sum(ledger.unresolved for ledger in self._ledgers.values()) + pending_delta
+        records = sum(len(ledger.entries) for ledger in self._ledgers.values())
+        if (
+            pending < 0
+            or records + additional_records + pending > MAX_RECORDS
+            or (
+                self._usage() + additional + pending * TERMINAL_RESERVE + CHECKPOINT_RESERVE
+                > self.config.totalBytes
+            )
+        ):
+            raise ServiceFault("journal_capacity_exceeded")
+
+    def _registry(self) -> OperatorRegistry:
+        """Recheck live revocation/epoch/revision configuration on every RPC."""
+        if self._usage() > self.config.totalBytes:
+            raise ServiceFault("journal_capacity_exceeded")
+        registry = OperatorRegistry.model_validate(protected_json(Path(self.config.registryFile)))
+        registry_hash = hashlib.sha256(
+            b"mycelial-recovery-journal-registry-v1\x00" + canonical(registry)
+        ).hexdigest()
+        floors = [
+            _RegisteredFloor(
+                authorityKind=registration.authorityRef.kind,
+                authorityId=registration.authorityRef.id,
+                streamId=registration.streamId,
+                epoch=registration.activeEpoch,
+            )
+            for registration in registry.authorities
+        ]
+        floors.sort(key=lambda value: (value.authorityKind, value.authorityId))
+        if len({(value.authorityKind, value.authorityId) for value in floors}) != len(floors):
+            raise ServiceFault("journal_unavailable")
+        if self._floor is None:
+            raw = self._read_owned(self.anchors, "registry-floor.json", MAX_FRAME)
+            if raw is not None:
+                self._floor = _RegistryFloor.model_validate_json(raw)
+            elif self._usage() > os.fstat(self.lock).st_size:
+                # An absent independent anchor cannot bless surviving old storage.
+                raise ServiceFault("journal_unavailable")
+        if self._floor is not None:
+            if registry.registryRevision < self._floor.registryRevision:
+                raise ServiceFault("journal_unavailable")
+            prior = {
+                (value.authorityKind, value.authorityId): value for value in self._floor.authorities
+            }
+            current = {(value.authorityKind, value.authorityId): value for value in floors}
+            if any(current.get(identity) != value for identity, value in prior.items()):
+                # Epoch rollover/removal needs protected linkage, not a new genesis.
+                raise ServiceFault("journal_epoch_mismatch", 403)
+            if registry.registryRevision == self._floor.registryRevision and floors != (
+                self._floor.authorities
+            ):
+                raise ServiceFault("journal_unavailable")
+            if registry.registryRevision == self._floor.registryRevision and registry_hash != (
+                self._floor.registrySha256
+            ):
+                raise ServiceFault("journal_unavailable")
+        for registration in registry.authorities:
+            if any(source.uid in {0, self.config.custodianUid} for source in registration.sources):
+                raise ServiceFault("journal_identity_mismatch", 403)
+            self._private_keys_registered(registration)
+        updated = _RegistryFloor(
+            registryRevision=registry.registryRevision,
+            registrySha256=registry_hash,
+            authorities=floors,
+        )
+        if updated != self._floor:
+            self._atomic(self.anchors, "registry-floor.json", updated, MAX_FRAME)
+            self._floor = updated
+        for registration in registry.authorities:
+            key = (registration.streamId, registration.activeEpoch)
+            if key not in self._ledgers:
+                self._load(registration, registry.registryRevision)
+            self._ledgers[key].registration = registration
+            self._registration_floor(self._ledgers[key])
+        self._capacity(0)
+        return registry
+
+    def _private_keys_registered(self, registration: AuthorityRegistration) -> None:
+        for key_id, private, keys in (
+            (self.config.recordKeyId, self.record_key, registration.recordKeys),
+            (self.config.checkpointKeyId, self.checkpoint_key, registration.checkpointKeys),
+        ):
+            expected = base64.b64encode(private.public_key().public_bytes_raw()).decode()
+            if not any(
+                key.keyId == key_id and key.publicKey == expected and key.state == "active"
+                for key in keys
+            ):
+                raise ServiceFault("journal_unavailable")
+
+    @staticmethod
+    def _prefix(registration: AuthorityRegistration) -> str:
+        return f"{registration.streamId}.{registration.activeEpoch}"
+
+    def _anchor_name(self, ledger: _Ledger) -> str:
+        return self._prefix(ledger.registration) + ".anchor.json"
+
+    def _verify_entry(self, ledger: _Ledger, entry: _StoredEntry) -> None:
+        signed, record = entry.signed, entry.signed.record
+        expected_sequence = len(ledger.entries) + 1
+        previous = ledger.entries[-1].signed.recordHash if ledger.entries else ZERO_HASH
+        registration = ledger.registration
+        if (
+            record.authorityRef != registration.authorityRef
+            or record.streamId != registration.streamId
+            or record.epoch != registration.activeEpoch
+            or record.sequence != expected_sequence
+            or record.previousHash != previous
+            or signed.recordHash != digest(RECORD_DOMAIN, record)
+        ):
+            raise ServiceFault("journal_unavailable")
+        key = next((key for key in registration.recordKeys if key.keyId == record.keyId), None)
+        if key is None:
+            raise ServiceFault("journal_unavailable")
+        # Revoked historical keys authenticate only this exact externally anchored
+        # prefix. Fresh appends require an active separately registered private key.
+        verify(key.publicKey, RECORD_DOMAIN, record, signed.signature)
+        if record.phase == "epoch_open":
+            if (
+                expected_sequence != 1
+                or not isinstance(record.data, EpochOpenData)
+                or entry.receipt
+            ):
+                raise ServiceFault("journal_unavailable")
+            return
+        receipt = entry.receipt
+        if receipt is None or record.transactionId is None:
+            raise ServiceFault("journal_unavailable")
+        verify(key.publicKey, RECEIPT_DOMAIN, _unsigned(receipt), receipt.signature)
+        if (
+            receipt.authorityRef != record.authorityRef
+            or receipt.streamId != record.streamId
+            or receipt.epoch != record.epoch
+            or receipt.phase != record.phase
+            or receipt.sequence != record.sequence
+            or receipt.recordHash != signed.recordHash
+            or receipt.bindingSha256 != record.bindingSha256
+            or receipt.keyId != record.keyId
+            or receipt.transactionId != record.transactionId
+        ):
+            raise ServiceFault("journal_unavailable")
+        if record.phase == "intent":
+            if (
+                not isinstance(record.data, IntentRequest)
+                or record.data.transactionId != record.transactionId
+                or record.data.bindingSha256 != record.bindingSha256
+                or record.data.scopes != record.scopes
+                or record.data.entities != record.entities
+                or record.transactionId in ledger.transactions
+            ):
+                raise ServiceFault("journal_unavailable")
+            return
+        if record.phase != "commit" or not isinstance(record.data, FenceCapsule):
+            raise ServiceFault("journal_unavailable")
+        transaction = ledger.transactions.get(record.transactionId)
+        if transaction is None or transaction.terminal is not None:
+            raise ServiceFault("journal_unavailable")
+        intent = transaction.intent.signed
+        if (
+            record.data.intentHash != intent.recordHash
+            or record.data.transition_binding() != intent.record.bindingSha256
+            or record.bindingSha256 != intent.record.bindingSha256
+            or record.scopes != intent.record.scopes
+            or record.entities != intent.record.entities
+            or record.producerServiceId != intent.record.producerServiceId
+            or record.producerKeyId != intent.record.producerKeyId
+        ):
+            raise ServiceFault("journal_unavailable")
+
+    @staticmethod
+    def _remember(ledger: _Ledger, entry: _StoredEntry) -> None:
+        record = entry.signed.record
+        ledger.entries.append(entry)
+        if record.phase == "intent" and record.transactionId is not None:
+            ledger.transactions[record.transactionId] = _Transaction(entry)
+        elif record.phase == "commit" and record.transactionId is not None:
+            ledger.transactions[record.transactionId].terminal = entry
+
+    def _load(self, registration: AuthorityRegistration, registry_revision: int) -> None:
+        prefix = self._prefix(registration)
+        raw = self._read_owned(self.anchors, prefix + ".anchor.json", CHECKPOINT_RESERVE)
+        anchor = (
+            _Anchor.model_validate_json(raw)
+            if raw is not None
+            else _Anchor(
+                streamId=registration.streamId,
+                epoch=registration.activeEpoch,
+                headSequence=0,
+                headHash=ZERO_HASH,
+            )
+        )
+        ledger = _Ledger(registration, anchor, [], {}, [])
+        pattern = re.compile(re.escape(prefix) + r"\.([0-9]{8})\.jsonl")
+        numbered: list[tuple[int, str]] = []
+        with os.scandir(self.storage) as entries:
+            count = 0
+            for entry in entries:
+                count += 1
+                if count > MAX_FILES:
+                    raise ServiceFault("journal_capacity_exceeded")
+                match = pattern.fullmatch(entry.name)
+                if match:
+                    numbered.append((int(match[1]), entry.name))
+        numbered.sort()
+        if [index for index, _ in numbered] != list(range(1, len(numbered) + 1)):
+            raise ServiceFault("journal_unavailable")
+        if raw is None and numbered:
+            raise ServiceFault("journal_unavailable")
+        loaded_records = sum(len(item.entries) for item in self._ledgers.values())
+        for _, name in numbered:
+            descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.storage)
+            try:
+                if self._regular(descriptor).st_size > self.config.segmentBytes:
+                    raise ServiceFault("journal_unavailable")
+                with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                    while line := stream.readline(MAX_FRAME + 1):
+                        if not line.endswith(b"\n") or len(line) > MAX_FRAME:
+                            raise ServiceFault("journal_unavailable")
+                        if loaded_records + len(ledger.entries) >= MAX_RECORDS:
+                            raise ServiceFault("journal_capacity_exceeded")
+                        stored = _StoredEntry.model_validate_json(line)
+                        if canonical(stored) + b"\n" != line:
+                            raise ServiceFault("journal_unavailable")
+                        self._verify_entry(ledger, stored)
+                        self._remember(ledger, stored)
+            finally:
+                os.close(descriptor)
+            ledger.segments.append(name)
+        actual_sequence = len(ledger.entries)
+        actual_hash = ledger.entries[-1].signed.recordHash if ledger.entries else ZERO_HASH
+        if (
+            anchor.streamId != registration.streamId
+            or anchor.epoch != registration.activeEpoch
+            or anchor.headSequence != actual_sequence
+            or anchor.headHash != actual_hash
+        ):
+            raise ServiceFault("journal_unavailable")
+        self._ledgers[(registration.streamId, registration.activeEpoch)] = ledger
+        if raw is None:
+            data = EpochOpenData(registryRevision=registry_revision)
+            genesis = JournalRecord(
+                authorityRef=registration.authorityRef,
+                streamId=registration.streamId,
+                epoch=registration.activeEpoch,
+                sequence=1,
+                previousHash=ZERO_HASH,
+                keyId=self.config.recordKeyId,
+                transactionId=None,
+                producerServiceId=None,
+                producerKeyId=None,
+                phase="epoch_open",
+                scopes=[],
+                entities=[],
+                bindingSha256=digest(RECORD_DOMAIN, data),
+                data=data,
+            )
+            self._append(ledger, self._entry(genesis), pending_delta=0)
+        self._validate_checkpoint(ledger)
+
+    def _registration_floor(self, ledger: _Ledger) -> None:
+        registration, anchor = ledger.registration, ledger.anchor
+        floor = registration.minimumHeadSequence
+        if anchor.headSequence < floor or anchor.checkpointRevision < (
+            registration.minimumCheckpointRevision
+        ):
+            raise ServiceFault("journal_unavailable")
+        hash_at_floor = ZERO_HASH if floor == 0 else ledger.entries[floor - 1].signed.recordHash
+        if hash_at_floor != registration.minimumHeadHash:
+            raise ServiceFault("journal_unavailable")
+
+    def _entry(self, record: JournalRecord) -> _StoredEntry:
+        signed = SignedRecord(
+            record=record,
+            signature=sign(self.record_key, RECORD_DOMAIN, record),
+            recordHash=digest(RECORD_DOMAIN, record),
+        )
+        receipt = None
+        if record.phase != "epoch_open":
+            if record.transactionId is None:
+                raise ServiceFault("journal_unavailable")
+            receipt = AppendReceipt(
+                authorityRef=record.authorityRef,
+                streamId=record.streamId,
+                epoch=record.epoch,
+                transactionId=record.transactionId,
+                phase=record.phase,
+                sequence=record.sequence,
+                recordHash=signed.recordHash,
+                bindingSha256=record.bindingSha256,
+                keyId=record.keyId,
+                signature="",
+            )
+            receipt = receipt.model_copy(
+                update={"signature": sign(self.record_key, RECEIPT_DOMAIN, _unsigned(receipt))}
+            )
+        return _StoredEntry(signed=signed, receipt=receipt)
+
+    def _append(self, ledger: _Ledger, entry: _StoredEntry, *, pending_delta: int) -> None:
+        if self._poisoned:
+            raise ServiceFault("journal_unavailable")
+        self._verify_entry(ledger, entry)
+        content = canonical(entry) + b"\n"
+        if len(content) > min(MAX_FRAME, self.config.segmentBytes):
+            raise ServiceFault("journal_capacity_exceeded")
+        # Each unresolved intent keeps both terminal bytes and one terminal
+        # record slot. Fresh intents cannot book out an accepted intent's close.
+        self._capacity(len(content), pending_delta, additional_records=1)
+        filename = ledger.segments[-1] if ledger.segments else ""
+        if filename:
+            info = os.stat(filename, dir_fd=self.storage, follow_symlinks=False)
+            if info.st_size + len(content) > self.config.segmentBytes:
+                filename = ""
+        new_file = not filename
+        if new_file:
+            index = len(ledger.segments) + 1
+            if index > 99999999:
+                raise ServiceFault("journal_capacity_exceeded")
+            filename = self._prefix(ledger.registration) + f".{index:08}.jsonl"
+        flags = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW
+        if new_file:
+            flags |= os.O_CREAT | os.O_EXCL
+        descriptor = os.open(filename, flags, 0o600, dir_fd=self.storage)
+        try:
+            self._regular(descriptor)
+            with os.fdopen(descriptor, "ab", closefd=False) as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.fsync(self.storage)
+            updated = ledger.anchor.model_copy(
+                update={
+                    "headSequence": entry.signed.record.sequence,
+                    "headHash": entry.signed.recordHash,
+                }
+            )
+            self._atomic(self.anchors, self._anchor_name(ledger), updated, CHECKPOINT_RESERVE)
+            ledger.anchor = updated
+            if new_file:
+                ledger.segments.append(filename)
+            self._remember(ledger, entry)
+        except BaseException:
+            # Preserve every uncertain byte. No subsequent ACK may adopt a tail
+            # whose independently retained head was not durably advanced.
+            self._poisoned = True
+            raise
+        finally:
+            os.close(descriptor)
+
+    @staticmethod
+    def _complete_at(ledger: _Ledger, head: int) -> tuple[int, int]:
+        transactions = [
+            value
+            for value in ledger.transactions.values()
+            if value.intent.signed.record.sequence <= head
+        ]
+        unresolved = [
+            value
+            for value in transactions
+            if value.terminal is None or value.terminal.signed.record.sequence > head
+        ]
+        cut = min((value.intent.signed.record.sequence for value in unresolved), default=head + 1)
+        for transaction in reversed(transactions):
+            sequence = transaction.intent.signed.record.sequence
+            terminal = transaction.terminal
+            if sequence < cut and (terminal is None or terminal.signed.record.sequence >= cut):
+                cut = sequence
+        return cut - 1, len(unresolved)
+
+    def _validate_checkpoint(self, ledger: _Ledger) -> None:
+        anchor, checkpoint = ledger.anchor, ledger.anchor.checkpoint
+        if checkpoint is None:
+            if anchor.checkpointRevision != 0 or anchor.checkpointHash != ZERO_HASH:
+                raise ServiceFault("journal_unavailable")
+            return
+        registration = ledger.registration
+        key = next(
+            (key for key in registration.checkpointKeys if key.keyId == checkpoint.keyId), None
+        )
+        if key is None:
+            raise ServiceFault("journal_unavailable")
+        verify(key.publicKey, CHECKPOINT_DOMAIN, _unsigned(checkpoint), checkpoint.signature)
+        if not 1 <= checkpoint.headSequence <= anchor.headSequence:
+            raise ServiceFault("journal_unavailable")
+        complete, unresolved = self._complete_at(ledger, checkpoint.headSequence)
+        if (
+            checkpoint.authorityRef != registration.authorityRef
+            or checkpoint.streamId != registration.streamId
+            or checkpoint.epoch != registration.activeEpoch
+            or checkpoint.headHash != ledger.entries[checkpoint.headSequence - 1].signed.recordHash
+            or checkpoint.checkpointRevision != anchor.checkpointRevision
+            or digest(CHECKPOINT_DOMAIN, _unsigned(checkpoint)) != anchor.checkpointHash
+            or checkpoint.completeThrough != complete
+            or checkpoint.unresolvedCount != unresolved
+        ):
+            raise ServiceFault("journal_unavailable")
+
+    def _checkpoint(self, ledger: _Ledger, challenge: str) -> JournalCheckpoint:
+        complete, unresolved = self._complete_at(ledger, ledger.anchor.headSequence)
+        if ledger.anchor.checkpointRevision >= MAX_SAFE:
+            raise ServiceFault("journal_capacity_exceeded")
+        # The invariant already reserves this bounded atomic-anchor workspace;
+        # do not demand a second unreserved checkpoint allocation at a full spool.
+        self._capacity(0)
+        checkpoint = JournalCheckpoint(
+            authorityRef=ledger.registration.authorityRef,
+            streamId=ledger.registration.streamId,
+            epoch=ledger.registration.activeEpoch,
+            keyId=self.config.checkpointKeyId,
+            checkpointRevision=ledger.anchor.checkpointRevision + 1,
+            headSequence=ledger.anchor.headSequence,
+            headHash=ledger.anchor.headHash,
+            completeThrough=complete,
+            coverageScopes=[],
+            baselineHash=None,
+            stateRoot=None,
+            unresolvedCount=unresolved,
+            previousCheckpointHash=ledger.anchor.checkpointHash,
+            challenge=challenge,
+            issuedAt=datetime.now(UTC).isoformat(),
+            signature="",
+        )
+        checkpoint = checkpoint.model_copy(
+            update={
+                "signature": sign(self.checkpoint_key, CHECKPOINT_DOMAIN, _unsigned(checkpoint))
+            }
+        )
+        updated = ledger.anchor.model_copy(
+            update={
+                "checkpointRevision": checkpoint.checkpointRevision,
+                "checkpointHash": digest(CHECKPOINT_DOMAIN, _unsigned(checkpoint)),
+                "checkpoint": checkpoint,
+            }
+        )
+        self._atomic(self.anchors, self._anchor_name(ledger), updated, CHECKPOINT_RESERVE)
+        ledger.anchor = updated
+        return checkpoint
+
+    def _record(
+        self, ledger: _Ledger, request: RpcRequest, data: IntentRequest | FenceCapsule
+    ) -> JournalRecord:
+        if ledger.anchor.headSequence >= MAX_SAFE:
+            raise ServiceFault("journal_capacity_exceeded")
+        intent = data if isinstance(data, IntentRequest) else request.intent
+        if isinstance(data, FenceCapsule):
+            if request.receipt is None:
+                raise ServiceFault("journal_invalid_request", 400)
+            transaction = ledger.transactions[request.receipt.transactionId]
+            stored_intent = transaction.intent.signed.record.data
+            if not isinstance(stored_intent, IntentRequest):
+                raise ServiceFault("journal_unavailable")
+            intent = stored_intent
+        if intent is None:
+            raise ServiceFault("journal_invalid_request", 400)
+        return JournalRecord(
+            authorityRef=ledger.registration.authorityRef,
+            streamId=ledger.registration.streamId,
+            epoch=ledger.registration.activeEpoch,
+            sequence=ledger.anchor.headSequence + 1,
+            previousHash=ledger.anchor.headHash,
+            keyId=self.config.recordKeyId,
+            transactionId=intent.transactionId,
+            producerServiceId=request.serviceId,
+            producerKeyId=request.keyId,
+            phase="intent" if isinstance(data, IntentRequest) else "commit",
+            scopes=["fencing"],
+            entities=intent.entities,
+            bindingSha256=intent.bindingSha256,
+            data=data,
+        )
+
+    @staticmethod
+    def _owner(transaction: _Transaction, source: SourceRegistration) -> None:
+        record = transaction.intent.signed.record
+        if any(scope not in source.scopes for scope in record.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if source.role != "reader" and (
+            record.producerServiceId != source.serviceId or record.producerKeyId != source.keyId
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+
+    def _execute(
+        self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> AppendReceipt | TransactionState | JournalCheckpoint:
+        if self._poisoned:
+            raise ServiceFault("journal_unavailable")
+        if "fencing" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        if request.operation == "checkpoint":
+            if request.challenge is None:
+                raise ServiceFault("journal_invalid_request", 400)
+            return self._checkpoint(ledger, request.challenge)
+        if request.operation == "transaction":
+            transaction = ledger.transactions.get(request.transactionId or "")
+            if transaction is None:
+                raise ServiceFault("journal_not_found", 404)
+            self._owner(transaction, source)
+            receipt = transaction.intent.receipt
+            if receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return TransactionState(
+                state="committed" if transaction.terminal else "pending",
+                intentReceipt=receipt,
+                terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+            )
+        if source.role != "producer":
+            raise ServiceFault("journal_forbidden", 403)
+        if request.operation == "reserve":
+            intent = request.intent
+            if (
+                intent is None
+                or intent.scopes != ["fencing"]
+                or any(
+                    entity.family != "coordinator" or entity.id != request.authorityRef.id
+                    for entity in intent.entities
+                )
+            ):
+                raise ServiceFault("journal_invalid_request", 400)
+            if any(scope not in source.scopes for scope in intent.scopes):
+                raise ServiceFault("journal_forbidden", 403)
+            existing = ledger.transactions.get(intent.transactionId)
+            if existing is not None:
+                self._owner(existing, source)
+                if existing.intent.signed.record.data != intent:
+                    raise ServiceFault("journal_conflict", 409)
+                if existing.intent.receipt is None:
+                    raise ServiceFault("journal_unavailable")
+                return existing.intent.receipt
+            entry = self._entry(self._record(ledger, request, intent))
+            self._append(ledger, entry, pending_delta=1)
+        elif request.operation == "commit":
+            receipt, capsule = request.receipt, request.capsule
+            if receipt is None or capsule is None:
+                raise ServiceFault("journal_invalid_request", 400)
+            transaction = ledger.transactions.get(receipt.transactionId)
+            if transaction is None:
+                raise ServiceFault("journal_not_found", 404)
+            self._owner(transaction, source)
+            if receipt != transaction.intent.receipt:
+                raise ServiceFault("journal_conflict", 409)
+            if transaction.terminal is not None:
+                if transaction.terminal.signed.record.data != capsule:
+                    raise ServiceFault("journal_conflict", 409)
+                if transaction.terminal.receipt is None:
+                    raise ServiceFault("journal_unavailable")
+                return transaction.terminal.receipt
+            if (
+                capsule.intentHash != receipt.recordHash
+                or capsule.transition_binding() != receipt.bindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            entry = self._entry(self._record(ledger, request, capsule))
+            self._append(ledger, entry, pending_delta=-1)
+        else:
+            raise ServiceFault("journal_invalid_request", 400)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return entry.receipt
+
+    def _authorize(
+        self, signed: SignedRequest, peer_uid: int, registry: OperatorRegistry
+    ) -> tuple[SourceRegistration, _Ledger]:
+        request = signed.request
+        registration = next(
+            (
+                registration
+                for registration in registry.authorities
+                if registration.authorityRef == request.authorityRef
+            ),
+            None,
+        )
+        if registration is None:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        if request.streamId != registration.streamId or request.epoch != registration.activeEpoch:
+            raise ServiceFault("journal_epoch_mismatch", 403)
+        if request.registryRevision != registry.registryRevision:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        source = next(
+            (
+                source
+                for source in registration.sources
+                if source.serviceId == request.serviceId
+                and source.keyId == request.keyId
+                and source.uid == peer_uid
+                and source.state == "active"
+            ),
+            None,
+        )
+        if source is None:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        verify(source.publicKey, REQUEST_DOMAIN, request, signed.signature)
+        return source, self._ledgers[(registration.streamId, registration.activeEpoch)]
+
+    def _handle(self, connection: socket.socket) -> None:
+        _, peer_uid, _ = peer_credentials(connection)
+        connection.settimeout(self.config.requestSeconds)
+        signed = SignedRequest.model_validate(recv_frame(connection))
+        request_hash = digest(REQUEST_DOMAIN, signed.request)
+        result: AppendReceipt | TransactionState | JournalCheckpoint | None = None
+        error: ErrorCode | None = None
+        try:
+            registry = self._registry()
+            source, ledger = self._authorize(signed, peer_uid, registry)
+            result = self._execute(signed.request, source, ledger)
+        except ServiceFault as fault:
+            error = (
+                cast(ErrorCode, fault.code)
+                if fault.code in get_args(ErrorCode)
+                else "journal_unavailable"
+            )
+        response = RpcResponse(
+            requestHash=request_hash,
+            keyId=self.config.recordKeyId,
+            result=result,
+            error=error,
+            signature="",
+        )
+        response = response.model_copy(
+            update={"signature": sign(self.record_key, RESPONSE_DOMAIN, _unsigned(response))}
+        )
+        send_frame(connection, response)
+
+    def serve_forever(self) -> None:
+        """Serve one bounded request at a time; never create unbounded worker threads."""
+        path = Path(self.config.socketPath)
+        if not path.is_absolute() or path.resolve() != path:
+            raise ServiceFault("journal_unavailable")
+        parent = path.parent.stat()
+        if (
+            parent.st_uid != self.config.custodianUid
+            or parent.st_gid != self.config.socketGroup
+            or (stat.S_IMODE(parent.st_mode) != 0o750)
+        ):
+            raise ServiceFault("journal_unavailable")
+        try:
+            existing = path.lstat()
+        except FileNotFoundError:
+            existing = None
+        if existing is not None:
+            if not stat.S_ISSOCK(existing.st_mode) or existing.st_uid != self.config.custodianUid:
+                raise ServiceFault("journal_unavailable")
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.settimeout(self.config.requestSeconds)
+                try:
+                    probe.connect(str(path))
+                except ConnectionRefusedError:
+                    pass
+                else:
+                    raise ServiceFault("journal_unavailable")
+            path.unlink()
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._listener = listener
+        listener.bind(str(path))
+        os.chmod(path, 0o660)
+        info = path.lstat()
+        if info.st_gid != self.config.socketGroup:
+            raise ServiceFault("journal_unavailable")
+        self._socket_identity = (info.st_dev, info.st_ino)
+        listener.listen(self.config.maximumConnections)
+        listener.settimeout(0.5)
+        try:
+            while not self._closed:
+                try:
+                    connection, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    if self._closed:
+                        break
+                    raise
+                with connection:
+                    try:
+                        self._handle(connection)
+                    except OSError, ServiceFault, ValidationError, ValueError:
+                        # No received content or private failure text is logged.
+                        # A malformed/readiness probe receives no trusted success.
+                        continue
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        """Release custody descriptors without deleting any record, anchor or obligation."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._listener is not None:
+            self._listener.close()
+        path = Path(self.config.socketPath)
+        try:
+            info = path.lstat()
+            if self._socket_identity == (info.st_dev, info.st_ino):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        os.close(self.lock)
+        os.close(self.storage)
+        os.close(self.anchors)

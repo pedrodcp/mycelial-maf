@@ -1,7 +1,7 @@
 # 31: Quarantined control restore and independent recovery evidence
 
-Status: implementation design draft; no runtime implementation or qualification.
-Updated: 2026-11-12.
+Status: implementation in progress; first quarantine slice validated, journal custody in progress.
+Updated: 2026-11-13.
 Dependency satisfied: ticket 30 integrated at `21f93ad` through PR #31.
 
 ## Approved direction and scope
@@ -117,8 +117,10 @@ reconciled; replacing a key does not reset usage or release unknown capacity.
 ## Bounded typed journal interface
 
 All objects reject unknown keys and ambiguous JSON. IDs are canonical UUIDs;
-digests are lowercase SHA-256 hex; counters/sequences are integers in
-`0..2^63-1`; dates are explicit UTC instants. No raw payload, configuration schema,
+digests are lowercase SHA-256 hex; counters/sequences are JSON-safe integers in
+`0..2^53-1`, matching RFC 8785 and the framework's existing JSON bounds; dates
+are explicit UTC instants. Reject larger values rather than coercing or resetting
+them. No raw payload, configuration schema,
 criteria, error text, secret, token, executable path or generic SQL after-image is
 permitted.
 
@@ -155,6 +157,12 @@ there is no implied allocation from the 20 GiB backup budget. At capacity, deny
 new affected transitions and preserve the safety path/owner-visible fault; never
 silently evict unresolved records. Use generated identifiers for filenames and
 no-follow, ownership-checked descriptors.
+
+Before acknowledging an intent, reserve its worst-case bounded terminal-commit
+and checkpoint space durably. New reservations cannot consume that space: filling
+the spool must not prevent closing already accepted intents. Disk faults still
+deny acknowledgements/effects and preserve uncertainty; capacity is never evidence
+of rollback or permission to evict an unresolved record.
 
 Sign canonical payload bytes with a journal-specific domain separator. Hash those
 same domain-separated bytes; the next record references that hash. Checkpoints
