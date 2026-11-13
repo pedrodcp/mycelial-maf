@@ -19,6 +19,7 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
 from tools.human_fixture import HUMAN_CLIENT
 from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.recovery_journal_records_fixture import read_record_page
 from tools.recovery_revocation_fixture import revocation_producers
 from tools.restore_drill_fixture import RestoreDrillDatabase
 
@@ -88,6 +89,48 @@ def test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact
                 )
             pending = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
             assert pending["unresolvedCount"] == 1
+            entries = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            intents = [
+                entry
+                for entry in entries
+                if entry["record"]["phase"] == "intent"
+                and entry["record"]["scopes"] == ["revocation"]
+                and entry["record"]["producerServiceId"] == producers.operator_service_id
+            ]
+            assert len(intents) == 1
+            pending_transaction = journal.sdk(
+                "transaction", role="reader", transactionId=intents[0]["record"]["transactionId"]
+            )
+            assert pending_transaction["state"] == "pending"
+            assert pending_transaction["intentReceipt"]["recordHash"] == intents[0]["recordHash"]
+            # The same privileged DB operator cannot bypass a reserved first
+            # intent by omitting its profile after the source process crashed.
+            omitted = producers.revoke(
+                issuer, "client", HUMAN_CLIENT, "compromised", omit_profile=True
+            )
+            assert omitted == {"error": "journal_profile_required"}
+            with operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.identity_revocations")
+                    ).scalar_one()
+                    == 0
+                )
+            after_omission = journal.sdk(
+                "checkpoint", role="reader", challenge=secrets.token_hex(32)
+            )
+            assert after_omission["headSequence"] == pending["headSequence"]
+            assert after_omission["headHash"] == pending["headHash"]
+            assert after_omission["unresolvedCount"] == 1
+            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == entries
+            assert (
+                journal.sdk(
+                    "transaction",
+                    role="reader",
+                    transactionId=intents[0]["record"]["transactionId"],
+                )
+                == pending_transaction
+            )
             accepted = producers.revoke(issuer, "client", HUMAN_CLIENT, "compromised")
             assert accepted == {"revoked": True}
             resumed = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))

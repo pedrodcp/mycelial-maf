@@ -33,6 +33,9 @@ from mycelial.services.recovery_journal import (
     REQUEST_DOMAIN,
     RESPONSE_DOMAIN,
     TERMINAL_RESERVE,
+    AllocationClaimClosedCapsule,
+    AllocationClaimCloseIntent,
+    AllocationIssuedCapsule,
     AllocationPlanIntent,
     AllocationTransactionState,
     AppendReceipt,
@@ -49,6 +52,7 @@ from mycelial.services.recovery_journal import (
     OperatorRegistry,
     OriginalRetentionFloorIntent,
     RecordPage,
+    ReserveAllocationCloseRpcRequest,
     ReserveAllocationPlanRpcRequest,
     ReserveCollectionPlanRpcRequest,
     ReservedAllocationPlan,
@@ -57,6 +61,7 @@ from mycelial.services.recovery_journal import (
     RpcRequest,
     RpcResponse,
     Scope,
+    SignedAllocationCloseRequest,
     SignedAllocationPlanRequest,
     SignedCollectionPlanRequest,
     SignedRecord,
@@ -66,6 +71,7 @@ from mycelial.services.recovery_journal import (
     TransactionState,
     TransitionCapsule,
     allocation_capsule,
+    allocation_close_transaction_id,
     allocation_transaction_id,
     canonical,
     collection_capsule,
@@ -79,6 +85,7 @@ from mycelial.services.recovery_journal import (
     secure_directory,
     send_frame,
     sign,
+    validate_allocation_close_issue,
     verify,
 )
 from mycelial.services.settings import ServiceFault
@@ -91,6 +98,7 @@ _REQUESTS = TypeAdapter(
     | SignedCollectionPlanRequest
     | SignedAllocationPlanRequest
     | SignedRetentionFloorRequest
+    | SignedAllocationCloseRequest
 )
 
 
@@ -420,6 +428,7 @@ class JournalCustodian:
                         CollectionPlanIntent,
                         AllocationPlanIntent,
                         OriginalRetentionFloorIntent,
+                        AllocationClaimCloseIntent,
                     ),
                 )
                 or record.data.transactionId != record.transactionId
@@ -451,6 +460,12 @@ class JournalCustodian:
                 != [EntityRef(family="retention_policy", id=record.authorityRef.id)]
             ):
                 raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, AllocationClaimCloseIntent):
+                if record.transactionId != allocation_close_transaction_id(
+                    record.authorityRef, record.data.closure.allocationId
+                ):
+                    raise ServiceFault("journal_unavailable")
+                self._closure_issue(ledger, record.data.closure, record)
             return
         if record.phase != "commit" or not isinstance(record.data, CAPSULE_TYPES):
             raise ServiceFault("journal_unavailable")
@@ -484,6 +499,38 @@ class JournalCustodian:
             intent.record.data.floor.model_copy(update={"intentHash": intent.recordHash})
         ):
             raise ServiceFault("journal_unavailable")
+
+        if isinstance(intent.record.data, AllocationClaimCloseIntent):
+            if record.data != intent.record.data.closure.model_copy(
+                update={"intentHash": intent.recordHash}
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, AllocationClaimClosedCapsule):
+            raise ServiceFault("journal_unavailable")
+
+    @staticmethod
+    def _closure_issue(
+        ledger: _Ledger, closure: AllocationClaimClosedCapsule, record: JournalRecord
+    ) -> None:
+        """Require an earlier committed first issuance by the same pinned producer."""
+        transaction = ledger.transactions.get(
+            allocation_transaction_id(
+                record.authorityRef, closure.goalId, closure.requesterAgentId, closure.requestId
+            )
+        )
+        if transaction is None or transaction.terminal is None:
+            raise ServiceFault("journal_conflict", 409)
+        issue_record = transaction.terminal.signed.record
+        if not isinstance(issue_record.data, AllocationIssuedCapsule) or (
+            issue_record.producerServiceId != record.producerServiceId
+            or issue_record.producerKeyId != record.producerKeyId
+            or not isinstance(transaction.intent.signed.record.data, AllocationPlanIntent)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_allocation_close_issue(closure, issue_record.data)
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
 
     @staticmethod
     def _remember(ledger: _Ledger, entry: _StoredEntry) -> None:
@@ -760,11 +807,13 @@ class JournalCustodian:
         request: RpcRequest
         | ReserveCollectionPlanRpcRequest
         | ReserveAllocationPlanRpcRequest
-        | ReserveRetentionFloorRpcRequest,
+        | ReserveRetentionFloorRpcRequest
+        | ReserveAllocationCloseRpcRequest,
         data: IntentRequest
         | CollectionPlanIntent
         | AllocationPlanIntent
         | OriginalRetentionFloorIntent
+        | AllocationClaimCloseIntent
         | TransitionCapsule,
     ) -> JournalRecord:
         if ledger.anchor.headSequence >= MAX_SAFE:
@@ -778,6 +827,7 @@ class JournalCustodian:
                     CollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
+                    AllocationClaimCloseIntent,
                 ),
             )
             else None
@@ -794,6 +844,7 @@ class JournalCustodian:
                     CollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
+                    AllocationClaimCloseIntent,
                 ),
             ):
                 raise ServiceFault("journal_unavailable")
@@ -818,6 +869,7 @@ class JournalCustodian:
                     CollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
+                    AllocationClaimCloseIntent,
                 ),
             )
             else "commit",
@@ -842,7 +894,8 @@ class JournalCustodian:
         request: RpcRequest
         | ReserveCollectionPlanRpcRequest
         | ReserveAllocationPlanRpcRequest
-        | ReserveRetentionFloorRpcRequest,
+        | ReserveRetentionFloorRpcRequest
+        | ReserveAllocationCloseRpcRequest,
         source: SourceRegistration,
         ledger: _Ledger,
     ) -> (
@@ -863,6 +916,8 @@ class JournalCustodian:
             return self._reserve_allocation_plan(request, source, ledger)
         if isinstance(request, ReserveRetentionFloorRpcRequest):
             return self._reserve_retention_floor(request, source, ledger)
+        if isinstance(request, ReserveAllocationCloseRpcRequest):
+            return self._reserve_allocation_close(request, source, ledger)
         if request.operation == "records":
             return self._records(request, source, ledger)
         if request.operation == "checkpoint":
@@ -964,6 +1019,13 @@ class JournalCustodian:
                     update={"intentHash": transaction.intent.signed.recordHash}
                 )
             ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, AllocationClaimCloseIntent):
+                if capsule != planned_commit.closure.model_copy(
+                    update={"intentHash": transaction.intent.signed.recordHash}
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, AllocationClaimClosedCapsule):
                 raise ServiceFault("journal_conflict", 409)
             entry = self._entry(self._record(ledger, request, capsule))
             self._append(ledger, entry, pending_delta=-1)
@@ -1156,6 +1218,43 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         return entry.receipt
 
+    def _reserve_allocation_close(
+        self, request: ReserveAllocationCloseRpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> AppendReceipt:
+        """Reserve exact closure with terminal space before source reservation release."""
+        if source.role != "producer" or "accounting" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        close = request.closeRequest
+        if close.transactionId != allocation_close_transaction_id(
+            request.authorityRef, close.capsule.allocationId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        planned = AllocationClaimCloseIntent(
+            transactionId=close.transactionId,
+            bindingSha256=close.capsule.transition_binding(),
+            scopes=["accounting"],
+            entities=[
+                EntityRef(family="goals", id=close.capsule.goalId),
+                EntityRef(family="request_allocations", id=close.capsule.allocationId),
+            ],
+            closure=close.capsule,
+        )
+        existing = ledger.transactions.get(planned.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            if existing.intent.signed.record.data != planned:
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return existing.intent.receipt
+        record = self._record(ledger, request, planned)
+        self._closure_issue(ledger, close.capsule, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return entry.receipt
+
     def _records(
         self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
     ) -> RecordPage:
@@ -1212,7 +1311,8 @@ class JournalCustodian:
         signed: SignedRequest
         | SignedCollectionPlanRequest
         | SignedAllocationPlanRequest
-        | SignedRetentionFloorRequest,
+        | SignedRetentionFloorRequest
+        | SignedAllocationCloseRequest,
         peer_uid: int,
         registry: OperatorRegistry,
     ) -> tuple[SourceRegistration, _Ledger]:

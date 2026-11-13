@@ -32,6 +32,7 @@ from mycelial.services.store import charge
 
 MAX_REVOCATIONS = 1024
 REVOCATION_CONTROL_BYTES = 32768
+ENROLLMENT_CONTROL_BYTES = 4096
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,21 @@ def _source(
 ) -> None:
     """Recheck schema, actual source identity, issuer and immutable local enrollment."""
     require_schema(connection, runtime=False)
+    # Runtime credentials cannot enroll operator custody or create denials. Deny
+    # them before reading/comparing the operator's immutable profile pin, even
+    # when a prior unavailable call has already durably enrolled that operator.
+    allowed = connection.execute(
+        text(
+            "SELECT has_table_privilege(current_user,'control.identity_revocations','INSERT') "
+            "AND has_table_privilege(current_user,"
+            "'control.recovery_revocation_enrollment','INSERT') "
+            "AND has_table_privilege(current_user,"
+            "'control.recovery_revocation_outbox','INSERT')"
+        )
+    ).scalar_one()
+    if allowed is not True:
+        raise ServiceFault("journal_forbidden", 403)
+    connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
     authority = connection.execute(
         text("SELECT kind,instance_id::text FROM control.instance WHERE singleton")
     ).one()
@@ -213,6 +229,31 @@ def revoke_captured(
     target = _target(capsule)
     with engine.begin() as connection:
         _source(connection, profile, issuer)
+        enrolled = connection.execute(
+            text("SELECT 1 FROM control.recovery_revocation_enrollment WHERE singleton")
+        ).scalar_one_or_none()
+        if enrolled is None:
+            # Enrollment grants no denial or capture completeness. Persist the
+            # profile-omission guard before external I/O so a source crash after
+            # independent intent cannot reopen the uncaptured operator path.
+            charge(connection, ENROLLMENT_CONTROL_BYTES, 0, safety=True, admission=False)
+            connection.execute(
+                text(
+                    "INSERT INTO control.recovery_revocation_enrollment"
+                    "(singleton,profile_sha256,authority_kind,authority_id,"
+                    "stream_id,epoch,service_id) "
+                    "VALUES(true,:profile,:kind,:authority,:stream,:epoch,:service)"
+                ),
+                {
+                    "profile": profile.sha256,
+                    "kind": profile.value.authorityRef.kind,
+                    "authority": UUID(profile.value.authorityRef.id),
+                    "stream": UUID(profile.value.streamId),
+                    "epoch": profile.value.epoch,
+                    "service": UUID(profile.value.serviceId),
+                },
+            )
+        _source(connection, profile, issuer, enrolled=True)
         existing = _relay(connection, target, capsule)
     with JournalClient(profile.path) as client:
         if existing is not None:
@@ -244,12 +285,11 @@ def revoke_captured(
             entities=[EntityRef(family="identity_revocations", id=profile.value.authorityRef.id)],
         )
         # Current registered scope, UID and producer key are checked here before
-        # any source mutation. A client profile itself confers no scope authority.
+        # the covered denial. Enrollment itself grants no revocation authority.
         intent = client.reserve_intent(request)
         capsule = capsule.model_copy(update={"intentHash": intent.recordHash})
         with engine.begin() as connection:
-            _source(connection, profile, issuer)
-            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            _source(connection, profile, issuer, enrolled=True)
             committed = _relay(connection, target, capsule)
             if committed is not None and committed.intent != intent:
                 raise ServiceFault("journal_identity_mismatch", 403)
@@ -262,24 +302,6 @@ def revoke_captured(
                 # Security denials may use the existing finite safety reserve under
                 # ordinary disk pressure. They still cannot exceed logical bounds.
                 charge(connection, REVOCATION_CONTROL_BYTES, 0, safety=True, admission=False)
-                connection.execute(
-                    text(
-                        "INSERT INTO control.recovery_revocation_enrollment"
-                        "(singleton,profile_sha256,"
-                        "authority_kind,authority_id,stream_id,epoch,service_id) "
-                        "VALUES(true,:profile,:kind,:authority,:stream,:epoch,:service) "
-                        "ON CONFLICT(singleton) DO NOTHING"
-                    ),
-                    {
-                        "profile": profile.sha256,
-                        "kind": profile.value.authorityRef.kind,
-                        "authority": UUID(profile.value.authorityRef.id),
-                        "stream": UUID(profile.value.streamId),
-                        "epoch": profile.value.epoch,
-                        "service": UUID(profile.value.serviceId),
-                    },
-                )
-                _source(connection, profile, issuer, enrolled=True)
                 connection.execute(
                     text(
                         "INSERT INTO control.identity_revocations"

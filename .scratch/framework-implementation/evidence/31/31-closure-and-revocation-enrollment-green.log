@@ -1,0 +1,13 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items / 3 deselected / 2 selected
+
+tests/integration/test_recovery_accounting_postgres.py::test_elapsed_unclaimed_allocation_closes_slot_without_refunding_spent_unit[accounting-expiry] PASSED [ 50%]
+tests/integration/test_recovery_revocation_postgres.py::test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry PASSED [100%]
+
+--- generated xml file: /tmp/31-closure-and-revocation-enrollment-green.xml ----
+================== 2 passed, 3 deselected in 87.00s (0:01:27) ==================

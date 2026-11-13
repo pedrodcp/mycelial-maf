@@ -500,6 +500,95 @@ def allocation_capsule(
     )
 
 
+class AllocationClaimClosedCapsule(JournalModel):
+    """Close definite unclaimed expiry without refunding its first cumulative charge."""
+
+    kind: Literal["allocation_claim_closed"]
+    intentHash: Digest
+    goalId: Uuid
+    allocationId: Uuid
+    requesterAgentId: Uuid
+    requestId: Uuid
+    bindingSha256: Digest
+    beforeAllocationRevision: PositiveInt
+    afterAllocationRevision: PositiveInt
+    beforeRecordSha256: Digest
+    afterRecordSha256: Digest
+    expiresAt: str = Field(min_length=20, max_length=40)
+    closedAt: str = Field(min_length=20, max_length=40)
+    minimumRequestsUsed: PositiveInt
+    reason: Literal["acceptance_elapsed"]
+    reservationHeld: bool
+    unitsCharged: Annotated[int, Field(ge=1, le=1)]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Pin deterministic closure time and exactly one source record revision."""
+        _utc_instant(self.expiresAt)
+        if (
+            self.reservationHeld is not False
+            or self.closedAt != self.expiresAt
+            or self.afterAllocationRevision != self.beforeAllocationRevision + 1
+        ):
+            raise ValueError("journal_invalid_allocation_close")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind all closure facts except the intent transport link."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+def validate_allocation_close_issue(
+    closure: AllocationClaimClosedCapsule, issue: AllocationIssuedCapsule
+) -> None:
+    """Require this narrow closure to release only its unchanged captured first issuance."""
+    if (
+        closure.goalId != issue.goalId
+        or closure.allocationId != issue.allocationId
+        or closure.requesterAgentId != issue.requesterAgentId
+        or closure.requestId != issue.requestId
+        or closure.bindingSha256 != issue.bindingSha256
+        or closure.expiresAt != issue.expiresAt
+        or closure.minimumRequestsUsed != issue.afterRequestsUsed
+        or closure.beforeAllocationRevision != 1
+        or closure.beforeRecordSha256 != issue.allocationRecordSha256
+    ):
+        raise ValueError("journal_allocation_close_issue_mismatch")
+
+
+def allocation_close_transaction_id(authority: AuthorityRef, allocation_id: str) -> str:
+    """Retain one closure identity across retries without a clock or producer reset."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="request_allocations", id=allocation_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-allocation-close-v1",
+                    authority.model_dump(),
+                    allocation_id,
+                    "allocation_claim_close",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+class AllocationClaimCloseIntentRequest(JournalModel):
+    """Reserve the complete deterministic closure before changing source SQL."""
+
+    transactionId: TransactionId
+    capsule: AllocationClaimClosedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an unlinked capsule before its independently pinned first intent."""
+        if self.capsule.intentHash != "0" * 64:
+            raise ValueError("journal_invalid_allocation_close")
+        return self
+
+
 class OriginalRetentionFloor(JournalModel):
     """Bound one covered original-content class without arbitrary configuration JSON."""
 
@@ -579,6 +668,7 @@ TransitionCapsule = (
     | DeletionObligationCapsule
     | DeletionRemovalCapsule
     | AllocationIssuedCapsule
+    | AllocationClaimClosedCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_TYPES = (
@@ -587,6 +677,7 @@ CAPSULE_TYPES = (
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     AllocationIssuedCapsule,
+    AllocationClaimClosedCapsule,
     OriginalRetentionFloorCapsule,
 )
 CAPSULE_SCOPES = {
@@ -595,6 +686,7 @@ CAPSULE_SCOPES = {
     "content_expiry_obligated": ("deletion", "registered_content"),
     "content_local_removed": ("deletion", "registered_content"),
     "allocation_issued": ("accounting", "request_allocations"),
+    "allocation_claim_closed": ("accounting", "request_allocations"),
     "original_retention_floor": ("deletion", "retention_policy"),
 }
 
@@ -808,6 +900,32 @@ class OriginalRetentionFloorIntent(JournalModel):
         return self
 
 
+class AllocationClaimCloseIntent(JournalModel):
+    """Pin a complete closure under accounting authority without generic plan maps."""
+
+    kind: Literal["allocation_claim_close_planned"] = "allocation_claim_close_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=2, max_length=2)
+    closure: AllocationClaimClosedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require full unlinked facts, their exact binding and both fixed entities."""
+        if (
+            self.closure.intentHash != "0" * 64
+            or (self.bindingSha256 != self.closure.transition_binding())
+            or self.entities
+            != [
+                EntityRef(family="goals", id=self.closure.goalId),
+                EntityRef(family="request_allocations", id=self.closure.allocationId),
+            ]
+        ):
+            raise ValueError("journal_invalid_allocation_close_intent")
+        return self
+
+
 class JournalRecord(JournalModel):
     """Chain a custody append to its verified producer and exact transaction."""
 
@@ -832,6 +950,7 @@ class JournalRecord(JournalModel):
         | CollectionPlanIntent
         | AllocationPlanIntent
         | OriginalRetentionFloorIntent
+        | AllocationClaimCloseIntent
     )
 
     @model_validator(mode="after")
@@ -863,6 +982,7 @@ class JournalRecord(JournalModel):
                     CollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
+                    AllocationClaimCloseIntent,
                 ),
             )
             or self.data.transactionId != self.transactionId
@@ -887,6 +1007,11 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.floor.operationId
             ) or self.entities != [EntityRef(family="retention_policy", id=self.authorityRef.id)]:
                 raise ValueError("journal_invalid_retention_floor_transaction")
+        elif self.phase == "intent" and isinstance(self.data, AllocationClaimCloseIntent):
+            if self.transactionId != allocation_close_transaction_id(
+                self.authorityRef, self.data.closure.allocationId
+            ):
+                raise ValueError("journal_invalid_allocation_close_transaction")
         elif self.phase == "commit":
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
@@ -895,7 +1020,9 @@ class JournalRecord(JournalModel):
                 len(self.entities) != 1 or self.entities[0].id != self.data.contentId
             ):
                 raise ValueError("journal_deletion_entity_mismatch")
-            if isinstance(self.data, AllocationIssuedCapsule) and self.entities != [
+            if isinstance(
+                self.data, (AllocationIssuedCapsule, AllocationClaimClosedCapsule)
+            ) and self.entities != [
                 EntityRef(family="goals", id=self.data.goalId),
                 EntityRef(family="request_allocations", id=self.data.allocationId),
             ]:
@@ -908,7 +1035,9 @@ class JournalRecord(JournalModel):
                 self.scopes != [scope]
                 or not self.entities
                 or (
-                    not isinstance(self.data, AllocationIssuedCapsule)
+                    not isinstance(
+                        self.data, (AllocationIssuedCapsule, AllocationClaimClosedCapsule)
+                    )
                     and any(entity.family != family for entity in self.entities)
                 )
             ):
@@ -1267,6 +1396,27 @@ class SignedRetentionFloorRequest(JournalModel):
     signature: str
 
 
+class ReserveAllocationCloseRpcRequest(JournalModel):
+    """Select only closed allocation expiry, preserving historical request fields."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_allocation_close"]
+    closeRequest: AllocationClaimCloseIntentRequest
+
+
+class SignedAllocationCloseRequest(JournalModel):
+    """Authenticate the complete closure request under its current producer key."""
+
+    request: ReserveAllocationCloseRpcRequest
+    signature: str
+
+
 class RpcResponse(JournalModel):
     """Authenticate a finite result/error to its exact canonical request hash."""
 
@@ -1573,6 +1723,7 @@ class JournalClient:
                 | ReserveCollectionPlanRpcRequest
                 | ReserveAllocationPlanRpcRequest
                 | ReserveRetentionFloorRpcRequest
+                | ReserveAllocationCloseRpcRequest
             )
             if operation == "reserve_collection_plan":
                 request = ReserveCollectionPlanRpcRequest.model_validate(value)
@@ -1580,6 +1731,8 @@ class JournalClient:
                 request = ReserveAllocationPlanRpcRequest.model_validate(value)
             elif operation == "reserve_retention_floor":
                 request = ReserveRetentionFloorRpcRequest.model_validate(value)
+            elif operation == "reserve_allocation_close":
+                request = ReserveAllocationCloseRpcRequest.model_validate(value)
             else:
                 request = RpcRequest.model_validate(value)
             parent = os.stat(Path(profile.socketPath).parent, follow_symlinks=False)
@@ -1598,6 +1751,7 @@ class JournalClient:
                 | SignedCollectionPlanRequest
                 | SignedAllocationPlanRequest
                 | SignedRetentionFloorRequest
+                | SignedAllocationCloseRequest
             )
             if isinstance(request, ReserveCollectionPlanRpcRequest):
                 envelope = SignedCollectionPlanRequest(
@@ -1609,6 +1763,10 @@ class JournalClient:
                 )
             elif isinstance(request, ReserveRetentionFloorRpcRequest):
                 envelope = SignedRetentionFloorRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveAllocationCloseRpcRequest):
+                envelope = SignedAllocationCloseRequest(
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
             else:
@@ -1729,6 +1887,23 @@ class JournalClient:
                 result.transactionId != request.transactionId
                 or result.bindingSha256 != request.capsule.transition_binding()
             )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_allocation_close(self, request: AllocationClaimCloseIntentRequest) -> AppendReceipt:
+        """Retain exact first closure before releasing a definite unclaimed reservation."""
+        request = AllocationClaimCloseIntentRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != allocation_close_transaction_id(
+            profile.authorityRef, request.capsule.allocationId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_allocation_close", closeRequest=request.model_dump())
+        if not isinstance(result, AppendReceipt) or (
+            result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.capsule.transition_binding()
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
