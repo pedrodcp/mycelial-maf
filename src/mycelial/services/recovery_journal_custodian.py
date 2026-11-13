@@ -39,6 +39,8 @@ from mycelial.services.recovery_journal import (
     AllocationClaimIntent,
     AllocationClaimTransactionState,
     AllocationIssuedCapsule,
+    AllocationObservationIntent,
+    AllocationObservationTransactionState,
     AllocationPlanIntent,
     AllocationTransactionState,
     AppendReceipt,
@@ -65,9 +67,11 @@ from mycelial.services.recovery_journal import (
     RecordPage,
     ReserveAllocationClaimRpcRequest,
     ReserveAllocationCloseRpcRequest,
+    ReserveAllocationObservationRpcRequest,
     ReserveAllocationPlanRpcRequest,
     ReserveCollectionPlanRpcRequest,
     ReservedAllocationClaim,
+    ReservedAllocationObservation,
     ReservedAllocationPlan,
     ReservedCollectionPlan,
     ReservedDerivedCollectionPlan,
@@ -80,6 +84,7 @@ from mycelial.services.recovery_journal import (
     Scope,
     SignedAllocationClaimRequest,
     SignedAllocationCloseRequest,
+    SignedAllocationObservationRequest,
     SignedAllocationPlanRequest,
     SignedCollectionPlanRequest,
     SignedDerivedCollectionPlanRequest,
@@ -94,6 +99,7 @@ from mycelial.services.recovery_journal import (
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
+    allocation_observation_transaction_id,
     allocation_transaction_id,
     canonical,
     collection_capsule,
@@ -113,6 +119,7 @@ from mycelial.services.recovery_journal import (
     sign,
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
+    validate_allocation_observation_records,
     validate_derived_parent_record,
     validate_file_completion,
     verify,
@@ -132,6 +139,7 @@ _REQUESTS = TypeAdapter(
     | SignedRetentionFloorRequest
     | SignedAllocationCloseRequest
     | SignedAllocationClaimRequest
+    | SignedAllocationObservationRequest
 )
 
 
@@ -465,6 +473,7 @@ class JournalCustodian:
                         OriginalRetentionFloorIntent,
                         AllocationClaimCloseIntent,
                         AllocationClaimIntent,
+                        AllocationObservationIntent,
                     ),
                 )
                 or record.data.transactionId != record.transactionId
@@ -524,6 +533,12 @@ class JournalCustodian:
                 (CollectionPlanIntent, DerivedCollectionPlanIntent, FileCollectionPlanIntent),
             ):
                 self._collection_target(ledger, record)
+            if isinstance(record.data, AllocationObservationIntent):
+                if record.transactionId != allocation_observation_transaction_id(
+                    record.authorityRef, record.data.observation.allocationId
+                ):
+                    raise ServiceFault("journal_unavailable")
+                self._observation_parents(ledger, record)
             return
         if record.phase != "commit" or not isinstance(record.data, CAPSULE_TYPES):
             raise ServiceFault("journal_unavailable")
@@ -593,6 +608,48 @@ class JournalCustodian:
                 raise ServiceFault("journal_unavailable") from None
         elif isinstance(record.data, FileCollectionCompletionCapsule):
             raise ServiceFault("journal_unavailable")
+
+        if isinstance(intent.record.data, AllocationObservationIntent):
+            if record.data != intent.record.data.observation.model_copy(
+                update={"intentHash": intent.recordHash}
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif record.data.kind == "allocation_observed":
+            raise ServiceFault("journal_unavailable")
+
+    @staticmethod
+    def _observation_parents(ledger: _Ledger, record: JournalRecord) -> None:
+        """Require committed typed issue and claim before a first observed decision."""
+        planned = record.data
+        if not isinstance(planned, AllocationObservationIntent):
+            raise ServiceFault("journal_unavailable")
+        observation = planned.observation
+        issue = ledger.transactions.get(
+            allocation_transaction_id(
+                record.authorityRef,
+                observation.goalId,
+                observation.requesterAgentId,
+                observation.requestId,
+            )
+        )
+        claim = ledger.transactions.get(
+            allocation_claim_transaction_id(record.authorityRef, observation.allocationId)
+        )
+        if (
+            issue is None
+            or issue.terminal is None
+            or claim is None
+            or claim.terminal is None
+            or not isinstance(issue.intent.signed.record.data, AllocationPlanIntent)
+            or not isinstance(claim.intent.signed.record.data, AllocationClaimIntent)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_allocation_observation_records(
+                observation, issue.terminal.signed.record, claim.terminal.signed.record, record
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
 
     @staticmethod
     def _collection_target(ledger: _Ledger, record: JournalRecord) -> None:
@@ -977,7 +1034,8 @@ class JournalCustodian:
         | ReserveAllocationPlanRpcRequest
         | ReserveRetentionFloorRpcRequest
         | ReserveAllocationCloseRpcRequest
-        | ReserveAllocationClaimRpcRequest,
+        | ReserveAllocationClaimRpcRequest
+        | ReserveAllocationObservationRpcRequest,
         data: IntentRequest
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
@@ -986,6 +1044,7 @@ class JournalCustodian:
         | OriginalRetentionFloorIntent
         | AllocationClaimCloseIntent
         | AllocationClaimIntent
+        | AllocationObservationIntent
         | TransitionCapsule
         | FileCollectionCompletionCapsule,
     ) -> JournalRecord:
@@ -1004,6 +1063,7 @@ class JournalCustodian:
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
                     AllocationClaimIntent,
+                    AllocationObservationIntent,
                 ),
             )
             else None
@@ -1027,6 +1087,7 @@ class JournalCustodian:
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
                     AllocationClaimIntent,
+                    AllocationObservationIntent,
                 ),
             ):
                 raise ServiceFault("journal_unavailable")
@@ -1055,6 +1116,7 @@ class JournalCustodian:
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
                     AllocationClaimIntent,
+                    AllocationObservationIntent,
                 ),
             )
             else "commit",
@@ -1084,7 +1146,8 @@ class JournalCustodian:
         | ReserveAllocationPlanRpcRequest
         | ReserveRetentionFloorRpcRequest
         | ReserveAllocationCloseRpcRequest
-        | ReserveAllocationClaimRpcRequest,
+        | ReserveAllocationClaimRpcRequest
+        | ReserveAllocationObservationRpcRequest,
         source: SourceRegistration,
         ledger: _Ledger,
     ) -> (
@@ -1101,6 +1164,8 @@ class JournalCustodian:
         | ReservedAllocationPlan
         | AllocationTransactionState
         | ReservedAllocationClaim
+        | ReservedAllocationObservation
+        | AllocationObservationTransactionState
         | AllocationClaimTransactionState
     ):
         if self._poisoned:
@@ -1121,6 +1186,8 @@ class JournalCustodian:
             return self._reserve_allocation_close(request, source, ledger)
         if isinstance(request, ReserveAllocationClaimRpcRequest):
             return self._reserve_allocation_claim(request, source, ledger)
+        if isinstance(request, ReserveAllocationObservationRpcRequest):
+            return self._reserve_allocation_observation(request, source, ledger)
         if request.operation == "records":
             return self._records(request, source, ledger)
         if request.operation == "checkpoint":
@@ -1192,6 +1259,14 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     requestBindingSha256=claim.requestBindingSha256,
                     claim=claim.claim,
+                )
+            if isinstance(transaction.intent.signed.record.data, AllocationObservationIntent):
+                observed = transaction.intent.signed.record.data
+                return AllocationObservationTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    observation=observed.observation,
                 )
             return TransactionState(
                 state="committed" if transaction.terminal else "pending",
@@ -1283,6 +1358,13 @@ class JournalCustodian:
                     transaction.intent.signed.recordHash,
                 )
             ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, AllocationObservationIntent):
+                if capsule != planned_commit.observation.model_copy(
+                    update={"intentHash": transaction.intent.signed.recordHash}
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif capsule.kind == "allocation_observed":
                 raise ServiceFault("journal_conflict", 409)
             entry = self._entry(self._record(ledger, request, capsule))
             self._append(ledger, entry, pending_delta=-1)
@@ -1783,6 +1865,51 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         return entry.receipt
 
+    def _reserve_allocation_observation(
+        self,
+        request: ReserveAllocationObservationRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedAllocationObservation:
+        """Retain one exact first provider decision before source mutation or slot reuse."""
+        if source.role != "producer" or "accounting" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        proposed = request.observationRequest
+        observation = proposed.observation
+        if proposed.transactionId != allocation_observation_transaction_id(
+            request.authorityRef, observation.allocationId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        planned = AllocationObservationIntent(
+            transactionId=proposed.transactionId,
+            bindingSha256=observation.transition_binding(),
+            scopes=["accounting"],
+            entities=[
+                EntityRef(family="goals", id=observation.goalId),
+                EntityRef(family="request_allocations", id=observation.allocationId),
+            ],
+            observation=observation,
+        )
+        existing = ledger.transactions.get(planned.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            if existing.intent.signed.record.data != planned:
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedAllocationObservation(
+                intentReceipt=existing.intent.receipt, observation=observation
+            )
+        if datetime.fromisoformat(observation.acceptanceObservation.observedAt) > datetime.now(UTC):
+            raise ServiceFault("journal_invalid_request", 400)
+        record = self._record(ledger, request, planned)
+        self._observation_parents(ledger, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedAllocationObservation(intentReceipt=entry.receipt, observation=observation)
+
     def _records(
         self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
     ) -> RecordPage:
@@ -1844,7 +1971,8 @@ class JournalCustodian:
         | SignedAllocationPlanRequest
         | SignedRetentionFloorRequest
         | SignedAllocationCloseRequest
-        | SignedAllocationClaimRequest,
+        | SignedAllocationClaimRequest
+        | SignedAllocationObservationRequest,
         peer_uid: int,
         registry: OperatorRegistry,
     ) -> tuple[SourceRegistration, _Ledger]:
@@ -1900,6 +2028,8 @@ class JournalCustodian:
             | ReservedAllocationPlan
             | AllocationTransactionState
             | ReservedAllocationClaim
+            | ReservedAllocationObservation
+            | AllocationObservationTransactionState
             | AllocationClaimTransactionState
             | None
         ) = None

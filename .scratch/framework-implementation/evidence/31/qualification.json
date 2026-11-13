@@ -1,7 +1,7 @@
 {
   "ticket": 31,
   "base": "21f93ad90fbda2338789fb32d32cdfe66b83e728",
-  "status": "first vertical slice only; journals/reconciliation/drill pending",
+  "status": "Implementation in progress; bounded capture and denial slices only; no source completeness or fresh restored work",
   "firstTracer": {
     "red": "31-first-quarantine-red.xml",
     "redReason": "Unsupported restore CLI after real encryption and fresh DB provisioning",
@@ -241,7 +241,6 @@
   },
   "additionalOwningBoundarySlices": {
     "status": "Partial ticket31 evidence; no complete source coverage or proven-safe fresh work yet",
-    "sourceHead": "98a7590",
     "configuration": "Existing local Ubuntu24 ARM64 compatibility VM, 4 CPU/6 GiB RAM/32 GiB disk; TLS PostgreSQL17.11; installed Python3.14.7 package and mycelial-backup-compat:local image; distinct source/custodian/reader UIDs and protected profiles; source SQL fixture identities do not qualify production OIDC",
     "results": {
       "firstOriginalCollection": {
@@ -422,7 +421,81 @@
       "characterizationLog": "31-file-completion-outage-and-replay.log",
       "characterizationPassed": 3,
       "characterizationSeconds": 79.21,
-      "characterizationCommand": "bash .scratch/framework-implementation/evidence/31/run-file-completion-outage-linux.sh"
+      "characterizationCommand": "bash .scratch/framework-implementation/evidence/31/run-file-completion-outage-linux.sh",
+      "sourceCommit": "dce2c22"
+    },
+    "sourceHeadBeforeFileCollection": "98a7590",
+    "providerObservation": {
+      "status": "Primary and postcommit planner regression pass; focused re-reviews close P1; affected existing planner checks pending",
+      "base": "dce2c22",
+      "red": "31-allocation-observation-red.xml",
+      "redLog": "31-allocation-observation-red.log",
+      "redSeconds": 62.31,
+      "reason": "Actual declined-observation SQL transaction reached its advisory gate without an independently durable observation plan.",
+      "command": "bash .scratch/framework-implementation/evidence/31/run-allocation-observation-red-linux.sh",
+      "green": "31-allocation-observation-green.xml",
+      "review": "../../reviews/31-provider-observation-slice.md",
+      "greenLog": "31-allocation-observation-green.log",
+      "greenSeconds": 90.41,
+      "passed": 1,
+      "native": {
+        "ruff": "passed",
+        "format": "passed",
+        "strictMypyFiles": 350,
+        "catalogueJunit": "31-v44-review-native-catalog.xml",
+        "catalogueSeconds": 1.73
+      },
+      "reviewStatus": {
+        "originalStandardsP1": 1,
+        "standardsCorrectionFindings": 0,
+        "specCorrectionFindings": 0,
+        "status": "P1 and postcommit validation gap closed by focused read-only reviews; installed regression passes."
+      },
+      "plannerRegressionRed": "31-planner-observation-red.xml",
+      "plannerRegressionRedLog": "31-planner-observation-red.log",
+      "plannerRegressionRedSeconds": 85.56,
+      "plannerRegressionReason": "Public PlanningStore.abandon_step returned abandoned:true while negative observation was committed but terminal custody absent.",
+      "plannerRegressionGreen": "31-planner-observation-green.xml",
+      "plannerRegressionGreenLog": "31-planner-observation-green.log",
+      "plannerRegressionGreenSeconds": 101.84
+    }
+  },
+  "liveNegativeReconciliation": {
+    "status": "Passed first unchanged captured root-claim withdrawal and expanded denial/restart cohort; partial source coverage only",
+    "base": "dce2c22",
+    "red": "31-live-allocation-reconciliation-red.xml",
+    "redSeconds": 106.12,
+    "redReason": "Real provider withdrawal exists but enrolled source rejects public reconciliation with accounting_observation_reconciliation_required",
+    "firstGreen": "31-live-allocation-reconciliation-first-green.xml",
+    "firstGreenSeconds": 121.11,
+    "cohort": "31-provider-observation-reconciliation.xml",
+    "cohortPassed": 2,
+    "cohortSeconds": 242.03,
+    "cases": [
+      "Provider callback precommit crash and postcommit custody outage block allocation and planner capacity reuse",
+      "Real provider withdrawal; owner-as-peer denial; absent provider keeps held reservation; exact retry and public restore-prefix verification"
+    ],
+    "review": "../../reviews/31-provider-observation-slice.md",
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 352,
+      "catalogueJunit": "31-continuation-native-catalog.xml",
+      "catalogueSeconds": 2.0
+    },
+    "setupFailure": "31-live-allocation-reconciliation-transfer-error.xml",
+    "setupCorrection": "Remove only verified AppleDouble transfer sidecars and rebuild frozen installed package/image",
+    "limitations": [
+      "No deterministic membership-change-during-RPC evidence",
+      "Accepted-task lifecycle, inherited accounting and broader source capture remain pending",
+      "No source baseline, scope coverage or fresh restored work is asserted"
+    ],
+    "affectedPlannerCompatibility": {
+      "status": "Passed unchanged candidate on retry; initial uncertain-request failure retained without attributing its cause",
+      "junit": "31-observation-planning-regressions-retry.xml",
+      "passed": 2,
+      "seconds": 279.44,
+      "initialJunit": "31-observation-planning-regressions-initial.xml"
     }
   }
 }

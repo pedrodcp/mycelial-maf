@@ -895,7 +895,11 @@ class PlanningStore:
             stopped_goal = self.goals.load(connection, run["goal_id"])["record"][
                 "lifecycle"
             ] not in {"active", "blocked"}
-            never_sent = search is None and (stopped_goal or datetime.now(UTC) >= row["accept_by"])
+            never_sent = (
+                search is None
+                and (stopped_goal or datetime.now(UTC) >= row["accept_by"])
+                and self._no_unknown_attempts(connection, run["goal_id"], row["operation_id"])
+            )
             never_accepted = (
                 search is not None
                 and search.get("state") == "unfulfilled"
@@ -1352,6 +1356,13 @@ class PlanningStore:
         connection: Connection, goal: UUID, operation: UUID, *, current: str | None = None
     ) -> bool:
         """Retain older accepted/uncertain execution despite a declined replacement."""
+        from mycelial.services.recovery_allocation_observation import goal_observation_pending
+
+        # A local reservation release remains uncertain until its independent
+        # terminal exists. Return a conservative fact rather than raising: callers
+        # may be committing required goal expiry while retaining occupied steps.
+        if goal_observation_pending(connection, goal):
+            return False
         attempts = connection.execute(
             text(
                 "SELECT action_id,request_id,record FROM control.work_attempts WHERE "

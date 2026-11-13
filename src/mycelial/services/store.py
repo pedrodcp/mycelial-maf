@@ -205,6 +205,7 @@ class ControlStore:
                         ('control.recovery_accounting_outbox',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_closures',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_claims',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_allocation_observations',ARRAY['SELECT','INSERT']),
                         ('control.recovery_file_collection_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_file_collection_outbox',ARRAY['SELECT','INSERT']),
                         ('payload.origin_contents',ARRAY['SELECT','INSERT']),
@@ -324,6 +325,14 @@ class ControlStore:
                         text(
                             "SELECT has_column_privilege(current_user,"
                             "'control.recovery_allocation_claims','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_allocation_observations',"
+                            "'terminal_receipt','UPDATE')"
                         )
                     ).scalar_one()
                     is not True

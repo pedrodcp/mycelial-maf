@@ -105,6 +105,11 @@ class AllocationStore:
         with self.store.pools.control.begin() as connection:
             self.goals._owner(connection, identity)
             self.goals.load(connection, goal)
+            from mycelial.services.recovery_allocation_observation import (
+                require_goal_observation_publication,
+            )
+
+            require_goal_observation_publication(self.store, connection, goal)
             return int(
                 connection.execute(
                     text(
@@ -159,6 +164,11 @@ class AllocationStore:
         new: bool,
         parent_state: tuple[dict[str, Any], float] | None = None,
     ) -> tuple[dict[str, Any], int]:
+        from mycelial.services.recovery_allocation_observation import (
+            require_goal_observation_publication,
+        )
+
+        require_goal_observation_publication(self.store, connection, row["goal_id"])
         record = row["record"]
         depth = 1
         inherited = [row["inherited_limits"]]
@@ -309,7 +319,15 @@ class AllocationStore:
                 raise ServiceFault("forbidden", 403)
         return limits, depth
 
-    def _load(self, connection: Connection, identifier: UUID) -> dict[str, Any]:
+    def _load(
+        self, connection: Connection, identifier: UUID, *, historical_observation: bool = False
+    ) -> dict[str, Any]:
+        if not historical_observation:
+            from mycelial.services.recovery_allocation_observation import (
+                require_observation_publication,
+            )
+
+            require_observation_publication(self.store, connection, identifier)
         row = (
             connection.execute(
                 text("SELECT * FROM control.request_allocations WHERE allocation_id=:id"),
@@ -585,6 +603,12 @@ class AllocationStore:
         only after the provider commits its decision. Unknown remains conservative.
         """
         validate_record("AcceptanceObservation", observation)
+        if self.store.settings.recovery_journal_profile is not None:
+            from mycelial.services.recovery_allocation_observation import (
+                AllocationObservationCapture,
+            )
+
+            return AllocationObservationCapture(self).observe(identity, allocation, observation)
         try:
             with self.store.pools.control.begin() as connection:
                 self.goals.lock(connection)
@@ -592,6 +616,9 @@ class AllocationStore:
                 record = row["record"]
                 provider = record["binding"]["recipientAgentId"]
                 self._peer(connection, identity, "peer:budget:claim", provider)
+                from mycelial.services.recovery_accounting import require_accounting_profile
+
+                require_accounting_profile(self.store, connection)
                 if (
                     observation["state"] == "unknown"
                     or observation.get("reportedByAgentId") != provider
@@ -650,7 +677,10 @@ class AllocationStore:
         """Query the configured provider; an unavailable peer never releases its reservation."""
         with self.store.pools.ordinary.begin() as connection:
             actor = require_peer(self.store, connection, identity, "peer:budget:allocate")
-            row = self._load(connection, allocation)
+            from mycelial.services.recovery_accounting import require_accounting_profile
+
+            require_accounting_profile(self.store, connection)
+            row = self._load(connection, allocation, historical_observation=True)
             binding = row["record"]["binding"]
             if str(actor) not in {binding["requesterAgentId"], binding["recipientAgentId"]}:
                 raise ServiceFault("not_found", 404)
@@ -683,6 +713,34 @@ class AllocationStore:
                 )
             ):
                 raise ServiceFault("invalid_service_response")
+        if self.store.settings.recovery_journal_profile is not None:
+            from mycelial.services.recovery_allocation_observation import (
+                AllocationObservationCapture,
+                require_observation_publication,
+            )
+
+            if decision["decision"] == "pending":
+                with self.store.pools.control.begin() as connection:
+                    require_peer(
+                        self.store, connection, identity, "peer:budget:allocate", agent=str(actor)
+                    )
+                    self._current(connection, permits)
+                    require_observation_publication(self.store, connection, allocation)
+                    return dict(self._load(connection, allocation)["record"])
+            # First negative decisions share the existing typed observation
+            # capsule. Accepted tasks also need independently captured later
+            # lifecycle/continuation transitions before releasing their holds.
+            if view is not None:
+                raise ServiceFault("accounting_observation_reconciliation_required", 409)
+            observation = {
+                "state": decision["decision"],
+                "reportedByAgentId": binding["recipientAgentId"],
+                "observedAt": decision["decidedAt"],
+            }
+            validate_record("AcceptanceObservation", observation)
+            return AllocationObservationCapture(self, reconciliation=permits).observe(
+                identity, allocation, observation
+            )
         with self.store.pools.ordinary.begin() as connection:
             require_peer(self.store, connection, identity, "peer:budget:allocate", agent=str(actor))
             self._current(connection, permits)

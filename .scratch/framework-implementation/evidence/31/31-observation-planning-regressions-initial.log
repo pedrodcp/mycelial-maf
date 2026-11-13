@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_planning_postgres.py::test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds PASSED [ 50%]
+tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0] _
+tests/integration/test_planning_work.py:240: in test_plan_dispatch_rechecks_authority_and_requires_requester_validation
+    assert result["state"] == "accepted", result
+E   AssertionError: {'state': 'uncertain', 'acceptBy': '2026-11-13T14:19:33.328932Z', 'completeBy': '2026-11-13T14:21:33.328932Z', 'inputDueBy': '2026-11-13T14:20:03.328932Z', ...}
+E   assert 'uncertain' == 'accepted'
+E
+E     - accepted
+E     + uncertain
+------- generated xml file: /tmp/31-observation-planning-regressions.xml -------
+=========================== short test summary info ============================
+FAILED tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]
+=================== 1 failed, 1 passed in 270.32s (0:04:30) ====================

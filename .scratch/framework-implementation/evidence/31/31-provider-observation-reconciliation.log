@@ -1,0 +1,13 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_recovery_allocation_observation_postgres.py::test_first_provider_observation_survives_precommit_crash_without_refunding_unit[accounting-observation-crash] PASSED [ 50%]
+tests/integration/test_recovery_allocation_reconciliation_postgres.py::test_live_withdrawal_reconciliation_captures_original_provider_decision_without_refund[work_environment0] PASSED [100%]
+
+----- generated xml file: /tmp/31-provider-observation-reconciliation.xml ------
+======================== 2 passed in 242.03s (0:04:02) =========================

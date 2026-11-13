@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="270.321" timestamp="2026-11-13T14:15:13.750579+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_planning_postgres" name="test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds" time="67.900" /><testcase classname="tests.integration.test_planning_work" name="test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0]" time="201.249"><failure message="AssertionError: {'state': 'uncertain', 'acceptBy': '2026-11-13T14:19:33.328932Z', 'completeBy': '2026-11-13T14:21:33.328932Z', 'inputDueBy': '2026-11-13T14:20:03.328932Z', ...}&#10;assert 'uncertain' == 'accepted'&#10;  &#10;  - accepted&#10;  + uncertain">tests/integration/test_planning_work.py:240: in test_plan_dispatch_rechecks_authority_and_requires_requester_validation
+    assert result["state"] == "accepted", result
+E   AssertionError: {'state': 'uncertain', 'acceptBy': '2026-11-13T14:19:33.328932Z', 'completeBy': '2026-11-13T14:21:33.328932Z', 'inputDueBy': '2026-11-13T14:20:03.328932Z', ...}
+E   assert 'uncertain' == 'accepted'
+E
+E     - accepted
+E     + uncertain</failure></testcase></testsuite></testsuites>

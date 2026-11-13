@@ -703,6 +703,145 @@ class AllocationClaimIntentRequest(JournalModel):
         return self
 
 
+class ObservationTaskRef(JournalModel):
+    """Retain only the addressed provider and task identity, never task content."""
+
+    agentId: Uuid
+    taskId: Uuid
+
+
+class ProviderAcceptedObservation(JournalModel):
+    """Retain the exact provider acceptance identity and its original observation clock."""
+
+    state: Literal["accepted"]
+    reportedByAgentId: Uuid
+    observedAt: str = Field(min_length=20, max_length=40)
+    taskRef: ObservationTaskRef
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an explicit UTC clock and a task belonging to the reporting provider."""
+        _utc_instant(self.observedAt)
+        if self.taskRef.agentId != self.reportedByAgentId:
+            raise ValueError("journal_invalid_observation_provider")
+        return self
+
+
+class ProviderNegativeObservation(JournalModel):
+    """Retain a definite negative decision without inventing a task or null fields."""
+
+    state: Literal["declined", "withdrawn", "expired"]
+    reportedByAgentId: Uuid
+    observedAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an explicit UTC clock for the original provider decision."""
+        _utc_instant(self.observedAt)
+        return self
+
+
+class AllocationObservedCapsule(JournalModel):
+    """Pin one first provider decision without refunding its cumulative charged unit."""
+
+    kind: Literal["allocation_observed"]
+    intentHash: Digest
+    goalId: Uuid
+    allocationId: Uuid
+    requesterAgentId: Uuid
+    requestId: Uuid
+    bindingSha256: Digest
+    beforeAllocationRevision: PositiveInt
+    afterAllocationRevision: PositiveInt
+    beforeRecordSha256: Digest
+    afterRecordSha256: Digest
+    acceptanceObservation: ProviderAcceptedObservation | ProviderNegativeObservation
+    minimumRequestsUsed: PositiveInt
+    reservationHeld: bool
+    continuationOpen: bool
+    unitsCharged: Annotated[int, Field(ge=1, le=1)]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Release only definite negative decisions and advance exactly one source revision."""
+        accepted = self.acceptanceObservation.state == "accepted"
+        if (
+            self.afterAllocationRevision != self.beforeAllocationRevision + 1
+            or self.reservationHeld is not accepted
+            or self.continuationOpen is not accepted
+        ):
+            raise ValueError("journal_invalid_allocation_observation")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact provider decision and source CAS snapshots except intent linkage."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Retain every fixed decision fact; no generated retry clock is permitted."""
+        return self.transition_binding()
+
+
+def allocation_observation_transaction_id(authority: AuthorityRef, allocation_id: str) -> str:
+    """Use one first-observation identity per authority/allocation and fixed phase."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="request_allocations", id=allocation_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-allocation-observation-v1",
+                    authority.model_dump(),
+                    allocation_id,
+                    "allocation_observation",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def validate_allocation_observation_parents(
+    observation: AllocationObservedCapsule,
+    issue: AllocationIssuedCapsule,
+    claim: AllocationClaimedCapsule,
+) -> None:
+    """Bind the decision to the exact captured issuance and unchanged claimed record."""
+    validate_allocation_claim_issue(claim, issue)
+    decision = observation.acceptanceObservation
+    if (
+        observation.goalId != issue.goalId
+        or observation.allocationId != issue.allocationId
+        or observation.requesterAgentId != issue.requesterAgentId
+        or observation.requestId != issue.requestId
+        or observation.bindingSha256 != issue.bindingSha256
+        or observation.minimumRequestsUsed != issue.afterRequestsUsed
+        or observation.beforeAllocationRevision != claim.afterAllocationRevision
+        or observation.beforeRecordSha256 != claim.afterRecordSha256
+        or decision.reportedByAgentId != issue.recipientAgentId
+        or _utc_instant(decision.observedAt) < _utc_instant(issue.issuedAt)
+        or (
+            decision.state == "accepted"
+            and _utc_instant(decision.observedAt) >= _utc_instant(issue.expiresAt)
+        )
+    ):
+        raise ValueError("journal_allocation_observation_parent_mismatch")
+
+
+class AllocationObservationIntentRequest(JournalModel):
+    """Reserve the exact first provider decision before its SQL mutation."""
+
+    transactionId: TransactionId
+    observation: AllocationObservedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an unlinked full decision proposal."""
+        if self.observation.intentHash != "0" * 64:
+            raise ValueError("journal_invalid_allocation_observation")
+        return self
+
+
 class OriginalRetentionFloor(JournalModel):
     """Bound one covered original-content class without arbitrary configuration JSON."""
 
@@ -784,6 +923,7 @@ TransitionCapsule = (
     | AllocationIssuedCapsule
     | AllocationClaimClosedCapsule
     | AllocationClaimedCapsule
+    | AllocationObservedCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
@@ -794,6 +934,7 @@ CAPSULE_SCOPES = {
     "allocation_issued": ("accounting", "request_allocations"),
     "allocation_claim_closed": ("accounting", "request_allocations"),
     "allocation_claimed": ("accounting", "request_allocations"),
+    "allocation_observed": ("accounting", "request_allocations"),
     "file_collection_available": ("deletion", "registered_content"),
     "original_retention_floor": ("deletion", "retention_policy"),
 }
@@ -1383,9 +1524,36 @@ CAPSULE_TYPES = (
     AllocationIssuedCapsule,
     AllocationClaimClosedCapsule,
     AllocationClaimedCapsule,
+    AllocationObservedCapsule,
     OriginalRetentionFloorCapsule,
     FileCollectionCompletionCapsule,
 )
+
+
+class AllocationObservationIntent(JournalModel):
+    """Keep the complete provider observation independently durable before source SQL."""
+
+    kind: Literal["allocation_observation_planned"] = "allocation_observation_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=2, max_length=2)
+    observation: AllocationObservedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require exact typed decision binding and both accounting entities."""
+        if (
+            self.observation.intentHash != "0" * 64
+            or self.bindingSha256 != self.observation.transition_binding()
+            or self.entities
+            != [
+                EntityRef(family="goals", id=self.observation.goalId),
+                EntityRef(family="request_allocations", id=self.observation.allocationId),
+            ]
+        ):
+            raise ValueError("journal_invalid_allocation_observation_intent")
+        return self
 
 
 class JournalRecord(JournalModel):
@@ -1417,6 +1585,7 @@ class JournalRecord(JournalModel):
         | OriginalRetentionFloorIntent
         | AllocationClaimCloseIntent
         | AllocationClaimIntent
+        | AllocationObservationIntent
     )
 
     @model_validator(mode="after")
@@ -1452,6 +1621,7 @@ class JournalRecord(JournalModel):
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
                     AllocationClaimIntent,
+                    AllocationObservationIntent,
                 ),
             )
             or self.data.transactionId != self.transactionId
@@ -1496,6 +1666,11 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.claim.allocationId
             ):
                 raise ValueError("journal_invalid_allocation_claim_transaction")
+        elif self.phase == "intent" and isinstance(self.data, AllocationObservationIntent):
+            if self.transactionId != allocation_observation_transaction_id(
+                self.authorityRef, self.data.observation.allocationId
+            ):
+                raise ValueError("journal_invalid_allocation_observation_transaction")
         elif self.phase == "commit":
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
@@ -1511,7 +1686,12 @@ class JournalRecord(JournalModel):
                 raise ValueError("journal_deletion_entity_mismatch")
             if isinstance(
                 self.data,
-                (AllocationIssuedCapsule, AllocationClaimClosedCapsule, AllocationClaimedCapsule),
+                (
+                    AllocationIssuedCapsule,
+                    AllocationClaimClosedCapsule,
+                    AllocationClaimedCapsule,
+                    AllocationObservedCapsule,
+                ),
             ) and self.entities != [
                 EntityRef(family="goals", id=self.data.goalId),
                 EntityRef(family="request_allocations", id=self.data.allocationId),
@@ -1531,6 +1711,7 @@ class JournalRecord(JournalModel):
                             AllocationIssuedCapsule,
                             AllocationClaimClosedCapsule,
                             AllocationClaimedCapsule,
+                            AllocationObservedCapsule,
                         ),
                     )
                     and any(entity.family != family for entity in self.entities)
@@ -1565,6 +1746,25 @@ def validate_derived_parent_record(
     ):
         raise ValueError("journal_derived_parent_provenance_mismatch")
     validate_derived_parent(binding, original.collectionPlan, floors)
+
+
+def validate_allocation_observation_records(
+    observation: AllocationObservedCapsule,
+    issue: JournalRecord,
+    claim: JournalRecord,
+    child: JournalRecord,
+) -> None:
+    """Validate already authenticated original source pins and complete parent facts."""
+    if (
+        not isinstance(issue.data, AllocationIssuedCapsule)
+        or not isinstance(claim.data, AllocationClaimedCapsule)
+        or issue.producerServiceId != child.producerServiceId
+        or issue.producerKeyId != child.producerKeyId
+        or claim.producerServiceId != child.producerServiceId
+        or claim.producerKeyId != child.producerKeyId
+    ):
+        raise ValueError("journal_allocation_observation_provenance_mismatch")
+    validate_allocation_observation_parents(observation, issue.data, claim.data)
 
 
 class SignedRecord(JournalModel):
@@ -1878,6 +2078,49 @@ class AllocationClaimTransactionState(JournalModel):
         return self
 
 
+class ReservedAllocationObservation(JournalModel):
+    """Return the exact first decision and its independent intent receipt."""
+
+    kind: Literal["allocation_observation_reserved"] = "allocation_observation_reserved"
+    intentReceipt: AppendReceipt
+    observation: AllocationObservedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require full decision binding and stable first-observation transaction identity."""
+        receipt = self.intentReceipt
+        if (
+            self.observation.intentHash != "0" * 64
+            or receipt.phase != "intent"
+            or receipt.bindingSha256 != self.observation.transition_binding()
+            or receipt.transactionId
+            != allocation_observation_transaction_id(
+                receipt.authorityRef, self.observation.allocationId
+            )
+        ):
+            raise ValueError("journal_invalid_observation_receipt")
+        return self
+
+
+class AllocationObservationTransactionState(JournalModel):
+    """Expose exact first decision without extending historical serialized state shapes."""
+
+    kind: Literal["allocation_observation_transaction"] = "allocation_observation_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    observation: AllocationObservedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Preserve lifecycle checks and bind the complete first decision."""
+        TransactionState.model_validate(self.model_dump(exclude={"kind", "observation"}))
+        ReservedAllocationObservation(
+            intentReceipt=self.intentReceipt, observation=self.observation
+        )
+        return self
+
+
 class JournalCheckpoint(JournalModel):
     """Attest a challenged mechanical prefix, with no unqualified capture coverage."""
 
@@ -2177,6 +2420,27 @@ class SignedFileCollectionCommitRequest(JournalModel):
     signature: str
 
 
+class ReserveAllocationObservationRpcRequest(JournalModel):
+    """Select only first provider observation without changing old signed request fields."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_allocation_observation"]
+    observationRequest: AllocationObservationIntentRequest
+
+
+class SignedAllocationObservationRequest(JournalModel):
+    """Authenticate the exact closed provider observation under current source identity."""
+
+    request: ReserveAllocationObservationRpcRequest
+    signature: str
+
+
 class RpcResponse(JournalModel):
     """Authenticate a finite result/error to its exact canonical request hash."""
 
@@ -2197,6 +2461,8 @@ class RpcResponse(JournalModel):
         | ReservedAllocationPlan
         | AllocationTransactionState
         | ReservedAllocationClaim
+        | ReservedAllocationObservation
+        | AllocationObservationTransactionState
         | AllocationClaimTransactionState
         | None
     ) = None
@@ -2473,6 +2739,8 @@ class JournalClient:
         | ReservedAllocationPlan
         | AllocationTransactionState
         | ReservedAllocationClaim
+        | ReservedAllocationObservation
+        | AllocationObservationTransactionState
         | AllocationClaimTransactionState
     ):
         if self._closed:
@@ -2500,6 +2768,7 @@ class JournalClient:
                 | ReserveRetentionFloorRpcRequest
                 | ReserveAllocationCloseRpcRequest
                 | ReserveAllocationClaimRpcRequest
+                | ReserveAllocationObservationRpcRequest
             )
             if operation == "reserve_collection_plan":
                 request = ReserveCollectionPlanRpcRequest.model_validate(value)
@@ -2517,6 +2786,8 @@ class JournalClient:
                 request = ReserveAllocationCloseRpcRequest.model_validate(value)
             elif operation == "reserve_allocation_claim":
                 request = ReserveAllocationClaimRpcRequest.model_validate(value)
+            elif operation == "reserve_allocation_observation":
+                request = ReserveAllocationObservationRpcRequest.model_validate(value)
             else:
                 request = RpcRequest.model_validate(value)
             parent = os.stat(Path(profile.socketPath).parent, follow_symlinks=False)
@@ -2540,6 +2811,7 @@ class JournalClient:
                 | SignedRetentionFloorRequest
                 | SignedAllocationCloseRequest
                 | SignedAllocationClaimRequest
+                | SignedAllocationObservationRequest
             )
             if isinstance(request, ReserveCollectionPlanRpcRequest):
                 envelope = SignedCollectionPlanRequest(
@@ -2571,6 +2843,10 @@ class JournalClient:
                 )
             elif isinstance(request, ReserveAllocationClaimRpcRequest):
                 envelope = SignedAllocationClaimRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveAllocationObservationRpcRequest):
+                envelope = SignedAllocationObservationRequest(
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
             else:
@@ -2606,6 +2882,7 @@ class JournalClient:
                     FileCollectionTransactionState,
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
+                    AllocationObservationTransactionState,
                 ),
             ):
                 _receipt(profile, result.intentReceipt)
@@ -2619,6 +2896,7 @@ class JournalClient:
                     ReservedFileCollectionPlan,
                     ReservedAllocationPlan,
                     ReservedAllocationClaim,
+                    ReservedAllocationObservation,
                 ),
             ):
                 _receipt(profile, result.intentReceipt)
@@ -2812,6 +3090,26 @@ class JournalClient:
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 
+    def reserve_allocation_observation(
+        self, request: AllocationObservationIntentRequest
+    ) -> ReservedAllocationObservation:
+        """Retain one exact provider decision before SQL or held-capacity reuse."""
+        request = AllocationObservationIntentRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != allocation_observation_transaction_id(
+            profile.authorityRef, request.observation.allocationId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc(
+            "reserve_allocation_observation", observationRequest=request.model_dump()
+        )
+        if not isinstance(result, ReservedAllocationObservation) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.observation != request.observation
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
     def commit_intent(self, receipt: AppendReceipt, capsule: TransitionCapsule) -> AppendReceipt:
         """Publish typed terminal evidence before dependent success or external effects."""
         receipt = AppendReceipt.model_validate(receipt.model_dump())
@@ -2840,6 +3138,7 @@ class JournalClient:
         | FileCollectionTransactionState
         | AllocationTransactionState
         | AllocationClaimTransactionState
+        | AllocationObservationTransactionState
     ):
         """Recover an existing receipt without repeating a business mutation."""
         result = self._rpc("transaction", transactionId=transaction_id)
@@ -2853,6 +3152,7 @@ class JournalClient:
                     FileCollectionTransactionState,
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
+                    AllocationObservationTransactionState,
                 ),
             )
             or result.intentReceipt.transactionId != transaction_id

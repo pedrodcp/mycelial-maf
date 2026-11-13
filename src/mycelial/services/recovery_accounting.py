@@ -127,9 +127,11 @@ def require_allocation_publication(
 ) -> None:
     """Gate general returned authority while allowing the claim publisher to resume itself."""
     from mycelial.services.recovery_allocation_claim import require_allocation_claim_publication
+    from mycelial.services.recovery_allocation_observation import require_observation_publication
 
     require_issued_allocation_publication(store, connection, allocation)
     require_allocation_claim_publication(store, connection, allocation)
+    require_observation_publication(store, connection, allocation)
 
 
 def _relay(connection: Connection, allocation: UUID) -> _Relay | None:
@@ -252,8 +254,12 @@ class AllocationCapture:
         self, connection: Connection, binding: dict[str, Any], row: dict[str, Any]
     ) -> tuple[dict[str, Any], int, ServiceFault | None]:
         from mycelial.services.recovery_allocation_closure import require_goal_closure_publication
+        from mycelial.services.recovery_allocation_observation import (
+            require_goal_observation_publication,
+        )
 
         require_goal_closure_publication(self.store, connection, row["goal_id"])
+        require_goal_observation_publication(self.store, connection, row["goal_id"])
         limits, depth = self.allocations._scope(connection, row, binding, new=True)
         budget = row["record"]["workBudget"]
         ceiling = budget["requestLimit"]

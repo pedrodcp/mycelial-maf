@@ -165,6 +165,16 @@ Finishing a historical publication after expiry grants no fresh admission.
 Unknown acceptance remains held. Legacy/changed records and other accounting
 transitions need their own complete evidence; no source coverage is granted here.
 
+First provider observations on unchanged captured root claims likewise retain
+their exact decision and before/after revisions before source SQL. Terminal
+publication precedes acknowledgement or reuse by allocation/planning consumers.
+The existing provider callback uses its provider claim scope. Live reconciliation
+of negative provider decisions instead queries the configured provider and rechecks
+the requesting peer and current membership under the source locks after external
+I/O. An absent provider record does not release capacity. Cumulative request usage
+is unchanged by a negative decision; restart retries the same observation.
+Accepted-task lifecycle reconciliation and inherited accounting are still pending.
+
 ## Original retention floors
 
 The separately privileged operator SDK `operator.reconfigure_retention(...)`
