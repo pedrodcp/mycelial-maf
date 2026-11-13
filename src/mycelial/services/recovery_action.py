@@ -1,8 +1,9 @@
 """Retain policy-allowed broker claims independently before their HTTPS effects.
 
-This bounded slice covers first claims without approvals. It grants no action
-scope completeness or effect knowledge. Source claim and immutable relay commit
-together; failures before terminal publication deny acknowledgement and sending.
+This bounded slice covers policy-allowed and exact owner-approved first claims.
+It grants no action scope completeness or effect knowledge. Source claim, approval
+consumption and immutable relay commit together; missing terminal publication
+denies acknowledgement and sending.
 Nothing here repeats a source mutation or an uncertain external operation.
 """
 
@@ -10,18 +11,25 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import rfc8785
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Connection, text
 
 from mycelial.services.policy import PolicySnapshot
 from mycelial.services.recovery_journal import (
+    ActionClaimCapsule,
     ActionClaimedCapsule,
+    ActionClaimPlan,
     AppendReceipt,
+    ApprovalConsumption,
+    ApprovalConsumptionPlan,
+    ApprovedActionClaimedCapsule,
+    ApprovedActionClaimPlan,
     ClientProfile,
     EntityRef,
     IntentRequest,
@@ -37,6 +45,7 @@ if TYPE_CHECKING:
 
 RELAY_BYTES = 16384
 MAX_CLAIMS = 4096
+_CAPSULE = TypeAdapter(ActionClaimCapsule)
 
 
 @dataclass(frozen=True)
@@ -51,7 +60,7 @@ class PreparedActionClaim:
     """Join one immutable source plan to its independently durable reservation."""
 
     profile: _Profile
-    capsule: ActionClaimedCapsule
+    capsule: ActionClaimPlan
     intent: AppendReceipt
 
 
@@ -131,14 +140,11 @@ class ActionClaimCapture:
         """Reuse the actual source's policy, membership and installed-context checks."""
         self.broker, self.store = broker, broker.store
 
-    def _plan(
+    def _facts(
         self, row: dict[str, Any], body: dict[str, Any], snapshot: PolicySnapshot
-    ) -> ActionClaimedCapsule:
+    ) -> dict[str, Any]:
         intent = body["intent"]
-        if intent.get("approvalRef") is not None:
-            raise ServiceFault("action_capture_approval_required", 409)
-        return ActionClaimedCapsule(
-            kind="action_claimed",
+        return dict(
             intentHash="0" * 64,
             actionId=str(row["action_id"]),
             claimId=str(row["action_id"]),
@@ -158,6 +164,42 @@ class ActionClaimCapture:
             completeBy=intent["completeBy"],
         )
 
+    def _plan(
+        self,
+        connection: Connection,
+        row: dict[str, Any],
+        body: dict[str, Any],
+        snapshot: PolicySnapshot,
+        approval_binding: dict[str, Any] | None,
+        approval_seconds: int,
+    ) -> ActionClaimPlan:
+        facts = self._facts(row, body, snapshot)
+        approval_id = body["intent"].get("approvalRef")
+        if approval_id is None:
+            return ActionClaimedCapsule(kind="action_claimed", **facts)
+        if approval_binding is None or not self.broker.approvals.ready(
+            connection, UUID(approval_id), approval_binding
+        ):
+            raise ServiceFault("approval_unavailable", 403)
+        grant = self.broker.approvals._load(connection, UUID(approval_id))
+        record = grant["record"]
+        expires = self.broker.approvals._effective_expiry(record, approval_seconds)
+        if datetime.now(UTC) >= expires:
+            raise ServiceFault("approval_unavailable", 403)
+        return ApprovedActionClaimPlan(
+            kind="approved_action_claimed",
+            **facts,
+            approval=ApprovalConsumptionPlan(
+                approvalId=approval_id,
+                bindingSha256=grant["binding_sha256"],
+                beforeRevision=record["revision"],
+                afterRevision=record["revision"] + 1,
+                beforeRecordSha256=hashlib.sha256(rfc8785.dumps(record)).hexdigest(),
+                grantedAt=record["grantedAt"],
+                expiresAt=expires.isoformat().replace("+00:00", "Z"),
+            ),
+        )
+
     def prepare(
         self, session: object, action: UUID, body: dict[str, Any]
     ) -> PreparedActionClaim | None:
@@ -175,7 +217,9 @@ class ActionClaimCapture:
             record, current, row = self.broker._owned(connection, context, action)
             if current != body or not record.content_available or row["claim_id"] is not None:
                 raise ServiceFault("action_capture_unavailable", 409)
-            _, snapshot, _ = self.broker._guard(connection, context, body, permit, phase="claim")
+            _, snapshot, approval_seconds = self.broker._guard(
+                connection, context, body, permit, phase="claim"
+            )
             profile = _profile(self.store, connection)
             if (
                 connection.execute(
@@ -190,7 +234,12 @@ class ActionClaimCapture:
                     text("INSERT INTO control.recovery_action_enrollment VALUES (true,:profile)"),
                     {"profile": profile.sha256},
                 )
-            capsule = self._plan(dict(row), body, snapshot)
+            binding = (
+                self.broker._approval_binding(connection, context, body)
+                if body["intent"].get("approvalRef") is not None
+                else None
+            )
+            capsule = self._plan(connection, dict(row), body, snapshot, binding, approval_seconds)
         with JournalClient(profile.path) as client:
             intent = client.reserve_intent(
                 IntentRequest(
@@ -209,6 +258,23 @@ class ActionClaimCapture:
             )
         return PreparedActionClaim(profile, capsule, intent)
 
+    def validate_claim(
+        self,
+        connection: Connection,
+        prepared: PreparedActionClaim,
+        row: dict[str, Any],
+        body: dict[str, Any],
+        snapshot: PolicySnapshot,
+        approval_binding: dict[str, Any] | None,
+        approval_seconds: int,
+    ) -> None:
+        """Recheck the exact before-state under the owning lock immediately before mutation."""
+        if _profile(self.store, connection).sha256 != prepared.profile.sha256 or (
+            self._plan(connection, row, body, snapshot, approval_binding, approval_seconds)
+            != prepared.capsule
+        ):
+            raise ServiceFault("action_capture_stale", 409)
+
     def record(
         self,
         connection: Connection,
@@ -216,11 +282,35 @@ class ActionClaimCapture:
         row: dict[str, Any],
         body: dict[str, Any],
         snapshot: PolicySnapshot,
-    ) -> None:
-        """Commit this relay in the exact source transaction that claims the action."""
+    ) -> PreparedActionClaim:
+        """Retain the actual claim/consumption after-state atomically with its owning SQL."""
+        plan = prepared.capsule
         if _profile(self.store, connection).sha256 != prepared.profile.sha256 or (
-            self._plan(row, body, snapshot) != prepared.capsule
+            self._facts(row, body, snapshot) != plan.model_dump(exclude={"kind", "approval"})
         ):
+            raise ServiceFault("action_capture_stale", 409)
+        if isinstance(plan, ApprovedActionClaimPlan):
+            grant = self.broker.approvals._load(connection, UUID(plan.approval.approvalId))
+            record = grant["record"]
+            if (
+                grant["consumed_claim_id"] != UUID(plan.claimId)
+                or record["state"] != "consumed"
+                or record["revision"] != plan.approval.afterRevision
+                or grant["binding_sha256"] != plan.approval.bindingSha256
+                or record["grantedAt"] != plan.approval.grantedAt
+            ):
+                raise ServiceFault("action_capture_stale", 409)
+            capsule: ActionClaimCapsule = ApprovedActionClaimedCapsule(
+                **plan.model_dump(exclude={"approval"}),
+                approval=ApprovalConsumption(
+                    **plan.approval.model_dump(),
+                    consumedAt=record["consumedAt"],
+                    afterRecordSha256=hashlib.sha256(rfc8785.dumps(record)).hexdigest(),
+                ),
+            )
+        else:
+            capsule = plan
+        if capsule.transition_binding() != prepared.intent.bindingSha256:
             raise ServiceFault("action_capture_stale", 409)
         if (
             connection.execute(
@@ -237,10 +327,11 @@ class ActionClaimCapture:
             ),
             {
                 "id": row["action_id"],
-                "capsule": prepared.capsule.model_dump_json(),
+                "capsule": capsule.model_dump_json(),
                 "intent": prepared.intent.model_dump_json(),
             },
         )
+        return PreparedActionClaim(prepared.profile, capsule, prepared.intent)
 
     def _assert_committed(self, connection: Connection, prepared: PreparedActionClaim) -> None:
         """Bind the immutable relay to this source's actual spent claim before marking progress."""
@@ -256,7 +347,7 @@ class ActionClaimCapture:
             {"id": row["action_id"]},
         ).one_or_none()
         if retained is None or (
-            ActionClaimedCapsule.model_validate(retained.capsule) != capsule
+            _CAPSULE.validate_python(retained.capsule) != capsule
             or AppendReceipt.model_validate(retained.intent_receipt) != intent
             or capsule.intentHash != "0" * 64
             or intent.phase != "intent"
@@ -284,6 +375,19 @@ class ActionClaimCapture:
             or row["body_sha256"] != capsule.bodySha256
         ):
             raise ServiceFault("journal_capture_pending")
+        if isinstance(capsule, ApprovedActionClaimedCapsule):
+            grant = self.broker.approvals._load(connection, UUID(capsule.approval.approvalId))
+            record = grant["record"]
+            if (
+                grant["consumed_claim_id"] != UUID(capsule.claimId)
+                or record["state"] != "consumed"
+                or record["revision"] != capsule.approval.afterRevision
+                or record["consumedAt"] != capsule.approval.consumedAt
+                or grant["binding_sha256"] != capsule.approval.bindingSha256
+                or hashlib.sha256(rfc8785.dumps(record)).hexdigest()
+                != capsule.approval.afterRecordSha256
+            ):
+                raise ServiceFault("journal_capture_pending")
 
     def publish_existing(self, action: UUID) -> None:
         """Resume only an existing committed relay, without source mutation or sending.
@@ -310,7 +414,7 @@ class ActionClaimCapture:
             try:
                 prepared = PreparedActionClaim(
                     _profile(self.store, connection),
-                    ActionClaimedCapsule.model_validate(saved.capsule),
+                    _CAPSULE.validate_python(saved.capsule),
                     AppendReceipt.model_validate(saved.intent_receipt),
                 )
                 self._assert_committed(connection, prepared)
@@ -320,10 +424,13 @@ class ActionClaimCapture:
 
     def publish(self, prepared: PreparedActionClaim) -> None:
         """Publish the source's spent claim; no context or dispatch is recreated."""
+        capsule = prepared.capsule
+        if not isinstance(capsule, (ActionClaimedCapsule, ApprovedActionClaimedCapsule)):
+            raise ServiceFault("journal_capture_pending")
         with JournalClient(prepared.profile.path) as client:
             terminal = client.commit_intent(
                 prepared.intent,
-                prepared.capsule.model_copy(update={"intentHash": prepared.intent.recordHash}),
+                capsule.model_copy(update={"intentHash": prepared.intent.recordHash}),
             )
         with self.store.pools.ordinary.begin() as connection:
             self.broker._lock(connection)

@@ -310,8 +310,10 @@ cannot be refreshed by retrying. Source enrollment precedes custody and survives
 rollback of the content transaction. Payload, lineage and its local relay commit
 atomically; usable content requires the matching independently durable terminal.
 Current owner, profile and policy revisions are rechecked after external I/O.
-Existing legacy collections gain no invented first clock. Derived, task and file
-collection and retention-floor capture remain separate pending boundaries.
+Existing legacy collections gain no invented first clock. Bounded derived and
+first-file collection and original-content floor slices now have component
+evidence; task/transitive/file-floor families and complete deletion coverage
+remain pending as detailed in `31-source-coverage.md`.
 
 The expiry publisher revalidates an exact completed first-collection obligation
 against current custody before reusing it. Changed bounds need a separate record;

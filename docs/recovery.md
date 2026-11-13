@@ -198,9 +198,23 @@ parameter expiry. It never repeats the claim or HTTPS, changes the original clai
 clock, or refunds accounting. Concurrent retries join the same independent receipt,
 including after process loss between independent commit and the local marker.
 
+An owner-approved claim follows the same custody ordering. Its independent
+reservation binds the exact granted record, revision, original effective expiry
+and action/policy hashes. The owning SQL transaction consumes that grant exactly
+once together with the claim and immutable relay. The terminal retains the actual
+consumption clock and after-record hash; these observations cannot be substituted
+for an owner grant. Current grant validity is checked again under the claim lock
+and immediately before HTTPS.
+
+An exact `resume_approval` retry can complete only the retained claim's pending
+publication, then reauthenticate its caller. Concurrent retries cannot consume
+again, renew the grant, or send HTTPS. A failure after consumption but before
+publication leaves the effect unknown and its claim spent, including when no
+send occurred. Unknown outcomes remain explicit.
+
 This partial claim path supplies no action-scope completeness or trusted recovery
-baseline. Approval consumption, authoritative outcomes and complete effect-ledger
-reconciliation remain pending; restored work remains quarantined.
+baseline. Proposal/grant lifecycle capture, authoritative outcomes and complete
+effect-ledger reconciliation remain pending; restored work remains quarantined.
 
 ## Original retention floors
 

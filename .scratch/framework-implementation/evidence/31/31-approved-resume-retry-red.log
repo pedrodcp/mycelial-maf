@@ -1,0 +1,20 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_approved_action_postgres.py::test_approved_resume_publishes_committed_consumption_without_repeating_effect[approved-resume-custody-outage] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_approved_resume_publishes_committed_consumption_without_repeating_effect[approved-resume-custody-outage] _
+tests/integration/test_recovery_approved_action_postgres.py:321: in test_approved_resume_publishes_committed_consumption_without_repeating_effect
+    assert "error" not in retried, "approved resume cannot finish its committed publication"
+E   AssertionError: approved resume cannot finish its committed publication
+E   assert 'error' not in {'error': 'journal_capture_pending', 'status': 503}
+---------- generated xml file: /tmp/31-approved-resume-retry-red.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_approved_action_postgres.py::test_approved_resume_publishes_committed_consumption_without_repeating_effect[approved-resume-custody-outage]
+======================== 1 failed in 101.11s (0:01:41) =========================

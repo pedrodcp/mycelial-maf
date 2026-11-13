@@ -70,7 +70,8 @@ def wait_flag(name,seconds=10):
 class GateNetworkClient(NetworkClient):
     def status(self,*arguments,**keywords):
         result=super().status(*arguments,**keywords)
-        if gate and not getattr(self,'observed_fixture_gate',False):
+        if (gate and value.get('gateMembership',True)
+                and not getattr(self,'observed_fixture_gate',False)):
             self.observed_fixture_gate=True
             Path('/gate/'+gate+'-membership').touch(mode=0o600)
             wait_flag(gate+'-network-release')
@@ -102,6 +103,16 @@ def context(connection,opaque):
         trusted_facts={'/data/classification':'internal'},
         authority_started_at=datetime.fromisoformat(row['startedAt']),
         allowed_content_refs=tuple(row.get('allowedContentRefs',[])))
+if value.get('gateIntent'):
+    real_reserve=JournalClient.reserve_intent
+    def controlled_reserve(client,request):
+        result=real_reserve(client,request)
+        if gate is None:
+            raise ValueError('missing_intent_gate')
+        Path('/gate/'+gate+'-intent').touch(mode=0o600)
+        wait_flag(gate+'-intent-release',20)
+        return result
+    JournalClient.reserve_intent=controlled_reserve
 if value.get('gateCommit') or value.get('interruptAfterTerminal'):
     # Inject loss/delay only at the approved public custody SDK boundary. The
     # original real signed RPC always runs; no receipt or record is fabricated.
@@ -383,6 +394,8 @@ def wait_action_gate(path: Path, name: str, *actors: ActionActor) -> None:
         "new-membership",
         "old-commit",
         "new-commit",
+        "old-intent",
+        "new-intent",
     }:
         raise ValueError("invalid_action_gate_name")
     deadline = time.monotonic() + 20

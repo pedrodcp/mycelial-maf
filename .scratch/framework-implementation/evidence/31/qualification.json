@@ -573,5 +573,66 @@
       "seconds": 163.33,
       "runner": "run-action-legacy-regressions-linux.sh"
     }
+  },
+  "firstApprovedActionClaim": {
+    "status": "Passed bounded approved claim capture, concurrent publication recovery, grant withdrawal and affected legacy compatibility; no whole-ticket readiness",
+    "base": "a2802bd",
+    "red": "31-approved-action-capture-red.xml",
+    "redSeconds": 76.23,
+    "firstGreen": "31-approved-action-capture-first-green.xml",
+    "firstGreenSeconds": 88.65,
+    "publicationRetryRed": "31-approved-resume-retry-red.xml",
+    "publicationRetryRedSeconds": 101.11,
+    "correctedPublication": "31-approved-action-characterization-initial.xml",
+    "correctedPublicationPassed": 2,
+    "correctedPublicationCases": [
+      {
+        "name": "destination-boundary",
+        "seconds": 112.328
+      },
+      {
+        "name": "postcommit-custody-outage/concurrent-retry/restart",
+        "seconds": 112.331
+      }
+    ],
+    "mixedCohortNote": "Two source cases pass; two withdrawal cases stop at fixture epoch-opening record count. This XML is not an all-pass cohort.",
+    "withdrawal": "31-approved-grant-withdrawal.xml",
+    "withdrawalPassed": 2,
+    "withdrawalSeconds": 204.74,
+    "withdrawalBehavior": "Real owner revocation and real absolute grant expiry after durable independent intent deny owning consumption/claim/effect; retained unresolved intent survives restart",
+    "earlierFailures": [
+      {
+        "junit": "31-approved-resume-retry-accounting-assertion.xml",
+        "reason": "Recovery succeeds; quota assertion included separately charged owner proof replay. Normalize exact actual replay bytes on each side."
+      },
+      {
+        "junit": "31-approved-resume-retry-auth-setup.xml",
+        "reason": "Enrollment authentication fixture error before behavior"
+      }
+    ],
+    "review": "../../reviews/31-approved-action-slice.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0,
+      "priorP2": "Explicit resume now publishes retained relay outside SQL and reauthenticates; behavior red/fix verified"
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 360,
+      "catalogueJunit": "31-v46-native-catalog-final.xml",
+      "catalogueSeconds": 2.0
+    },
+    "limits": [
+      "No proposal/grant lifecycle or authoritative effect-outcome capture",
+      "No complete source coverage, baseline or fresh restored work",
+      "Local Linux component compatibility only; no reference-host sandbox/workload/release qualification"
+    ],
+    "legacyCompatibility": {
+      "junit": "31-approved-action-legacy-regressions.xml",
+      "passed": 11,
+      "seconds": 197.68,
+      "runner": "run-action-legacy-regressions-linux.sh"
+    }
   }
 }

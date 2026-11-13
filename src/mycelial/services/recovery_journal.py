@@ -375,6 +375,112 @@ class ActionClaimedCapsule(JournalModel):
         return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
 
 
+class ApprovalConsumptionPlan(JournalModel):
+    """Bind an exact granted before-state and its single permitted revision delta."""
+
+    approvalId: Uuid
+    bindingSha256: Digest
+    beforeRevision: PositiveInt
+    afterRevision: PositiveInt
+    beforeRecordSha256: Digest
+    grantedAt: str = Field(min_length=20, max_length=40)
+    expiresAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Allow one consumption within the original grant, never a renewed lifetime."""
+        if self.afterRevision != self.beforeRevision + 1 or _utc_instant(
+            self.grantedAt
+        ) >= _utc_instant(self.expiresAt):
+            raise ValueError("journal_invalid_approval_consumption")
+        return self
+
+
+class ApprovalConsumption(ApprovalConsumptionPlan):
+    """Retain the owning SQL transaction's actual consumption clock and after-state."""
+
+    consumedAt: str = Field(min_length=20, max_length=40)
+    afterRecordSha256: Digest
+
+    @model_validator(mode="after")
+    def valid_consumption(self) -> Self:
+        """Reject a consumed observation outside its exact original grant lifetime."""
+        if (
+            not _utc_instant(self.grantedAt)
+            <= _utc_instant(self.consumedAt)
+            < _utc_instant(self.expiresAt)
+        ):
+            raise ValueError("journal_invalid_approval_consumption_clock")
+        return self
+
+
+class ApprovedActionClaimPlan(JournalModel):
+    """Reserve stable source/approval facts before SQL without inventing an observed clock.
+
+    This source-only plan is not a journal commit type. SQL chooses consumedAt
+    and its after-record hash; the complete terminal signature then retains those
+    observed facts. The reservation seals every business identity, before-state,
+    policy binding, lifetime and exact revision delta needed for that mutation.
+    """
+
+    kind: Literal["approved_action_claimed"]
+    intentHash: Digest
+    actionId: Uuid
+    claimId: Uuid
+    jobId: Uuid
+    taskId: Uuid
+    operationId: Uuid
+    generation: PositiveInt
+    actionKeySha256: Digest
+    requestSha256: Digest
+    bodySha256: Digest
+    parametersSha256: Digest
+    adapterSha256: Digest
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    actionCreatedAt: str = Field(min_length=20, max_length=40)
+    completeBy: str = Field(min_length=20, max_length=40)
+    approval: ApprovalConsumptionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the sole action claim and prevent extending its original authority bound."""
+        if self.claimId != self.actionId or (
+            _utc_instant(self.actionCreatedAt) >= _utc_instant(self.completeBy)
+            or _utc_instant(self.approval.expiresAt) > _utc_instant(self.completeBy)
+        ):
+            raise ValueError("journal_invalid_approved_action_claim")
+        return self
+
+    def transition_binding(self) -> str:
+        """Hash every planned field; observed fields exist only on the full commit type."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class ApprovedActionClaimedCapsule(ApprovedActionClaimPlan):
+    """Retain atomic claim/consumption as signed evidence, never a reusable grant."""
+
+    approval: ApprovalConsumption
+
+    def transition_binding(self) -> str:
+        """Join the exact reservation; the full terminal signature binds SQL observations."""
+        return hashlib.sha256(
+            canonical(
+                self.model_dump(
+                    exclude={
+                        "intentHash": True,
+                        "approval": {"consumedAt", "afterRecordSha256"},
+                    }
+                )
+            )
+        ).hexdigest()
+
+
+ActionClaimPlan = ActionClaimedCapsule | ApprovedActionClaimPlan
+ActionClaimCapsule = ActionClaimedCapsule | ApprovedActionClaimedCapsule
+
+
 def action_claim_transaction_id(
     authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, action: str
 ) -> str:
@@ -987,6 +1093,7 @@ TransitionCapsule = (
     FenceCapsule
     | IdentityRevokedCapsule
     | ActionClaimedCapsule
+    | ApprovedActionClaimedCapsule
     | DeletionObligationCapsule
     | DeletionRemovalCapsule
     | AllocationIssuedCapsule
@@ -999,6 +1106,7 @@ CAPSULE_SCOPES = {
     "coordinator_fenced": ("fencing", "coordinator"),
     "identity_revoked": ("revocation", "identity_revocations"),
     "action_claimed": ("action", "broker_actions"),
+    "approved_action_claimed": ("action", "broker_actions"),
     "content_expiry_obligated": ("deletion", "registered_content"),
     "content_local_removed": ("deletion", "registered_content"),
     "allocation_issued": ("accounting", "request_allocations"),
@@ -1590,6 +1698,7 @@ CAPSULE_TYPES = (
     FenceCapsule,
     IdentityRevokedCapsule,
     ActionClaimedCapsule,
+    ApprovedActionClaimedCapsule,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     AllocationIssuedCapsule,
@@ -1746,9 +1855,9 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
-            if isinstance(self.data, ActionClaimedCapsule) and self.entities != [
-                EntityRef(family="broker_actions", id=self.data.actionId)
-            ]:
+            if isinstance(
+                self.data, (ActionClaimedCapsule, ApprovedActionClaimedCapsule)
+            ) and self.entities != [EntityRef(family="broker_actions", id=self.data.actionId)]:
                 raise ValueError("journal_action_entity_mismatch")
             if isinstance(
                 self.data,

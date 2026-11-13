@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="103.483" timestamp="2026-11-13T16:21:28.023561+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_approved_action_postgres" name="test_approved_resume_publishes_committed_consumption_without_repeating_effect[approved-resume-custody-outage]" time="101.973"><failure message="AssertionError: assert (56085, 1059015) == (55805, 1059015)&#10;  &#10;  At index 0 diff: 56085 != 55805&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    (&#10;  -     55805,&#10;  ?      ^ -...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_approved_action_postgres.py:341: in test_approved_resume_publishes_committed_consumption_without_repeating_effect
+    assert (
+E   AssertionError: assert (56085, 1059015) == (55805, 1059015)
+E
+E     At index 0 diff: 56085 != 55805
+E
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       (
+E     -     55805,
+E     ?      ^ -...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>
