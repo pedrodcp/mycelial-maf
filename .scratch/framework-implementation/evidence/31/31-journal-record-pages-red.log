@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_journal_records.py::test_reader_resumes_bounded_signed_record_pages_after_custodian_restart FAILED
+
+=================================== FAILURES ===================================
+___ test_reader_resumes_bounded_signed_record_pages_after_custodian_restart ____
+tests/integration/test_recovery_journal_records.py:53: in test_reader_resumes_bounded_signed_record_pages_after_custodian_restart
+    first = read_record_page(journal, after_sequence=0, limit=2)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_journal_records_fixture.py:55: in read_record_page
+    raise AssertionError(result.stderr)
+E   AssertionError: Traceback (most recent call last):
+E     File "<string>", line 8, in <module>
+E       records=list(client.iter_records(after_sequence=int(sys.argv[2]),limit=int(sys.argv[3])))
+E                    ^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'JournalClient' object has no attribute 'iter_records'
+----------- generated xml file: /tmp/31-journal-record-pages-red.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_journal_records.py::test_reader_resumes_bounded_signed_record_pages_after_custodian_restart
+============================== 1 failed in 3.47s ===============================

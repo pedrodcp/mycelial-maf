@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="3.476" timestamp="2026-11-13T09:20:20.993073+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_journal_records" name="test_reader_resumes_bounded_signed_record_pages_after_custodian_restart" time="3.430"><failure message="AssertionError: Traceback (most recent call last):&#10;  File &quot;&lt;string&gt;&quot;, line 8, in &lt;module&gt;&#10;    records=list(client.iter_records(after_sequence=int(sys.argv[2]),limit=int(sys.argv[3])))&#10;                 ^^^^^^^^^^^^^^^^^^^&#10;AttributeError: 'JournalClient' object has no attribute 'iter_records'">tests/integration/test_recovery_journal_records.py:53: in test_reader_resumes_bounded_signed_record_pages_after_custodian_restart
+    first = read_record_page(journal, after_sequence=0, limit=2)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_journal_records_fixture.py:55: in read_record_page
+    raise AssertionError(result.stderr)
+E   AssertionError: Traceback (most recent call last):
+E     File "&lt;string&gt;", line 8, in &lt;module&gt;
+E       records=list(client.iter_records(after_sequence=int(sys.argv[2]),limit=int(sys.argv[3])))
+E                    ^^^^^^^^^^^^^^^^^^^
+E   AttributeError: 'JournalClient' object has no attribute 'iter_records'</failure></testcase></testsuite></testsuites>

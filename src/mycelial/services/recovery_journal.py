@@ -13,6 +13,7 @@ import os
 import socket
 import stat
 import struct
+from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import TracebackType
@@ -430,6 +431,51 @@ class JournalCheckpoint(JournalModel):
         return self
 
 
+class RecordPage(JournalModel):
+    """Bound a signed chain fragment without asserting capture coverage or completeness.
+
+    The predecessor is authenticated current custody metadata. A resumed suffix
+    is not a trusted genesis or baseline; recovery must join its previously
+    validated prefix and reconcile the independent fresh checkpoint separately.
+    """
+
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    afterSequence: SafeInt
+    previousHash: Digest
+    headSequence: SafeInt
+    headHash: Digest
+    records: list[SignedRecord] = Field(max_length=64)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject skipped sequences, nonprogress and inconsistent chain endpoints."""
+        if self.afterSequence > self.headSequence:
+            raise ValueError("journal_invalid_cursor")
+        if self.afterSequence == 0 and self.previousHash != "0" * 64:
+            raise ValueError("journal_invalid_predecessor")
+        sequence, previous = self.afterSequence, self.previousHash
+        for signed in self.records:
+            record = signed.record
+            if (
+                record.sequence != sequence + 1
+                or record.previousHash != previous
+                or record.authorityRef != self.authorityRef
+                or record.streamId != self.streamId
+                or record.epoch != self.epoch
+            ):
+                raise ValueError("journal_invalid_record_page")
+            sequence, previous = record.sequence, signed.recordHash
+        if (
+            sequence > self.headSequence
+            or (sequence == self.headSequence and previous != self.headHash)
+            or (not self.records and self.afterSequence < self.headSequence)
+        ):
+            raise ValueError("journal_invalid_page_head")
+        return self
+
+
 class RpcRequest(JournalModel):
     """Select a fixed operation without caller-asserted UIDs or raw payloads."""
 
@@ -440,19 +486,29 @@ class RpcRequest(JournalModel):
     registryRevision: PositiveInt = Field(description="Protected client minimum registry revision")
     serviceId: Uuid
     keyId: KeyId
-    operation: Literal["reserve", "commit", "transaction", "checkpoint"]
+    operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
     intent: IntentRequest | None = None
     receipt: AppendReceipt | None = None
     capsule: FenceCapsule | None = None
     transactionId: Uuid | None = None
     challenge: Digest | None = None
+    afterSequence: SafeInt | None = None
+    limit: Annotated[int, Field(ge=1, le=64)] | None = None
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject unrelated or missing operation fields."""
         selected = {
             name
-            for name in ("intent", "receipt", "capsule", "transactionId", "challenge")
+            for name in (
+                "intent",
+                "receipt",
+                "capsule",
+                "transactionId",
+                "challenge",
+                "afterSequence",
+                "limit",
+            )
             if getattr(self, name) is not None
         }
         expected = {
@@ -460,6 +516,7 @@ class RpcRequest(JournalModel):
             "commit": {"receipt", "capsule"},
             "transaction": {"transactionId"},
             "checkpoint": {"challenge"},
+            "records": {"afterSequence", "limit"},
         }
         if selected != expected[self.operation]:
             raise ValueError("journal_invalid_operation_fields")
@@ -479,7 +536,7 @@ class RpcResponse(JournalModel):
     version: Version = 1
     requestHash: Digest
     keyId: KeyId
-    result: AppendReceipt | TransactionState | JournalCheckpoint | None = None
+    result: AppendReceipt | TransactionState | JournalCheckpoint | RecordPage | None = None
     error: ErrorCode | None = None
     signature: str = ""
 
@@ -634,6 +691,51 @@ def _receipt(profile: ClientProfile, receipt: AppendReceipt) -> None:
     verify(key.publicKey, RECEIPT_DOMAIN, unsigned(receipt), receipt.signature)
 
 
+def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) -> None:
+    """Verify a complete bounded page before exposing even its first record."""
+    if (
+        request.operation != "records"
+        or request.afterSequence is None
+        or request.limit is None
+        or page.afterSequence != request.afterSequence
+        or len(page.records) > request.limit
+        or page.authorityRef != profile.authorityRef
+        or page.streamId != profile.streamId
+        or page.epoch != profile.epoch
+        or page.headSequence < profile.minimumHeadSequence
+    ):
+        raise ServiceFault("journal_identity_mismatch", 403)
+    if page.afterSequence == profile.minimumHeadSequence and (
+        page.previousHash != profile.minimumHeadHash
+    ):
+        raise ServiceFault("journal_identity_mismatch", 403)
+    for signed in page.records:
+        record = signed.record
+        # Historical keys authenticate only records inside this current,
+        # active-key authenticated page, never fresh custody responses or use.
+        key = next((key for key in profile.recordKeys if key.keyId == record.keyId), None)
+        if key is None or signed.recordHash != digest(RECORD_DOMAIN, record):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        verify(key.publicKey, RECORD_DOMAIN, record, signed.signature)
+        if record.sequence == profile.minimumHeadSequence and signed.recordHash != (
+            profile.minimumHeadHash
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        if isinstance(record.data, EpochOpenData):
+            if record.sequence != 1 or record.bindingSha256 != digest(RECORD_DOMAIN, record.data):
+                raise ServiceFault("journal_identity_mismatch", 403)
+        elif isinstance(record.data, FenceCapsule):
+            if record.data.transition_binding() != record.bindingSha256 or record.scopes != [
+                "fencing"
+            ]:
+                raise ServiceFault("journal_identity_mismatch", 403)
+        if record.phase != "epoch_open" and (
+            not record.entities
+            or any(entity.id != profile.authorityRef.id for entity in record.entities)
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+
+
 def verify_checkpoint(
     profile_file: Path, value: dict[str, Any], *, challenge: str
 ) -> JournalCheckpoint:
@@ -692,7 +794,7 @@ class JournalClient:
 
     def _rpc(
         self, operation: str, **fields: Any
-    ) -> AppendReceipt | TransactionState | JournalCheckpoint:
+    ) -> AppendReceipt | TransactionState | JournalCheckpoint | RecordPage:
         if self._closed:
             raise ServiceFault("journal_unavailable")
         try:
@@ -750,6 +852,8 @@ class JournalClient:
                 verify_checkpoint(
                     self.profile_file, result.model_dump(), challenge=request.challenge or ""
                 )
+            elif isinstance(result, RecordPage):
+                _record_page(profile, request, result)
             if result is None:
                 raise ServiceFault("journal_unavailable")
             return result
@@ -806,3 +910,15 @@ class JournalClient:
         if not isinstance(result, JournalCheckpoint):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
+
+    def iter_records(self, *, after_sequence: int = 0, limit: int = 64) -> Iterator[SignedRecord]:
+        """Yield one verified page, at most limit records; never automatically drain a tail.
+
+        Resume explicitly from the last consumed sequence. Join the previously
+        validated chain and fresh independent checkpoint before using recovery
+        evidence; this fragment asserts no baseline, coverage or readiness.
+        """
+        result = self._rpc("records", afterSequence=after_sequence, limit=limit)
+        if not isinstance(result, RecordPage):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        yield from result.records
