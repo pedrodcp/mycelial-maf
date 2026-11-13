@@ -243,7 +243,7 @@ class ClientProfile(JournalModel):
 class EntityRef(JournalModel):
     """Name a supported control entity, never a table or executable path."""
 
-    family: Literal["coordinator"]
+    family: Literal["coordinator", "identity_revocations"]
     id: Uuid
 
 
@@ -252,7 +252,7 @@ class IntentRequest(JournalModel):
 
     transactionId: Uuid
     bindingSha256: Digest
-    scopes: list[Literal["fencing"]] = Field(min_length=1, max_length=1)
+    scopes: list[Literal["fencing", "revocation"]] = Field(min_length=1, max_length=1)
     entities: list[EntityRef] = Field(min_length=1, max_length=64)
 
     @model_validator(mode="after")
@@ -260,6 +260,9 @@ class IntentRequest(JournalModel):
         """Reject duplicate entity bindings and oversized reservation input."""
         if len({(e.family, e.id) for e in self.entities}) != len(self.entities):
             raise ValueError("journal_duplicate_entity")
+        family = "coordinator" if self.scopes == ["fencing"] else "identity_revocations"
+        if any(entity.family != family for entity in self.entities):
+            raise ValueError("journal_scope_family_mismatch")
         if len(canonical(self)) > 32768:
             raise ValueError("journal_intent_too_large")
         return self
@@ -293,6 +296,20 @@ class EpochOpenData(JournalModel):
     registryRevision: PositiveInt
 
 
+class IdentityRevokedCapsule(JournalModel):
+    """Bind one scoped identity denial without carrying secrets, diagnostics or policy."""
+
+    kind: Literal["identity_revoked"]
+    intentHash: Digest
+    issuer: str = Field(min_length=1, max_length=2048)
+    referenceKind: Literal["issuer", "client", "proof", "client_key"]
+    reference: str = Field(min_length=1, max_length=256)
+
+    def transition_binding(self) -> str:
+        """Hash the exact public denial independently of its intent transport link."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
 class JournalRecord(JournalModel):
     """Chain a custody append to its verified producer and exact transaction."""
 
@@ -310,7 +327,7 @@ class JournalRecord(JournalModel):
     scopes: list[Scope] = Field(max_length=8)
     entities: list[EntityRef] = Field(max_length=64)
     bindingSha256: Digest
-    data: EpochOpenData | IntentRequest | FenceCapsule
+    data: EpochOpenData | IntentRequest | FenceCapsule | IdentityRevokedCapsule
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -341,8 +358,19 @@ class JournalRecord(JournalModel):
             or self.data.entities != self.entities
         ):
             raise ValueError("journal_invalid_intent")
-        elif self.phase == "commit" and not isinstance(self.data, FenceCapsule):
-            raise ValueError("journal_invalid_commit")
+        elif self.phase == "commit":
+            if not isinstance(self.data, (FenceCapsule, IdentityRevokedCapsule)):
+                raise ValueError("journal_invalid_commit")
+            scope = "fencing" if isinstance(self.data, FenceCapsule) else "revocation"
+            family = (
+                "coordinator" if isinstance(self.data, FenceCapsule) else "identity_revocations"
+            )
+            if (
+                self.scopes != [scope]
+                or not self.entities
+                or any(entity.family != family for entity in self.entities)
+            ):
+                raise ValueError("journal_scope_family_mismatch")
         if len(canonical(self)) > MAX_CAPSULE:
             raise ValueError("journal_record_too_large")
         return self
@@ -489,7 +517,7 @@ class RpcRequest(JournalModel):
     operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
     intent: IntentRequest | None = None
     receipt: AppendReceipt | None = None
-    capsule: FenceCapsule | None = None
+    capsule: FenceCapsule | IdentityRevokedCapsule | None = None
     transactionId: Uuid | None = None
     challenge: Digest | None = None
     afterSequence: SafeInt | None = None
@@ -724,10 +752,8 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
         if isinstance(record.data, EpochOpenData):
             if record.sequence != 1 or record.bindingSha256 != digest(RECORD_DOMAIN, record.data):
                 raise ServiceFault("journal_identity_mismatch", 403)
-        elif isinstance(record.data, FenceCapsule):
-            if record.data.transition_binding() != record.bindingSha256 or record.scopes != [
-                "fencing"
-            ]:
+        elif isinstance(record.data, (FenceCapsule, IdentityRevokedCapsule)):
+            if record.data.transition_binding() != record.bindingSha256:
                 raise ServiceFault("journal_identity_mismatch", 403)
         if record.phase != "epoch_open" and (
             not record.entities
@@ -877,10 +903,16 @@ class JournalClient:
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 
-    def commit_intent(self, receipt: AppendReceipt, capsule: FenceCapsule) -> AppendReceipt:
+    def commit_intent(
+        self, receipt: AppendReceipt, capsule: FenceCapsule | IdentityRevokedCapsule
+    ) -> AppendReceipt:
         """Publish typed terminal evidence before dependent success or external effects."""
         receipt = AppendReceipt.model_validate(receipt.model_dump())
-        capsule = FenceCapsule.model_validate(capsule.model_dump())
+        capsule = (
+            FenceCapsule.model_validate(capsule.model_dump())
+            if isinstance(capsule, FenceCapsule)
+            else IdentityRevokedCapsule.model_validate(capsule.model_dump())
+        )
         result = self._rpc("commit", receipt=receipt.model_dump(), capsule=capsule.model_dump())
         if (
             not isinstance(result, AppendReceipt)

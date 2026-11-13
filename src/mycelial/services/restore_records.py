@@ -34,6 +34,7 @@ MAX_BINDINGS = 65536
 SUPPORTED_CATALOGS = {
     "0033_network_backup_view": "control-v33",
     "0034_recovery_capture": "control-v34",
+    "0035_recovery_revocation": "control-v35",
 }
 _METADATA_COLUMNS = (
     "body_id",

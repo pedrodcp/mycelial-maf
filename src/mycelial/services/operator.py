@@ -283,6 +283,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT SELECT,INSERT ON control.recovery_capture_enrollment,"
         f"control.recovery_journal_outbox TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_journal_outbox TO {role}",
+        "GRANT SELECT ON control.recovery_revocation_enrollment,"
+        f"control.recovery_revocation_outbox TO {role}",
         f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
         f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",
@@ -589,25 +591,51 @@ def register_membership_publisher(
         raise ServiceFault("operator_publisher_registration_failed") from None
 
 
-def revoke_identity(engine: Engine, issuer: str, kind: str, reference: str, reason: str) -> None:
+def revoke_identity(
+    engine: Engine,
+    issuer: str,
+    kind: str,
+    reference: str,
+    reason: str,
+    *,
+    recovery_journal_profile: Path | None = None,
+) -> None:
     """Append an irreversible scoped denial; runtime roles cannot revoke or un-revoke trust.
 
     Issuer signing keys use kid, clients use registered client_id, and DPoP keys
     use the public JWK thumbprint. Rotation uses a new reference and preserves
     the separately registered principal; a directory write cannot alter these rows.
+    A separately registered revocation producer may retain independent custody.
+    Once enrolled, omitting that protected profile cannot bypass its barrier.
     """
     if (
-        kind not in {"issuer", "client", "proof", "client_key"}
+        type(kind) is not str
+        or kind not in {"issuer", "client", "proof", "client_key"}
+        or type(issuer) is not str
         or not 1 <= len(issuer) <= 2048
+        or "\x00" in issuer
+        or type(reference) is not str
         or not 1 <= len(reference) <= 256
+        or "\x00" in reference
+        or type(reason) is not str
         or not 1 <= len(reason) <= 64
         or not reason.isascii()
         or not all(c.isalnum() or c == "_" for c in reason)
     ):
         raise ServiceFault("invalid_identity_revocation")
     try:
+        from mycelial.services.recovery_revocation import (
+            require_revocation_profile,
+            revoke_captured,
+        )
+
+        if recovery_journal_profile is not None:
+            revoke_captured(engine, issuer, kind, reference, reason, recovery_journal_profile)
+            return
         with engine.begin() as connection:
+            require_schema(connection, runtime=False)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            require_revocation_profile(connection)
             if (
                 connection.execute(
                     text("SELECT EXISTS(SELECT 1 FROM control.principals WHERE issuer=:issuer)"),

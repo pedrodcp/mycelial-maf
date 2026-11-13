@@ -38,6 +38,7 @@ from mycelial.services.recovery_journal import (
     EpochOpenData,
     ErrorCode,
     FenceCapsule,
+    IdentityRevokedCapsule,
     IntentRequest,
     JournalCheckpoint,
     JournalRecord,
@@ -396,7 +397,9 @@ class JournalCustodian:
             ):
                 raise ServiceFault("journal_unavailable")
             return
-        if record.phase != "commit" or not isinstance(record.data, FenceCapsule):
+        if record.phase != "commit" or not isinstance(
+            record.data, (FenceCapsule, IdentityRevokedCapsule)
+        ):
             raise ServiceFault("journal_unavailable")
         transaction = ledger.transactions.get(record.transactionId)
         if transaction is None or transaction.terminal is not None:
@@ -683,12 +686,15 @@ class JournalCustodian:
         return checkpoint
 
     def _record(
-        self, ledger: _Ledger, request: RpcRequest, data: IntentRequest | FenceCapsule
+        self,
+        ledger: _Ledger,
+        request: RpcRequest,
+        data: IntentRequest | FenceCapsule | IdentityRevokedCapsule,
     ) -> JournalRecord:
         if ledger.anchor.headSequence >= MAX_SAFE:
             raise ServiceFault("journal_capacity_exceeded")
         intent = data if isinstance(data, IntentRequest) else request.intent
-        if isinstance(data, FenceCapsule):
+        if isinstance(data, (FenceCapsule, IdentityRevokedCapsule)):
             if request.receipt is None:
                 raise ServiceFault("journal_invalid_request", 400)
             transaction = ledger.transactions[request.receipt.transactionId]
@@ -709,7 +715,7 @@ class JournalCustodian:
             producerServiceId=request.serviceId,
             producerKeyId=request.keyId,
             phase="intent" if isinstance(data, IntentRequest) else "commit",
-            scopes=["fencing"],
+            scopes=[scope for scope in intent.scopes],
             entities=intent.entities,
             bindingSha256=intent.bindingSha256,
             data=data,
@@ -732,9 +738,9 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         if request.operation == "records":
             return self._records(request, source, ledger)
-        if "fencing" not in source.scopes:
-            raise ServiceFault("journal_forbidden", 403)
         if request.operation == "checkpoint":
+            if not ledger.scopes.issubset(set(source.scopes)):
+                raise ServiceFault("journal_forbidden", 403)
             if request.challenge is None:
                 raise ServiceFault("journal_invalid_request", 400)
             return self._checkpoint(ledger, request.challenge)
@@ -755,13 +761,8 @@ class JournalCustodian:
             raise ServiceFault("journal_forbidden", 403)
         if request.operation == "reserve":
             intent = request.intent
-            if (
-                intent is None
-                or intent.scopes != ["fencing"]
-                or any(
-                    entity.family != "coordinator" or entity.id != request.authorityRef.id
-                    for entity in intent.entities
-                )
+            if intent is None or any(
+                entity.id != request.authorityRef.id for entity in intent.entities
             ):
                 raise ServiceFault("journal_invalid_request", 400)
             if any(scope not in source.scopes for scope in intent.scopes):
