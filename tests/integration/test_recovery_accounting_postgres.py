@@ -517,3 +517,302 @@ def test_first_allocation_plan_survives_source_crash_before_commit(
         if operator is not None:
             operator.dispose()
         journal.close()
+
+
+@pytest.mark.parametrize(
+    "authority_environment", ["accounting-publication-outage"], indirect=True, scope="module"
+)
+def test_committed_issuance_denies_provider_claim_until_independent_publication(
+    allocation_case: AllocationCase,
+) -> None:
+    """Unknown publication preserves the charged held unit and gates actual provider use."""
+    e, goals, owner, peer, provider, previous = allocation_case
+    journal = RecoveryJournalFixture.start(authority_id=e.agent_settings.instance_id)
+    operator = None
+    gate = None
+    gate_key = 73203104
+    try:
+        registry = journal.read_registry()
+        registry["registryRevision"] = 2
+        for producer in registry["authorities"][0]["sources"]:
+            producer["scopes"] = ["accounting", "fencing"]
+        journal.replace_registry(registry)
+        journal.start_custodian()
+        # The fixture's default acceptance cap is 15 seconds. Explicit owner
+        # activation authorizes this component tracer's 60-second retry window;
+        # the new goal must inherit that profile before allocation is attempted.
+        limits = reference_limits()
+        limits.update(name="accounting-capture-window", version="1", acceptanceSeconds=60)
+        policies = PolicyStore(goals.store)
+        policies.register(
+            owner, rfc8785.dumps({"commandId": str(uuid4()), "kind": "limits", "body": limits})
+        )
+        with e.operator.begin() as connection:
+            revision = connection.execute(
+                text("SELECT revision FROM control.activation_slots WHERE slot='limits'")
+            ).scalar_one_or_none()
+        policies.change(
+            owner,
+            rfc8785.dumps(
+                {
+                    "commandId": str(uuid4()),
+                    "kind": "limits",
+                    "definitionRef": definition_reference(limits),
+                    "expectedRevision": revision or 0,
+                    "command": "activate",
+                }
+            ),
+        )
+        goal = goals.submit(
+            owner,
+            rfc8785.dumps(
+                {
+                    "commandId": str(uuid4()),
+                    "goalId": str(uuid4()),
+                    "goalTypeRef": previous["goalTypeRef"],
+                    "requestLimit": 1,
+                    "deadline": (datetime.now(UTC) + timedelta(minutes=3))
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                }
+            ),
+        )
+        goal_id = UUID(goal["goalRef"]["goalId"])
+        binding = request_binding(e, goal)
+        binding["acceptBy"] = (
+            (datetime.now(UTC) + timedelta(seconds=60)).isoformat().replace("+00:00", "Z")
+        )
+        request = {
+            "binding": binding,
+            "ownerIdentity": {
+                "principalId": str(owner.principal_id),
+                "receiverId": str(owner.receiver_id),
+                "tokenId": owner.token_id,
+                "proofId": owner.proof_id,
+            },
+            "peerIdentity": {
+                "principalId": str(peer.principal_id),
+                "receiverId": str(peer.receiver_id),
+                "tokenId": peer.token_id,
+                "proofId": peer.proof_id,
+            },
+        }
+        with (
+            source_profile(journal, e.agent_settings) as source_volume,
+            source_network_profile(
+                journal,
+                e.gate.session,
+                network_origin=e.gate.network.origin,
+                issuer=e.gate.issuer,
+                principal=e.gate.principal,
+                ca_file=Path(e.agent_settings.database.ca_file),
+            ) as network_volume,
+        ):
+            operator = create_pool(
+                e.fixture.operator_settings().model_copy(
+                    update={"name": e.agent_settings.database.name}
+                ),
+                3,
+                control=False,
+            )
+            with operator.begin() as connection:
+                connection.execute(
+                    text("""
+                    CREATE FUNCTION control.accounting_publish_gate() RETURNS trigger
+                    LANGUAGE plpgsql AS $$ BEGIN
+                        PERFORM pg_advisory_xact_lock(73203104);
+                        RETURN NEW;
+                    END $$;
+                    CREATE TRIGGER accounting_publish_fault AFTER INSERT
+                        ON control.request_allocations FOR EACH ROW
+                        EXECUTE FUNCTION control.accounting_publish_gate();
+                """)
+                )
+            gate = operator.connect().execution_options(isolation_level="AUTOCOMMIT")
+            gate.execute(text("SELECT pg_advisory_lock(:key)"), {"key": gate_key})
+            released = False
+            with allocation_actor(
+                journal, source_volume, network_volume, {**request, "gated": True}
+            ) as actor:
+                try:
+                    deadline = time.monotonic() + 10
+                    blocked = None
+                    while time.monotonic() < deadline:
+                        with operator.begin() as connection:
+                            blocked = connection.execute(
+                                text(
+                                    "SELECT a.pid FROM pg_locks l "
+                                    "JOIN pg_stat_activity a ON a.pid=l.pid "
+                                    "WHERE l.locktype='advisory' AND l.objid=:key "
+                                    "AND NOT l.granted AND a.usename=:role"
+                                ),
+                                {"key": gate_key, "role": e.agent_settings.database.role},
+                            ).scalar_one_or_none()
+                        if blocked is not None:
+                            break
+                        assert actor.process.poll() is None, "source exited before the SQL gate"
+                        time.sleep(0.02)
+                    assert blocked is not None, "source did not reach the precommit issuance gate"
+                    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+                    intents = [
+                        entry["record"]
+                        for entry in records
+                        if entry["record"]["phase"] == "intent"
+                        and entry["record"]["data"].get("kind") == "allocation_planned"
+                        and entry["record"]["data"]["inputs"]["goalId"] == str(goal_id)
+                    ]
+                    assert len(intents) == 1
+                    intent = intents[0]
+                    transaction = intent["transactionId"]
+                    plan = intent["data"]["allocationPlan"]
+                    pending = journal.sdk("transaction", role="reader", transactionId=transaction)
+                    assert pending["state"] == "pending" and pending["allocationPlan"] == plan
+                    journal.stop_custodian()
+                    gate.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": gate_key})
+                    released = True
+                    failed = actor.result()
+                    assert failed == {"error": "journal_unavailable", "status": 503}
+                finally:
+                    if not released:
+                        actor.kill()
+                        gate.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": gate_key})
+            with operator.begin() as connection:
+                held = dict(
+                    connection.execute(
+                        text("SELECT * FROM control.request_allocations WHERE goal_id=:goal"),
+                        {"goal": goal_id},
+                    )
+                    .mappings()
+                    .one()
+                )
+                relay = dict(
+                    connection.execute(
+                        text(
+                            "SELECT * FROM control.recovery_accounting_outbox "
+                            "WHERE transaction_id=:id"
+                        ),
+                        {"id": UUID(transaction)},
+                    )
+                    .mappings()
+                    .one()
+                )
+                charged = tuple(
+                    connection.execute(
+                        text(
+                            "SELECT control_bytes,payload_bytes FROM control.storage_usage "
+                            "WHERE singleton"
+                        )
+                    ).one()
+                )
+            assert held["record"]["allocationId"] == plan["allocationId"]
+            assert held["record"]["state"] == "issued"
+            assert held["record"]["acceptanceObservation"] == {"state": "unknown"}
+            assert held["reservation_held"] is True
+            assert relay["terminal_receipt"] is None
+            assert relay["issuance_plan"] == plan
+            assert goals.read(owner, goal_id)["workBudget"]["requestsUsed"] == 1
+            claim_request = {
+                **request,
+                "operation": "claim",
+                "allocationId": plan["allocationId"],
+                "providerIdentity": {
+                    "principalId": str(provider.principal_id),
+                    "receiverId": str(provider.receiver_id),
+                    "tokenId": provider.token_id,
+                    "proofId": provider.proof_id,
+                },
+            }
+            denied = allocate_as_producer(journal, source_volume, network_volume, claim_request)
+            assert denied == {"error": "journal_capture_pending", "status": 503}
+            with operator.begin() as connection:
+                assert (
+                    dict(
+                        connection.execute(
+                            text("SELECT * FROM control.request_allocations WHERE goal_id=:goal"),
+                            {"goal": goal_id},
+                        )
+                        .mappings()
+                        .one()
+                    )
+                    == held
+                )
+                assert (
+                    tuple(
+                        connection.execute(
+                            text(
+                                "SELECT control_bytes,payload_bytes FROM control.storage_usage "
+                                "WHERE singleton"
+                            )
+                        ).one()
+                    )
+                    == charged
+                )
+            assert goals.read(owner, goal_id)["workBudget"]["requestsUsed"] == 1
+            journal.start_custodian()
+            resumed = allocate_as_producer(journal, source_volume, network_volume, request)
+            assert "error" not in resumed
+            assert resumed["allocation"] == held["record"]
+            assert resumed["outstanding"] == 1
+            assert resumed["goal"]["workBudget"]["requestsUsed"] == 1
+            committed = journal.sdk("transaction", role="reader", transactionId=transaction)
+            assert committed["state"] == "committed" and committed["allocationPlan"] == plan
+            assert committed["intentReceipt"] == pending["intentReceipt"]
+            assert committed["terminalReceipt"]["bindingSha256"] == intent["bindingSha256"]
+            with operator.begin() as connection:
+                assert (
+                    tuple(
+                        connection.execute(
+                            text(
+                                "SELECT control_bytes,payload_bytes FROM control.storage_usage "
+                                "WHERE singleton"
+                            )
+                        ).one()
+                    )
+                    == charged
+                )
+                assert (
+                    connection.execute(
+                        text(
+                            "SELECT count(*) FROM control.request_allocations WHERE goal_id=:goal"
+                        ),
+                        {"goal": goal_id},
+                    ).scalar_one()
+                    == 1
+                )
+            claimed = allocate_as_producer(journal, source_volume, network_volume, claim_request)
+            assert "error" not in claimed
+            assert claimed["allocation"]["state"] == "claimed"
+            assert claimed["allocation"]["claimedByAgentId"] == binding["recipientAgentId"]
+            assert claimed["allocation"]["acceptanceObservation"] == {"state": "unknown"}
+            assert (
+                claimed["outstanding"] == 1 and claimed["goal"]["workBudget"]["requestsUsed"] == 1
+            )
+            with operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text(
+                            "SELECT reservation_held FROM control.request_allocations "
+                            "WHERE allocation_id=:id"
+                        ),
+                        {"id": UUID(plan["allocationId"])},
+                    ).scalar_one()
+                    is True
+                )
+            final = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            captured = [
+                entry["record"]
+                for entry in final
+                if entry["record"]["transactionId"] == transaction
+            ]
+            assert [entry["phase"] for entry in captured] == ["intent", "commit"]
+            assert captured[0] == intent
+            assert captured[1]["data"]["allocationId"] == plan["allocationId"]
+    finally:
+        if gate is not None:
+            try:
+                gate.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": gate_key})
+            finally:
+                gate.close()
+        if operator is not None:
+            operator.dispose()
+        journal.close()

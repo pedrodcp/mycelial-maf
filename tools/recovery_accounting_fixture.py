@@ -67,7 +67,12 @@ try:
             connection.exec_driver_sql("SET SESSION lock_timeout='15s'")
             connection.exec_driver_sql("SET SESSION statement_timeout='20s'")
             connection.commit()
-    issued=allocations.allocate(peer,rfc8785.dumps({'binding':value['binding']}))
+    if value.get('operation') == 'claim':
+        provider=identity(value['providerIdentity'])
+        issued=allocations.claim(provider,rfc8785.dumps({
+            'allocationId':value['allocationId'],'binding':value['binding']}))
+    else:
+        issued=allocations.allocate(peer,rfc8785.dumps({'binding':value['binding']}))
     goal=UUID(value['binding']['rootGoalRef']['goalId'])
     print(json.dumps({'allocation':issued,'goal':goals.read(owner,goal),
                       'outstanding':allocations.outstanding(owner,goal)}))
@@ -220,6 +225,18 @@ class AllocationActor:
     journal: RecoveryJournalFixture
     name: str
     process: subprocess.Popen[str]
+
+    def result(self, *, timeout: int = 20) -> dict[str, Any]:
+        """Observe the public SDK result after a released gate, never infer commit from exit."""
+        stdout, stderr = self.process.communicate(timeout=timeout)
+        if self.process.returncode not in {0, 7}:
+            raise AssertionError(stderr)
+        if len(stdout.encode()) > 1048576:
+            raise RuntimeError("accounting_fixture_response_limit")
+        value = json.loads(stdout)
+        if not isinstance(value, dict):
+            raise RuntimeError("accounting_fixture_invalid_response")
+        return value
 
     def kill(self) -> None:
         """Kill before unlocking SQL, so this process cannot issue COMMIT afterwards."""
