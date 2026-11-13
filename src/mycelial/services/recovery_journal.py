@@ -477,6 +477,63 @@ class ApprovedActionClaimedCapsule(ApprovedActionClaimPlan):
         ).hexdigest()
 
 
+class ActionObservationPlan(JournalModel):
+    """Reserve one finite source observation, never authoritative business-effect proof."""
+
+    kind: Literal["action_observed"]
+    intentHash: Digest
+    actionId: Uuid
+    claimId: Uuid
+    claimRecordHash: Digest
+    outcome: Literal["succeeded", "failed", "unknown"]
+    effectState: Literal["unknown", "confirmed_not_applied"]
+    responseStatus: int | None = Field(default=None, ge=100, le=599)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Only the sole claimed action can acquire an observation of this kind."""
+        if self.actionId != self.claimId or (
+            self.effectState == "confirmed_not_applied" and self.outcome != "failed"
+        ):
+            raise ValueError("journal_invalid_action_observation")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind all known proposed facts before the owning receipt mutation."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class ActionObservedCapsule(ActionObservationPlan):
+    """Retain actual source receipt metadata without response bytes or effect inference."""
+
+    receiptId: Uuid
+    observedAt: str = Field(min_length=20, max_length=40)
+    receiptSha256: Digest
+    resultSha256: Digest | None
+
+    @model_validator(mode="after")
+    def valid_observation(self) -> Self:
+        """Require an explicit original receipt instant, never a refreshed recovery clock."""
+        _utc_instant(self.observedAt)
+        return self
+
+    def transition_binding(self) -> str:
+        """Join the reservation; the signed terminal also binds every SQL observation."""
+        return hashlib.sha256(
+            canonical(
+                self.model_dump(
+                    exclude={
+                        "intentHash",
+                        "receiptId",
+                        "observedAt",
+                        "receiptSha256",
+                        "resultSha256",
+                    }
+                )
+            )
+        ).hexdigest()
+
+
 ActionClaimPlan = ActionClaimedCapsule | ApprovedActionClaimPlan
 ActionClaimCapsule = ActionClaimedCapsule | ApprovedActionClaimedCapsule
 
@@ -491,6 +548,28 @@ def action_claim_transaction_id(
             rfc8785.dumps(
                 [
                     "mycelial-action-claim-v1",
+                    authority.model_dump(),
+                    stream,
+                    epoch,
+                    service,
+                    key,
+                    action,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def action_observation_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, action: str
+) -> str:
+    """Bind the separate observed-outcome phase to its independently registered producer epoch."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-action-observation-v1",
                     authority.model_dump(),
                     stream,
                     epoch,
@@ -1094,6 +1173,7 @@ TransitionCapsule = (
     | IdentityRevokedCapsule
     | ActionClaimedCapsule
     | ApprovedActionClaimedCapsule
+    | ActionObservedCapsule
     | DeletionObligationCapsule
     | DeletionRemovalCapsule
     | AllocationIssuedCapsule
@@ -1107,6 +1187,7 @@ CAPSULE_SCOPES = {
     "identity_revoked": ("revocation", "identity_revocations"),
     "action_claimed": ("action", "broker_actions"),
     "approved_action_claimed": ("action", "broker_actions"),
+    "action_observed": ("action", "broker_actions"),
     "content_expiry_obligated": ("deletion", "registered_content"),
     "content_local_removed": ("deletion", "registered_content"),
     "allocation_issued": ("accounting", "request_allocations"),
@@ -1699,6 +1780,7 @@ CAPSULE_TYPES = (
     IdentityRevokedCapsule,
     ActionClaimedCapsule,
     ApprovedActionClaimedCapsule,
+    ActionObservedCapsule,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     AllocationIssuedCapsule,
@@ -1856,7 +1938,8 @@ class JournalRecord(JournalModel):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
             if isinstance(
-                self.data, (ActionClaimedCapsule, ApprovedActionClaimedCapsule)
+                self.data,
+                (ActionClaimedCapsule, ApprovedActionClaimedCapsule, ActionObservedCapsule),
             ) and self.entities != [EntityRef(family="broker_actions", id=self.data.actionId)]:
                 raise ValueError("journal_action_entity_mismatch")
             if isinstance(
@@ -1902,12 +1985,14 @@ class JournalRecord(JournalModel):
                 )
             ):
                 raise ValueError("journal_scope_family_mismatch")
-        if self.scopes == ["action"] and (
-            self.producerServiceId is None
-            or self.producerKeyId is None
-            or len(self.entities) != 1
-            or self.transactionId
-            != action_claim_transaction_id(
+        if self.scopes == ["action"]:
+            if (
+                self.producerServiceId is None
+                or self.producerKeyId is None
+                or len(self.entities) != 1
+            ):
+                raise ValueError("journal_invalid_action_transaction")
+            arguments = (
                 self.authorityRef,
                 self.streamId,
                 self.epoch,
@@ -1915,8 +2000,18 @@ class JournalRecord(JournalModel):
                 self.producerKeyId,
                 self.entities[0].id,
             )
-        ):
-            raise ValueError("journal_invalid_action_transaction")
+            claim_transaction = action_claim_transaction_id(*arguments)
+            observation_transaction = action_observation_transaction_id(*arguments)
+            # Generic intents bind the capsule digest, while the terminal's
+            # closed type also pins its phase-specific transaction namespace.
+            if isinstance(self.data, ActionObservedCapsule):
+                permitted = {observation_transaction}
+            elif self.phase == "commit":
+                permitted = {claim_transaction}
+            else:
+                permitted = {claim_transaction, observation_transaction}
+            if self.transactionId not in permitted:
+                raise ValueError("journal_invalid_action_transaction")
         if len(canonical(self)) > MAX_CAPSULE:
             raise ValueError("journal_record_too_large")
         return self

@@ -89,6 +89,42 @@ authority=LiveAuthority(AuthorityStore(store),network,issuer=profile['issuer'],
                         principal=UUID(profile['principalId']))
 manifest=OperationManifest.model_validate_json(Path('/effect/manifest.json').read_bytes())
 http=BrokerHttp(tls=ssl.create_default_context(cafile='/effect/ca.pem'))
+if value.get('gateObservationPreparation'):
+    # Trace the real enrollment SELECT after HTTPS, then pause only after its
+    # actual PostgreSQL COMMIT. Earlier response-retention commits do not count.
+    # No source SQL lock, permission, query result or response is fabricated.
+    import psycopg
+    real_send=http.send
+    real_database_commit=psycopg.Connection.commit
+    real_database_execute=psycopg.Cursor.execute
+    observed_http=False
+    observed_preparation=False
+    observed_commit=False
+    def observed_send(*arguments,**keywords):
+        global observed_http
+        result=real_send(*arguments,**keywords)
+        observed_http=True
+        return result
+    def observed_database_execute(cursor,query,*arguments,**keywords):
+        global observed_preparation
+        result=real_database_execute(cursor,query,*arguments,**keywords)
+        if observed_http and query==(
+                'SELECT 1 FROM control.recovery_action_enrollment WHERE singleton'):
+            observed_preparation=True
+        return result
+    def observed_database_commit(connection):
+        global observed_commit
+        result=real_database_commit(connection)
+        if observed_preparation and not observed_commit:
+            observed_commit=True
+            if gate is None:
+                raise ValueError('missing_observation_prepare_gate')
+            Path('/gate/'+gate+'-observed').touch(mode=0o600)
+            wait_flag(gate+'-observed-release',15)
+        return result
+    http.send=observed_send
+    psycopg.Connection.commit=observed_database_commit
+    psycopg.Cursor.execute=observed_database_execute
 def context(connection,opaque):
     if type(opaque) is not str:
         raise ServiceFault('unauthenticated',401)
@@ -117,14 +153,18 @@ if value.get('gateCommit') or value.get('interruptAfterTerminal'):
     # Inject loss/delay only at the approved public custody SDK boundary. The
     # original real signed RPC always runs; no receipt or record is fabricated.
     real_commit=JournalClient.commit_intent
+    terminal_kind=value.get('terminalKind')
+    if terminal_kind not in {None,'action_claimed','approved_action_claimed','action_observed'}:
+        raise ValueError('invalid_fixture_terminal_kind')
     def controlled_commit(client,receipt,capsule):
-        if value.get('gateCommit'):
+        selected=terminal_kind is None or capsule.kind==terminal_kind
+        if value.get('gateCommit') and selected:
             if gate is None:
                 raise ValueError('missing_commit_gate')
             Path('/gate/'+gate+'-commit').touch(mode=0o600)
             wait_flag(gate+'-commit-release')
         result=real_commit(client,receipt,capsule)
-        if value.get('interruptAfterTerminal'):
+        if value.get('interruptAfterTerminal') and selected:
             print(json.dumps({'interruptedAfterTerminal':True,
                               'actionId':capsule.actionId}),flush=True)
             os._exit(8)
@@ -316,7 +356,7 @@ def action_actor(
     *,
     gate_directory: Path,
 ) -> Iterator[ActionActor]:
-    """Run an interruptible public broker call, gated only at its external network adapter."""
+    """Run an interruptible public broker call with bounded real external I/O gates."""
     name = "mycelial-action-actor-" + uuid4().hex
     arguments = _action_arguments(
         journal, source_volume, network_volume, transport_volume, gate_directory=gate_directory
@@ -394,6 +434,7 @@ def wait_action_gate(path: Path, name: str, *actors: ActionActor) -> None:
         "new-membership",
         "old-commit",
         "new-commit",
+        "old-observed",
         "old-intent",
         "new-intent",
     }:

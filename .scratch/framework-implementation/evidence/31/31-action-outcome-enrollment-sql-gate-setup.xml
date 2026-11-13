@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="83.672" timestamp="2026-11-13T16:57:27.052254+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_action_outcome_postgres" name="test_legacy_receipt_cannot_commit_after_concurrent_source_enrollment[outcome-enrollment-race]" time="81.930"><failure message="sqlalchemy.exc.InternalError: (psycopg.errors.IdleInTransactionSessionTimeout) terminating connection due to idle-in-transaction timeout&#10;(Background on this error at: https://sqlalche.me/e/21/2j85)">tests/integration/test_recovery_action_outcome_postgres.py:471: in test_legacy_receipt_cannot_commit_after_concurrent_source_enrollment
+    assert time.monotonic() &lt; deadline, "configured enrollment was not queued"
+E   AssertionError: configured enrollment was not queued
+E   assert 186857.597975478 &lt; 186857.584681823
+E    +  where 186857.597975478 = &lt;built-in function monotonic&gt;()
+E    +    where &lt;built-in function monotonic&gt; = &lt;module 'time' (built-in)&gt;.monotonic
+
+During handling of the above exception, another exception occurred:
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1184: in _rollback_impl
+    self.engine.dialect.do_rollback(self.connection)
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:951: in do_rollback
+    dbapi_connection.rollback()
+.venv/lib/python3.14/site-packages/psycopg/connection.py:314: in rollback
+    self.wait(self._rollback_gen())
+.venv/lib/python3.14/site-packages/psycopg/connection.py:495: in wait
+    return waiting.wait(
+psycopg_binary/_psycopg/waiting.pyx:255: in psycopg_binary._psycopg.wait_c
+    ???
+.venv/lib/python3.14/site-packages/psycopg/_connection_base.py:617: in _rollback_gen
+    yield from self._exec_command(b"ROLLBACK")
+.venv/lib/python3.14/site-packages/psycopg/_connection_base.py:487: in _exec_command
+    raise e.error_from_result(result, encoding=self.pgconn._encoding)
+E   psycopg.errors.IdleInTransactionSessionTimeout: terminating connection due to idle-in-transaction timeout
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_recovery_action_outcome_postgres.py:503: in test_legacy_receipt_cannot_commit_after_concurrent_source_enrollment
+    gate_transaction.rollback()
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2607: in rollback
+    self._do_rollback()
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2726: in _do_rollback
+    self._close_impl(try_deactivate=True)
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2709: in _close_impl
+    self._connection_rollback_impl()
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2701: in _connection_rollback_impl
+    self.connection._rollback_impl()
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1186: in _rollback_impl
+    self._handle_dbapi_exception(e, None, None, None, None)
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:1184: in _rollback_impl
+    self.engine.dialect.do_rollback(self.connection)
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:951: in do_rollback
+    dbapi_connection.rollback()
+.venv/lib/python3.14/site-packages/psycopg/connection.py:314: in rollback
+    self.wait(self._rollback_gen())
+.venv/lib/python3.14/site-packages/psycopg/connection.py:495: in wait
+    return waiting.wait(
+psycopg_binary/_psycopg/waiting.pyx:255: in psycopg_binary._psycopg.wait_c
+    ???
+.venv/lib/python3.14/site-packages/psycopg/_connection_base.py:617: in _rollback_gen
+    yield from self._exec_command(b"ROLLBACK")
+.venv/lib/python3.14/site-packages/psycopg/_connection_base.py:487: in _exec_command
+    raise e.error_from_result(result, encoding=self.pgconn._encoding)
+E   sqlalchemy.exc.InternalError: (psycopg.errors.IdleInTransactionSessionTimeout) terminating connection due to idle-in-transaction timeout
+E   (Background on this error at: https://sqlalche.me/e/21/2j85)</failure></testcase></testsuite></testsuites>
