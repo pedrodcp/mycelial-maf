@@ -6,6 +6,7 @@ import hashlib
 import os
 import platform
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -74,8 +75,24 @@ def test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact
                 )
             clean = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
             assert clean["unresolvedCount"] == 0 and clean["coverageScopes"] == []
+            interrupted = producers.revoke(
+                issuer, "client", HUMAN_CLIENT, "compromised", interrupt_after_intent=True
+            )
+            assert interrupted == {"interruptedAfterIntent": True}
+            with operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.identity_revocations")
+                    ).scalar_one()
+                    == 0
+                )
+            pending = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+            assert pending["unresolvedCount"] == 1
             accepted = producers.revoke(issuer, "client", HUMAN_CLIENT, "compromised")
             assert accepted == {"revoked": True}
+            resumed = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+            assert resumed["unresolvedCount"] == 0
+            assert resumed["headSequence"] == pending["headSequence"] + 1
             with operator.begin() as connection:
                 denial = dict(
                     connection.execute(
@@ -169,6 +186,32 @@ def test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact
             assert after_retry["completeThrough"] == after_retry["headSequence"]
             assert after_retry["coverageScopes"] == []
             assert after_retry["baselineHash"] is after_retry["stateRoot"] is None
+            # Two independent source processes may observe no local relay before
+            # either commits. They must converge on one irreversible denial and
+            # one custody transaction, including its reserved terminal space.
+            concurrent_target = "duplicate-revocation-" + uuid4().hex
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                attempts = [
+                    executor.submit(
+                        producers.revoke, issuer, "client", concurrent_target, "compromised"
+                    )
+                    for _ in range(2)
+                ]
+                assert [attempt.result(timeout=30) for attempt in attempts] == [
+                    {"revoked": True},
+                    {"revoked": True},
+                ]
+            with operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.recovery_revocation_outbox")
+                    ).scalar_one()
+                    == 2
+                )
+            after_race = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+            assert after_race["headSequence"] == after_retry["headSequence"] + 2
+            assert after_race["unresolvedCount"] == 0
+            assert after_race["completeThrough"] == after_race["headSequence"]
     finally:
         if operator is not None:
             operator.dispose()
