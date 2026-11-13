@@ -55,3 +55,13 @@ MYCELIAL_RESTORE_DENIALS_INTEGRATION=1 \
 Raw logs/XML are in `evidence/31/`. Broader source capture, completeness, live
 reconciliation, fault cases and final whole-ticket validation/review remain
 pending. Local components do not qualify the reference workload or release.
+
+The optional boundary consolidation is now closed: status and raw inspection
+reuse `open_restore_target`. A separate read-only re-review reports no new
+findings and confirms marker, role, metadata, pagination and disposal behavior.
+All four affected installed cases pass (145.88s): current denials with custody
+stopped and a reader-only volume lacking the writer password, actual 42501 denial
+of reader mutation of both evidence tables, original safe import, signed plaintext
+tamper rejection, and lost-reply/reader privilege boundaries. Accepted evidence
+floors and denials survive the outage unchanged; restart is idempotent. The frozen
+review candidate also passes Ruff, formatting and strict mypy (331 files).

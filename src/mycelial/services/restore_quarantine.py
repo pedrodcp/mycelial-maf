@@ -491,32 +491,11 @@ def restore_status(settings: RestoreSettings) -> dict[str, Any]:
     rollback. Missing or mismatched target metadata therefore fails closed. No
     retry, schema creation, authority activation or capacity release happens here.
     """
-    settings = _validated(settings)
-    engine = None
     try:
-        marker = _Marker.model_validate(
-            decode_body(_read_file(Path(settings.target_marker_file), 16384, private=True))
-        )
-        if marker.targetSha256 != _target_digest(settings):
-            raise ServiceFault("restore_target_mismatch", 403)
-        engine = create_pool(settings.reader_database, 1, control=False)
-        with engine.begin() as connection:
-            connection.execute(text("SET LOCAL search_path=pg_catalog"))
-            _role(connection, settings.reader_database, owner=False)
-            metadata = _metadata(connection)
-            if (
-                metadata.restore_id != marker.restoreId
-                or metadata.backup_id != marker.backupId
-                or metadata.authority_kind != settings.backup.authority_kind
-                or metadata.authority_id != settings.backup.authority_id
-            ):
-                raise ServiceFault("restore_target_mismatch", 403)
+        with open_restore_target(settings) as (_, metadata):
             return _report(metadata)
     except SQLAlchemyError, OSError, ValueError, TypeError, ValidationError:
         raise ServiceFault("restore_status_unavailable") from None
-    finally:
-        if engine is not None:
-            engine.dispose()
 
 
 def inspect_restore(
@@ -526,13 +505,7 @@ def inspect_restore(
     settings = _validated(settings)
     if family not in SUPPORTED_FAMILIES or type(limit) is not int or not 1 <= limit <= 64:
         raise ServiceFault("invalid_restore_inspection", 400)
-    engine = None
     try:
-        marker = _Marker.model_validate(
-            decode_body(_read_file(Path(settings.target_marker_file), 16384, private=True))
-        )
-        if marker.targetSha256 != _target_digest(settings):
-            raise ServiceFault("restore_target_mismatch", 403)
         after = 0
         if cursor is not None:
             # A cursor is a bounded position, never a SQL identifier or authority.
@@ -541,18 +514,7 @@ def inspect_restore(
             after = int(cursor)
             if after > 2097152:
                 raise ServiceFault("invalid_restore_cursor", 400)
-        engine = create_pool(settings.reader_database, 1, control=False)
-        with engine.begin() as connection:
-            connection.execute(text("SET LOCAL search_path=pg_catalog"))
-            _role(connection, settings.reader_database, owner=False)
-            metadata = _metadata(connection)
-            if (
-                metadata.restore_id != marker.restoreId
-                or metadata.backup_id != marker.backupId
-                or metadata.authority_kind != settings.backup.authority_kind
-                or metadata.authority_id != settings.backup.authority_id
-            ):
-                raise ServiceFault("restore_target_mismatch", 403)
+        with open_restore_target(settings) as (connection, metadata):
             records = (
                 connection.execute(
                     text("""
@@ -561,7 +523,7 @@ def inspect_restore(
                 ORDER BY ordinal LIMIT :limit
             """),
                     {
-                        "restore": marker.restoreId,
+                        "restore": metadata.restore_id,
                         "family": family,
                         "after": after,
                         "limit": limit + 1,
@@ -579,6 +541,3 @@ def inspect_restore(
             return result
     except SQLAlchemyError, OSError, ValueError, TypeError, ValidationError:
         raise ServiceFault("restore_inspection_unavailable") from None
-    finally:
-        if engine is not None:
-            engine.dispose()

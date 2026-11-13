@@ -13,9 +13,11 @@ from uuid import UUID, uuid4
 import pytest
 import rfc8785
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from mycelial.services.backup_creation import create_backup
 from mycelial.services.control_exports import StreamingSnapshot
+from mycelial.services.database import create_pool
 from mycelial.services.operator import provision_database
 from mycelial.services.restore_quarantine import (
     RestoreSettings,
@@ -185,6 +187,54 @@ def test_current_revocation_applies_without_releasing_unknown_work(
             repeated = client.apply()
             assert "error" not in repeated
             assert repeated["application"]["acceptedHeadSequence"] >= report["acceptedHeadSequence"]
+            accepted = repeated["application"]
+            journal.stop_custodian()
+            assert client.apply() == {"error": "restore_journal_unavailable", "status": 503}
+            # This separate process has no writer password, archive, source DB
+            # credentials or backup keys. Inspection must not call custody.
+            with overlay_client(journal, settings, tmp_path, reader_only=True) as reader_client:
+                offline = reader_client.inspect()
+            assert "error" not in offline
+            assert offline["denials"] == repeated["denials"]
+            assert offline["rawJobs"] == archived_jobs
+            assert offline["jobs"] == repeated["jobs"]
+            assert offline["jobs"]["items"][0]["session_active"] is False
+            assert offline["jobs"]["items"][0]["session"]["state"] == "revoked"
+            assert offline["jobs"]["items"][0]["job"]["state"] == "running"
+            assert offline["coordinator"]["items"][0]["holder"] is None
+            assert offline["capacity"]["items"][0]["running"] == 2
+            assert offline["capacity"]["items"][0]["return_reserved"] == 2
+            assert offline["acceptedFloor"] == {
+                "head_sequence": accepted["acceptedHeadSequence"],
+                "head_hash": accepted["acceptedHeadHash"],
+                "checkpoint_revision": accepted["checkpointRevision"],
+            }
+            reader_pool = create_pool(reader, 1, control=False)
+            try:
+                for statement in (
+                    "DELETE FROM quarantine.recovery_state",
+                    "DELETE FROM quarantine.recovery_records",
+                ):
+                    with pytest.raises(DBAPIError) as mutation:
+                        with reader_pool.begin() as connection:
+                            connection.execute(text(statement))
+                    assert getattr(mutation.value.orig, "sqlstate", None) == "42501"
+            finally:
+                reader_pool.dispose()
+            journal.start_custodian()
+            resumed = client.apply()
+            assert "error" not in resumed
+            assert resumed["denials"] == repeated["denials"]
+            resumed_report = resumed["application"]
+            assert resumed_report["appliedRevocations"] == 1
+            assert resumed_report["acceptedHeadSequence"] == accepted["acceptedHeadSequence"]
+            assert resumed_report["acceptedHeadHash"] == accepted["acceptedHeadHash"]
+            assert resumed_report["checkpointRevision"] >= accepted["checkpointRevision"]
+            assert resumed_report["ready"] is resumed_report["dispatchAllowed"] is False
+            assert resumed_report["egressAllowed"] is False
+            assert resumed["jobs"] == offline["jobs"]
+            assert resumed["coordinator"] == offline["coordinator"]
+            assert resumed["capacity"] == offline["capacity"]
         assert inspect_restore(settings, "worker_jobs") == archived_jobs
         status = restore_status(settings)
         assert status["state"] == imported["state"] == "quarantined"
