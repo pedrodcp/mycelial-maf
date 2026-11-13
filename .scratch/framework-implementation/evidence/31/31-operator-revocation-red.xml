@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="4.673" timestamp="2026-11-13T09:21:30.855225+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_revocation_postgres" name="test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry" time="4.324"><failure message="AssertionError: assert {'unsupported...rnal_profile'} == {'error': 'jo..._unavailable'}&#10;  &#10;  Left contains 1 more item:&#10;  {'unsupportedSdkKeyword': 'recovery_journal_profile'}&#10;  Right contains 1 more item:&#10;  {'error': 'journal_unavailable'}&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_revocation_postgres.py:52: in test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry
+    assert unavailable == {"error": "journal_unavailable"}
+E   AssertionError: assert {'unsupported...rnal_profile'} == {'error': 'jo..._unavailable'}
+E     
+E     Left contains 1 more item:
+E     {'unsupportedSdkKeyword': 'recovery_journal_profile'}
+E     Right contains 1 more item:
+E     {'error': 'journal_unavailable'}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

@@ -37,6 +37,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 
 ## Comments
 
+- 2026-11-13: Continued in the main managed checkout on `codex/31-restore-continuation`, preserving the interrupted original checkout and its 14 commits plus unfinished files. Ticket 28/29/30 integration verified against fetched `origin/develop` at `21f93ad`. Operator revocation custody tracer passes on the real local Linux TLS PostgreSQL/distinct-UID harness (1 case, 11.30s); native frozen catalogue compatibility passes (1 case, 1.56s), strict mypy passes 309 files. This remains partial ticket work: deletion capture, complete source coverage/current reconciliation, final review and full qualification remain pending. The deletion tracer's first run failed during fixture setup at 80% VM disk pressure; retained separately. Removed only unused Docker build cache older than 24 hours (1.864 GB), reducing VM use to 73%, before retrying.
+
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
 
 - 2026-11-12: User approved independently retained signed recovery journals with operator-registered authorities and monotonic completeness checkpoints. The implementation design is [31-design.md](../31-design.md). Backup signer registration alone does not authorize current journal/fencing evidence. Missing capture coverage, current checkpoints or unresolved transactions keep affected authority quarantined; intent must be independently durable before covered mutation/ack/effect. This is design preparation only: execution remains not started and blocked by ticket 30 integration.
