@@ -27,10 +27,13 @@ from mycelial.services.recovery_journal import (
     AuthorityRef,
     ClientProfile,
     CollectionPlanIntent,
+    DeletionRemovalCapsule,
+    DerivedCollectionPlanIntent,
     EpochOpenData,
     IntentRequest,
     JournalCheckpoint,
     JournalClient,
+    JournalRecord,
     OriginalRetentionFloorCapsule,
     OriginalRetentionFloorIntent,
     SignedRecord,
@@ -40,10 +43,14 @@ from mycelial.services.recovery_journal import (
     allocation_transaction_id,
     canonical,
     collection_capsule,
+    collection_transaction_id,
+    derived_collection_capsule,
+    derived_collection_transaction_id,
     digest,
     protected_json,
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
+    validate_derived_parent,
     verify,
 )
 from mycelial.services.settings import ServiceFault
@@ -102,6 +109,10 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
         planned.inputs, planned.collectionPlan, intent.recordHash
     ):
         raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, DerivedCollectionPlanIntent) and capsule != derived_collection_capsule(
+        planned.inputs, planned.collectionPlan, intent.recordHash
+    ):
+        raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, AllocationPlanIntent) and capsule != allocation_capsule(
         planned.inputs, planned.allocationPlan, intent.recordHash
     ):
@@ -123,6 +134,39 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
             raise ServiceFault("restore_journal_unavailable")
     elif isinstance(capsule, AllocationClaimedCapsule):
         raise ServiceFault("restore_journal_unavailable")
+
+
+def _derived_parents(
+    record: JournalRecord, intents: dict[str, SignedRecord], terminals: dict[str, SignedRecord]
+) -> None:
+    """Join each derived plan to earlier captured local originals and current known floors."""
+    planned = record.data
+    if not isinstance(planned, DerivedCollectionPlanIntent):
+        raise ServiceFault("restore_journal_unavailable")
+    floors = tuple(
+        signed.record.data
+        for signed in terminals.values()
+        if isinstance(signed.record.data, OriginalRetentionFloorCapsule)
+    )
+    removed = {
+        signed.record.data.contentId
+        for signed in terminals.values()
+        if isinstance(signed.record.data, DeletionRemovalCapsule)
+    }
+    for binding in planned.collectionPlan.sourceBindings:
+        identifier = collection_transaction_id(record.authorityRef, binding.contentId)
+        parent = intents.get(identifier)
+        if parent is None or identifier not in terminals or binding.contentId in removed:
+            raise ServiceFault("restore_journal_unavailable")
+        data = parent.record.data
+        if not isinstance(data, CollectionPlanIntent) or (
+            parent.record.producerServiceId != record.producerServiceId
+            or parent.record.producerKeyId != record.producerKeyId
+            or data.inputs.originalOwnerId != planned.inputs.originalOwnerId
+            or data.inputs.classificationSha256 != planned.inputs.classificationSha256
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+        validate_derived_parent(binding, data.collectionPlan, floors)
 
 
 def _read(
@@ -208,6 +252,7 @@ def _read(
                         (
                             IntentRequest,
                             CollectionPlanIntent,
+                            DerivedCollectionPlanIntent,
                             AllocationPlanIntent,
                             OriginalRetentionFloorIntent,
                             AllocationClaimCloseIntent,
@@ -256,6 +301,18 @@ def _read(
                         in intents
                     ):
                         raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, (CollectionPlanIntent, DerivedCollectionPlanIntent)):
+                        target = record.data.inputs.contentId
+                        if any(
+                            identifier in intents
+                            for identifier in (
+                                collection_transaction_id(authority, target),
+                                derived_collection_transaction_id(authority, target),
+                            )
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, DerivedCollectionPlanIntent):
+                        _derived_parents(record, intents, terminals)
                     intents[record.transactionId] = signed
                 else:
                     intent = intents.get(record.transactionId)

@@ -908,6 +908,128 @@ def collection_capsule(
     return plan.obligation(intent_hash)
 
 
+class DerivedCollectionInputs(OriginalCollectionInputs):
+    """Bind ordered unique parent identities without retaining their content."""
+
+    sourceIds: list[Uuid] = Field(min_length=1, max_length=63)
+
+    @model_validator(mode="after")
+    def valid_sources(self) -> Self:
+        """Preserve source order and reject duplicate or self ancestry."""
+        if len(set(self.sourceIds)) != len(self.sourceIds) or self.contentId in self.sourceIds:
+            raise ValueError("journal_invalid_derived_sources")
+        return self
+
+
+class DerivedSourceBinding(JournalModel):
+    """Pin parent identity, first clocks and a monotonic current retention ceiling."""
+
+    contentId: Uuid
+    contentSha256: Digest
+    metadataSha256: Digest
+    collectedAt: str = Field(min_length=20, max_length=40)
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject extended first bounds while allowing known expired current metadata."""
+        if not _utc_instant(self.collectedAt) < _utc_instant(self.originalDeleteBy) or (
+            _utc_instant(self.effectiveDeleteBy) > _utc_instant(self.originalDeleteBy)
+        ):
+            raise ValueError("journal_invalid_derived_parent")
+        return self
+
+
+class DerivedCollectionPlan(OriginalCollectionPlan):
+    """Retain first derived metadata and exact bounded ancestry outside source storage."""
+
+    sourceIds: list[Uuid] = Field(min_length=1, max_length=63)
+    sourceBindings: list[DerivedSourceBinding] = Field(min_length=1, max_length=63)
+
+    @model_validator(mode="after")
+    def valid_sources(self) -> Self:
+        """Bound the child lifetime by every parent's first and current lifetime."""
+        identifiers = [value.contentId for value in self.sourceBindings]
+        if self.sourceIds != sorted(set(identifiers)) or len(identifiers) != len(set(identifiers)):
+            raise ValueError("journal_invalid_derived_sources")
+        if self.contentId in identifiers or any(
+            _utc_instant(self.collectedAt) < _utc_instant(parent.collectedAt)
+            or _utc_instant(self.originalDeleteBy) > _utc_instant(parent.effectiveDeleteBy)
+            for parent in self.sourceBindings
+        ):
+            raise ValueError("journal_invalid_derived_bound")
+        return self
+
+
+def derived_collection_transaction_id(authority: AuthorityRef, content_id: str) -> str:
+    """Pin the target and derived phase without a new identity after source rollback."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=content_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-derived-collection-v1",
+                    authority.model_dump(),
+                    content_id,
+                    "derived_collection",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def derived_collection_capsule(
+    inputs: DerivedCollectionInputs, plan: DerivedCollectionPlan, intent_hash: str = "0" * 64
+) -> DeletionObligationCapsule:
+    """Join exact stable child facts with its pinned ordered-parent first plan."""
+    if (
+        any(
+            getattr(inputs, key) != getattr(plan, key)
+            for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
+        )
+        or _utc_instant(plan.originalDeleteBy) > _utc_instant(inputs.requiredDeleteBy)
+        or ([source.contentId for source in plan.sourceBindings] != inputs.sourceIds)
+    ):
+        raise ValueError("journal_derived_inputs_mismatch")
+    return plan.obligation(intent_hash)
+
+
+def validate_derived_parent(
+    binding: DerivedSourceBinding,
+    parent: OriginalCollectionPlan,
+    floors: tuple[OriginalRetentionFloorCapsule, ...] = (),
+) -> None:
+    """Authenticate parent first facts and every captured monotonic original floor."""
+    if (
+        any(
+            getattr(binding, key) != getattr(parent, key)
+            for key in (
+                "contentId",
+                "contentSha256",
+                "metadataSha256",
+                "collectedAt",
+                "originalDeleteBy",
+            )
+        )
+        or parent.sourceIds
+    ):
+        raise ValueError("journal_derived_parent_mismatch")
+    collected = _utc_instant(parent.collectedAt)
+    deadline = _utc_instant(parent.effectiveDeleteBy)
+    for capsule in floors:
+        if parent.retentionPolicyRevision <= capsule.coveredThroughRetentionRevision:
+            for floor in capsule.floors:
+                if floor.contentClass == parent.contentClass and (
+                    floor.maximumSeconds < (deadline - collected).total_seconds()
+                ):
+                    deadline = collected + timedelta(seconds=floor.maximumSeconds)
+    if _utc_instant(binding.effectiveDeleteBy) > deadline:
+        raise ValueError("journal_derived_parent_extended")
+
+
 class CollectionPlanRequest(JournalModel):
     """Propose a first plan without making its clock part of retry identity."""
 
@@ -942,6 +1064,49 @@ class CollectionPlanIntent(JournalModel):
     def valid(self) -> Self:
         """Bind stable input and full first-plan hashes without modifying generic intents."""
         capsule = collection_capsule(self.inputs, self.collectionPlan)
+        if self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)] or (
+            self.requestBindingSha256 != self.inputs.stable_binding()
+            or self.bindingSha256 != capsule.transition_binding()
+        ):
+            raise ValueError("journal_invalid_collection_plan")
+        return self
+
+
+class DerivedCollectionPlanRequest(JournalModel):
+    """Propose a first plan without making its clock part of retry identity."""
+
+    transactionId: TransactionId
+    inputs: DerivedCollectionInputs
+    proposal: DerivedCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require stable content identity; temporal admission belongs after first-plan lookup."""
+        if any(
+            getattr(self.inputs, key) != getattr(self.proposal, key)
+            for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
+        ):
+            raise ValueError("journal_collection_inputs_mismatch")
+        derived_collection_capsule(self.inputs, self.proposal)
+        return self
+
+
+class DerivedCollectionPlanIntent(JournalModel):
+    """Retain the first plan inside its signed durable intent, never a sidecar."""
+
+    kind: Literal["derived_collection_planned"] = "derived_collection_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    inputs: DerivedCollectionInputs
+    collectionPlan: DerivedCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind stable input and full first-plan hashes without modifying generic intents."""
+        capsule = derived_collection_capsule(self.inputs, self.collectionPlan)
         if self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)] or (
             self.requestBindingSha256 != self.inputs.stable_binding()
             or self.bindingSha256 != capsule.transition_binding()
@@ -1093,6 +1258,7 @@ class JournalRecord(JournalModel):
         | IntentRequest
         | TransitionCapsule
         | CollectionPlanIntent
+        | DerivedCollectionPlanIntent
         | AllocationPlanIntent
         | OriginalRetentionFloorIntent
         | AllocationClaimCloseIntent
@@ -1126,6 +1292,7 @@ class JournalRecord(JournalModel):
                 (
                     IntentRequest,
                     CollectionPlanIntent,
+                    DerivedCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
@@ -1143,6 +1310,11 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.inputs.contentId
             ):
                 raise ValueError("journal_invalid_collection_transaction")
+        elif self.phase == "intent" and isinstance(self.data, DerivedCollectionPlanIntent):
+            if self.transactionId != derived_collection_transaction_id(
+                self.authorityRef, self.data.inputs.contentId
+            ):
+                raise ValueError("journal_invalid_derived_transaction")
         elif self.phase == "intent" and isinstance(self.data, AllocationPlanIntent):
             inputs = self.data.inputs
             if self.transactionId != allocation_transaction_id(
@@ -1298,6 +1470,54 @@ class CollectionTransactionState(JournalModel):
             self.model_dump(exclude={"kind", "requestBindingSha256", "collectionPlan"})
         )
         ReservedCollectionPlan(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            collectionPlan=self.collectionPlan,
+        )
+        return self
+
+
+class ReservedDerivedCollectionPlan(JournalModel):
+    """Return the first plan and independently durable receipt, never a fresh clock."""
+
+    kind: Literal["derived_collection_reserved"] = "derived_collection_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    collectionPlan: DerivedCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the receipt to bind the exact returned first transition."""
+        if (
+            self.intentReceipt.phase != "intent"
+            or self.intentReceipt.bindingSha256
+            != (self.collectionPlan.obligation().transition_binding())
+            or self.intentReceipt.transactionId
+            != derived_collection_transaction_id(
+                self.intentReceipt.authorityRef, self.collectionPlan.contentId
+            )
+        ):
+            raise ValueError("journal_invalid_collection_receipt")
+        return self
+
+
+class DerivedCollectionTransactionState(JournalModel):
+    """Expose collection state without changing historical generic state serialization."""
+
+    kind: Literal["derived_collection_transaction"] = "derived_collection_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    collectionPlan: DerivedCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Retain exact generic lifecycle checks and the full first-plan binding."""
+        TransactionState.model_validate(
+            self.model_dump(exclude={"kind", "requestBindingSha256", "collectionPlan"})
+        )
+        ReservedDerivedCollectionPlan(
             intentReceipt=self.intentReceipt,
             requestBindingSha256=self.requestBindingSha256,
             collectionPlan=self.collectionPlan,
@@ -1560,6 +1780,27 @@ class SignedCollectionPlanRequest(JournalModel):
     signature: str
 
 
+class ReserveDerivedCollectionPlanRpcRequest(JournalModel):
+    """Keep collection wire fields distinct from all historical generic request bytes."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_derived_collection_plan"]
+    collectionRequest: DerivedCollectionPlanRequest
+
+
+class SignedDerivedCollectionPlanRequest(JournalModel):
+    """Authenticate only the closed first-collection operation with its producer key."""
+
+    request: ReserveDerivedCollectionPlanRpcRequest
+    signature: str
+
+
 class ReserveAllocationPlanRpcRequest(JournalModel):
     """Keep accounting wire fields separate from every existing signed request shape."""
 
@@ -1657,6 +1898,8 @@ class RpcResponse(JournalModel):
         | RecordPage
         | ReservedCollectionPlan
         | CollectionTransactionState
+        | ReservedDerivedCollectionPlan
+        | DerivedCollectionTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
         | ReservedAllocationClaim
@@ -1929,6 +2172,8 @@ class JournalClient:
         | RecordPage
         | ReservedCollectionPlan
         | CollectionTransactionState
+        | ReservedDerivedCollectionPlan
+        | DerivedCollectionTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
         | ReservedAllocationClaim
@@ -1952,6 +2197,7 @@ class JournalClient:
             request: (
                 RpcRequest
                 | ReserveCollectionPlanRpcRequest
+                | ReserveDerivedCollectionPlanRpcRequest
                 | ReserveAllocationPlanRpcRequest
                 | ReserveRetentionFloorRpcRequest
                 | ReserveAllocationCloseRpcRequest
@@ -1959,6 +2205,8 @@ class JournalClient:
             )
             if operation == "reserve_collection_plan":
                 request = ReserveCollectionPlanRpcRequest.model_validate(value)
+            elif operation == "reserve_derived_collection_plan":
+                request = ReserveDerivedCollectionPlanRpcRequest.model_validate(value)
             elif operation == "reserve_allocation_plan":
                 request = ReserveAllocationPlanRpcRequest.model_validate(value)
             elif operation == "reserve_retention_floor":
@@ -1983,6 +2231,7 @@ class JournalClient:
             envelope: (
                 SignedRequest
                 | SignedCollectionPlanRequest
+                | SignedDerivedCollectionPlanRequest
                 | SignedAllocationPlanRequest
                 | SignedRetentionFloorRequest
                 | SignedAllocationCloseRequest
@@ -1990,6 +2239,10 @@ class JournalClient:
             )
             if isinstance(request, ReserveCollectionPlanRpcRequest):
                 envelope = SignedCollectionPlanRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveDerivedCollectionPlanRpcRequest):
+                envelope = SignedDerivedCollectionPlanRequest(
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
             elif isinstance(request, ReserveAllocationPlanRpcRequest):
@@ -2037,6 +2290,7 @@ class JournalClient:
                 (
                     TransactionState,
                     CollectionTransactionState,
+                    DerivedCollectionTransactionState,
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
                 ),
@@ -2045,7 +2299,13 @@ class JournalClient:
                 if result.terminalReceipt is not None:
                     _receipt(profile, result.terminalReceipt)
             elif isinstance(
-                result, (ReservedCollectionPlan, ReservedAllocationPlan, ReservedAllocationClaim)
+                result,
+                (
+                    ReservedCollectionPlan,
+                    ReservedDerivedCollectionPlan,
+                    ReservedAllocationPlan,
+                    ReservedAllocationClaim,
+                ),
             ):
                 _receipt(profile, result.intentReceipt)
             elif isinstance(result, JournalCheckpoint):
@@ -2096,6 +2356,29 @@ class JournalClient:
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         capsule = collection_capsule(request.inputs, result.collectionPlan)
+        if result.intentReceipt.bindingSha256 != capsule.transition_binding():
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_derived_collection_plan(
+        self, request: DerivedCollectionPlanRequest
+    ) -> ReservedDerivedCollectionPlan:
+        """Pin or recover the first plan before SQL, excluding proposal time from retry identity."""
+        request = DerivedCollectionPlanRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != derived_collection_transaction_id(
+            profile.authorityRef, request.inputs.contentId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc(
+            "reserve_derived_collection_plan", collectionRequest=request.model_dump()
+        )
+        if not isinstance(result, ReservedDerivedCollectionPlan) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.requestBindingSha256 != request.inputs.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        capsule = derived_collection_capsule(request.inputs, result.collectionPlan)
         if result.intentReceipt.bindingSha256 != capsule.transition_binding():
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
@@ -2197,6 +2480,7 @@ class JournalClient:
     ) -> (
         TransactionState
         | CollectionTransactionState
+        | DerivedCollectionTransactionState
         | AllocationTransactionState
         | AllocationClaimTransactionState
     ):
@@ -2208,6 +2492,7 @@ class JournalClient:
                 (
                     TransactionState,
                     CollectionTransactionState,
+                    DerivedCollectionTransactionState,
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
                 ),

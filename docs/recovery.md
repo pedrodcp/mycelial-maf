@@ -91,8 +91,19 @@ Content remains unavailable until its committed plan has a matching independent
 terminal receipt. Enrollment survives rollback of the content transaction, so
 omitting the producer profile after a crash cannot silently bypass capture.
 The expiry publisher reuses an exact verified completed obligation and separately
-records observed removal. Legacy, derived, task and file collection still need
-their own evidence; this slice grants no completeness.
+records observed removal. Legacy, task, file and other derivation variants still
+need their own evidence; this slice grants no completeness.
+
+## Derived inline content
+
+Derivation from committed captured local originals retains a separate first plan
+before payload SQL. It binds each parent's exact identity, digests, first clocks
+and inherited bound, and preserves request order plus canonical ancestry. Retry
+keeps the first derived metadata and clock. Live parent and policy checks run
+again after custody I/O; expired or changed evidence cannot refresh a lifetime.
+Payload, lineage and relay commit together, and terminal custody precedes a
+readable result. New-recipient permission still requires its original-owner flow.
+Task, file and transitive-source variants remain uncovered.
 
 ## Current denials in quarantine
 
@@ -121,8 +132,6 @@ Local invalidation persists before custody I/O. A custody failure preserves
 previously accepted denials and effective inspection. This step grants no source
 completeness, content rehydration or fresh-work authority; readiness, dispatch and
 egress remain disabled for all scopes.
-
-## Original retention floors
 
 ## Captured request units and provider claims
 

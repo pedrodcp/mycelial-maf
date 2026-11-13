@@ -40,7 +40,7 @@ try:
         policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
             'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
         result={'policyRef':definition_reference(body)}
-    elif value['operation']=='register':
+    elif value['operation'] in {'register','register_derived'}:
         if value.get('gated'):
             # Fixture-only real SQL fault gate; no transport or SDK substitution.
             with pools.ordinary.connect() as connection:
@@ -48,10 +48,14 @@ try:
                 connection.exec_driver_sql("SET SESSION statement_timeout='20s'")
                 connection.commit()
         origins=OriginStore(store)
-        stored=origins.register_original(identity,UUID(value['contentId']),value['privateValue'].encode(),
+        method=(origins.register_derived if value['operation']=='register_derived'
+                else origins.register_original)
+        ancestry=({'sources':tuple(UUID(item) for item in value['sources'])}
+                  if value['operation']=='register_derived' else {})
+        stored=method(identity,UUID(value['contentId']),value['privateValue'].encode(),
             classification=value['classification'],content_class=value['contentClass'],
             delete_by=datetime.fromisoformat(value['deleteBy']),
-            allow_minimal_control=value['allowControl'])
+            allow_minimal_control=value['allowControl'],**ancestry)
         readable=origins.read(identity,UUID(value['contentId'])).data==value['privateValue'].encode()
         result={'retention':stored.retention,'originRef':stored.origin_ref,'readable':readable}
     else:

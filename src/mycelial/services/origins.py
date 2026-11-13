@@ -96,8 +96,10 @@ class OriginStore:
     def describe(self, connection: Connection, artifact: UUID) -> RegisteredContent:
         """Resolve private bytes; a surviving control reference cannot authorise missing content."""
         from mycelial.services.recovery_collection import require_collection_publication
+        from mycelial.services.recovery_derived_collection import require_derived_publication
 
         require_collection_publication(self.store, connection, artifact)
+        require_derived_publication(self.store, connection, artifact)
         row = (
             connection.execute(
                 text(
@@ -218,6 +220,19 @@ class OriginStore:
         """Preserve every registered source authority and its earlier deletion bound."""
         if not sources or len(sources) > 64 or len(set(sources)) != len(sources):
             raise ServiceFault("invalid_request", 400)
+        if self.store.settings.recovery_journal_profile is not None:
+            from mycelial.services.recovery_derived_collection import DerivedCollectionCapture
+
+            return DerivedCollectionCapture(self).register(
+                identity,
+                artifact,
+                data,
+                sources=sources,
+                classification=classification,
+                delete_by=delete_by,
+                allow_minimal_control=allow_minimal_control,
+                content_class=content_class,
+            )
         return self._register_content(
             identity,
             artifact,
@@ -257,7 +272,7 @@ class OriginStore:
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._owner(connection, identity)
-                if not sources and task_source is None:
+                if task_source is None:
                     from mycelial.services.recovery_collection import require_collection_profile
 
                     require_collection_profile(self.store, connection)
