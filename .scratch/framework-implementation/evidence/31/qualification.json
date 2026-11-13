@@ -122,5 +122,28 @@
     "passed": 1,
     "seconds": 52.71,
     "behavior": "Real SQL advisory gate proves independent intent before source commit; stopped custodian denies acknowledgement/lease; restart republishes same exact terminal without replaying original generation mutation"
+  },
+  "liveRegistry": {
+    "status": "passed after minimal revision-floor correction",
+    "red": "31-journal-live-registry-red.xml",
+    "redSeconds": 5.57,
+    "redReason": "Unchanged active reader incorrectly rejected after unrelated producer revocation raised operator registry revision",
+    "green": "31-journal-live-registry-green.xml",
+    "greenLog": "31-journal-live-registry-green.log",
+    "passed": 1,
+    "greenSeconds": 8.27,
+    "regression": "31-journal-registry-regression.xml",
+    "regressionLog": "31-journal-registry-regression.log",
+    "regressionPassed": 4,
+    "regressionSeconds": 39.94,
+    "behavior": "Current service/key/UID/scopes enforced each RPC; client revision is minimum floor, revoked producer denied, unchanged active reader permitted, old live registry rejected"
+  },
+  "catalogueCompatibility": {
+    "status": "passed existing SDK guard",
+    "junit": "31-native-catalog-compatibility.xml",
+    "passed": 1,
+    "seconds": 1.26,
+    "command": ".venv/bin/python -m pytest tests/test_restore_catalog_compatibility.py -v --tb=short --no-showlocals --junitxml=/private/tmp/31-native-catalog-compatibility.xml",
+    "behavior": "Exact recognized v33/v34 schema/table-set pairs parse closed fixture; mismatched/unknown pair denied"
   }
 }

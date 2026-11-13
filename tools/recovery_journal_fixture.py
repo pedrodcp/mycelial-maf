@@ -518,6 +518,103 @@ os.close(directory)
         ):
             raise RuntimeError("recovery_journal_custodian_unexpected_startup_result")
 
+    def read_registry(self) -> dict[str, Any]:
+        """Read this fixture's public operator registrations, never private key files."""
+        read = """
+import json,os,stat
+fd=os.open('/custodian/registry.json',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+info=os.fstat(fd)
+assert stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and info.st_nlink==1
+assert stat.S_IMODE(info.st_mode)==0o600 and info.st_size<=1048576
+with os.fdopen(fd,'r',encoding='utf-8') as source:
+    value=json.load(source)
+print(json.dumps(value))
+"""
+        result = self._run(
+            "exec",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            read,
+        )
+        value = json.loads(result.stdout)
+        if not isinstance(value, dict):
+            raise RuntimeError("recovery_journal_fixture_registry_invalid")
+        return value
+
+    def replace_registry(self, registry: dict[str, Any]) -> None:
+        """Atomically fsync operator trust changes without restarting the daemon.
+
+        This fault/control helper is executed as the custodian-volume operator.
+        No client profile, private key, record, checkpoint or anchor is rewritten.
+        """
+        replace = """
+import json,os,stat,sys,uuid
+value=json.loads(sys.stdin.read(1048577))
+assert isinstance(value,dict) and value['version']==1
+assert type(value['registryRevision']) is int and 1<=value['registryRevision']<=2**53-1
+content=json.dumps(value,allow_nan=False).encode('utf-8')
+assert len(content)<=1048576
+directory=os.open('/custodian',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+info=os.stat('registry.json',dir_fd=directory,follow_symlinks=False)
+assert stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and info.st_nlink==1
+name='.registry-'+uuid.uuid4().hex+'.part'
+fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
+try:
+    with os.fdopen(fd,'wb') as target:
+        target.write(content)
+        target.flush()
+        os.fsync(target.fileno())
+    os.replace(name,'registry.json',src_dir_fd=directory,dst_dir_fd=directory)
+    os.fsync(directory)
+finally:
+    try:
+        os.unlink(name,dir_fd=directory)
+    except FileNotFoundError:
+        pass
+    os.close(directory)
+"""
+        self._run(
+            "exec",
+            "--interactive",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            replace,
+            content=json.dumps(registry),
+        )
+
+    def cannot_write_registry(self, *, role: str) -> bool:
+        """Check actual producer/reader write denial without changing any registry byte."""
+        uid = {"producer": PRODUCER_UID, "reader": READER_UID}[role]
+        deny = """
+import os
+try:
+    fd=os.open('/custodian/registry.json',os.O_WRONLY|os.O_NOFOLLOW)
+except PermissionError:
+    raise SystemExit(0)
+os.close(fd)
+raise SystemExit(7)
+"""
+        result = self._run(
+            "exec",
+            "--user",
+            f"{uid}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            deny,
+            check=False,
+        )
+        return result.returncode == 0
+
     def sdk(self, operation: str, *, role: str = "producer", **values: Any) -> dict[str, Any]:
         """Call only the installed public SDK under an actual source/reader/intruder UID."""
         uid = {"producer": PRODUCER_UID, "reader": READER_UID, "intruder": INTRUDER_UID}[role]

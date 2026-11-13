@@ -214,7 +214,9 @@ class ClientProfile(JournalModel):
     authorityRef: AuthorityRef
     streamId: Uuid
     epoch: PositiveInt
-    registryRevision: PositiveInt
+    registryRevision: PositiveInt = Field(
+        description="Minimum accepted live operator registry revision"
+    )
     serviceId: Uuid
     keyId: KeyId
     signingKeyFile: str = Field(min_length=1, max_length=4096)
@@ -435,7 +437,7 @@ class RpcRequest(JournalModel):
     authorityRef: AuthorityRef
     streamId: Uuid
     epoch: PositiveInt
-    registryRevision: PositiveInt
+    registryRevision: PositiveInt = Field(description="Protected client minimum registry revision")
     serviceId: Uuid
     keyId: KeyId
     operation: Literal["reserve", "commit", "transaction", "checkpoint"]
