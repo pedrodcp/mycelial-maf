@@ -1,0 +1,258 @@
+"""Read current independent custody evidence for denial-only restore overlays.
+
+A mechanically complete signed prefix is not source capture coverage. This reader
+does not grant execution, repair source state, or infer a baseline from a suffix.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from mycelial.services.recovery_journal import (
+    CAPSULE_TYPES,
+    MAX_SAFE,
+    RECORD_DOMAIN,
+    AllocationPlanIntent,
+    AuthorityRef,
+    ClientProfile,
+    CollectionPlanIntent,
+    EpochOpenData,
+    IntentRequest,
+    JournalCheckpoint,
+    JournalClient,
+    OriginalRetentionFloorCapsule,
+    OriginalRetentionFloorIntent,
+    SignedRecord,
+    allocation_capsule,
+    canonical,
+    collection_capsule,
+    digest,
+    protected_json,
+    verify,
+)
+from mycelial.services.settings import ServiceFault
+
+ZERO_HASH = "0" * 64
+MAX_RECORDS = 100_000
+MAX_BYTES = 128 * 1024 * 1024
+MAX_SECONDS = 120
+
+
+@dataclass(frozen=True)
+class VerifiedRestoreEvidence:
+    """Expose one fully joined challenged prefix, without source-completeness claims."""
+
+    profile_sha256: str
+    checkpoint: JournalCheckpoint
+    records: tuple[SignedRecord, ...]
+
+
+def _profile(path: Path) -> tuple[ClientProfile, tuple[int, ...]]:
+    """Detect protected-profile replacement during one evidence acquisition."""
+    before = path.lstat()
+    profile = ClientProfile.model_validate(protected_json(path, 65536))
+    after = path.lstat()
+
+    def identity(value: os.stat_result) -> tuple[int, ...]:
+        return (
+            value.st_dev,
+            value.st_ino,
+            value.st_size,
+            value.st_mtime_ns,
+            value.st_ctime_ns,
+        )
+
+    if identity(before) != identity(after):
+        raise ServiceFault("restore_journal_unavailable")
+    return profile, identity(after)
+
+
+def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
+    """Join producer identity and every pinned transition field to its first intent."""
+    prior, record = intent.record, terminal.record
+    capsule = record.data
+    if not isinstance(capsule, CAPSULE_TYPES) or (
+        capsule.intentHash != intent.recordHash
+        or capsule.transition_binding() != prior.bindingSha256
+        or record.bindingSha256 != prior.bindingSha256
+        or record.scopes != prior.scopes
+        or record.entities != prior.entities
+        or record.producerServiceId != prior.producerServiceId
+        or record.producerKeyId != prior.producerKeyId
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    planned = prior.data
+    if isinstance(planned, CollectionPlanIntent) and capsule != collection_capsule(
+        planned.inputs, planned.collectionPlan, intent.recordHash
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, AllocationPlanIntent) and capsule != allocation_capsule(
+        planned.inputs, planned.allocationPlan, intent.recordHash
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, OriginalRetentionFloorIntent):
+        if capsule != planned.floor.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, OriginalRetentionFloorCapsule):
+        # A generic deletion intent never proves the complete policy-floor plan.
+        raise ServiceFault("restore_journal_unavailable")
+
+
+def _read(
+    profile_path: Path,
+    authority: AuthorityRef,
+    minimum_head_sequence: int,
+    minimum_head_hash: str,
+    minimum_checkpoint_revision: int,
+) -> VerifiedRestoreEvidence:
+    started = time.monotonic()
+    profile, identity = _profile(profile_path)
+    if profile.authorityRef != authority:
+        raise ServiceFault("restore_journal_unavailable")
+
+    def guard() -> None:
+        if time.monotonic() - started >= MAX_SECONDS:
+            raise ServiceFault("restore_journal_limit")
+        current, current_identity = _profile(profile_path)
+        if current != profile or current_identity != identity:
+            raise ServiceFault("restore_journal_unavailable")
+
+    records: list[SignedRecord] = []
+    intents: dict[str, SignedRecord] = {}
+    terminals: dict[str, SignedRecord] = {}
+    size, previous = 0, ZERO_HASH
+    with JournalClient(profile_path) as client:
+        challenge = secrets.token_hex(32)
+        guard()
+        checkpoint = client.read_checkpoint(challenge)
+        guard()
+        if (
+            checkpoint.challenge != challenge
+            or checkpoint.authorityRef != authority
+            or checkpoint.streamId != profile.streamId
+            or checkpoint.epoch != profile.epoch
+            or checkpoint.headSequence < minimum_head_sequence
+            or checkpoint.checkpointRevision < minimum_checkpoint_revision
+            or checkpoint.headSequence < 1
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+        if checkpoint.headSequence > MAX_RECORDS:
+            raise ServiceFault("restore_journal_limit")
+        while len(records) < checkpoint.headSequence:
+            guard()
+            page = list(client.iter_records(after_sequence=len(records), limit=64))
+            guard()
+            if not page:
+                raise ServiceFault("restore_journal_unavailable")
+            for signed in page:
+                if time.monotonic() - started >= MAX_SECONDS:
+                    raise ServiceFault("restore_journal_limit")
+                # Appends after the challenge are not part of this evidence prefix.
+                if len(records) == checkpoint.headSequence:
+                    break
+                record = signed.record
+                size += len(canonical(signed)) + 1
+                if size > MAX_BYTES or len(records) >= MAX_RECORDS:
+                    raise ServiceFault("restore_journal_limit")
+                key = next((key for key in profile.recordKeys if key.keyId == record.keyId), None)
+                if (
+                    key is None
+                    or record.authorityRef != authority
+                    or record.streamId != profile.streamId
+                    or record.epoch != profile.epoch
+                    or record.sequence != len(records) + 1
+                    or record.previousHash != previous
+                    or signed.recordHash != digest(RECORD_DOMAIN, record)
+                ):
+                    raise ServiceFault("restore_journal_unavailable")
+                verify(key.publicKey, RECORD_DOMAIN, record, signed.signature)
+                if record.sequence == minimum_head_sequence and (
+                    signed.recordHash != minimum_head_hash
+                ):
+                    raise ServiceFault("restore_journal_unavailable")
+                if record.phase == "epoch_open":
+                    if record.sequence != 1 or not isinstance(record.data, EpochOpenData):
+                        raise ServiceFault("restore_journal_unavailable")
+                elif record.sequence == 1 or record.transactionId is None:
+                    raise ServiceFault("restore_journal_unavailable")
+                elif record.phase == "intent":
+                    if record.transactionId in intents or not isinstance(
+                        record.data,
+                        (
+                            IntentRequest,
+                            CollectionPlanIntent,
+                            AllocationPlanIntent,
+                            OriginalRetentionFloorIntent,
+                        ),
+                    ):
+                        raise ServiceFault("restore_journal_unavailable")
+                    intents[record.transactionId] = signed
+                else:
+                    intent = intents.get(record.transactionId)
+                    if intent is None or record.transactionId in terminals:
+                        raise ServiceFault("restore_journal_unavailable")
+                    _terminal(intent, signed)
+                    terminals[record.transactionId] = signed
+                previous = signed.recordHash
+                records.append(signed)
+        if previous != checkpoint.headHash:
+            raise ServiceFault("restore_journal_unavailable")
+        unresolved = len(intents) - len(terminals)
+        cut = checkpoint.headSequence + 1
+        for transaction_id, intent in reversed(intents.items()):
+            terminal = terminals.get(transaction_id)
+            if intent.record.sequence < cut and (
+                terminal is None or terminal.record.sequence >= cut
+            ):
+                cut = intent.record.sequence
+        if checkpoint.unresolvedCount != unresolved or checkpoint.completeThrough != cut - 1:
+            raise ServiceFault("restore_journal_unavailable")
+        guard()
+    return VerifiedRestoreEvidence(
+        hashlib.sha256(canonical(profile)).hexdigest(), checkpoint, tuple(records)
+    )
+
+
+def read_restore_evidence(
+    profile_path: Path,
+    authority: AuthorityRef,
+    *,
+    minimum_head_sequence: int = 0,
+    minimum_head_hash: str = ZERO_HASH,
+    minimum_checkpoint_revision: int = 0,
+) -> VerifiedRestoreEvidence:
+    """Join bounded current signed custody evidence for denial-only reconciliation.
+
+    Pending intents remain unknown. Empty coverage, baseline and state root do
+    not invalidate denial evidence and never authorize restoring live execution.
+    """
+    if (
+        type(minimum_head_sequence) is not int
+        or not 0 <= minimum_head_sequence <= MAX_SAFE
+        or type(minimum_checkpoint_revision) is not int
+        or not 0 <= minimum_checkpoint_revision <= MAX_SAFE
+        or not isinstance(minimum_head_hash, str)
+        or re.fullmatch(r"[0-9a-f]{64}", minimum_head_hash) is None
+        or (minimum_head_sequence == 0 and minimum_head_hash != ZERO_HASH)
+    ):
+        raise ServiceFault("invalid_restore_journal", 400)
+    try:
+        return _read(
+            profile_path,
+            authority,
+            minimum_head_sequence,
+            minimum_head_hash,
+            minimum_checkpoint_revision,
+        )
+    except ServiceFault as error:
+        if error.code in {"restore_journal_unavailable", "restore_journal_limit"}:
+            raise
+        raise ServiceFault("restore_journal_unavailable") from None
+    except OSError, ValueError, TypeError:
+        raise ServiceFault("restore_journal_unavailable") from None

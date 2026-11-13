@@ -93,3 +93,48 @@ omitting the producer profile after a crash cannot silently bypass capture.
 The expiry publisher reuses an exact verified completed obligation and separately
 records observed removal. Legacy, derived, task and file collection and policy
 floor capture still need their own evidence; this slice grants no completeness.
+
+## Current denials in quarantine
+
+The protected operator SDK applies current independent evidence with
+`restore_denials.apply_restore_denials(settings, journal_profile=Path(...))`.
+Supply the existing marker-bound restore settings and a separately registered
+journal reader profile. The journal reader needs the whole epoch's actual scopes;
+backup signing and decryption credentials confer no journal authority.
+
+The operation challenges current custody and verifies a bounded complete chain
+from genesis to that checkpoint, including signed intent/terminal relationships.
+It pins the reader profile, stream and epoch and persists monotonically accepted
+head/hash/checkpoint floors in separate quarantine tables. A missing prefix,
+different authority, changed profile or rollback fails closed. Reads are bounded
+to 100,000 records, 128 MiB of encoded records and 120 seconds. Source capture
+coverage and a trusted baseline remain separate requirements.
+
+`inspect_restore_denials(settings, ...)` exposes bounded committed evidence.
+`inspect_effective_restore(settings, family, ...)` applies local session and lease
+invalidation to the inspection view. Every restored worker session is unusable
+and every coordinator holder is cleared. Job lifecycle, capacity holds, spent
+accounting and uncertain action claims remain preserved. Existing raw inspection
+continues exposing the immutable imported DTOs.
+
+Local invalidation persists before custody I/O. A custody failure preserves
+previously accepted denials and effective inspection. This step grants no source
+completeness, content rehydration or fresh-work authority; readiness, dispatch and
+egress remain disabled for all scopes.
+
+## Original retention floors
+
+The separately privileged operator SDK `operator.reconfigure_retention(...)`
+accepts a stable operation UUID and a dedicated deletion-scoped journal producer.
+It binds all five proposed periods and the actual authority/owner, independently
+retains the original-content floor before covered SQL, and publishes its terminal
+before acknowledging success. Exact retries preserve the operation. A later
+increase preserves shortened existing deadlines. An enrolled policy update needs
+the exact operation row bound to its real SQL transaction.
+
+Custody unavailability still applies restrictive local changes and reports
+`journal_capture_gap`. That gap remains explicit after restart; subsequent
+publication cannot invent pre-mutation intent. Cleanup accepts stricter committed
+DB periods under an older, longer runtime file. A shorter local file still needs
+privileged synchronization. Current floor evidence covers captured originals;
+task, file, derived, history and configuration coverage remain pending.

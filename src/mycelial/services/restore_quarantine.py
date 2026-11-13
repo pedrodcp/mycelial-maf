@@ -363,6 +363,47 @@ def _report(metadata: _Metadata) -> dict[str, Any]:
     }
 
 
+@contextmanager
+def open_restore_target(
+    settings: RestoreSettings, *, write: bool = False
+) -> Iterator[tuple[Connection, _Metadata]]:
+    """Open only the marker-bound passive target for protected recovery adapters.
+
+    A writer is the separately provisioned quarantine owner, never an ordinary
+    service identity. This context grants no service authority or background work.
+    External custody calls must happen after leaving its transaction.
+    """
+    settings = _validated(settings)
+    marker = _Marker.model_validate(
+        decode_body(_read_file(Path(settings.target_marker_file), 16384, private=True))
+    )
+    if marker.targetSha256 != _target_digest(settings):
+        raise ServiceFault("restore_target_mismatch", 403)
+    database = settings.writer_database if write else settings.reader_database
+    engine = create_pool(database, 1, control=False)
+    try:
+        with engine.begin() as connection:
+            connection.execute(text("SET LOCAL search_path=pg_catalog"))
+            _role(connection, database, owner=write)
+            metadata = _metadata(connection)
+            if (
+                metadata.restore_id != marker.restoreId
+                or metadata.backup_id != marker.backupId
+                or (metadata.authority_kind, metadata.authority_id)
+                != (settings.backup.authority_kind, settings.backup.authority_id)
+                or connection.execute(
+                    text(
+                        "SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname IN "
+                        "('control','payload'))"
+                    )
+                ).scalar_one()
+            ):
+                raise ServiceFault("restore_target_mismatch", 403)
+            yield connection, metadata
+    finally:
+        engine.dispose()
+
+
 def restore_backup(settings: RestoreSettings, backup_id: UUID) -> dict[str, Any]:
     """Import only authenticated safe control; commit after complete stream verification."""
     settings = _validated(settings)
