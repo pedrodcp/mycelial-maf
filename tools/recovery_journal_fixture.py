@@ -14,7 +14,7 @@ import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -101,7 +101,11 @@ class RecoveryJournalFixture:
     volumes: list[str] = field(default_factory=list)
 
     def _run(
-        self, *arguments: str, content: str | None = None, check: bool = True
+        self,
+        *arguments: str,
+        content: str | None = None,
+        check: bool = True,
+        timeout: int = 30,
     ) -> subprocess.CompletedProcess[str]:
         result = subprocess.run(
             [self.engine, *arguments],
@@ -109,7 +113,7 @@ class RecoveryJournalFixture:
             capture_output=True,
             text=True,
             check=False,
-            timeout=30,
+            timeout=timeout,
         )
         if check and result.returncode:
             # Never expose private provisioning stdin, container logs or keys.
@@ -362,7 +366,7 @@ raise SystemExit(7)
             ready,
         )
 
-    def restart_custodian(self) -> None:
+    def stop_custodian(self) -> None:
         """Stop exactly this fixture PID, preserving independent records and anchors."""
         stop = """
 import os, signal, time
@@ -387,7 +391,132 @@ raise SystemExit(7)
             "-c",
             stop,
         )
+
+    def restart_custodian(self) -> None:
+        """Restart the same process identity without modifying custody or current anchors."""
+        self.stop_custodian()
         self.start_custodian()
+
+    def snapshot_journal(self, kind: Literal["segments", "anchors"]) -> dict[str, str]:
+        """Copy only bounded opaque journal/anchor bytes as the privileged fixture operator.
+
+        This is fault injection, not a producer/read API. No key or configuration
+        file is in either selected directory; producer/reader UID access stays denied.
+        """
+        snapshot = r"""
+import base64,json,os,re,stat,sys
+kind,stream=sys.argv[1:]
+path={'segments':'/custodian/segments','anchors':'/anchors'}[kind]
+directory=os.open(path,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+result={}
+total=0
+for name in sorted(os.listdir(directory)):
+    allowed=(re.fullmatch(re.escape(stream)+r'\.1\.[0-9]{8}\.jsonl',name)
+             if kind=='segments' else name in (stream+'.1.anchor.json','registry-floor.json'))
+    if not allowed:
+        continue
+    assert len(result)<32
+    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
+    info=os.fstat(fd)
+    assert stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid()
+    assert stat.S_IMODE(info.st_mode)==0o600 and info.st_nlink==1
+    with os.fdopen(fd,'rb') as source:
+        content=source.read(4194305)
+    assert len(content)==info.st_size and len(content)<=4194304
+    total+=len(content)
+    assert total<=4194304
+    result[name]=base64.b64encode(content).decode('ascii')
+os.close(directory)
+print(json.dumps(result))
+"""
+        result = self._run(
+            "exec",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            snapshot,
+            kind,
+            self.stream_id,
+        )
+        value = json.loads(result.stdout)
+        if not isinstance(value, dict) or any(
+            not isinstance(name, str) or not isinstance(content, str)
+            for name, content in value.items()
+        ):
+            raise RuntimeError("recovery_journal_fixture_snapshot_invalid")
+        return {str(name): str(content) for name, content in value.items()}
+
+    def rollback_segments(self, snapshot: dict[str, str]) -> None:
+        """Restore an exact valid older prefix after stopping the daemon; never touch anchors."""
+        restore = r"""
+import base64,json,os,re,stat,sys
+stream=sys.argv[1]
+values=json.load(sys.stdin)
+assert isinstance(values,dict) and len(values)<=32
+pattern=re.compile(re.escape(stream)+r'\.1\.[0-9]{8}\.jsonl')
+decoded={}
+total=0
+for name,encoded in values.items():
+    assert pattern.fullmatch(name)
+    content=base64.b64decode(encoded,validate=True)
+    total+=len(content)
+    assert total<=4194304
+    decoded[name]=content
+directory=os.open('/custodian/segments',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+for name in os.listdir(directory):
+    if not pattern.fullmatch(name):
+        continue
+    info=os.stat(name,dir_fd=directory,follow_symlinks=False)
+    assert stat.S_ISREG(info.st_mode) and info.st_uid==os.getuid() and info.st_nlink==1
+    os.unlink(name,dir_fd=directory)
+for name,content in decoded.items():
+    fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=directory)
+    with os.fdopen(fd,'wb') as target:
+        target.write(content)
+        target.flush()
+        os.fsync(target.fileno())
+os.fsync(directory)
+os.close(directory)
+"""
+        self._run(
+            "exec",
+            "--interactive",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            restore,
+            self.stream_id,
+            content=json.dumps(snapshot),
+        )
+
+    def start_must_fail(self) -> None:
+        """Require the real operator daemon to reject custody, not merely time out a client."""
+        try:
+            result = self._run(
+                "exec",
+                "--user",
+                f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+                self.container,
+                "python",
+                "-I",
+                "-c",
+                _SERVER,
+                check=False,
+                timeout=5,
+            )
+        except subprocess.TimeoutExpired:
+            self.stop_custodian()
+            raise RuntimeError("recovery_journal_custodian_unexpectedly_started") from None
+        if result.returncode != 7 or result.stderr.strip() != (
+            "Recovery journal failed: journal_unavailable."
+        ):
+            raise RuntimeError("recovery_journal_custodian_unexpected_startup_result")
 
     def sdk(self, operation: str, *, role: str = "producer", **values: Any) -> dict[str, Any]:
         """Call only the installed public SDK under an actual source/reader/intruder UID."""
