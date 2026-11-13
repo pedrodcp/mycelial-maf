@@ -1,0 +1,443 @@
+"""Exercise installed journal custody with distinct real Linux process identities.
+
+Only this fixture's uniquely named container/volumes are created or removed.
+Private journal keys never leave the custodian's mode-0700 volume. The intruder
+receives a synthetic copy of the producer key deliberately: the kernel UID pin
+must deny that credential from the wrong Unix identity independently of signatures.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import uuid4
+
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+PRODUCER_UID = 10001
+CUSTODIAN_UID = 10002
+INTRUDER_UID = 10003
+READER_UID = 10004
+
+_SETUP = """
+import json, os, sys
+v = json.load(sys.stdin)
+def save(path, value, uid):
+    with open(path, 'w', encoding='utf-8') as target:
+        target.write(json.dumps(value) if isinstance(value, dict) else value)
+    os.chmod(path, 0o600)
+    os.chown(path, uid, uid)
+os.mkdir('/custodian/segments', 0o700)
+for path, content, uid in v['files']:
+    save(path,content,uid)
+os.chown('/custodian/segments',10002,10002)
+for path, uid in (('/custodian',10002),('/anchors',10002),('/producer',10001),
+                  ('/reader',10004),('/intruder',10003)):
+    os.chown(path, uid, uid)
+    os.chmod(path, 0o700)
+os.chown('/socket',10002,10001)
+os.chmod('/socket',0o750)
+"""
+
+_SERVER = """
+import os, runpy, sys
+with open('/custodian/server.pid','w',encoding='ascii') as target:
+    target.write(str(os.getpid()))
+sys.argv = ['recovery-journal','serve','--config','/custodian/serve.json']
+runpy.run_module('mycelial.services.recovery_journal_operator',run_name='__main__')
+"""
+
+_CLIENT = """
+import json, sys
+from pathlib import Path
+from mycelial.services.recovery_journal import (
+    AppendReceipt, FenceCapsule, IntentRequest, JournalClient, verify_checkpoint,
+)
+from mycelial.services.settings import ServiceFault
+value = json.loads(sys.stdin.read(1048577))
+profile = Path(sys.argv[1])
+try:
+    with JournalClient(profile) as client:
+        operation = value['operation']
+        if operation == 'reserve':
+            result = client.reserve_intent(IntentRequest.model_validate(value['request']))
+        elif operation == 'commit':
+            result = client.commit_intent(
+                AppendReceipt.model_validate(value['receipt']),
+                FenceCapsule.model_validate(value['capsule']),
+            )
+        elif operation == 'transaction':
+            result = client.read_transaction(value['transactionId'])
+        elif operation == 'checkpoint':
+            result = client.read_checkpoint(value['challenge'])
+        elif operation == 'verify_checkpoint':
+            result = verify_checkpoint(profile,value['checkpoint'],challenge=value['challenge'])
+        else:
+            raise ValueError('fixture_operation_invalid')
+        print(result.model_dump_json(by_alias=True))
+except ServiceFault as error:
+    print(json.dumps({'error':error.code}))
+    raise SystemExit(7)
+"""
+
+
+@dataclass
+class RecoveryJournalFixture:
+    """Own persistent custody volumes while restarting only the custodian process."""
+
+    engine: str
+    image: str
+    container: str
+    authority_id: str
+    stream_id: str
+    producer_service_id: str
+    reader_service_id: str
+    volumes: list[str] = field(default_factory=list)
+
+    def _run(
+        self, *arguments: str, content: str | None = None, check: bool = True
+    ) -> subprocess.CompletedProcess[str]:
+        result = subprocess.run(
+            [self.engine, *arguments],
+            input=content,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if check and result.returncode:
+            # Never expose private provisioning stdin, container logs or keys.
+            raise RuntimeError("recovery_journal_fixture_command_failed")
+        return result
+
+    @classmethod
+    def start(cls) -> RecoveryJournalFixture:
+        """Provision independent volumes/UIDs without importing missing journal modules."""
+        engine = shutil.which("docker")
+        if engine is None:
+            raise RuntimeError("recovery_journal_fixture_requires_docker")
+        suffix = uuid4().hex
+        instance = cls(
+            engine,
+            os.environ["MYCELIAL_SERVICE_IMAGE"],
+            f"mycelial-journal-{suffix}",
+            str(uuid4()),
+            str(uuid4()),
+            str(uuid4()),
+            str(uuid4()),
+        )
+        mounts: list[str] = []
+        try:
+            for name in ("custodian", "anchors", "socket", "producer", "reader", "intruder"):
+                volume = f"mycelial-journal-{suffix}-{name}"
+                instance._run("volume", "create", "--label", f"mycelial.fixture={suffix}", volume)
+                instance.volumes.append(volume)
+                mounts.extend(("--volume", f"{volume}:/{name}"))
+            files = instance._configuration_files()
+            instance._run(
+                "run",
+                "--rm",
+                "--interactive",
+                "--pull",
+                "never",
+                "--network",
+                "none",
+                "--user",
+                "0:0",
+                "--read-only",
+                "--cap-drop",
+                "ALL",
+                "--cap-add",
+                "CHOWN",
+                "--cap-add",
+                "FOWNER",
+                "--security-opt",
+                "no-new-privileges",
+                *mounts,
+                "--entrypoint",
+                "python",
+                instance.image,
+                "-I",
+                "-c",
+                _SETUP,
+                content=json.dumps({"files": files}),
+            )
+            # Producer/reader profile volumes are immutable while clients run.
+            active_mounts: list[str] = []
+            for name, volume in zip(
+                ("custodian", "anchors", "socket", "producer", "reader", "intruder"),
+                instance.volumes,
+                strict=True,
+            ):
+                mode = ":ro" if name in {"producer", "reader", "intruder"} else ""
+                active_mounts.extend(("--volume", f"{volume}:/{name}{mode}"))
+            instance._run(
+                "run",
+                "--detach",
+                "--init",
+                "--pull",
+                "never",
+                "--name",
+                instance.container,
+                "--network",
+                "none",
+                "--user",
+                f"{PRODUCER_UID}:{PRODUCER_UID}",
+                "--read-only",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges",
+                "--memory",
+                "256m",
+                "--cpus",
+                "1",
+                "--pids-limit",
+                "64",
+                "--tmpfs",
+                "/tmp:rw,noexec,nosuid,nodev,size=16m",  # noqa: S108 -- isolated tmpfs.
+                *active_mounts,
+                "--entrypoint",
+                "python",
+                instance.image,
+                "-I",
+                "-c",
+                "import time; time.sleep(1800)",
+            )
+            return instance
+        except BaseException:
+            instance.close()
+            raise
+
+    def _configuration_files(self) -> list[tuple[str, str | dict[str, Any], int]]:
+        """Generate synthetic keys in memory and provision only private volume files."""
+        keys = {
+            name: Ed25519PrivateKey.generate()
+            for name in ("producer", "reader", "record", "checkpoint")
+        }
+        public = {
+            name: base64.b64encode(key.public_key().public_bytes_raw()).decode()
+            for name, key in keys.items()
+        }
+        record = {"keyId": "journal-record-1", "publicKey": public["record"], "state": "active"}
+        checkpoint = {
+            "keyId": "journal-checkpoint-1",
+            "publicKey": public["checkpoint"],
+            "state": "active",
+        }
+        authority = {"kind": "agent", "id": self.authority_id}
+        sources = [
+            {
+                "serviceId": service,
+                "uid": uid,
+                "keyId": f"journal-{role}-1",
+                "publicKey": public[role],
+                "role": role,
+                "scopes": ["fencing"],
+                "state": "active",
+            }
+            for role, uid, service in (
+                ("producer", PRODUCER_UID, self.producer_service_id),
+                ("reader", READER_UID, self.reader_service_id),
+            )
+        ]
+        registration = {
+            "authorityRef": authority,
+            "streamId": self.stream_id,
+            "activeEpoch": 1,
+            "recordKeys": [record],
+            "checkpointKeys": [checkpoint],
+            "sources": sources,
+            "minimumCheckpointRevision": 0,
+            "minimumHeadSequence": 0,
+            "minimumHeadHash": "0" * 64,
+        }
+        registry = {"version": 1, "registryRevision": 1, "authorities": [registration]}
+        server = {
+            "version": 1,
+            "socketPath": "/socket/journal.sock",
+            "custodianUid": CUSTODIAN_UID,
+            "socketGroup": PRODUCER_UID,
+            "storageDirectory": "/custodian/segments",
+            "anchorDirectory": "/anchors",
+            "registryFile": "/custodian/registry.json",
+            "recordKeyFile": "/custodian/record.key",
+            "recordKeyId": record["keyId"],
+            "checkpointKeyFile": "/custodian/checkpoint.key",
+            "checkpointKeyId": checkpoint["keyId"],
+            "totalBytes": 16777216,
+            "segmentBytes": 8388608,
+            "maximumConnections": 8,
+            "requestSeconds": 5,
+        }
+        result: list[tuple[str, str | dict[str, Any], int]] = [
+            ("/custodian/registry.json", registry, CUSTODIAN_UID),
+            ("/custodian/serve.json", server, CUSTODIAN_UID),
+        ]
+        for role, uid in (
+            ("producer", PRODUCER_UID),
+            ("reader", READER_UID),
+            ("intruder", INTRUDER_UID),
+        ):
+            identity = "producer" if role == "intruder" else role
+            key_file = f"/{role}/{identity}.key"
+            result.append(
+                (key_file, base64.b64encode(keys[identity].private_bytes_raw()).decode(), uid)
+            )
+            result.append(
+                (
+                    f"/{role}/profile.json",
+                    {
+                        "version": 1,
+                        "socketPath": "/socket/journal.sock",
+                        "custodianUid": CUSTODIAN_UID,
+                        "authorityRef": authority,
+                        "streamId": self.stream_id,
+                        "epoch": 1,
+                        "registryRevision": 1,
+                        "serviceId": self.producer_service_id
+                        if identity == "producer"
+                        else self.reader_service_id,
+                        "keyId": f"journal-{identity}-1",
+                        "signingKeyFile": key_file,
+                        "recordKeys": [record],
+                        "checkpointKeys": [checkpoint],
+                        "minimumCheckpointRevision": 0,
+                        "minimumHeadSequence": 0,
+                        "minimumHeadHash": "0" * 64,
+                    },
+                    uid,
+                )
+            )
+        for role in ("record", "checkpoint"):
+            result.append(
+                (
+                    f"/custodian/{role}.key",
+                    base64.b64encode(keys[role].private_bytes_raw()).decode(),
+                    CUSTODIAN_UID,
+                )
+            )
+        return result
+
+    def start_custodian(self) -> None:
+        """Launch the real installed server as the separate custodian UID."""
+        self._run(
+            "exec",
+            "--detach",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            _SERVER,
+        )
+        ready = """
+import os, socket, time
+deadline = time.monotonic()+10
+while time.monotonic()<deadline:
+    try:
+        with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as client:
+            client.connect('/socket/journal.sock')
+        raise SystemExit(0)
+    except (FileNotFoundError,ConnectionRefusedError):
+        time.sleep(.05)
+raise SystemExit(7)
+"""
+        self._run(
+            "exec",
+            "--user",
+            f"{PRODUCER_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            ready,
+        )
+
+    def restart_custodian(self) -> None:
+        """Stop exactly this fixture PID, preserving independent records and anchors."""
+        stop = """
+import os, signal, time
+pid = int(open('/custodian/server.pid',encoding='ascii').read())
+command = open(f'/proc/{pid}/cmdline','rb').read()
+assert b'mycelial.services.recovery_journal_operator' in command
+os.kill(pid,signal.SIGTERM)
+deadline=time.monotonic()+10
+while time.monotonic()<deadline:
+    if not os.path.exists(f'/proc/{pid}'):
+        raise SystemExit(0)
+    time.sleep(.05)
+raise SystemExit(7)
+"""
+        self._run(
+            "exec",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            stop,
+        )
+        self.start_custodian()
+
+    def sdk(self, operation: str, *, role: str = "producer", **values: Any) -> dict[str, Any]:
+        """Call only the installed public SDK under an actual source/reader/intruder UID."""
+        uid = {"producer": PRODUCER_UID, "reader": READER_UID, "intruder": INTRUDER_UID}[role]
+        result = self._run(
+            "exec",
+            "--interactive",
+            "--user",
+            f"{uid}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            _CLIENT,
+            f"/{role}/profile.json",
+            content=json.dumps({"operation": operation, **values}),
+            check=False,
+        )
+        if len(result.stdout.encode()) > 1048576 or result.returncode not in {0, 7}:
+            raise RuntimeError("recovery_journal_fixture_sdk_failed")
+        value = json.loads(result.stdout)
+        if not isinstance(value, dict):
+            raise RuntimeError("recovery_journal_fixture_sdk_invalid")
+        return value
+
+    def cannot_read_custody(self, *, role: str) -> bool:
+        """Require actual filesystem denials for private keys and retained segments."""
+        uid = {"producer": PRODUCER_UID, "reader": READER_UID}[role]
+        denial = """
+import os
+for path in ('/custodian/record.key','/custodian/checkpoint.key','/custodian/segments','/anchors'):
+    try:
+        os.open(path,os.O_RDONLY)
+    except PermissionError:
+        continue
+    raise SystemExit(7)
+"""
+        result = self._run(
+            "exec",
+            "--user",
+            f"{uid}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            denial,
+            check=False,
+        )
+        return result.returncode == 0
+
+    def close(self) -> None:
+        """Remove only the exact container and uniquely labelled volumes this fixture owns."""
+        self._run("rm", "--force", "--volumes", self.container, check=False)
+        for volume in reversed(self.volumes):
+            self._run("volume", "rm", volume)

@@ -45,13 +45,17 @@
     ]
   },
   "journalCustody": {
-    "status": "actual missing-module red preserved; implementation in progress",
+    "status": "passed; mechanics only, no source capture coverage",
     "red": "31-journal-custody-red.xml",
     "redLog": "31-journal-custody-red.log",
     "redReason": "ModuleNotFoundError recovery_journal after genuine distinct-UID fixture provisioning",
     "failed": 1,
     "seconds": 0.92,
-    "scope": "Independent signed intent custody and restart; no source capture coverage or fresh-work authority"
+    "scope": "Independent signed intent custody and restart; no source capture coverage or fresh-work authority",
+    "green": "31-journal-custody-green.xml",
+    "greenLog": "31-journal-custody-green.log",
+    "passed": 1,
+    "greenSeconds": 13.72
   },
   "lostReplyStatus": {
     "status": "passed",

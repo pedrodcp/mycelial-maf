@@ -1,0 +1,19 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_journal_custody.py::test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart FAILED
+
+=================================== FAILURES ===================================
+_ test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart _
+tests/integration/test_recovery_journal_custody.py:42: in test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart
+    from mycelial.services.recovery_journal import FenceCapsule, IntentRequest
+E   ModuleNotFoundError: No module named 'mycelial.services.recovery_journal'
+------------- generated xml file: /tmp/31-journal-custody-red.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_journal_custody.py::test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart
+============================== 1 failed in 0.92s ===============================
