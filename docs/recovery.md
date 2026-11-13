@@ -52,3 +52,20 @@ permissions still require their own authenticated checks.
 The local Linux compatibility tests are component evidence. They do not establish
 the reference-host workload, sandbox or release gates, or promise a deadline for
 resuming uncertain external work.
+
+## Inline expiry capture slice
+
+With an explicitly configured recovery producer, the retention SDK records
+bounded inline-content expiry obligations and observed local removal separately.
+Records contain immutable content/metadata digests, original/effective clocks,
+local ancestry and actual reclaimed-byte counts; private payload values are
+excluded. A removal record is local logical evidence, not remote or physical
+erasure. Source-local publication markers are deliberately excluded from backups.
+
+An unavailable custodian does not extend content access or delay required cleanup.
+The retention status reports `cleanup_failed` and the SDK returns
+`journal_capture_pending`; an actual SQL removal proof remains available for a
+bounded idempotent publication retry. Once enrolled, removing or substituting the
+producer profile is an explicit capture failure. This SDK slice does not establish
+capture coverage for other deletion paths or content families. Journal checkpoints
+continue advertising empty coverage and restored work remains quarantined.

@@ -37,3 +37,13 @@ frozen noneditable reinstall. Execute `run-revocation-retry-linux.sh` from this
 evidence directory after preparing that image. Native strict mypy and catalogue
 compatibility were also run. Final whole-ticket review and full suites remain
 pending; these results establish only this local component slice.
+
+## Correction re-review
+
+Both independent reviewers inspected `git diff 527c1e6...e54e3f5` and reported
+zero remaining actionable findings. The Spec reviewer confirmed the original P2
+resolved and no new correctness/security finding. The Standards reviewer noted
+that concurrent process invocation does not deterministically force both calls
+past their initial missing-relay lookup; the test proves convergence under
+concurrent invocation without proving that particular internal branch executed.
+No stronger race-coverage claim is made. Full ticket validation remains pending.

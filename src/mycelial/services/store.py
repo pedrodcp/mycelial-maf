@@ -210,6 +210,8 @@ class ControlStore:
                         ('control.deletion_reports',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.retention_health',ARRAY['SELECT','UPDATE']),
                         ('control.retention_removals',ARRAY['SELECT']),
+                        ('control.recovery_deletion_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_deletion_publications',ARRAY['SELECT','INSERT']),
                         ('control.delivery_tombstones',ARRAY['SELECT']),
                         ('control.selection_cursors',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.result_validations',ARRAY['SELECT','INSERT']),

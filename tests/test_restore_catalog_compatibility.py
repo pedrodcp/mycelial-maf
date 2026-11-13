@@ -162,6 +162,7 @@ def test_restore_reader_accepts_only_paired_v33_v34_and_v35_catalogues() -> None
         ("0033_network_backup_view", "agent-control-v33"),
         ("0034_recovery_capture", "agent-control-v34"),
         ("0035_recovery_revocation", "agent-control-v35"),
+        ("0036_recovery_deletion", "agent-control-v36"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)

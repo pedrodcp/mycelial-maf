@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="46.670" timestamp="2026-11-13T09:40:12.356398+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_deletion_postgres" name="test_inline_expiry_captures_obligation_and_observed_local_completion" time="45.695"><failure message="RuntimeError: fixture_postgres_disk_pressure_80">tests/integration/test_recovery_deletion_postgres.py:50: in test_inline_expiry_captures_obligation_and_observed_local_completion
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:309: in provision
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:323: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</failure></testcase></testsuite></testsuites>

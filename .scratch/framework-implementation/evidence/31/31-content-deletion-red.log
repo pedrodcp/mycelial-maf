@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion FAILED [100%]
+
+=================================== FAILURES ===================================
+_____ test_inline_expiry_captures_obligation_and_observed_local_completion _____
+tests/integration/test_recovery_deletion_postgres.py:50: in test_inline_expiry_captures_obligation_and_observed_local_completion
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:309: in provision
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:323: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80
+------------- generated xml file: /tmp/31-content-deletion-red.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion
+============================== 1 failed in 46.67s ==============================
