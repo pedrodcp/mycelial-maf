@@ -1377,6 +1377,31 @@ class JournalRecord(JournalModel):
         return self
 
 
+def validate_derived_parent_record(
+    binding: DerivedSourceBinding,
+    parent: JournalRecord,
+    child: JournalRecord,
+    floors: tuple[OriginalRetentionFloorCapsule, ...] = (),
+) -> None:
+    """Join authenticated parent/child provenance and their permitted retention bounds.
+
+    Callers authenticate both records and establish earlier committed parent
+    custody, applicable floors and absence of prior removal. This pure check
+    neither traverses a ledger nor asserts source completeness or permission.
+    """
+    original, derived = parent.data, child.data
+    if (
+        not isinstance(original, CollectionPlanIntent)
+        or not isinstance(derived, DerivedCollectionPlanIntent)
+        or parent.producerServiceId != child.producerServiceId
+        or parent.producerKeyId != child.producerKeyId
+        or original.inputs.originalOwnerId != derived.inputs.originalOwnerId
+        or original.inputs.classificationSha256 != derived.inputs.classificationSha256
+    ):
+        raise ValueError("journal_derived_parent_provenance_mismatch")
+    validate_derived_parent(binding, original.collectionPlan, floors)
+
+
 class SignedRecord(JournalModel):
     """Retain the signed record and its domain-separated canonical chain hash."""
 
