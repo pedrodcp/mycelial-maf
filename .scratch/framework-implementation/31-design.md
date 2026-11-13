@@ -108,6 +108,13 @@ and scopes. Journal client credentials and decryption/signing secrets stay outsi
 archives. Existing canonical JSON, Ed25519 and protected-file practices can be
 reused with separate registries and domain separation.
 
+A protected client profile's `registryRevision` is a minimum accepted live
+operator revision, not an exact global revision. Every RPC still checks the
+current registered service, signing key, peer UID, scope and state. A newer
+operator registry may revoke one producer without forcing unrelated active
+readers to rewrite their profiles; a client pinned above the current revision
+is denied. Exact stream/epoch and key/trust bindings remain required.
+
 Registry/key rotation requires an operator-authorized monotonic revision and
 explicit old/new epoch linkage. Keep historical public verification keys. A revoked
 or compromised key cannot authenticate an unanchored suffix by claiming an old

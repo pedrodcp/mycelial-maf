@@ -7,6 +7,7 @@ import os
 import platform
 import secrets
 from collections.abc import Iterator
+from copy import deepcopy
 from typing import Any
 from uuid import uuid4
 
@@ -314,3 +315,89 @@ def test_current_anchor_rejects_valid_older_signed_segments_after_operator_rollb
     assert journal.snapshot_journal("anchors") == current_anchors
     assert journal.cannot_read_custody(role="producer")
     assert journal.cannot_read_custody(role="reader")
+
+
+def test_live_registry_revokes_exact_producer_without_losing_pending_obligations(
+    journal: RecoveryJournalFixture,
+) -> None:
+    """Live trust changes deny writes without resetting custody or blocking current readers."""
+    from mycelial.services.recovery_journal import EntityRef, FenceCapsule, IntentRequest
+
+    journal.start_custodian()
+    assert journal.cannot_write_registry(role="producer")
+    assert journal.cannot_write_registry(role="reader")
+    transition: dict[str, Any] = {
+        "kind": "coordinator_fenced",
+        "beforeGeneration": 0,
+        "afterGeneration": 1,
+        "holderId": str(uuid4()),
+    }
+    request = IntentRequest(
+        transactionId=str(uuid4()),
+        bindingSha256=hashlib.sha256(rfc8785.dumps(transition)).hexdigest(),
+        scopes=["fencing"],
+        entities=[EntityRef(family="coordinator", id=journal.authority_id)],
+    ).model_dump(mode="json", by_alias=True)
+    receipt = journal.sdk("reserve", request=request)
+    assert receipt["phase"] == "intent"
+    capsule = FenceCapsule(intentHash=receipt["recordHash"], **transition).model_dump(
+        mode="json", by_alias=True
+    )
+    before = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    assert before["unresolvedCount"] == 1
+    assert before["headSequence"] == receipt["sequence"]
+    assert before["headHash"] == receipt["recordHash"]
+    original_registry = journal.read_registry()
+    assert original_registry["registryRevision"] == 1
+    updated_registry = deepcopy(original_registry)
+    updated_registry["registryRevision"] = 2
+    authority = next(
+        entry
+        for entry in updated_registry["authorities"]
+        if entry["authorityRef"] == {"kind": "agent", "id": journal.authority_id}
+    )
+    producers = [
+        source
+        for source in authority["sources"]
+        if source["serviceId"] == journal.producer_service_id
+        and source["keyId"] == "journal-producer-1"
+    ]
+    assert len(producers) == 1 and producers[0]["state"] == "active"
+    producers[0]["state"] = "revoked"
+    segments = journal.snapshot_journal("segments")
+    journal.replace_registry(updated_registry)
+    # Keys, exact Unix identities and all protected client profiles remain the
+    # same. Only the operator's live registry revision/producer state changes.
+    second_request = {**request, "transactionId": str(uuid4())}
+    assert journal.sdk("reserve", request=second_request) == {"error": "journal_identity_mismatch"}
+    assert journal.sdk("commit", receipt=receipt, capsule=capsule) == {
+        "error": "journal_identity_mismatch"
+    }
+    current = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    assert "error" not in current, current
+    assert current["unresolvedCount"] == 1
+    assert current["headSequence"] == before["headSequence"]
+    assert current["headHash"] == before["headHash"]
+    assert current["completeThrough"] == before["completeThrough"] < receipt["sequence"]
+    assert current["checkpointRevision"] > before["checkpointRevision"]
+    pending = journal.sdk("transaction", role="reader", transactionId=request["transactionId"])
+    assert pending["state"] == "pending"
+    assert pending["intentReceipt"] == receipt
+    assert pending["terminalReceipt"] is None
+    anchors = journal.snapshot_journal("anchors")
+    assert journal.snapshot_journal("segments") == segments
+    # Reintroducing an old valid registry is a rollback, not reinstatement. The
+    # independent accepted revision floor must keep it unavailable without restart.
+    journal.replace_registry(original_registry)
+    assert journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32)) == {
+        "error": "journal_unavailable"
+    }
+    assert journal.sdk("reserve", request=second_request) == {"error": "journal_unavailable"}
+    assert journal.snapshot_journal("segments") == segments
+    assert journal.snapshot_journal("anchors") == anchors
+    assert journal.cannot_write_registry(role="producer")
+    assert journal.cannot_write_registry(role="reader")
+    for checkpoint in (before, current):
+        assert checkpoint["coverageScopes"] == []
+        assert checkpoint["baselineHash"] is None
+        assert checkpoint["stateRoot"] is None

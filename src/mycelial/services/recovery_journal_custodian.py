@@ -815,7 +815,9 @@ class JournalCustodian:
             raise ServiceFault("journal_identity_mismatch", 403)
         if request.streamId != registration.streamId or request.epoch != registration.activeEpoch:
             raise ServiceFault("journal_epoch_mismatch", 403)
-        if request.registryRevision != registry.registryRevision:
+        # Client profiles pin a minimum, not an exact global revision. Identity,
+        # key, UID and scopes still come from the current live registry below.
+        if request.registryRevision > registry.registryRevision:
             raise ServiceFault("journal_identity_mismatch", 403)
         source = next(
             (
