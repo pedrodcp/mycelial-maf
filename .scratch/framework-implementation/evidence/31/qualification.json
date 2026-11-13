@@ -43,5 +43,25 @@
       "31-checksum-fixture-setup-red.xml",
       "31-checksum-cli-expectation-red.xml"
     ]
+  },
+  "journalCustody": {
+    "status": "actual missing-module red preserved; implementation in progress",
+    "red": "31-journal-custody-red.xml",
+    "redLog": "31-journal-custody-red.log",
+    "redReason": "ModuleNotFoundError recovery_journal after genuine distinct-UID fixture provisioning",
+    "failed": 1,
+    "seconds": 0.92,
+    "scope": "Independent signed intent custody and restart; no source capture coverage or fresh-work authority"
+  },
+  "lostReplyStatus": {
+    "status": "passed",
+    "red": "31-lost-restore-reply-red.xml",
+    "redReason": "Unsupported restore-status after successful import with discarded CLI stdout",
+    "redSeconds": 53.27,
+    "green": "31-lost-restore-reply-green.xml",
+    "greenLog": "31-lost-restore-reply-green.log",
+    "passed": 1,
+    "greenSeconds": 50.59,
+    "behavior": "Reader-only durable status after archive/age identity/writer password unavailable; unresolved action/capacity preserved"
   }
 }
