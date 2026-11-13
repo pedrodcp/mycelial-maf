@@ -67,5 +67,23 @@
     "passed": 1,
     "greenSeconds": 50.59,
     "behavior": "Reader-only durable status after archive/age identity/writer password unavailable; unresolved action/capacity preserved"
+  },
+  "journalTerminalReservation": {
+    "status": "passed existing guard; no runtime changes",
+    "junit": "31-journal-spool-baseline.xml",
+    "log": "31-journal-spool-baseline.log",
+    "passed": 1,
+    "seconds": 12.4,
+    "configuredBudgetBytes": 4194304,
+    "behavior": "Full spool denies new intents, preserves unresolved receipts across restart and permits every accepted terminal commit"
+  },
+  "coordinatorCapture": {
+    "status": "actual missing-guard red confirmed; implementation in progress",
+    "setupFailure": "31-source-capture-fixture-time-red.xml",
+    "setupReason": "Read PostgreSQL -infinity via timestamp loader; fixture now explicitly casts timestamp to text",
+    "red": "31-source-capture-guard-red.xml",
+    "redLog": "31-source-capture-guard-red.log",
+    "redSeconds": 45.24,
+    "redReason": "Configured custodian unavailable but old acquire returned acquired/fenced true and generation1"
   }
 }
