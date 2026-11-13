@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="28.497" timestamp="2026-11-13T17:20:52.575265+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_file_removal_postgres" name="test_available_file_expiry_publishes_exact_local_namespace_removal" time="27.076"><failure message="AssertionError: actual file removal has no independent file evidence&#10;assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_file_removal_postgres.py:159: in test_available_file_expiry_publishes_exact_local_namespace_removal
+    assert len(removals) == 1, "actual file removal has no independent file evidence"
+E   AssertionError: actual file removal has no independent file evidence
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

@@ -697,5 +697,48 @@
       "seconds": 156.44,
       "runner": "run-action-legacy-regressions-linux.sh"
     }
+  },
+  "firstAvailableFileRemoval": {
+    "status": "Passed characterization of existing generic deletion protocol; no production runtime/schema/type change required",
+    "base": "f0b56d6",
+    "unsupportedProtocolAssumption": "31-file-removal-protocol-assumption.xml",
+    "unsupportedProtocolAssumptionSeconds": 28.49,
+    "assumptionNote": "Initial test incorrectly required file_local_removed kind/direct size/hash fields and artifact-proof accounting; both reviews reject as unsupported. Not a genuine product red.",
+    "firstGreen": "31-file-removal-first-green.xml",
+    "firstGreenSeconds": 31.62,
+    "normalAndFaults": {
+      "junit": "31-file-removal-volume-custody-characterization.xml",
+      "passed": 3,
+      "seconds": 112.14,
+      "cases": [
+        "normal",
+        "kernel read-only volume",
+        "SIGSTOP custody with local-only poll and failed publication/retry"
+      ]
+    },
+    "sourceCrash": {
+      "junit": "31-file-removal-source-crash.xml",
+      "passed": 1,
+      "seconds": 35.3,
+      "behavior": "Actual source kill after unlink/fsync before proof SQL commit; no committed proof and original reservation; actual retry finalization then exact custody/replay without duplicate quota reclamation"
+    },
+    "binding": "Generic obligation content ID/SHA, metadata SHA, ancestry and original/effective clocks match prior independently durable file plan/availability; signed removal binds obligation and actual registered-content SQL proof; actual file disappearance and artifact proof checked separately",
+    "review": "../../reviews/31-file-removal-slice.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 364
+    },
+    "limits": [
+      "Unchanged first-available owner-original files only; broader floors/staging/lineage/consent not covered",
+      "Generic payloadBytesReclaimed counts provenance metadata, not file length",
+      "Unconditional retry fsync is source-inspected; no isolated fsync-I/O/power-loss test",
+      "Trusted protected SDK identity seam; no production OIDC/encrypted-volume/reference-host workload qualification",
+      "No source coverage, baseline or fresh restored work"
+    ]
   }
 }
