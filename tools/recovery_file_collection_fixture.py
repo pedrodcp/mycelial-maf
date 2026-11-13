@@ -45,6 +45,10 @@ try:
     operation=value.get('operation','put')
     if operation=='poll':
         result=RetentionStore(store).poll()
+    elif operation=='publish':
+        result=RetentionStore(store).publish_recovery()
+    elif operation=='status':
+        result=RetentionStore(store).status(identity)
     else:
         artifacts=ArtifactStore(store,Path('/files'))
         if operation=='manifest':
@@ -84,7 +88,13 @@ finally:
 """
 
 
-def _arguments(journal: RecoveryJournalFixture, source_volume: str, file_volume: str) -> list[str]:
+def _arguments(
+    journal: RecoveryJournalFixture,
+    source_volume: str,
+    file_volume: str,
+    *,
+    read_only_volume: bool = False,
+) -> list[str]:
     named = dict(
         zip(
             ("custodian", "anchors", "socket", "producer", "reader", "intruder"),
@@ -120,7 +130,7 @@ def _arguments(journal: RecoveryJournalFixture, source_volume: str, file_volume:
         "--volume",
         f"{named['producer']}:/producer:ro",
         "--volume",
-        f"{file_volume}:/files",
+        f"{file_volume}:/files" + (":ro" if read_only_volume else ""),
         "--entrypoint",
         "python",
         journal.image,
@@ -212,11 +222,16 @@ print(json.dumps(sorted(entries,key=lambda entry:entry['name'])))
 
 
 def file_collection_call(
-    journal: RecoveryJournalFixture, source_volume: str, file_volume: str, request: dict[str, Any]
+    journal: RecoveryJournalFixture,
+    source_volume: str,
+    file_volume: str,
+    request: dict[str, Any],
+    *,
+    read_only_volume: bool = False,
 ) -> dict[str, Any]:
-    """Use public ArtifactStore.put/open in a genuinely new installed source process."""
+    """Use the public SDK; optional read-only mounting creates a real removal fault."""
     result = journal._run(
-        *_arguments(journal, source_volume, file_volume),
+        *_arguments(journal, source_volume, file_volume, read_only_volume=read_only_volume),
         content=json.dumps(request),
         check=False,
     )

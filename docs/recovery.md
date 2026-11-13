@@ -226,6 +226,15 @@ This partial claim path supplies no action-scope completeness or trusted recover
 baseline. Proposal/grant lifecycle capture, authoritative outcomes and complete
 effect-ledger reconciliation remain pending; restored work remains quarantined.
 
+For an unchanged first available owner-original file, existing generic deletion
+obligation/completion records bind the original file plan's content/metadata hashes,
+ancestry and clocks. File namespace disappearance is observed separately from SQL
+provenance removal: the generic reclaimed-byte field counts provenance metadata,
+not file length. Read-only storage failures preserve reservations and cleanup health;
+paused custody does not delay mandatory local cleanup. Source loss after unlink but
+before SQL commit preserves the reservation until retry finalizes actual proof.
+These checks qualify that bounded path; they add no new wire type or scope coverage.
+
 ## Original retention floors
 
 The separately privileged operator SDK `operator.reconfigure_retention(...)`
