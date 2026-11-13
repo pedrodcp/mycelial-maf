@@ -192,6 +192,17 @@ def test_first_collection_plan_survives_crash_before_sql_commit_and_retry() -> N
                 time.sleep(0.02)
             assert absent == (True, True), "source SQL rollback was not observed"
             assert journal.sdk("transaction", role="reader", transactionId=transaction) == pending
+            # A crashed first attempt does not permit a different stable input
+            # or omission of the enrolled recovery producer on the next process.
+            changed = collection_call(
+                journal,
+                volume,
+                {**request, "classification": request["classification"] + "-changed"},
+            )
+            assert changed == {"error": "journal_conflict", "status": 409}
+            omitted = collection_call(journal, volume, {**request, "omitProfile": True})
+            assert omitted == {"error": "journal_profile_required", "status": 503}
+            assert journal.sdk("transaction", role="reader", transactionId=transaction) == pending
             with operator.begin() as connection:
                 assert (
                     connection.execute(
