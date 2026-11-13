@@ -256,6 +256,7 @@ class EntityRef(JournalModel):
         "goals",
         "request_allocations",
         "retention_policy",
+        "broker_actions",
     ]
     id: Uuid
 
@@ -265,7 +266,9 @@ class IntentRequest(JournalModel):
 
     transactionId: TransactionId
     bindingSha256: Digest
-    scopes: list[Literal["fencing", "revocation", "deletion"]] = Field(min_length=1, max_length=1)
+    scopes: list[Literal["fencing", "revocation", "deletion", "action"]] = Field(
+        min_length=1, max_length=1
+    )
     entities: list[EntityRef] = Field(min_length=1, max_length=64)
 
     @model_validator(mode="after")
@@ -277,9 +280,10 @@ class IntentRequest(JournalModel):
             "fencing": "coordinator",
             "revocation": "identity_revocations",
             "deletion": "registered_content",
+            "action": "broker_actions",
         }[self.scopes[0]]
-        if self.scopes == ["deletion"] and len(self.entities) != 1:
-            raise ValueError("journal_deletion_entity_required")
+        if self.scopes[0] in {"deletion", "action"} and len(self.entities) != 1:
+            raise ValueError("journal_single_entity_required")
         if any(entity.family != family for entity in self.entities):
             raise ValueError("journal_scope_family_mismatch")
         if len(canonical(self)) > 32768:
@@ -327,6 +331,70 @@ class IdentityRevokedCapsule(JournalModel):
     def transition_binding(self) -> str:
         """Hash the exact public denial independently of its intent transport link."""
         return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class ActionClaimedCapsule(JournalModel):
+    """Retain one policy-allowed claim without parameters, credentials or effect assertions.
+
+    Approval-based dispatch requires its separate atomic consumption capsule and
+    is not represented by this type. The claim uses its existing random action
+    UUID in a distinct namespace: one action has exactly one irreversible claim.
+    This stable public identifier is bookkeeping, never a dispatch credential.
+    """
+
+    kind: Literal["action_claimed"]
+    intentHash: Digest
+    actionId: Uuid
+    claimId: Uuid
+    jobId: Uuid
+    taskId: Uuid
+    operationId: Uuid
+    generation: PositiveInt
+    actionKeySha256: Digest
+    requestSha256: Digest
+    bodySha256: Digest
+    parametersSha256: Digest
+    adapterSha256: Digest
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    actionCreatedAt: str = Field(min_length=20, max_length=40)
+    completeBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the sole spent claim and reject an invalid original action lifetime."""
+        if self.claimId != self.actionId or _utc_instant(self.actionCreatedAt) >= _utc_instant(
+            self.completeBy
+        ):
+            raise ValueError("journal_invalid_action_claim")
+        return self
+
+    def transition_binding(self) -> str:
+        """Fingerprint the exact immutable source intent, policy epoch and spent claim."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+def action_claim_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, action: str
+) -> str:
+    """Bind one stable action phase to its independently registered producer epoch."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-action-claim-v1",
+                    authority.model_dump(),
+                    stream,
+                    epoch,
+                    service,
+                    key,
+                    action,
+                ]
+            ).decode("utf-8"),
+        )
+    )
 
 
 def _utc_instant(value: str) -> datetime:
@@ -918,6 +986,7 @@ class RetentionFloorIntentRequest(JournalModel):
 TransitionCapsule = (
     FenceCapsule
     | IdentityRevokedCapsule
+    | ActionClaimedCapsule
     | DeletionObligationCapsule
     | DeletionRemovalCapsule
     | AllocationIssuedCapsule
@@ -929,6 +998,7 @@ TransitionCapsule = (
 CAPSULE_SCOPES = {
     "coordinator_fenced": ("fencing", "coordinator"),
     "identity_revoked": ("revocation", "identity_revocations"),
+    "action_claimed": ("action", "broker_actions"),
     "content_expiry_obligated": ("deletion", "registered_content"),
     "content_local_removed": ("deletion", "registered_content"),
     "allocation_issued": ("accounting", "request_allocations"),
@@ -1519,6 +1589,7 @@ class AllocationClaimIntent(JournalModel):
 CAPSULE_TYPES = (
     FenceCapsule,
     IdentityRevokedCapsule,
+    ActionClaimedCapsule,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     AllocationIssuedCapsule,
@@ -1675,6 +1746,10 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
+            if isinstance(self.data, ActionClaimedCapsule) and self.entities != [
+                EntityRef(family="broker_actions", id=self.data.actionId)
+            ]:
+                raise ValueError("journal_action_entity_mismatch")
             if isinstance(
                 self.data,
                 (
@@ -1718,6 +1793,21 @@ class JournalRecord(JournalModel):
                 )
             ):
                 raise ValueError("journal_scope_family_mismatch")
+        if self.scopes == ["action"] and (
+            self.producerServiceId is None
+            or self.producerKeyId is None
+            or len(self.entities) != 1
+            or self.transactionId
+            != action_claim_transaction_id(
+                self.authorityRef,
+                self.streamId,
+                self.epoch,
+                self.producerServiceId,
+                self.producerKeyId,
+                self.entities[0].id,
+            )
+        ):
+            raise ValueError("journal_invalid_action_transaction")
         if len(canonical(self)) > MAX_CAPSULE:
             raise ValueError("journal_record_too_large")
         return self
@@ -2659,7 +2749,8 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
         if record.phase != "epoch_open" and (
             not record.entities
             or any(
-                entity.family not in {"registered_content", "goals", "request_allocations"}
+                entity.family
+                not in {"registered_content", "goals", "request_allocations", "broker_actions"}
                 and entity.id != profile.authorityRef.id
                 for entity in record.entities
             )

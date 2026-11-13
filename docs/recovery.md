@@ -175,6 +175,33 @@ I/O. An absent provider record does not release capacity. Cumulative request usa
 is unchanged by a negative decision; restart retries the same observation.
 Accepted-task lifecycle reconciliation and inherited accounting are still pending.
 
+## Independently retained broker claims
+
+The first policy-allowed broker claim, without an owner approval, reserves an
+independent action intent before source SQL. Its claim and immutable relay commit
+together; terminal publication precedes HTTPS and successful claim acknowledgement.
+The capsule contains bounded identities and digests, not action keys, parameters,
+paths or credentials. The action's existing random UUID also identifies its sole
+irreversible claim; this identifier grants no permission to send it.
+
+Permanent source enrollment prevents omission of the custody profile. The owning
+claim lock rechecks enrollment after live membership I/O, including callers that
+started before another producer enrolled the source. A pending terminal blocks
+duplicate execution acknowledgement and sending. Approved read-only `inspect`
+continues reporting uncertain state. Its historical `dispatchedAt` field records
+the local claim clock and does not prove an HTTP send or business effect.
+
+An exact `execute` retry can publish an already committed relay outside SQL,
+then recheck the caller's current context before returning publication-gated
+status. This progress needs only retained control evidence, even after original
+parameter expiry. It never repeats the claim or HTTPS, changes the original claim
+clock, or refunds accounting. Concurrent retries join the same independent receipt,
+including after process loss between independent commit and the local marker.
+
+This partial claim path supplies no action-scope completeness or trusted recovery
+baseline. Approval consumption, authoritative outcomes and complete effect-ledger
+reconciliation remain pending; restored work remains quarantined.
+
 ## Original retention floors
 
 The separately privileged operator SDK `operator.reconfigure_retention(...)`

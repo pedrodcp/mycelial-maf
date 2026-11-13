@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_action_postgres.py::test_legacy_broker_cannot_claim_after_concurrent_source_enrollment[action-enrollment-race] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_legacy_broker_cannot_claim_after_concurrent_source_enrollment[action-enrollment-race] _
+tests/integration/test_recovery_action_postgres.py:282: in test_legacy_broker_cannot_claim_after_concurrent_source_enrollment
+    assert row.claim_id is None, (
+E   AssertionError: legacy caller committed an uncaptured claim after enrollment
+E   assert UUID('9ea88191-fa7a-4699-8e66-707152ba09cf') is None
+E    +  where UUID('9ea88191-fa7a-4699-8e66-707152ba09cf') = (UUID('c7b70444-3a36-4b9c-ad53-26b54c35d6b9'), UUID('9ea88191-fa7a-4699-8e66-707152ba09cf'), 'settled').claim_id
+---------- generated xml file: /tmp/31-action-enrollment-race-red.xml ----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_action_postgres.py::test_legacy_broker_cannot_claim_after_concurrent_source_enrollment[action-enrollment-race]
+========================= 1 failed in 86.23s (0:01:26) =========================

@@ -406,7 +406,12 @@ class ProtectedBroker:
         )
 
     def inspect(self, session: object, action_id: UUID) -> BrokerRecord:
-        """Read only the session's task/operation, including prior continuation jobs."""
+        """Read the session's uncertain state, including while custody publication is pending.
+
+        This is read-only evidence, not a successful claim/dispatch acknowledgement.
+        The historical dispatchedAt field is the source claim clock and never
+        proves that HTTPS was sent or that a business effect occurred.
+        """
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
@@ -458,9 +463,22 @@ class ProtectedBroker:
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
-                retained = self._retained(connection, context, key_sha, request_sha)
-                if retained is not None:
-                    return retained
+                retained = self._retained(
+                    connection, context, key_sha, request_sha, pending_snapshot=True
+                )
+            if retained is not None:
+                from mycelial.services.recovery_action import ActionClaimCapture
+
+                # A retry can finish historical custody, but cannot repeat the
+                # business mutation, dispatch, or an uncertain external effect.
+                ActionClaimCapture(self).publish_existing(UUID(retained.intent["actionId"]))
+                with self.store.pools.ordinary.begin() as connection:
+                    self._lock(connection)
+                    context = self._context(connection, session)
+                    current = self._retained(connection, context, key_sha, request_sha)
+                    if current is None:
+                        raise ServiceFault("not_found", 404)
+                    return current
             manifest = self.registry.resolve(adapter_ref)
             manifest.destination(path)
             validate_instance(manifest.input_schema, normal)
@@ -611,6 +629,9 @@ class ProtectedBroker:
                 self._lock(connection)
                 context = self._context(connection, session)
                 record, body, row = self._owned(connection, context, identifier)
+                from mycelial.services.recovery_action import require_action_publication
+
+                require_action_publication(self.store, connection, identifier)
                 if row["claim_id"] is not None or row["result_sha256"] is not None:
                     return record
                 if "approvalRef" not in record.intent:
@@ -621,7 +642,13 @@ class ProtectedBroker:
             raise ServiceFault("storage_unavailable") from None
 
     def _retained(
-        self, connection: Connection, context: BrokerContext, key_sha: str, request_sha: str
+        self,
+        connection: Connection,
+        context: BrokerContext,
+        key_sha: str,
+        request_sha: str,
+        *,
+        pending_snapshot: bool = False,
     ) -> BrokerRecord | None:
         row = (
             connection.execute(
@@ -642,6 +669,12 @@ class ProtectedBroker:
             return None
         if row["request_sha256"] != request_sha:
             raise ServiceFault("conflict", 409)
+        from mycelial.services.recovery_action import require_action_publication
+
+        # Only execute's first internal snapshot can defer this check. It
+        # publishes outside SQL, then reauthenticates and reads with this gate.
+        if not pending_snapshot:
+            require_action_publication(self.store, connection, row["action_id"])
         return self._read(connection, row["action_id"])[0]
 
     def _permit(self, body: dict[str, Any]) -> MembershipPermit:
@@ -652,6 +685,11 @@ class ProtectedBroker:
     def _dispatch(
         self, session: object, identifier: UUID, body: dict[str, Any], manifest: OperationManifest
     ) -> BrokerRecord:
+        from mycelial.services.recovery_action import ActionClaimCapture, require_action_profile
+
+        recovery = ActionClaimCapture(self)
+        prepared = recovery.prepare(session, identifier, body)
+        publication_complete = prepared is None
         claim: UUID | None = None
         committed = False
         response_status = None
@@ -660,6 +698,11 @@ class ProtectedBroker:
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
+                if prepared is None and require_action_profile(self.store, connection):
+                    # Enrollment may commit while an older unconfigured caller
+                    # waits on live membership. Its earlier legacy decision is
+                    # not permission for an uncaptured source claim.
+                    raise ServiceFault("journal_capture_pending")
                 record, body, row = self._read(connection, identifier)
                 if (
                     not record.content_available
@@ -667,8 +710,11 @@ class ProtectedBroker:
                     or row["receipt"] is not None
                     or row["result_sha256"] is not None
                 ):
+                    from mycelial.services.recovery_action import require_action_publication
+
+                    require_action_publication(self.store, connection, identifier)
                     return record
-                deadline, _, approval_seconds = self._guard(
+                deadline, snapshot, approval_seconds = self._guard(
                     connection, context, body, permit, phase="claim"
                 )
                 binding = None
@@ -678,7 +724,7 @@ class ProtectedBroker:
                     if not self.approvals.ready(connection, UUID(approval), binding):
                         return record
                 check_disk(connection, dispatch=True)
-                claim = uuid4()
+                claim = UUID(prepared.capsule.claimId) if prepared is not None else uuid4()
                 connection.execute(
                     text(
                         "UPDATE control.broker_actions SET claim_id=:claim,"
@@ -687,6 +733,8 @@ class ProtectedBroker:
                     ),
                     {"claim": claim, "id": identifier},
                 )
+                if prepared is not None:
+                    recovery.record(connection, prepared, dict(row), body, snapshot)
                 if binding is not None:
                     expiry = self.approvals.consume(
                         connection,
@@ -697,6 +745,9 @@ class ProtectedBroker:
                     )
                     deadline = min(deadline, expiry)
             committed = True
+            if prepared is not None:
+                recovery.publish(prepared)
+                publication_complete = True
             # From this commit onward a crash is uncertain. No lease expiry,
             # restart, lost response or new broker instance may reclaim this action.
             response = self.http.send(
@@ -777,7 +828,19 @@ class ProtectedBroker:
             )
         except DispatchDenied:
             return self._finish(identifier, claim, "failed", "confirmed_not_applied", None)
-        except ServiceFault, ValueError, TypeError:
+        except (ServiceFault, ValueError, TypeError) as error:
+            if not publication_complete or (
+                isinstance(error, ServiceFault)
+                and error.code
+                in {
+                    "journal_profile_required",
+                    "journal_identity_mismatch",
+                    "journal_capture_pending",
+                }
+            ):
+                # A pending independent terminal cannot become a successful
+                # acknowledgement or a fabricated no-effect receipt.
+                raise
             if not committed:
                 return self._finish(identifier, None, "failed", "confirmed_not_applied", None)
             return self._finish(
@@ -803,6 +866,9 @@ class ProtectedBroker:
         with self.store.pools.ordinary.begin() as connection:
             self._lock(connection)
             context = self._context(connection, session)
+            from mycelial.services.recovery_action import require_action_publication
+
+            require_action_publication(self.store, connection, identifier)
             deadline, _, _ = self._guard(connection, context, body, permit, claim=claim)
             _, retained, row = self._read(connection, identifier)
             if (
