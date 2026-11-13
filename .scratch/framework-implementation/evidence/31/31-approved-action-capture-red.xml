@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="76.234" timestamp="2026-11-13T15:50:45.987960+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_approved_action_postgres" name="test_owner_grant_consumption_and_claim_have_custody_before_effect" time="74.922"><failure message="AssertionError: approved source claim has no independent consumption capture&#10;assert 'error' not in {'error': 'action_capture_approval_required', 'status': 409}">tests/integration/test_recovery_approved_action_postgres.py:136: in test_owner_grant_consumption_and_claim_have_custody_before_effect
+    assert "error" not in result, (
+E   AssertionError: approved source claim has no independent consumption capture
+E   assert 'error' not in {'error': 'action_capture_approval_required', 'status': 409}</failure></testcase></testsuite></testsuites>

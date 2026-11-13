@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="70.231" timestamp="2026-11-13T16:24:35.858932+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_approved_action_postgres" name="test_approved_resume_publishes_committed_consumption_without_repeating_effect[approved-resume-custody-outage]" time="68.643"><error message="failed on setup with &quot;mycelial.services.settings.ServiceFault: unauthenticated&quot;">tests/integration/test_live_authority.py:143: in environment
+    agent.enroll(
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:150: in enroll
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:126: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: unauthenticated</error></testcase></testsuite></testsuites>

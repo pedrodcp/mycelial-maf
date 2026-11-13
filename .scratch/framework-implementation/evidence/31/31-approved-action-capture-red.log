@@ -1,0 +1,20 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_approved_action_postgres.py::test_owner_grant_consumption_and_claim_have_custody_before_effect FAILED [100%]
+
+=================================== FAILURES ===================================
+______ test_owner_grant_consumption_and_claim_have_custody_before_effect _______
+tests/integration/test_recovery_approved_action_postgres.py:136: in test_owner_grant_consumption_and_claim_have_custody_before_effect
+    assert "error" not in result, (
+E   AssertionError: approved source claim has no independent consumption capture
+E   assert 'error' not in {'error': 'action_capture_approval_required', 'status': 409}
+--------- generated xml file: /tmp/31-approved-action-capture-red.xml ----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_approved_action_postgres.py::test_owner_grant_consumption_and_claim_have_custody_before_effect
+========================= 1 failed in 76.23s (0:01:16) =========================

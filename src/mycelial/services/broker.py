@@ -625,19 +625,31 @@ class ProtectedBroker:
         if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:
             raise ServiceFault("execution_boundary_unavailable", 403)
         try:
+            dispatch: tuple[dict[str, Any], OperationManifest] | None = None
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
                 record, body, row = self._owned(connection, context, identifier)
                 from mycelial.services.recovery_action import require_action_publication
 
+                if row["claim_id"] is None and row["result_sha256"] is None:
+                    require_action_publication(self.store, connection, identifier)
+                    if "approvalRef" not in record.intent:
+                        raise ServiceFault("approval_unavailable", 403)
+                    dispatch = (body, self.registry.resolve(record.intent["adapterRef"]))
+            if dispatch is not None:
+                return self._dispatch(session, identifier, *dispatch)
+            from mycelial.services.recovery_action import ActionClaimCapture
+
+            # Resume may complete the original committed claim's publication,
+            # never consume its grant or dispatch again. No SQL lock spans RPC.
+            ActionClaimCapture(self).publish_existing(identifier)
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                context = self._context(connection, session)
+                current = self._owned(connection, context, identifier)[0]
                 require_action_publication(self.store, connection, identifier)
-                if row["claim_id"] is not None or row["result_sha256"] is not None:
-                    return record
-                if "approvalRef" not in record.intent:
-                    raise ServiceFault("approval_unavailable", 403)
-                manifest = self.registry.resolve(record.intent["adapterRef"])
-            return self._dispatch(session, identifier, body, manifest)
+                return current
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -724,6 +736,10 @@ class ProtectedBroker:
                     if not self.approvals.ready(connection, UUID(approval), binding):
                         return record
                 check_disk(connection, dispatch=True)
+                if prepared is not None:
+                    recovery.validate_claim(
+                        connection, prepared, dict(row), body, snapshot, binding, approval_seconds
+                    )
                 claim = UUID(prepared.capsule.claimId) if prepared is not None else uuid4()
                 connection.execute(
                     text(
@@ -733,8 +749,6 @@ class ProtectedBroker:
                     ),
                     {"claim": claim, "id": identifier},
                 )
-                if prepared is not None:
-                    recovery.record(connection, prepared, dict(row), body, snapshot)
                 if binding is not None:
                     expiry = self.approvals.consume(
                         connection,
@@ -744,6 +758,8 @@ class ProtectedBroker:
                         approval_seconds=approval_seconds,
                     )
                     deadline = min(deadline, expiry)
+                if prepared is not None:
+                    prepared = recovery.record(connection, prepared, dict(row), body, snapshot)
             committed = True
             if prepared is not None:
                 recovery.publish(prepared)
