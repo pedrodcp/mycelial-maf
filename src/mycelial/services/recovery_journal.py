@@ -786,16 +786,6 @@ TransitionCapsule = (
     | AllocationClaimedCapsule
     | OriginalRetentionFloorCapsule
 )
-CAPSULE_TYPES = (
-    FenceCapsule,
-    IdentityRevokedCapsule,
-    DeletionObligationCapsule,
-    DeletionRemovalCapsule,
-    AllocationIssuedCapsule,
-    AllocationClaimClosedCapsule,
-    AllocationClaimedCapsule,
-    OriginalRetentionFloorCapsule,
-)
 CAPSULE_SCOPES = {
     "coordinator_fenced": ("fencing", "coordinator"),
     "identity_revoked": ("revocation", "identity_revocations"),
@@ -804,6 +794,7 @@ CAPSULE_SCOPES = {
     "allocation_issued": ("accounting", "request_allocations"),
     "allocation_claim_closed": ("accounting", "request_allocations"),
     "allocation_claimed": ("accounting", "request_allocations"),
+    "file_collection_available": ("deletion", "registered_content"),
     "original_retention_floor": ("deletion", "retention_policy"),
 }
 
@@ -906,6 +897,154 @@ def collection_capsule(
     ) or _utc_instant(plan.originalDeleteBy) > _utc_instant(inputs.requiredDeleteBy):
         raise ValueError("journal_collection_inputs_mismatch")
     return plan.obligation(intent_hash)
+
+
+class FileCollectionInputs(OriginalCollectionInputs):
+    """Pin original file inputs without retaining media, context or content values."""
+
+    sizeBytes: SafeInt
+    mediaTypeSha256: Digest
+    contextSha256: Digest
+
+
+class FileCollectionPlan(OriginalCollectionPlan):
+    """Pin staging metadata before SQL reservation or any service-owned file copy."""
+
+    sizeBytes: SafeInt
+    mediaTypeSha256: Digest
+    contextSha256: Digest
+    manifestSha256: Digest
+    artifactBindingSha256: Digest
+
+
+def file_collection_transaction_id(authority: AuthorityRef, content_id: str) -> str:
+    """Keep one file collection identity independent of retry clocks and storage tokens."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=content_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-file-collection-v1",
+                    authority.model_dump(),
+                    content_id,
+                    "file_collection",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def file_collection_binding(inputs: FileCollectionInputs, plan: FileCollectionPlan) -> str:
+    """Bind every first-plan field and stable caller input, not a premature completion."""
+    collection_capsule(inputs, plan)
+    if (
+        any(
+            getattr(inputs, key) != getattr(plan, key)
+            for key in ("sizeBytes", "mediaTypeSha256", "contextSha256")
+        )
+        or plan.sourceIds
+    ):
+        raise ValueError("journal_file_inputs_mismatch")
+    return hashlib.sha256(
+        canonical({"inputs": inputs.model_dump(), "collectionPlan": plan.model_dump()})
+    ).hexdigest()
+
+
+class FileCollectionPlanRequest(JournalModel):
+    """Propose staging once while excluding generated clocks from retry identity."""
+
+    transactionId: TransactionId
+    inputs: FileCollectionInputs
+    proposal: FileCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require all immutable facts and retention bounds to match the proposed plan."""
+        file_collection_binding(self.inputs, self.proposal)
+        return self
+
+
+class FileCollectionPlanIntent(JournalModel):
+    """Retain the complete first file plan before staging or byte-copy side effects."""
+
+    kind: Literal["file_collection_planned"] = "file_collection_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    inputs: FileCollectionInputs
+    collectionPlan: FileCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind stable inputs and the entire first copy plan under its exact target."""
+        if (
+            self.bindingSha256 != file_collection_binding(self.inputs, self.collectionPlan)
+            or self.requestBindingSha256 != self.inputs.stable_binding()
+            or self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)]
+        ):
+            raise ValueError("journal_invalid_file_plan")
+        return self
+
+
+class FileCollectionCompletionCapsule(JournalModel):
+    """Attest verified fsync/publish and committed availability, never just staging.
+
+    The registered source signs the full completion facts. Its explicit plan
+    binding joins this later result to the earlier complete copy plan; it is not
+    a claim that a future available manifest was already known at reservation.
+    """
+
+    kind: Literal["file_collection_available"]
+    intentHash: Digest
+    planBindingSha256: Digest
+    contentId: Uuid
+    contentSha256: Digest
+    sizeBytes: SafeInt
+    metadataSha256: Digest
+    artifactBindingSha256: Digest
+    manifestSha256: Digest
+    availableAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an explicit UTC completion clock."""
+        _utc_instant(self.availableAt)
+        return self
+
+    def transition_binding(self) -> str:
+        """Link to the full first plan; record signatures bind these completion facts."""
+        return self.planBindingSha256
+
+
+def validate_file_completion(
+    inputs: FileCollectionInputs,
+    plan: FileCollectionPlan,
+    completion: FileCollectionCompletionCapsule,
+    intent_hash: str,
+) -> None:
+    """Join actual availability evidence to every immutable planned file identity."""
+    if (
+        completion.intentHash != intent_hash
+        or completion.planBindingSha256 != file_collection_binding(inputs, plan)
+        or any(
+            getattr(completion, key) != getattr(plan, key)
+            for key in (
+                "contentId",
+                "contentSha256",
+                "sizeBytes",
+                "metadataSha256",
+                "artifactBindingSha256",
+            )
+        )
+        or not _utc_instant(plan.collectedAt)
+        <= _utc_instant(completion.availableAt)
+        < _utc_instant(plan.effectiveDeleteBy)
+    ):
+        raise ValueError("journal_file_completion_mismatch")
 
 
 class DerivedCollectionInputs(OriginalCollectionInputs):
@@ -1236,6 +1375,19 @@ class AllocationClaimIntent(JournalModel):
         return self
 
 
+CAPSULE_TYPES = (
+    FenceCapsule,
+    IdentityRevokedCapsule,
+    DeletionObligationCapsule,
+    DeletionRemovalCapsule,
+    AllocationIssuedCapsule,
+    AllocationClaimClosedCapsule,
+    AllocationClaimedCapsule,
+    OriginalRetentionFloorCapsule,
+    FileCollectionCompletionCapsule,
+)
+
+
 class JournalRecord(JournalModel):
     """Chain a custody append to its verified producer and exact transaction."""
 
@@ -1259,6 +1411,8 @@ class JournalRecord(JournalModel):
         | TransitionCapsule
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
+        | FileCollectionPlanIntent
+        | FileCollectionCompletionCapsule
         | AllocationPlanIntent
         | OriginalRetentionFloorIntent
         | AllocationClaimCloseIntent
@@ -1293,6 +1447,7 @@ class JournalRecord(JournalModel):
                     IntentRequest,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
+                    FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
@@ -1315,6 +1470,11 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.inputs.contentId
             ):
                 raise ValueError("journal_invalid_derived_transaction")
+        elif self.phase == "intent" and isinstance(self.data, FileCollectionPlanIntent):
+            if self.transactionId != file_collection_transaction_id(
+                self.authorityRef, self.data.inputs.contentId
+            ):
+                raise ValueError("journal_invalid_file_transaction")
         elif self.phase == "intent" and isinstance(self.data, AllocationPlanIntent):
             inputs = self.data.inputs
             if self.transactionId != allocation_transaction_id(
@@ -1340,9 +1500,14 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
-            if isinstance(self.data, (DeletionObligationCapsule, DeletionRemovalCapsule)) and (
-                len(self.entities) != 1 or self.entities[0].id != self.data.contentId
-            ):
+            if isinstance(
+                self.data,
+                (
+                    DeletionObligationCapsule,
+                    DeletionRemovalCapsule,
+                    FileCollectionCompletionCapsule,
+                ),
+            ) and (len(self.entities) != 1 or self.entities[0].id != self.data.contentId):
                 raise ValueError("journal_deletion_entity_mismatch")
             if isinstance(
                 self.data,
@@ -1547,6 +1712,65 @@ class DerivedCollectionTransactionState(JournalModel):
             requestBindingSha256=self.requestBindingSha256,
             collectionPlan=self.collectionPlan,
         )
+        return self
+
+
+class ReservedFileCollectionPlan(JournalModel):
+    """Return the exact first copy plan and inputs required to verify its binding."""
+
+    kind: Literal["file_collection_reserved"] = "file_collection_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    inputs: FileCollectionInputs
+    collectionPlan: FileCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require full first-plan, stable-input and target identity receipt bindings."""
+        receipt = self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.bindingSha256 != file_collection_binding(self.inputs, self.collectionPlan)
+            or self.requestBindingSha256 != self.inputs.stable_binding()
+            or receipt.transactionId
+            != file_collection_transaction_id(receipt.authorityRef, self.inputs.contentId)
+        ):
+            raise ValueError("journal_invalid_file_receipt")
+        return self
+
+
+class FileCollectionTransactionState(JournalModel):
+    """Expose pending copy versus completed availability without changing old wire states."""
+
+    kind: Literal["file_collection_transaction"] = "file_collection_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    inputs: FileCollectionInputs
+    collectionPlan: FileCollectionPlan
+    completion: FileCollectionCompletionCapsule | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require completed state to contain exact linked post-publication evidence."""
+        TransactionState.model_validate(
+            self.model_dump(
+                exclude={"kind", "requestBindingSha256", "inputs", "collectionPlan", "completion"}
+            )
+        )
+        ReservedFileCollectionPlan(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            inputs=self.inputs,
+            collectionPlan=self.collectionPlan,
+        )
+        if (self.state == "pending") != (self.completion is None):
+            raise ValueError("journal_invalid_file_completion_state")
+        if self.completion is not None:
+            validate_file_completion(
+                self.inputs, self.collectionPlan, self.completion, self.intentReceipt.recordHash
+            )
         return self
 
 
@@ -1910,6 +2134,49 @@ class SignedAllocationClaimRequest(JournalModel):
     signature: str
 
 
+class ReserveFileCollectionPlanRpcRequest(JournalModel):
+    """Select first file planning without extending historical generic request fields."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_file_collection_plan"]
+    collectionRequest: FileCollectionPlanRequest
+
+
+class SignedFileCollectionPlanRequest(JournalModel):
+    """Authenticate the closed first file plan with its current registered source."""
+
+    request: ReserveFileCollectionPlanRpcRequest
+    signature: str
+
+
+class CommitFileCollectionRpcRequest(JournalModel):
+    """Commit only typed availability facts after the source fsync and available SQL."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["commit_file_collection"]
+    receipt: AppendReceipt
+    completion: FileCollectionCompletionCapsule
+
+
+class SignedFileCollectionCommitRequest(JournalModel):
+    """Authenticate post-publication completion separately from old generic commits."""
+
+    request: CommitFileCollectionRpcRequest
+    signature: str
+
+
 class RpcResponse(JournalModel):
     """Authenticate a finite result/error to its exact canonical request hash."""
 
@@ -1924,6 +2191,8 @@ class RpcResponse(JournalModel):
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
+        | ReservedFileCollectionPlan
+        | FileCollectionTransactionState
         | DerivedCollectionTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
@@ -2198,6 +2467,8 @@ class JournalClient:
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
+        | ReservedFileCollectionPlan
+        | FileCollectionTransactionState
         | DerivedCollectionTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
@@ -2223,6 +2494,8 @@ class JournalClient:
                 RpcRequest
                 | ReserveCollectionPlanRpcRequest
                 | ReserveDerivedCollectionPlanRpcRequest
+                | ReserveFileCollectionPlanRpcRequest
+                | CommitFileCollectionRpcRequest
                 | ReserveAllocationPlanRpcRequest
                 | ReserveRetentionFloorRpcRequest
                 | ReserveAllocationCloseRpcRequest
@@ -2232,6 +2505,10 @@ class JournalClient:
                 request = ReserveCollectionPlanRpcRequest.model_validate(value)
             elif operation == "reserve_derived_collection_plan":
                 request = ReserveDerivedCollectionPlanRpcRequest.model_validate(value)
+            elif operation == "reserve_file_collection_plan":
+                request = ReserveFileCollectionPlanRpcRequest.model_validate(value)
+            elif operation == "commit_file_collection":
+                request = CommitFileCollectionRpcRequest.model_validate(value)
             elif operation == "reserve_allocation_plan":
                 request = ReserveAllocationPlanRpcRequest.model_validate(value)
             elif operation == "reserve_retention_floor":
@@ -2257,6 +2534,8 @@ class JournalClient:
                 SignedRequest
                 | SignedCollectionPlanRequest
                 | SignedDerivedCollectionPlanRequest
+                | SignedFileCollectionPlanRequest
+                | SignedFileCollectionCommitRequest
                 | SignedAllocationPlanRequest
                 | SignedRetentionFloorRequest
                 | SignedAllocationCloseRequest
@@ -2268,6 +2547,14 @@ class JournalClient:
                 )
             elif isinstance(request, ReserveDerivedCollectionPlanRpcRequest):
                 envelope = SignedDerivedCollectionPlanRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveFileCollectionPlanRpcRequest):
+                envelope = SignedFileCollectionPlanRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, CommitFileCollectionRpcRequest):
+                envelope = SignedFileCollectionCommitRequest(
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
             elif isinstance(request, ReserveAllocationPlanRpcRequest):
@@ -2316,6 +2603,7 @@ class JournalClient:
                     TransactionState,
                     CollectionTransactionState,
                     DerivedCollectionTransactionState,
+                    FileCollectionTransactionState,
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
                 ),
@@ -2328,6 +2616,7 @@ class JournalClient:
                 (
                     ReservedCollectionPlan,
                     ReservedDerivedCollectionPlan,
+                    ReservedFileCollectionPlan,
                     ReservedAllocationPlan,
                     ReservedAllocationClaim,
                 ),
@@ -2405,6 +2694,48 @@ class JournalClient:
             raise ServiceFault("journal_identity_mismatch", 403)
         capsule = derived_collection_capsule(request.inputs, result.collectionPlan)
         if result.intentReceipt.bindingSha256 != capsule.transition_binding():
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_file_collection_plan(
+        self, request: FileCollectionPlanRequest
+    ) -> ReservedFileCollectionPlan:
+        """Recover the exact first copy plan before staging SQL and byte-copy effects."""
+        request = FileCollectionPlanRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != file_collection_transaction_id(
+            profile.authorityRef, request.inputs.contentId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_file_collection_plan", collectionRequest=request.model_dump())
+        if not isinstance(result, ReservedFileCollectionPlan) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.inputs != request.inputs
+            or result.requestBindingSha256 != request.inputs.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def commit_file_collection(
+        self, receipt: AppendReceipt, completion: FileCollectionCompletionCapsule
+    ) -> AppendReceipt:
+        """Retain verified published availability before returning any readable success."""
+        receipt = AppendReceipt.model_validate(receipt.model_dump())
+        completion = FileCollectionCompletionCapsule.model_validate(completion.model_dump())
+        if completion.intentHash != receipt.recordHash or (
+            completion.planBindingSha256 != receipt.bindingSha256
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc(
+            "commit_file_collection",
+            receipt=receipt.model_dump(),
+            completion=completion.model_dump(),
+        )
+        if not isinstance(result, AppendReceipt) or (
+            result.phase != "commit"
+            or result.transactionId != receipt.transactionId
+            or result.bindingSha256 != receipt.bindingSha256
+        ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 
@@ -2506,6 +2837,7 @@ class JournalClient:
         TransactionState
         | CollectionTransactionState
         | DerivedCollectionTransactionState
+        | FileCollectionTransactionState
         | AllocationTransactionState
         | AllocationClaimTransactionState
     ):
@@ -2518,6 +2850,7 @@ class JournalClient:
                     TransactionState,
                     CollectionTransactionState,
                     DerivedCollectionTransactionState,
+                    FileCollectionTransactionState,
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
                 ),

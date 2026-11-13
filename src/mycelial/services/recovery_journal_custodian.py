@@ -45,6 +45,7 @@ from mycelial.services.recovery_journal import (
     AuthorityRegistration,
     CollectionPlanIntent,
     CollectionTransactionState,
+    CommitFileCollectionRpcRequest,
     CustodianSettings,
     DeletionRemovalCapsule,
     DerivedCollectionPlanIntent,
@@ -52,6 +53,9 @@ from mycelial.services.recovery_journal import (
     EntityRef,
     EpochOpenData,
     ErrorCode,
+    FileCollectionCompletionCapsule,
+    FileCollectionPlanIntent,
+    FileCollectionTransactionState,
     IntentRequest,
     JournalCheckpoint,
     JournalRecord,
@@ -68,6 +72,8 @@ from mycelial.services.recovery_journal import (
     ReservedCollectionPlan,
     ReservedDerivedCollectionPlan,
     ReserveDerivedCollectionPlanRpcRequest,
+    ReservedFileCollectionPlan,
+    ReserveFileCollectionPlanRpcRequest,
     ReserveRetentionFloorRpcRequest,
     RpcRequest,
     RpcResponse,
@@ -77,6 +83,8 @@ from mycelial.services.recovery_journal import (
     SignedAllocationPlanRequest,
     SignedCollectionPlanRequest,
     SignedDerivedCollectionPlanRequest,
+    SignedFileCollectionCommitRequest,
+    SignedFileCollectionPlanRequest,
     SignedRecord,
     SignedRequest,
     SignedRetentionFloorRequest,
@@ -93,6 +101,8 @@ from mycelial.services.recovery_journal import (
     derived_collection_capsule,
     derived_collection_transaction_id,
     digest,
+    file_collection_binding,
+    file_collection_transaction_id,
     peer_credentials,
     protected_json,
     read_private_key,
@@ -104,6 +114,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
     validate_derived_parent_record,
+    validate_file_completion,
     verify,
 )
 from mycelial.services.settings import ServiceFault
@@ -115,6 +126,8 @@ _REQUESTS = TypeAdapter(
     SignedRequest
     | SignedCollectionPlanRequest
     | SignedDerivedCollectionPlanRequest
+    | SignedFileCollectionPlanRequest
+    | SignedFileCollectionCommitRequest
     | SignedAllocationPlanRequest
     | SignedRetentionFloorRequest
     | SignedAllocationCloseRequest
@@ -447,6 +460,7 @@ class JournalCustodian:
                         IntentRequest,
                         CollectionPlanIntent,
                         DerivedCollectionPlanIntent,
+                        FileCollectionPlanIntent,
                         AllocationPlanIntent,
                         OriginalRetentionFloorIntent,
                         AllocationClaimCloseIntent,
@@ -500,7 +514,15 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_unavailable")
                 self._derived_parents(ledger, record.data, record)
-            if isinstance(record.data, (CollectionPlanIntent, DerivedCollectionPlanIntent)):
+            if isinstance(record.data, FileCollectionPlanIntent):
+                if record.transactionId != file_collection_transaction_id(
+                    record.authorityRef, record.data.inputs.contentId
+                ):
+                    raise ServiceFault("journal_unavailable")
+            if isinstance(
+                record.data,
+                (CollectionPlanIntent, DerivedCollectionPlanIntent, FileCollectionPlanIntent),
+            ):
                 self._collection_target(ledger, record)
             return
         if record.phase != "commit" or not isinstance(record.data, CAPSULE_TYPES):
@@ -559,15 +581,32 @@ class JournalCustodian:
             ):
                 raise ServiceFault("journal_unavailable")
 
+        if isinstance(intent.record.data, FileCollectionPlanIntent):
+            planned_file = intent.record.data
+            if not isinstance(record.data, FileCollectionCompletionCapsule):
+                raise ServiceFault("journal_unavailable")
+            try:
+                validate_file_completion(
+                    planned_file.inputs, planned_file.collectionPlan, record.data, intent.recordHash
+                )
+            except ValueError:
+                raise ServiceFault("journal_unavailable") from None
+        elif isinstance(record.data, FileCollectionCompletionCapsule):
+            raise ServiceFault("journal_unavailable")
+
     @staticmethod
     def _collection_target(ledger: _Ledger, record: JournalRecord) -> None:
         """Deny switching phase to manufacture a fresh first clock for the same target."""
-        if not isinstance(record.data, (CollectionPlanIntent, DerivedCollectionPlanIntent)):
+        if not isinstance(
+            record.data,
+            (CollectionPlanIntent, DerivedCollectionPlanIntent, FileCollectionPlanIntent),
+        ):
             raise ServiceFault("journal_unavailable")
         target = record.data.inputs.contentId
         identifiers = (
             collection_transaction_id(record.authorityRef, target),
             derived_collection_transaction_id(record.authorityRef, target),
+            file_collection_transaction_id(record.authorityRef, target),
         )
         if any(identifier in ledger.transactions for identifier in identifiers):
             raise ServiceFault("journal_conflict", 409)
@@ -933,6 +972,8 @@ class JournalCustodian:
         request: RpcRequest
         | ReserveCollectionPlanRpcRequest
         | ReserveDerivedCollectionPlanRpcRequest
+        | ReserveFileCollectionPlanRpcRequest
+        | CommitFileCollectionRpcRequest
         | ReserveAllocationPlanRpcRequest
         | ReserveRetentionFloorRpcRequest
         | ReserveAllocationCloseRpcRequest
@@ -940,11 +981,13 @@ class JournalCustodian:
         data: IntentRequest
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
+        | FileCollectionPlanIntent
         | AllocationPlanIntent
         | OriginalRetentionFloorIntent
         | AllocationClaimCloseIntent
         | AllocationClaimIntent
-        | TransitionCapsule,
+        | TransitionCapsule
+        | FileCollectionCompletionCapsule,
     ) -> JournalRecord:
         if ledger.anchor.headSequence >= MAX_SAFE:
             raise ServiceFault("journal_capacity_exceeded")
@@ -956,6 +999,7 @@ class JournalCustodian:
                     IntentRequest,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
+                    FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
@@ -965,7 +1009,10 @@ class JournalCustodian:
             else None
         )
         if isinstance(data, CAPSULE_TYPES):
-            if not isinstance(request, RpcRequest) or request.receipt is None:
+            if (
+                not isinstance(request, (RpcRequest, CommitFileCollectionRpcRequest))
+                or request.receipt is None
+            ):
                 raise ServiceFault("journal_invalid_request", 400)
             transaction = ledger.transactions[request.receipt.transactionId]
             stored_intent = transaction.intent.signed.record.data
@@ -975,6 +1022,7 @@ class JournalCustodian:
                     IntentRequest,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
+                    FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
@@ -1002,6 +1050,7 @@ class JournalCustodian:
                     IntentRequest,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
+                    FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
                     AllocationClaimCloseIntent,
@@ -1030,6 +1079,8 @@ class JournalCustodian:
         request: RpcRequest
         | ReserveCollectionPlanRpcRequest
         | ReserveDerivedCollectionPlanRpcRequest
+        | ReserveFileCollectionPlanRpcRequest
+        | CommitFileCollectionRpcRequest
         | ReserveAllocationPlanRpcRequest
         | ReserveRetentionFloorRpcRequest
         | ReserveAllocationCloseRpcRequest
@@ -1044,6 +1095,8 @@ class JournalCustodian:
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
+        | ReservedFileCollectionPlan
+        | FileCollectionTransactionState
         | DerivedCollectionTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
@@ -1056,6 +1109,10 @@ class JournalCustodian:
             return self._reserve_collection_plan(request, source, ledger)
         if isinstance(request, ReserveDerivedCollectionPlanRpcRequest):
             return self._reserve_derived_collection_plan(request, source, ledger)
+        if isinstance(request, ReserveFileCollectionPlanRpcRequest):
+            return self._reserve_file_collection_plan(request, source, ledger)
+        if isinstance(request, CommitFileCollectionRpcRequest):
+            return self._commit_file_collection(request, source, ledger)
         if isinstance(request, ReserveAllocationPlanRpcRequest):
             return self._reserve_allocation_plan(request, source, ledger)
         if isinstance(request, ReserveRetentionFloorRpcRequest):
@@ -1098,6 +1155,24 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     requestBindingSha256=derived.requestBindingSha256,
                     collectionPlan=derived.collectionPlan,
+                )
+            if isinstance(transaction.intent.signed.record.data, FileCollectionPlanIntent):
+                file_plan = transaction.intent.signed.record.data
+                completion = (
+                    transaction.terminal.signed.record.data if transaction.terminal else None
+                )
+                if completion is not None and not isinstance(
+                    completion, FileCollectionCompletionCapsule
+                ):
+                    raise ServiceFault("journal_unavailable")
+                return FileCollectionTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    requestBindingSha256=file_plan.requestBindingSha256,
+                    inputs=file_plan.inputs,
+                    collectionPlan=file_plan.collectionPlan,
+                    completion=completion,
                 )
             if isinstance(transaction.intent.signed.record.data, AllocationPlanIntent):
                 allocation = transaction.intent.signed.record.data
@@ -1165,6 +1240,9 @@ class JournalCustodian:
                 or capsule.transition_binding() != receipt.bindingSha256
             ):
                 raise ServiceFault("journal_conflict", 409)
+            if isinstance(transaction.intent.signed.record.data, FileCollectionPlanIntent):
+                # File availability is accepted only by its distinct typed RPC.
+                raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
             if isinstance(planned_commit, CollectionPlanIntent) and capsule != collection_capsule(
                 planned_commit.inputs,
@@ -1293,6 +1371,90 @@ class JournalCustodian:
             kind="original_collection_reserved",
             intentReceipt=entry.receipt,
             requestBindingSha256=stable_binding,
+            collectionPlan=proposal,
+        )
+
+    def _reserve_file_collection_plan(
+        self,
+        request: ReserveFileCollectionPlanRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedFileCollectionPlan:
+        """Pin the first plan and its intent together before any covered source write.
+
+        A later proposal is never an instruction to refresh the first collection
+        clock. Only exact stable inputs may recover that same independently
+        durable plan, including when its deadline has subsequently expired.
+        """
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        collection = request.collectionRequest
+        if collection.transactionId != file_collection_transaction_id(
+            request.authorityRef, collection.inputs.contentId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        stable_binding = collection.inputs.stable_binding()
+        existing = ledger.transactions.get(collection.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if (
+                not isinstance(prior, FileCollectionPlanIntent)
+                or prior.inputs != collection.inputs
+                or prior.requestBindingSha256 != stable_binding
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            receipt = existing.intent.receipt
+            if receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedFileCollectionPlan(
+                kind="file_collection_reserved",
+                intentReceipt=receipt,
+                requestBindingSha256=prior.requestBindingSha256,
+                inputs=prior.inputs,
+                collectionPlan=prior.collectionPlan,
+            )
+
+        # Do not perform this temporal admission check before looking up a
+        # durable first plan. An expired prior plan remains retrievable evidence;
+        # a new intent with an already-expired proposal grants no useful custody.
+        now = datetime.now(UTC)
+        proposal = collection.proposal
+        if (
+            datetime.fromisoformat(proposal.collectedAt) > now
+            or min(
+                datetime.fromisoformat(proposal.originalDeleteBy),
+                datetime.fromisoformat(proposal.effectiveDeleteBy),
+                datetime.fromisoformat(collection.inputs.requiredDeleteBy),
+            )
+            <= now
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        try:
+            capsule = file_collection_binding(collection.inputs, proposal)
+        except ValueError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        planned = FileCollectionPlanIntent(
+            kind="file_collection_planned",
+            transactionId=collection.transactionId,
+            bindingSha256=capsule,
+            requestBindingSha256=stable_binding,
+            scopes=["deletion"],
+            entities=[EntityRef(family="registered_content", id=collection.inputs.contentId)],
+            inputs=collection.inputs,
+            collectionPlan=proposal,
+        )
+        record = self._record(ledger, request, planned)
+        self._collection_target(ledger, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedFileCollectionPlan(
+            kind="file_collection_reserved",
+            intentReceipt=entry.receipt,
+            requestBindingSha256=stable_binding,
+            inputs=collection.inputs,
             collectionPlan=proposal,
         )
 
@@ -1581,6 +1743,46 @@ class JournalCustodian:
             intentReceipt=entry.receipt, requestBindingSha256=stable_binding, claim=proposal
         )
 
+    def _commit_file_collection(
+        self, request: CommitFileCollectionRpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> AppendReceipt:
+        """Accept availability only after the source's verified durable completion fact."""
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        receipt, completion = request.receipt, request.completion
+        transaction = ledger.transactions.get(receipt.transactionId)
+        if transaction is None:
+            raise ServiceFault("journal_not_found", 404)
+        self._owner(transaction, source)
+        planned = transaction.intent.signed.record.data
+        if (
+            not isinstance(planned, FileCollectionPlanIntent)
+            or receipt != transaction.intent.receipt
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_file_completion(
+                planned.inputs,
+                planned.collectionPlan,
+                completion,
+                transaction.intent.signed.recordHash,
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+        if transaction.terminal is not None:
+            if transaction.terminal.signed.record.data != completion:
+                raise ServiceFault("journal_conflict", 409)
+            if transaction.terminal.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return transaction.terminal.receipt
+        if datetime.fromisoformat(completion.availableAt) > datetime.now(UTC):
+            raise ServiceFault("journal_invalid_request", 400)
+        entry = self._entry(self._record(ledger, request, completion))
+        self._append(ledger, entry, pending_delta=-1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return entry.receipt
+
     def _records(
         self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
     ) -> RecordPage:
@@ -1637,6 +1839,8 @@ class JournalCustodian:
         signed: SignedRequest
         | SignedCollectionPlanRequest
         | SignedDerivedCollectionPlanRequest
+        | SignedFileCollectionPlanRequest
+        | SignedFileCollectionCommitRequest
         | SignedAllocationPlanRequest
         | SignedRetentionFloorRequest
         | SignedAllocationCloseRequest
@@ -1690,6 +1894,8 @@ class JournalCustodian:
             | ReservedCollectionPlan
             | CollectionTransactionState
             | ReservedDerivedCollectionPlan
+            | ReservedFileCollectionPlan
+            | FileCollectionTransactionState
             | DerivedCollectionTransactionState
             | ReservedAllocationPlan
             | AllocationTransactionState

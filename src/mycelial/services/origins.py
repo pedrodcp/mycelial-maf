@@ -97,9 +97,11 @@ class OriginStore:
         """Resolve private bytes; a surviving control reference cannot authorise missing content."""
         from mycelial.services.recovery_collection import require_collection_publication
         from mycelial.services.recovery_derived_collection import require_derived_publication
+        from mycelial.services.recovery_file_collection import require_file_collection_publication
 
         require_collection_publication(self.store, connection, artifact)
         require_derived_publication(self.store, connection, artifact)
+        require_file_collection_publication(self.store, connection, artifact)
         row = (
             connection.execute(
                 text(

@@ -1,0 +1,94 @@
+# Ticket 31: provisional owning-source capture contract
+
+Status: inventory only; no scope is declared covered. Updated 2026-11-13.
+Source baseline: `98a7590` plus the reviewed file collection schema 43 slice.
+Three installed file cases pass (79.21s); this grants no whole-scope coverage.
+
+This inventory supports [the approved design](31-design.md). It identifies
+recovery-relevant writes and their dependent fresh-use checks, rather than
+promising that one journal record covers an entire module. Method names below
+are source locations, not new public interfaces or wire contracts. All source
+paths are relative to `src/mycelial/services/`.
+
+## What completeness means
+
+The custodian currently proves mechanical properties of its own signed prefix:
+chain continuity, registered producers, typed intent/terminal pairing, retained
+unresolved intents and a fresh challenged checkpoint with accepted head floors.
+Its checkpoint deliberately reports `coverageScopes=[]`, `baselineHash=None`
+and `stateRoot=None`. `completeThrough` is a contiguous terminal prefix; it does
+not prove that every owning SQL transaction or external effect was captured.
+
+Local source enrollment prevents several profile-omission bypasses. It is not a
+fenced capture epoch or a baseline of pre-enrollment activity. Legacy records
+gain no invented history. A backup, local outbox, signed head or missing row
+cannot establish non-execution, unused allowance, stopped work or deletion.
+
+Every covered transition needs a stable typed intent independently durable
+before its covered mutation, atomic owning SQL plus bounded immutable relay,
+and durable terminal publication before acknowledgement/dependent use. The
+owning guard must cover internal callers as well as public callbacks. Mandatory
+expiry/denial must still happen when custody is unavailable; its pending proof
+remains explicit. Definite-abort, epoch-linkage and baseline protocols in the
+design remain unimplemented; this document introduces none.
+
+## Scope inventory
+
+| Scope | Owning mutation boundaries | Dependent fresh-use boundaries | Existing captured subset | Missing subset / honest status |
+| --- | --- | --- | --- | --- |
+| `deletion` | `OriginStore.register_original`, `register_derived`, `register_task_derivation`, `set_consent`; `ArtifactStore.put`, staging/availability and cleanup; `operator.reconfigure_retention`; retention SQL functions/triggers and `RetentionStore._poll_local`; configuration/history/event/body collection and cleanup in their owning stores. | `OriginStore.describe/load/read`; `RetentionLedger.bound`; artifact manifest/open/disclosure and per-chunk guards; registered-content resolution for work/broker/planner/checkpoints; configuration claim/read/export and recipient copy checks. | Typed first owner-original inline collection; inline derived collection from the supported committed local-original parents; revision-scoped original-content retention floors; independently published registered-inline removal observations; first owner-original file staging plans and verified availability completion. First plans pin original clocks, policy revisions, ancestry and metadata digests. | File first plans and availability are validated; file floors/removal capture remain incomplete. Task/received/transitive provenance, other payload/configuration/history first bounds, consent changes, corresponding floors/denials and physical removal evidence are not a covered family. Post-removal observation does not retrospectively prove pre-removal capture. `deletion` remains uncovered. |
+| `revocation` | `operator.revoke_identity`; `NetworkStore.manage` membership lifecycle; `AuthorityStore.observe`, `record_conflict`, `receive_event`; `LiveAuthority.unavailable` and authenticated live observation that can block or restore an observation. Policy/authority changes that invalidate dependent grants must retain their revision dependencies. | `ControlStore.assert_trust/assert_identity_current/authorize`; `LiveAuthority.verify/assert_current`; current policy/approval/owner checks at claims, sends, launches and disclosure. | Typed operator identity revocation with durable pre-RPC enrollment, stable intent, atomic denial/relay and terminal retry. Exact issuer/client/proof/client-key identity remains bound to the real source DB. | Network suspension/removal and local blocked/conflict floors lack recovery capture. Identity capture alone cannot claim all revocation coverage or replace a live IdP/membership query. `revocation` remains uncovered. |
+| `fencing` | `Coordinator.acquire` / `recovery_capture.acquire_captured`; coordinator lease renewal and expiry semantics in `renew/fence`; protected operator authority revisions/fencing; capture epoch enrollment and rollover. Worker generations belong to the related `session` scope. | `Coordinator.fence`, `process_one`, `enqueue`, `dispatch_one`; worker/work/broker/planning operations which use the coordinator generation; source epoch/profile guards and restored old-claim invalidation. | New coordinator generation acquisition has independent intent, atomic generation/relay and terminal barrier. Durable enrollment rejects profile omission and actual-DB substitution. | There is no frozen versioned contract determining which lease mutations affect recoverable authority, no complete protected operator/epoch transition coverage and no linked capture baseline. Old restored holders are locally invalidated, which is a denial, not stopping evidence. `fencing` remains uncovered. |
+| `accounting` | `AllocationStore.allocate`, `claim`, `_close_elapsed`, `observe_acceptance`, `reconcile`; `GoalStore.submit/change/save/advance/expire_due` and allowance renewal; `PlanningStore.begin/activate/prepare_step/abandon_step` and revision attempts; admission, scheduling, worker running/return reservations; `store.charge/charge_publisher` through each owning transaction. | Allocation `_scope` and returned allocation/claim reads; request admission; planning/requester dispatch; scheduling/worker prepare; capacity and storage admission. Closed slots, continuation and renewal depend on the same latest accounting state. | Root `goal_plan` issuance and its cumulative request charge; unchanged initial provider claim; restricted unclaimed elapsed-allocation closure with known first issuance and preserved spent count. Issuance/claim/closure publication guards protect these supported paths. | Acceptance/reconciliation can change held reservations and continuation without capture. Inherited allocations/limits, broader goal/planning changes, task/capacity/storage/publisher accounting and return reservations are not a complete captured ledger. Counters never reset or refund from absence. `accounting` remains uncovered. |
+| `action` | `ApprovalStore.propose/change/consume`; `ProtectedBroker.execute/_dispatch/_finish`; disclosure prepare/claim/dispatch and single-use consumption; `ExecutionRecovery.reconcile_action` and durable action decisions. Approval consumption and its claim must remain one atomic capsule. | `ApprovalStore.ready/assert_consumed`; broker `_guard/_before_send` immediately before HTTPS; disclosure `_guard/dispatch`; continuation's complete action-ledger validation. | No independently captured action/approval family. Existing local broker claim-before-send and single-use approval SQL remain important source safety properties. | Durable independent action identity, claim/approval consumption, safe observed outcome and authoritative reconciliation are missing. HTTP status, timeout and missing payload never prove an effect absent. `action` remains uncovered. |
+| `child` | `WorkRequester.start/retry/advance` outgoing attempt identities and ambiguous acceptance; `DelegationTracker.reconcile/_save`; `GoalWorkStore`/`GoalWorkTracker` attempt/observation changes; provider `WorkStore.process` acceptance and task identity; `TaskCancellation.request/confirm/children_state/settle_pending`. | Requester `_guard/_send`; provider admission and task/continuation guards; parent/goal cancellation settlement; `task_stopped/task_settled` decisions. | No independently captured child/task-acceptance family. Existing local attempt identities and unknown-state rules remain in force. | Accepted/declined/withdrawn decisions, ambiguous sends, parent-child bindings and observed stopping/settlement need typed capture and fresh-use barriers. Provider allocation claim is not provider acceptance. `child` remains uncovered. |
+| `session` | `WorkerStore.prepare`, `replace_session`, `_revoke`, `finish`, `interrupted`, `return_pending`; worker generation/job identity and launch/stop observations; `ExecutionRecovery.checkpoint/reconcile_stopped/decision/continue_checkpoint` and continuation commit. | `WorkerStore.context/guard/action/run_prepared`; installed supervisor launch/reconcile; checkpoint compatibility and action-ledger guards; capacity release only from authenticated stable-job evidence. | No independently captured worker/session family. Restore's effective view locally revokes old sessions while preserving job state and holds. | Launch/session issuance and replacement, revocation, observed stop and continuation require capture tied to the original stable job. A revoked or expired session cannot prove its process stopped. `session` remains uncovered. |
+| `delivery` | `DeliveryStore._receive` event/message deduplication, receipt and queue charge; `Coordinator.process_one`, `enqueue`, `dispatch_one` inbox/outbox claim, intent and observed delivery; requester/disclosure delivery-specific claims and acknowledged outcomes. | Inbox processing; coordinator claim/send/retry; exact receipt/dedup checks; requester `_send` and disclosure dispatch with current policy, identity, membership and content authority. | No independently captured delivery family; captured coordinator generation alone does not cover inbox/outbox mutations. | Pre-loss accepted receipts, pending/ambiguous sends, spent delivery identities and queue/publisher charges need owning capture. Missing receipt is not non-delivery. `delivery` remains uncovered. |
+
+The table is a maintenance inventory, not authority to serialize generic SQL
+after-images. Each added boundary still needs its own closed safe schema, bounded
+resources, exact policy/identity bindings and behavioural evidence. Raw payloads,
+configuration bodies, credentials and arbitrary explanations do not enter journals.
+
+## Dependency closure before fresh work
+
+- **Content use/copy:** complete deletion history and source bounds for every
+  ancestor, current consent/original-owner permission, current revocation and
+  membership, applicable action/approval consumption and delivery state. Missing
+  payload stays missing; a configuration backup grants no new copy permission.
+- **Request/child dispatch:** current goal and planning revisions, cumulative
+  allowance, allocation claim/continuation, child/request identity, action and
+  delivery spent state, fencing and current identity/membership. The recipient's
+  durable acceptance remains a separate fact.
+- **Worker launch/continuation:** complete task/acceptance and input lineage,
+  current allocation/capacity, worker/session generations, exact installed
+  supervisor evidence, children and all prior external effects. Unknown stopping
+  or effects retain reservations, claims and tombstones.
+- **Release/renewal/reuse:** preserve cumulative usage and spent IDs; require the
+  owning observed settlement or explicit permitted renewal. No journal timeout,
+  source loss or absence in the restored snapshot authorizes a release.
+
+The current conservative result is whole-authority quarantine for missing scope
+coverage. Per-entity relaxation would require a separately explicit, validated
+dependency closure; this inventory does not implement that relaxation. Even a
+complete current journal is evidence rather than a replacement for live identity,
+membership, original-owner and supervisor/effect reconciliation.
+
+## Next vertical slice
+
+Next, extend the existing allocation lineage through
+`AllocationStore.observe_acceptance`, then `reconcile`. Both currently update
+durable acceptance/continuation state and can release a held reservation without
+independent capture. The existing authenticated provider SDK/harness seam can
+exercise an already captured issued-and-claimed unit, gate the acceptance SQL,
+kill the source, restart and retry the same observation. Require a stable first
+typed observation before SQL and its durable terminal before acknowledging or
+using the changed reservation/continuation state. A declined/withdrawn observation
+tests actual reservation release. Pending/unknown observations never free it.
+
+Subsequent work must qualify the missing owning transitions before claiming the
+corresponding coverage, then implement the fenced baseline and latest-state
+replay/live reconciliation needed for a positive proven-safe fresh operation.
+Final disk-loss, fault/restart, validation and whole-ticket review remain ticket31
+work. Later reference-host workload/release gates do not block these component
+implementations and are not established by their local tests.

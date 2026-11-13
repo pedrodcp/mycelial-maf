@@ -30,6 +30,8 @@ from mycelial.services.recovery_journal import (
     DeletionRemovalCapsule,
     DerivedCollectionPlanIntent,
     EpochOpenData,
+    FileCollectionCompletionCapsule,
+    FileCollectionPlanIntent,
     IntentRequest,
     JournalCheckpoint,
     JournalClient,
@@ -47,10 +49,12 @@ from mycelial.services.recovery_journal import (
     derived_collection_capsule,
     derived_collection_transaction_id,
     digest,
+    file_collection_transaction_id,
     protected_json,
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
     validate_derived_parent_record,
+    validate_file_completion,
     verify,
 )
 from mycelial.services.settings import ServiceFault
@@ -133,6 +137,12 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
         if capsule != planned.claim.model_copy(update={"intentHash": intent.recordHash}):
             raise ServiceFault("restore_journal_unavailable")
     elif isinstance(capsule, AllocationClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, FileCollectionPlanIntent):
+        if not isinstance(capsule, FileCollectionCompletionCapsule):
+            raise ServiceFault("restore_journal_unavailable")
+        validate_file_completion(planned.inputs, planned.collectionPlan, capsule, intent.recordHash)
+    elif isinstance(capsule, FileCollectionCompletionCapsule):
         raise ServiceFault("restore_journal_unavailable")
 
 
@@ -245,6 +255,7 @@ def _read(
                             IntentRequest,
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,
+                            FileCollectionPlanIntent,
                             AllocationPlanIntent,
                             OriginalRetentionFloorIntent,
                             AllocationClaimCloseIntent,
@@ -293,13 +304,21 @@ def _read(
                         in intents
                     ):
                         raise ServiceFault("restore_journal_unavailable")
-                    if isinstance(record.data, (CollectionPlanIntent, DerivedCollectionPlanIntent)):
+                    if isinstance(
+                        record.data,
+                        (
+                            CollectionPlanIntent,
+                            DerivedCollectionPlanIntent,
+                            FileCollectionPlanIntent,
+                        ),
+                    ):
                         target = record.data.inputs.contentId
                         if any(
                             identifier in intents
                             for identifier in (
                                 collection_transaction_id(authority, target),
                                 derived_collection_transaction_id(authority, target),
+                                file_collection_transaction_id(authority, target),
                             )
                         ):
                             raise ServiceFault("restore_journal_unavailable")
