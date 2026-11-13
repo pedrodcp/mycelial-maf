@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="62.213" timestamp="2026-11-13T09:17:53.224618+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_quarantine_restore_postgres" name="test_operator_restores_only_safe_control_into_readonly_quarantine" time="52.917" /><testcase classname="tests.integration.test_quarantine_restore_postgres" name="test_wrong_signed_plaintext_digest_cannot_commit_quarantine" time="3.609" /><testcase classname="tests.integration.test_quarantine_restore_postgres" name="test_lost_restore_reply_is_recovered_by_reader_only_status" time="4.783"><failure message="AssertionError: assert {'pending': 0...n': True, ...} == {'singleton':...rved': 2, ...}&#10;  &#10;  Omitting 4 identical items, use -vv to show&#10;  Differing items:&#10;  {'revision': 3} != {'revision': 1}&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    {...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_quarantine_restore_postgres.py:689: in test_lost_restore_reply_is_recovered_by_reader_only_status
+    assert capacity == {
+E   AssertionError: assert {'pending': 0...n': True, ...} == {'singleton':...rved': 2, ...}
+E     
+E     Omitting 4 identical items, use -vv to show
+E     Differing items:
+E     {'revision': 3} != {'revision': 1}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       {...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>
