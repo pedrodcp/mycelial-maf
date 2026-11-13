@@ -27,8 +27,10 @@ os.chmod(root,0o700)
 _CALL = """
 import json,sys
 from pathlib import Path
-from mycelial.services.restore_quarantine import RestoreSettings
+from uuid import UUID
+from mycelial.services.restore_quarantine import RestoreSettings,inspect_restore,open_restore_target
 from mycelial.services.settings import ServiceFault
+from sqlalchemy import text
 settings=RestoreSettings.model_validate(json.loads(Path(sys.argv[1]).read_text()))
 try:
     from mycelial.services.restore_denials import (
@@ -37,8 +39,18 @@ except ImportError:
     print(json.dumps({'error':'restore_denials_sdk_unavailable'}))
     raise SystemExit(7)
 try:
-    result=apply_restore_denials(settings,journal_profile=Path('/reader/profile.json'))
-    print(json.dumps({'application':result,
+    result={}
+    if sys.argv[2]=='apply':
+        result['application']=apply_restore_denials(settings,journal_profile=Path('/reader/profile.json'))
+    else:
+        assert not Path(settings.writer_database.password_file).exists()
+        with open_restore_target(settings) as (connection,metadata):
+            row=connection.execute(text('SELECT head_sequence,head_hash,checkpoint_revision '
+                'FROM quarantine.recovery_state WHERE restore_id=:restore'),
+                {'restore':UUID(metadata.restore_id)}).mappings().one()
+            result['acceptedFloor']=dict(row)
+        result['rawJobs']=inspect_restore(settings,'worker_jobs')
+    print(json.dumps({**result,
         'jobs':inspect_effective_restore(settings,'worker_jobs'),
         'coordinator':inspect_effective_restore(settings,'coordinator'),
         'capacity':inspect_effective_restore(settings,'work_capacity'),
@@ -59,6 +71,14 @@ class RestoreOverlayClient:
 
     def apply(self) -> dict[str, Any]:
         """Requery independent custody from a genuine newly started reader process."""
+        return self._call("apply")
+
+    def inspect(self) -> dict[str, Any]:
+        """Read persisted effective denials without custody or writer credentials."""
+        return self._call("inspect")
+
+    def _call(self, operation: str) -> dict[str, Any]:
+        """Run one bounded public SDK operation in the isolated reader process."""
         result = self.journal._run(
             "run",
             "--rm",
@@ -93,6 +113,7 @@ class RestoreOverlayClient:
             "-c",
             _CALL,
             str(self.root / "overlay-settings.json"),
+            operation,
             check=False,
         )
         if result.returncode not in {0, 7} or len(result.stdout.encode()) > 1048576:
@@ -105,7 +126,11 @@ class RestoreOverlayClient:
 
 @contextmanager
 def overlay_client(
-    journal: RecoveryJournalFixture, settings: RestoreSettings, root: Path
+    journal: RecoveryJournalFixture,
+    settings: RestoreSettings,
+    root: Path,
+    *,
+    reader_only: bool = False,
 ) -> Iterator[RestoreOverlayClient]:
     """Preserve marker-bound paths while copying only target credentials into custody.
 
@@ -113,12 +138,14 @@ def overlay_client(
     recomputes or substitutes the restore marker's target binding. Backup objects,
     backup signing/decryption keys and source credentials are not copied.
     """
-    paths = (
+    paths = [
         settings.target_marker_file,
-        settings.writer_database.password_file,
         settings.reader_database.password_file,
-        settings.writer_database.ca_file,
-    )
+        settings.reader_database.ca_file,
+    ]
+    if not reader_only:
+        paths.append(settings.writer_database.password_file)
+        paths.append(settings.writer_database.ca_file)
     if any(Path(path).parent != root for path in paths):
         raise ValueError("overlay_fixture_flat_target_paths_required")
     values = {Path(path).name: Path(path).read_text() for path in paths}
