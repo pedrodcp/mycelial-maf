@@ -97,6 +97,7 @@ class RecoveryJournalFixture:
     stream_id: str
     producer_service_id: str
     reader_service_id: str
+    total_bytes: int = 16777216
     volumes: list[str] = field(default_factory=list)
 
     def _run(
@@ -116,7 +117,7 @@ class RecoveryJournalFixture:
         return result
 
     @classmethod
-    def start(cls) -> RecoveryJournalFixture:
+    def start(cls, *, total_bytes: int = 16777216) -> RecoveryJournalFixture:
         """Provision independent volumes/UIDs without importing missing journal modules."""
         engine = shutil.which("docker")
         if engine is None:
@@ -130,6 +131,7 @@ class RecoveryJournalFixture:
             str(uuid4()),
             str(uuid4()),
             str(uuid4()),
+            total_bytes=total_bytes,
         )
         mounts: list[str] = []
         try:
@@ -270,8 +272,8 @@ class RecoveryJournalFixture:
             "recordKeyId": record["keyId"],
             "checkpointKeyFile": "/custodian/checkpoint.key",
             "checkpointKeyId": checkpoint["keyId"],
-            "totalBytes": 16777216,
-            "segmentBytes": 8388608,
+            "totalBytes": self.total_bytes,
+            "segmentBytes": min(8388608, self.total_bytes),
             "maximumConnections": 8,
             "requestSeconds": 5,
         }

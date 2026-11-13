@@ -153,3 +153,98 @@ def test_registered_custodian_preserves_intents_and_contiguous_completeness_afte
         assert checkpoint["stateRoot"] is None
     assert journal.cannot_read_custody(role="producer")
     assert journal.cannot_read_custody(role="reader")
+
+
+@pytest.fixture
+def bounded_journal() -> Iterator[RecoveryJournalFixture]:
+    """Use a small finite operator budget without weakening any protocol limits."""
+    fixture = RecoveryJournalFixture.start(total_bytes=4194304)
+    try:
+        yield fixture
+    finally:
+        fixture.close()
+
+
+def test_full_custodian_preserves_reserved_terminal_capacity_across_restart(
+    bounded_journal: RecoveryJournalFixture,
+) -> None:
+    """A full reservation budget denies new mutations while closing every accepted intent."""
+    from mycelial.services.recovery_journal import EntityRef, FenceCapsule, IntentRequest
+
+    journal = bounded_journal
+    journal.start_custodian()
+    accepted: list[tuple[dict[str, Any], dict[str, Any], dict[str, Any]]] = []
+    rejected: dict[str, Any] | None = None
+    for generation in range(12):
+        transition: dict[str, Any] = {
+            "kind": "coordinator_fenced",
+            "beforeGeneration": generation,
+            "afterGeneration": generation + 1,
+            "holderId": str(uuid4()),
+        }
+        request = IntentRequest(
+            transactionId=str(uuid4()),
+            bindingSha256=hashlib.sha256(rfc8785.dumps(transition)).hexdigest(),
+            scopes=["fencing"],
+            entities=[EntityRef(family="coordinator", id=journal.authority_id)],
+        ).model_dump(mode="json", by_alias=True)
+        receipt = journal.sdk("reserve", request=request)
+        if "error" in receipt:
+            assert receipt == {"error": "journal_capacity_exceeded"}
+            rejected = request
+            break
+        assert receipt["phase"] == "intent"
+        assert receipt["transactionId"] == request["transactionId"]
+        capsule = FenceCapsule(intentHash=receipt["recordHash"], **transition).model_dump(
+            mode="json", by_alias=True
+        )
+        accepted.append((request, receipt, capsule))
+    assert rejected is not None, "finite operator budget never denied new reservations"
+    assert len(accepted) >= 2
+    request, oldest, _ = accepted[0]
+    full = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    assert full["unresolvedCount"] == len(accepted)
+    assert full["completeThrough"] < oldest["sequence"]
+    assert full["headSequence"] == accepted[-1][1]["sequence"]
+    assert full["headHash"] == accepted[-1][1]["recordHash"]
+    journal.restart_custodian()
+    restarted = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    assert restarted["headSequence"] == full["headSequence"]
+    assert restarted["headHash"] == full["headHash"]
+    assert restarted["unresolvedCount"] == len(accepted)
+    assert restarted["completeThrough"] == full["completeThrough"]
+    assert restarted["checkpointRevision"] > full["checkpointRevision"]
+    pending = journal.sdk("transaction", transactionId=request["transactionId"])
+    assert pending["state"] == "pending"
+    assert pending["intentReceipt"] == oldest
+    assert pending["terminalReceipt"] is None
+    assert journal.sdk("reserve", request=request) == oldest
+    assert journal.sdk("reserve", request=rejected) == {"error": "journal_capacity_exceeded"}
+    terminal: dict[str, Any] | None = None
+    first_terminal: dict[str, Any] | None = None
+    for _, receipt, capsule in accepted:
+        terminal = journal.sdk("commit", receipt=receipt, capsule=capsule)
+        assert "error" not in terminal
+        assert terminal["phase"] == "commit"
+        assert terminal["transactionId"] == receipt["transactionId"]
+        assert terminal["bindingSha256"] == receipt["bindingSha256"]
+        assert terminal["sequence"] > receipt["sequence"]
+        if first_terminal is None:
+            first_terminal = terminal
+    assert terminal is not None and first_terminal is not None
+    journal.restart_custodian()
+    final = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    assert final["completeThrough"] == final["headSequence"] == terminal["sequence"]
+    assert final["headHash"] == terminal["recordHash"]
+    assert final["unresolvedCount"] == 0
+    assert final["checkpointRevision"] > restarted["checkpointRevision"]
+    first_request, first_receipt, first_capsule = accepted[0]
+    assert journal.sdk("commit", receipt=first_receipt, capsule=first_capsule) == first_terminal
+    recovered = journal.sdk("transaction", transactionId=first_request["transactionId"])
+    assert recovered["state"] == "committed"
+    assert recovered["intentReceipt"] == first_receipt
+    assert recovered["terminalReceipt"] == first_terminal
+    for checkpoint in (full, restarted, final):
+        assert checkpoint["coverageScopes"] == []
+        assert checkpoint["baselineHash"] is None
+        assert checkpoint["stateRoot"] is None
