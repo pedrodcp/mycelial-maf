@@ -102,7 +102,7 @@ _V33_CONTROL_FAMILIES = """
 """.split()
 
 
-def test_restore_reader_accepts_only_paired_v33_v34_and_v35_catalogues() -> None:
+def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
     """Actual parsed DTOs survive old/new catalogues; unsupported pairs grant nothing."""
     authority = "00000000-0000-4000-8000-000000000001"
     first = datetime.now(UTC).replace(microsecond=0)
@@ -163,6 +163,7 @@ def test_restore_reader_accepts_only_paired_v33_v34_and_v35_catalogues() -> None
         ("0034_recovery_capture", "agent-control-v34"),
         ("0035_recovery_revocation", "agent-control-v35"),
         ("0036_recovery_deletion", "agent-control-v36"),
+        ("0037_recovery_collection", "agent-control-v37"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)

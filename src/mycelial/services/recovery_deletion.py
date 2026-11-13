@@ -177,6 +177,8 @@ class DeletionCapture:
         Publishing them after removal attests no independently pre-existing intent
         or complete source capture. Absence alone cannot attest deletion.
         """
+        from mycelial.services.recovery_collection import completed_collection_obligation
+
         selected = self._profile()
         if selected is None or self.store.settings.kind != "agent":
             return
@@ -199,7 +201,12 @@ class DeletionCapture:
         with JournalClient(path) as client:
             for row in rows:
                 obligation = self._obligation(dict(row))
-                self._publish(client, profile, obligation, row["content_id"])
+                # New originals already recorded this exact obligation before
+                # collection. Reuse its verified terminal rather than appending
+                # a second observation of the same unchanged bound.
+                existing = completed_collection_obligation(self.store, client, obligation)
+                if existing is None:
+                    self._publish(client, profile, obligation, row["content_id"])
                 removal = DeletionRemovalCapsule(
                     kind="content_local_removed",
                     intentHash="0" * 64,

@@ -198,6 +198,8 @@ class ControlStore:
                         ('control.request_allocations',ARRAY['SELECT','INSERT','UPDATE']),
                         ('payload.goal_inputs',ARRAY['SELECT','INSERT']),
                         ('control.origin_contents',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.recovery_collection_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_collection_outbox',ARRAY['SELECT','INSERT']),
                         ('payload.origin_contents',ARRAY['SELECT','INSERT']),
                         ('control.disclosure_decisions',ARRAY['SELECT','INSERT','UPDATE']),
                         ('payload.disclosure_decisions',ARRAY['SELECT','INSERT']),
@@ -283,6 +285,13 @@ class ControlStore:
                     cleanup_grants is not True
                     or private_proof_access is not False
                     or grants is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_collection_outbox','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
                     or connection.execute(
                         text("""
                             SELECT bool_or(has_table_privilege(current_user,t.name,o.operation))
