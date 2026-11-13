@@ -467,11 +467,15 @@ class ProtectedBroker:
                     connection, context, key_sha, request_sha, pending_snapshot=True
                 )
             if retained is not None:
-                from mycelial.services.recovery_action import ActionClaimCapture
+                from mycelial.services.recovery_action import (
+                    ActionClaimCapture,
+                    ActionObservationCapture,
+                )
 
                 # A retry can finish historical custody, but cannot repeat the
                 # business mutation, dispatch, or an uncertain external effect.
                 ActionClaimCapture(self).publish_existing(UUID(retained.intent["actionId"]))
+                ActionObservationCapture(self).publish_existing(UUID(retained.intent["actionId"]))
                 with self.store.pools.ordinary.begin() as connection:
                     self._lock(connection)
                     context = self._context(connection, session)
@@ -639,11 +643,15 @@ class ProtectedBroker:
                     dispatch = (body, self.registry.resolve(record.intent["adapterRef"]))
             if dispatch is not None:
                 return self._dispatch(session, identifier, *dispatch)
-            from mycelial.services.recovery_action import ActionClaimCapture
+            from mycelial.services.recovery_action import (
+                ActionClaimCapture,
+                ActionObservationCapture,
+            )
 
             # Resume may complete the original committed claim's publication,
             # never consume its grant or dispatch again. No SQL lock spans RPC.
             ActionClaimCapture(self).publish_existing(identifier)
+            ActionObservationCapture(self).publish_existing(identifier)
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 context = self._context(connection, session)
@@ -847,12 +855,11 @@ class ProtectedBroker:
         except (ServiceFault, ValueError, TypeError) as error:
             if not publication_complete or (
                 isinstance(error, ServiceFault)
-                and error.code
-                in {
-                    "journal_profile_required",
-                    "journal_identity_mismatch",
-                    "journal_capture_pending",
-                }
+                and (
+                    error.code.startswith("journal_")
+                    or error.code.startswith("action_capture")
+                    or error.code == "action_observation_capture_unavailable"
+                )
             ):
                 # A pending independent terminal cannot become a successful
                 # acknowledgement or a fabricated no-effect receipt.
@@ -916,6 +923,18 @@ class ProtectedBroker:
         retainer fails. Only fresh registered bytes may enter the private result
         journal. No missing payload can establish absence of an external effect.
         """
+        from mycelial.services.recovery_action import (
+            ActionObservationCapture,
+            require_action_profile,
+            require_action_publication,
+        )
+
+        if response_status is not None and (
+            type(response_status) is not int or not 100 <= response_status <= 599
+        ):
+            response_status = None
+        observation = ActionObservationCapture(self)
+        prepared = observation.prepare(identifier, claim, outcome, effect, response_status)
         with self.store.pools.ordinary.begin() as connection:
             self._lock(connection)
             row = self._control_row(connection, identifier)
@@ -924,10 +943,15 @@ class ProtectedBroker:
                 or row["receipt"] is not None
                 or row["result_sha256"] is not None
             ):
+                require_action_publication(self.store, connection, identifier)
                 try:
                     return self._read(connection, identifier)[0]
                 except ServiceFault:
                     return self._control_record(row, "unavailable")
+            if prepared is None and require_action_profile(self.store, connection):
+                # Another producer may enroll after legacy preparation commits.
+                # Its earlier decision never authorizes an uncaptured receipt.
+                raise ServiceFault("journal_capture_pending")
             receipt = dict(
                 receiptId=str(uuid4()),
                 agentId=str(self.agent),
@@ -985,10 +1009,6 @@ class ProtectedBroker:
                     # Drop unusable response bytes, preserving actual observed
                     # outcome/effect metadata and the original dispatch fence.
                     pass
-            if response_status is not None and (
-                type(response_status) is not int or not 100 <= response_status <= 599
-            ):
-                response_status = None
             connection.execute(
                 text(
                     "UPDATE control.broker_actions SET receipt=CAST(:receipt AS jsonb),"
@@ -1002,8 +1022,13 @@ class ProtectedBroker:
                     state="settled" if effect != "unknown" and claim is not None else row["state"],
                 ),
             )
+            if prepared is not None:
+                prepared = observation.record(connection, prepared)
             current = self._control_row(connection, identifier)
             try:
-                return self._read(connection, identifier)[0]
+                recorded = self._read(connection, identifier)[0]
             except ServiceFault:
-                return self._control_record(current, "unavailable")
+                recorded = self._control_record(current, "unavailable")
+        if prepared is not None:
+            observation.publish(prepared)
+        return recorded

@@ -212,6 +212,16 @@ again, renew the grant, or send HTTPS. A failure after consumption but before
 publication leaves the effect unknown and its claim spent, including when no
 send occurred. Unknown outcomes remain explicit.
 
+Claimed-action outcome receipts now have a separate independent observation
+barrier. Its reservation binds the known finite outcome/effect/status and the
+original published claim hash. The owning SQL transaction chooses the actual
+receipt ID, observation clock and receipt/result digests, retaining its immutable
+relay atomically. The full terminal signs those observations before receipt
+acknowledgement; execution/resume retries can publish the exact retained receipt
+after payload expiry without repeating HTTPS. HTTP success keeps the business
+effect unknown. Historical legacy claims with uncaptured receipts gain no invented
+outcome history. The final receipt lock also rechecks enrollment after preparation.
+
 This partial claim path supplies no action-scope completeness or trusted recovery
 baseline. Proposal/grant lifecycle capture, authoritative outcomes and complete
 effect-ledger reconciliation remain pending; restored work remains quarantined.

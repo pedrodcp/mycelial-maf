@@ -634,5 +634,68 @@
       "seconds": 197.68,
       "runner": "run-action-legacy-regressions-linux.sh"
     }
+  },
+  "firstClaimedActionObservation": {
+    "status": "Passed four corrected observation/fault/race cases, approved-action compatibility and eleven legacy checks; no whole-ticket readiness",
+    "base": "5cc55ac",
+    "red": "31-action-outcome-red.xml",
+    "redSeconds": 95.14,
+    "firstGreen": "31-action-outcome-first-green.xml",
+    "firstGreenPassed": 1,
+    "firstGreenSeconds": 95.7,
+    "faults": "31-action-outcome-faults.xml",
+    "faultsPassed": 2,
+    "faultsSeconds": 211.22,
+    "faultBehavior": "Actual custodian stopped after outcome SQL; actual source os._exit after independent outcome terminal before local marker. Concurrent exact retries after real parameter expiry/cleanup preserve receipt, clocks, quotas and one HTTPS effect.",
+    "review": "../../reviews/31-action-outcome-slice.md",
+    "reviewStatus": "Fresh corrected-source Standards0 and Spec0 actionable findings; four actual corrected Linux cases pass",
+    "nonBehaviorEvidence": [
+      {
+        "junit": "31-action-outcome-enrollment-sql-gate-setup.xml",
+        "reason": "Lock-queue setup stalls behind membership observation; idle transaction expires. Not a product red."
+      },
+      {
+        "junit": "31-action-outcome-enrollment-early-commit-probe.xml",
+        "reason": "Unfixed source passes79.50s because gate triggers earlier retention COMMIT. Not race evidence."
+      }
+    ],
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 363,
+      "catalogueJunit": "31-v47-native-catalog.xml",
+      "catalogueSeconds": 1.85
+    },
+    "cacheCleanup": {
+      "command": "docker builder prune --all --force --filter until=2h",
+      "reclaimedGB": 7.569,
+      "rootUsedPercentAfter": 54,
+      "scope": "Only unused build cache; no images, containers, volumes, journals or databases removed"
+    },
+    "limits": [
+      "First captured claimed-action observations only",
+      "No unclaimed denials, disclosure or authoritative business-effect reconciliation",
+      "No action completeness, source baseline, latest recovered ledger or fresh restored work"
+    ],
+    "enrollmentRaceRed": "31-action-outcome-enrollment-red.xml",
+    "enrollmentRaceRedSeconds": 78.99,
+    "enrollmentRaceCorrection": "Recheck require_action_profile under final owning receipt lock before receipt or optional result mutation",
+    "correctedCohort": {
+      "junit": "31-action-outcome-characterization.xml",
+      "passed": 4,
+      "seconds": 373.89,
+      "runner": "run-action-outcome-characterization-linux.sh"
+    },
+    "approvedActionCompatibility": {
+      "junit": "31-outcome-approved-compatibility.xml",
+      "passed": 1,
+      "seconds": 87.13
+    },
+    "legacyCompatibility": {
+      "junit": "31-outcome-legacy-regressions.xml",
+      "passed": 11,
+      "seconds": 156.44,
+      "runner": "run-action-legacy-regressions-linux.sh"
+    }
   }
 }

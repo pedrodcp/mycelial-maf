@@ -173,6 +173,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0044_recovery_allocation_observe", "agent-control-v44"),
         ("0045_recovery_action_claim", "agent-control-v45"),
         ("0046_recovery_approved_action", "agent-control-v46"),
+        ("0047_recovery_action_observe", "agent-control-v47"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)

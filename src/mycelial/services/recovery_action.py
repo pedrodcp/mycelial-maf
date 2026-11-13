@@ -1,10 +1,11 @@
-"""Retain policy-allowed broker claims independently before their HTTPS effects.
+"""Retain broker claims and finite observed receipts through independent custody.
 
-This bounded slice covers policy-allowed and exact owner-approved first claims.
-It grants no action scope completeness or effect knowledge. Source claim, approval
-consumption and immutable relay commit together; missing terminal publication
-denies acknowledgement and sending.
-Nothing here repeats a source mutation or an uncertain external operation.
+This bounded slice covers policy-allowed and exact owner-approved first claims,
+then their observed source receipts. It grants no action scope completeness or
+business-effect knowledge. Owning claim/consumption or receipt mutations commit
+atomically with immutable relays; terminal publication precedes the corresponding
+acknowledgement or dependent sending. Nothing here repeats a source mutation or
+an uncertain external operation.
 """
 
 from __future__ import annotations
@@ -25,6 +26,8 @@ from mycelial.services.recovery_journal import (
     ActionClaimCapsule,
     ActionClaimedCapsule,
     ActionClaimPlan,
+    ActionObservationPlan,
+    ActionObservedCapsule,
     AppendReceipt,
     ApprovalConsumption,
     ApprovalConsumptionPlan,
@@ -35,6 +38,7 @@ from mycelial.services.recovery_journal import (
     IntentRequest,
     JournalClient,
     action_claim_transaction_id,
+    action_observation_transaction_id,
     protected_json,
 )
 from mycelial.services.settings import ServiceFault
@@ -108,7 +112,7 @@ def require_action_profile(store: ControlStore, connection: Connection) -> bool:
 
 
 def require_action_publication(store: ControlStore, connection: Connection, action: UUID) -> None:
-    """Deny acknowledgement and sending until the claimed action has terminal custody."""
+    """Deny claim/receipt acknowledgement and sending with pending terminal custody."""
     enrolled = require_action_profile(store, connection)
     captured = connection.execute(
         text(
@@ -131,6 +135,28 @@ def require_action_publication(store: ControlStore, connection: Connection, acti
         is not None
     ):
         raise ServiceFault("action_capture_unavailable", 409)
+    observation = connection.execute(
+        text(
+            "SELECT terminal_receipt IS NOT NULL FROM control.recovery_action_observations "
+            "WHERE action_id=:id"
+        ),
+        {"id": action},
+    ).scalar_one_or_none()
+    if observation is False:
+        raise ServiceFault("journal_capture_pending")
+    if (
+        observation is None
+        and enrolled
+        and connection.execute(
+            text(
+                "SELECT 1 FROM control.broker_actions WHERE action_id=:id "
+                "AND claim_id IS NOT NULL AND receipt IS NOT NULL"
+            ),
+            {"id": action},
+        ).scalar_one_or_none()
+        is not None
+    ):
+        raise ServiceFault("action_observation_capture_unavailable", 409)
 
 
 class ActionClaimCapture:
@@ -451,4 +477,280 @@ class ActionClaimCapture:
                 {"id": UUID(prepared.capsule.actionId)},
             ).scalar_one()
             if AppendReceipt.model_validate(recorded) != terminal:
+                raise ServiceFault("journal_capture_pending")
+
+
+@dataclass(frozen=True)
+class PreparedActionObservation:
+    """Join one proposed or actual receipt observation to its durable intent."""
+
+    profile: _Profile
+    capsule: ActionObservationPlan
+    intent: AppendReceipt
+
+
+class ActionObservationCapture:
+    """Retain claimed-action observations without reissuing grants or business effects."""
+
+    def __init__(self, broker: ProtectedBroker) -> None:
+        """Use the same actual source/profile and immutable spent-claim authority."""
+        self.broker, self.store = broker, broker.store
+
+    def _claim(self, connection: Connection, action: UUID) -> AppendReceipt:
+        """Revalidate the original committed claim, including any consumed grant."""
+        saved = connection.execute(
+            text(
+                "SELECT capsule,intent_receipt,terminal_receipt "
+                "FROM control.recovery_action_claims WHERE action_id=:id"
+            ),
+            {"id": action},
+        ).one_or_none()
+        if saved is None or saved.terminal_receipt is None:
+            raise ServiceFault("action_capture_unavailable", 409)
+        prepared = PreparedActionClaim(
+            _profile(self.store, connection),
+            _CAPSULE.validate_python(saved.capsule),
+            AppendReceipt.model_validate(saved.intent_receipt),
+        )
+        ActionClaimCapture(self.broker)._assert_committed(connection, prepared)
+        receipt = AppendReceipt.model_validate(saved.terminal_receipt)
+        if receipt.phase != "commit" or (
+            receipt.transactionId != prepared.intent.transactionId
+            or receipt.bindingSha256 != prepared.intent.bindingSha256
+        ):
+            raise ServiceFault("journal_capture_pending")
+        return receipt
+
+    def _plan(
+        self,
+        connection: Connection,
+        action: UUID,
+        claim: UUID,
+        outcome: str,
+        effect: str,
+        status: int | None,
+    ) -> ActionObservationPlan:
+        row = self.broker._control_row(connection, action)
+        if row["claim_id"] != claim:
+            raise ServiceFault("action_capture_stale", 409)
+        receipt = self._claim(connection, action)
+        return ActionObservationPlan.model_validate(
+            {
+                "kind": "action_observed",
+                "intentHash": "0" * 64,
+                "actionId": str(action),
+                "claimId": str(claim),
+                "claimRecordHash": receipt.recordHash,
+                "outcome": outcome,
+                "effectState": effect,
+                "responseStatus": status,
+            }
+        )
+
+    def prepare(
+        self,
+        action: UUID,
+        claim: UUID | None,
+        outcome: str,
+        effect: str,
+        status: int | None,
+    ) -> PreparedActionObservation | None:
+        """Reserve known finite facts outside SQL before writing a usable receipt."""
+        # Historical publication belongs to the explicit execute/resume retry
+        # paths. Preparation only snapshots/reserves this proposed observation.
+        with self.store.pools.ordinary.begin() as connection:
+            self.broker._lock(connection)
+            enrolled = require_action_profile(self.store, connection)
+            if not enrolled and self.store.settings.recovery_journal_profile is None:
+                return None
+            profile = _profile(self.store, connection)
+            row = self.broker._control_row(connection, action)
+            if (
+                row["claim_id"] != claim
+                or row["receipt"] is not None
+                or (row["result_sha256"] is not None)
+            ):
+                require_action_publication(self.store, connection, action)
+                return None
+            if claim is None:
+                raise ServiceFault("action_capture_unavailable", 409)
+            capsule = self._plan(connection, action, claim, outcome, effect, status)
+        with JournalClient(profile.path) as client:
+            intent = client.reserve_intent(
+                IntentRequest(
+                    transactionId=action_observation_transaction_id(
+                        profile.value.authorityRef,
+                        profile.value.streamId,
+                        profile.value.epoch,
+                        profile.value.serviceId,
+                        profile.value.keyId,
+                        str(action),
+                    ),
+                    bindingSha256=capsule.transition_binding(),
+                    scopes=["action"],
+                    entities=[EntityRef(family="broker_actions", id=str(action))],
+                )
+            )
+        return PreparedActionObservation(profile, capsule, intent)
+
+    def record(
+        self,
+        connection: Connection,
+        prepared: PreparedActionObservation,
+    ) -> PreparedActionObservation:
+        """Commit the actual receipt and immutable relay in the same owning transaction."""
+        plan = prepared.capsule
+        action = UUID(plan.actionId)
+        if (
+            _profile(self.store, connection).sha256 != prepared.profile.sha256
+            or self._plan(
+                connection,
+                action,
+                UUID(plan.claimId),
+                plan.outcome,
+                plan.effectState,
+                plan.responseStatus,
+            )
+            != plan
+        ):
+            raise ServiceFault("action_capture_stale", 409)
+        row = self.broker._control_row(connection, action)
+        receipt = row["receipt"]
+        if receipt is None or (
+            receipt["outcome"] != plan.outcome
+            or receipt["effectState"] != plan.effectState
+            or row["response_status"] != plan.responseStatus
+        ):
+            raise ServiceFault("action_capture_stale", 409)
+        capsule = ActionObservedCapsule(
+            **plan.model_dump(),
+            receiptId=receipt["receiptId"],
+            observedAt=receipt["observedAt"],
+            receiptSha256=hashlib.sha256(rfc8785.dumps(receipt)).hexdigest(),
+            resultSha256=row["result_sha256"],
+        )
+        if (
+            connection.execute(
+                text("SELECT count(*) FROM control.recovery_action_observations")
+            ).scalar_one()
+            >= MAX_CLAIMS
+        ):
+            raise ServiceFault("journal_capacity_exceeded", 429)
+        charge(connection, RELAY_BYTES, 0, safety=True, admission=False)
+        connection.execute(
+            text(
+                "INSERT INTO control.recovery_action_observations VALUES "
+                "(:id,CAST(:capsule AS jsonb),CAST(:intent AS jsonb),NULL)"
+            ),
+            {
+                "id": action,
+                "capsule": capsule.model_dump_json(),
+                "intent": prepared.intent.model_dump_json(),
+            },
+        )
+        return PreparedActionObservation(prepared.profile, capsule, prepared.intent)
+
+    def _assert_committed(
+        self,
+        connection: Connection,
+        prepared: PreparedActionObservation,
+    ) -> None:
+        """Check exact source receipt/claim evidence, not private payload availability."""
+        capsule, intent = prepared.capsule, prepared.intent
+        if not isinstance(capsule, ActionObservedCapsule):
+            raise ServiceFault("journal_capture_pending")
+        profile = _profile(self.store, connection)
+        action = UUID(capsule.actionId)
+        row = self.broker._control_row(connection, action)
+        saved = connection.execute(
+            text(
+                "SELECT capsule,intent_receipt FROM control.recovery_action_observations "
+                "WHERE action_id=:id"
+            ),
+            {"id": action},
+        ).one_or_none()
+        if saved is None or (
+            profile.sha256 != prepared.profile.sha256
+            or ActionObservedCapsule.model_validate(saved.capsule) != capsule
+            or AppendReceipt.model_validate(saved.intent_receipt) != intent
+            or intent.phase != "intent"
+            or capsule.intentHash != "0" * 64
+            or intent.bindingSha256 != capsule.transition_binding()
+            or intent.authorityRef != profile.value.authorityRef
+            or intent.streamId != profile.value.streamId
+            or intent.epoch != profile.value.epoch
+            or intent.transactionId
+            != action_observation_transaction_id(
+                profile.value.authorityRef,
+                profile.value.streamId,
+                profile.value.epoch,
+                profile.value.serviceId,
+                profile.value.keyId,
+                str(action),
+            )
+            or str(row["claim_id"]) != capsule.claimId
+            or row["receipt"] is None
+            or hashlib.sha256(rfc8785.dumps(row["receipt"])).hexdigest() != capsule.receiptSha256
+            or row["receipt"]["receiptId"] != capsule.receiptId
+            or row["receipt"]["observedAt"] != capsule.observedAt
+            or row["receipt"]["outcome"] != capsule.outcome
+            or row["receipt"]["effectState"] != capsule.effectState
+            or row["response_status"] != capsule.responseStatus
+            or row["result_sha256"] != capsule.resultSha256
+            or self._claim(connection, action).recordHash != capsule.claimRecordHash
+        ):
+            raise ServiceFault("journal_capture_pending")
+
+    def publish_existing(self, action: UUID) -> None:
+        """Recover only an existing exact receipt relay, outside every SQL transaction."""
+        with self.store.pools.ordinary.begin() as connection:
+            self.broker._lock(connection)
+            enrolled = require_action_profile(self.store, connection)
+            saved = connection.execute(
+                text(
+                    "SELECT capsule,intent_receipt,terminal_receipt "
+                    "FROM control.recovery_action_observations WHERE action_id=:id"
+                ),
+                {"id": action},
+            ).one_or_none()
+            if saved is None or saved.terminal_receipt is not None:
+                return
+            if not enrolled:
+                raise ServiceFault("journal_capture_pending")
+            prepared = PreparedActionObservation(
+                _profile(self.store, connection),
+                ActionObservedCapsule.model_validate(saved.capsule),
+                AppendReceipt.model_validate(saved.intent_receipt),
+            )
+            self._assert_committed(connection, prepared)
+        self.publish(prepared)
+
+    def publish(self, prepared: PreparedActionObservation) -> None:
+        """Publish exact observed metadata, never repeat a send or regenerate a receipt."""
+        if not isinstance(prepared.capsule, ActionObservedCapsule):
+            raise ServiceFault("journal_capture_pending")
+        with JournalClient(prepared.profile.path) as client:
+            terminal = client.commit_intent(
+                prepared.intent,
+                prepared.capsule.model_copy(update={"intentHash": prepared.intent.recordHash}),
+            )
+        with self.store.pools.ordinary.begin() as connection:
+            self.broker._lock(connection)
+            self._assert_committed(connection, prepared)
+            connection.execute(
+                text(
+                    "UPDATE control.recovery_action_observations "
+                    "SET terminal_receipt=CAST(:receipt AS jsonb) "
+                    "WHERE action_id=:id AND terminal_receipt IS NULL"
+                ),
+                {"id": UUID(prepared.capsule.actionId), "receipt": terminal.model_dump_json()},
+            )
+            saved = connection.execute(
+                text(
+                    "SELECT terminal_receipt FROM control.recovery_action_observations "
+                    "WHERE action_id=:id"
+                ),
+                {"id": UUID(prepared.capsule.actionId)},
+            ).scalar_one()
+            if AppendReceipt.model_validate(saved) != terminal:
                 raise ServiceFault("journal_capture_pending")
