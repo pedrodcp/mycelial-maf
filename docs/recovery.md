@@ -1,0 +1,54 @@
+# Restore control records into quarantine
+
+The operator restores to a fresh, separately provisioned private PostgreSQL
+database. Use a database-owner import identity and a different read-only identity.
+Keep the protected restore profile, target marker, decryption identity and trusted
+backup-signer registry outside the archive directory. The profile chooses the
+target; an archive cannot choose connection settings, executable paths or keys.
+
+```sh
+mycelial backup restore --quarantine --config /protected/restore.toml --backup-id UUID
+mycelial backup restore-status --config /protected/restore.toml
+mycelial backup restore-inspect --config /protected/restore.toml --family work_capacity
+```
+
+The import checks signatures, ciphertext and decrypted-content checksums, absolute
+expiry, supported schema and the closed control record catalogue. SQL commits
+only after the whole stream authenticates. Configuration bodies are unavailable
+until current original-owner permission and recovery evidence permit their use;
+excluded private payloads do not reappear. The target contains passive quarantine
+tables and does not start ordinary service writers, dispatch or egress.
+
+Status and bounded control inspection need only the reader database credentials
+and the independently published target marker. They do not need the archive,
+decryption identity or import password. A matching marker and committed metadata
+recover status after a lost success reply. A marker without matching committed
+metadata is an uncertain import attempt: it proves neither success nor rollback.
+Do not delete the marker to infer a safe retry or reuse an occupied target.
+
+# Independently retained recovery evidence
+
+Journal producers and read-only recovery clients authenticate with distinct
+operator-registered identities. The Unix kernel peer UID and separately pinned
+Ed25519 keys must both match. The custodian owns independent private storage and
+an independently retained latest anchor; producers and readers cannot edit either.
+Backup signing and decryption identities grant no journal or fencing authority.
+
+The custodian signs bounded typed records and challenge-bound completeness
+checkpoints. It acknowledges an intent only after reserving terminal space and
+fsyncing its record and anchor. A full spool denies new work without evicting
+unresolved intents or consuming the space reserved for their terminal records.
+Exact retries recover the same receipts. Changed bindings conflict. An expired
+lease or failed call cannot convert an ambiguous transaction into a definite abort.
+
+A contiguous signed prefix proves custody mechanics. Source capture coverage,
+trusted baseline and current reconciliation are separate requirements. Until those
+requirements are satisfied, checkpoints advertise no coverage and restored work
+stays quarantined. Missing latest usage, action, child or deletion history cannot
+prove unused allowance, non-execution or stopped work. Unknown effects retain
+reservations and tombstones. Current membership, identity and original-owner
+permissions still require their own authenticated checks.
+
+The local Linux compatibility tests are component evidence. They do not establish
+the reference-host workload, sandbox or release gates, or promise a deadline for
+resuming uncertain external work.

@@ -99,5 +99,28 @@
     "passed": 1,
     "seconds": 7.87,
     "behavior": "Valid older signed segment snapshot cannot supersede current independent anchor; daemon/checkpoint deny without new genesis or anchor rewrite"
+  },
+  "diskLossDrill": {
+    "status": "passed existing quarantine implementation; component only",
+    "junit": "31-disk-loss-complete.xml",
+    "log": "31-disk-loss-complete.log",
+    "passed": 1,
+    "seconds": 13.74,
+    "controlRpoSeconds": 1.000512,
+    "readOnlyRtoSeconds": 8.030236,
+    "sourceDatabaseVolumeDestroyed": true,
+    "independentIntentSurvived": true,
+    "freshWorkEnabled": false,
+    "referenceHostQualified": false,
+    "preservedFixtureFailure": "31-disk-loss-fixture-reader-red.xml",
+    "fixtureCorrection": "Move source accounting charge from quarantine reader to original source transaction"
+  },
+  "sourceTerminalFailure": {
+    "status": "passed existing guard; no runtime change",
+    "junit": "31-source-terminal-fault-baseline.xml",
+    "log": "31-source-terminal-fault-baseline.log",
+    "passed": 1,
+    "seconds": 52.71,
+    "behavior": "Real SQL advisory gate proves independent intent before source commit; stopped custodian denies acknowledgement/lease; restart republishes same exact terminal without replaying original generation mutation"
   }
 }
