@@ -49,3 +49,13 @@ hash survive; one charge commits and a further fresh process replays without any
 additional quota charge. Separate parameterized authority fixtures prevent a new
 journal from replacing another case's enrolled profile. No production correction
 was needed for this characterization; it is not presented as a new red/green.
+
+Post-commit publication outage characterization also passes (one selected case,
+93.72s): pause custody while the real source SQL is gated, allow its charge and
+allocation/relay to commit, then observe the failed publication acknowledgement.
+A genuine provider's public claim is denied while terminal custody is pending;
+the source still holds the unknown reservation and cumulative charge. Restarting
+custody and retrying finishes the exact first transaction without another charge,
+after which the current-authority provider claim succeeds. Unknown acceptance
+remains unknown and held. No runtime correction was needed for this additional
+fault verification.
