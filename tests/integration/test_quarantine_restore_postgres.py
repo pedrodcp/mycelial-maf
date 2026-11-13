@@ -503,3 +503,203 @@ def test_wrong_signed_plaintext_digest_cannot_commit_quarantine(
             )
             == source_action
         )
+
+
+def test_lost_restore_reply_is_recovered_by_reader_only_status(
+    creation_inputs: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    """A new CLI process reads committed quarantine state without restore secrets."""
+    inputs = creation_inputs
+    e = inputs["environment"]
+    action, claim = uuid4(), uuid4()
+    with e.operator.begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE control.work_capacity SET pending=0,running=2,return_reserved=2 "
+                "WHERE singleton"
+            )
+        )
+        connection.execute(
+            text(
+                "INSERT INTO control.broker_actions(action_id,job_id,task_id,operation_id,"
+                "generation,action_key_sha256,request_sha256,body_sha256,claim_id,"
+                "claimed_at,state) VALUES(:action,:job,:task,:operation,1,:digest,:digest,"
+                ":digest,:claim,clock_timestamp(),'uncertain')"
+            ),
+            {
+                "action": action,
+                "job": uuid4(),
+                "task": uuid4(),
+                "operation": uuid4(),
+                "digest": hashlib.sha256(b"lost-restore-reply").hexdigest(),
+                "claim": claim,
+            },
+        )
+    backup = inputs["settings"].model_copy(
+        update={
+            "configuration_database": inputs["exporter"],
+            "configuration_retention_seconds": e.settings.configuration_retention_seconds,
+        }
+    )
+    with StreamingSnapshot(
+        inputs["exporter"],
+        configuration_seconds=e.settings.configuration_retention_seconds,
+        lock_file=inputs["lock_file"],
+    ) as snapshot:
+        created = create_backup(
+            snapshot,
+            backup,
+            age_binary=inputs["age"],
+            recipients=(inputs["recipient"],),
+            signing_key_file=inputs["signing_key"],
+            signing_key_id="creation-owner-2026",
+        )
+    backup_id = UUID(created["backupId"])
+    suffix = "restore_lost_" + uuid4().hex[:10]
+    reader_password = tmp_path / "lost-reader.password"
+    writer_password = tmp_path / "lost-writer.password"
+    write_private(reader_password, secrets.token_urlsafe(32))
+    write_private(writer_password, secrets.token_urlsafe(32))
+    reader = e.settings.database.model_copy(
+        update={"name": suffix, "role": f"reader_{suffix}", "password_file": str(reader_password)}
+    )
+    writer = reader.model_copy(
+        update={"role": f"writer_{suffix}", "password_file": str(writer_password)}
+    )
+    provision_database(e.fixture.operator_settings(), reader, writer)
+    marker = tmp_path / "lost-restore-target.json"
+    config = tmp_path / "lost-restore.toml"
+    lines = [
+        "version = 1",
+        'mode = "quarantine"',
+        f"age_binary = {json.dumps(str(inputs['age']))}",
+        f"identity_file = {json.dumps(str(inputs['identity']))}",
+        f"target_marker_file = {json.dumps(str(marker))}",
+        "",
+        "[backup]",
+    ]
+    backup_fields = backup.model_dump(exclude_none=True)
+    source_database = backup_fields.pop("configuration_database")
+    lines.extend(f"{key} = {json.dumps(value)}" for key, value in backup_fields.items())
+    for name, values in (
+        ("backup.configuration_database", source_database),
+        ("writer_database", writer.model_dump()),
+        ("reader_database", reader.model_dump()),
+    ):
+        lines.extend(["", f"[{name}]"])
+        lines.extend(f"{key} = {json.dumps(value)}" for key, value in values.items())
+    write_private(config, "\n".join(lines) + "\n")
+    restored = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "mycelial",
+            "backup",
+            "restore",
+            "--quarantine",
+            "--config",
+            str(config),
+            "--backup-id",
+            str(backup_id),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert restored.returncode == 0, restored.stderr
+    database = create_pool(reader, 1, control=False)
+    try:
+        with database.begin() as connection:
+            committed = dict(
+                connection.execute(
+                    text(
+                        "SELECT restore_id::text,backup_id::text,imported_records,"
+                        "configuration_bodies_unavailable FROM quarantine.metadata WHERE singleton"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        hidden_archive = inputs["directory"].with_name("backups.unavailable")
+        hidden_identity = inputs["identity"].with_name("recipient.unavailable")
+        hidden_writer = writer_password.with_suffix(".unavailable")
+        inputs["directory"].rename(hidden_archive)
+        inputs["identity"].rename(hidden_identity)
+        writer_password.rename(hidden_writer)
+        try:
+            status = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "mycelial",
+                    "backup",
+                    "restore-status",
+                    "--config",
+                    str(config),
+                ],
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=30,
+            )
+            assert status.returncode == 0, status.stderr
+            report = json.loads(status.stdout)
+            assert report == {
+                "restoreId": committed["restore_id"],
+                "backupId": str(backup_id),
+                "authorityRef": {"kind": "agent", "id": e.settings.instance_id},
+                "state": "quarantined",
+                "ready": False,
+                "dispatchAllowed": False,
+                "egressAllowed": False,
+                "importedRecords": committed["imported_records"],
+                "configurationBodiesUnavailable": committed["configuration_bodies_unavailable"],
+                "payloadsUnavailable": True,
+                "missingEvidenceScopes": [
+                    "deletion",
+                    "revocation",
+                    "fencing",
+                    "accounting",
+                    "action",
+                    "child",
+                    "session",
+                    "delivery",
+                ],
+            }
+            assert committed["backup_id"] == str(backup_id)
+            with database.begin() as connection:
+                capacity = connection.execute(
+                    text(
+                        "SELECT record FROM quarantine.control_records WHERE family='work_capacity'"
+                    )
+                ).scalar_one()
+                actions = (
+                    connection.execute(
+                        text(
+                            "SELECT record FROM quarantine.control_records "
+                            "WHERE family='broker_actions'"
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            assert capacity == {
+                "singleton": True,
+                "pending": 0,
+                "running": 2,
+                "return_reserved": 2,
+                "revision": 1,
+            }
+            preserved = next(row for row in actions if row["action_id"] == str(action))
+            assert preserved["claim_id"] == str(claim) and preserved["state"] == "uncertain"
+            # Status observes durable quarantine only; a lost reply grants no
+            # execution authority and cannot release an unresolved reservation.
+        finally:
+            hidden_archive.rename(inputs["directory"])
+            hidden_identity.rename(inputs["identity"])
+            hidden_writer.rename(writer_password)
+    finally:
+        database.dispose()

@@ -438,6 +438,41 @@ def restore_backup(settings: RestoreSettings, backup_id: UUID) -> dict[str, Any]
             engine.dispose()
 
 
+def restore_status(settings: RestoreSettings) -> dict[str, Any]:
+    """Recover a committed import report using only the protected reader identity.
+
+    A published marker alone is an intent, never proof of a committed import or
+    rollback. Missing or mismatched target metadata therefore fails closed. No
+    retry, schema creation, authority activation or capacity release happens here.
+    """
+    settings = _validated(settings)
+    engine = None
+    try:
+        marker = _Marker.model_validate(
+            decode_body(_read_file(Path(settings.target_marker_file), 16384, private=True))
+        )
+        if marker.targetSha256 != _target_digest(settings):
+            raise ServiceFault("restore_target_mismatch", 403)
+        engine = create_pool(settings.reader_database, 1, control=False)
+        with engine.begin() as connection:
+            connection.execute(text("SET LOCAL search_path=pg_catalog"))
+            _role(connection, settings.reader_database, owner=False)
+            metadata = _metadata(connection)
+            if (
+                metadata.restore_id != marker.restoreId
+                or metadata.backup_id != marker.backupId
+                or metadata.authority_kind != settings.backup.authority_kind
+                or metadata.authority_id != settings.backup.authority_id
+            ):
+                raise ServiceFault("restore_target_mismatch", 403)
+            return _report(metadata)
+    except SQLAlchemyError, OSError, ValueError, TypeError, ValidationError:
+        raise ServiceFault("restore_status_unavailable") from None
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+
 def inspect_restore(
     settings: RestoreSettings, family: str, *, limit: int = 25, cursor: str | None = None
 ) -> dict[str, Any]:
