@@ -376,8 +376,16 @@ class AllocationStore:
         validate_record("AllocationRequest", body)
         binding = body["binding"]
         self._binding(binding)
+        from mycelial.services.recovery_accounting import (
+            AllocationCapture,
+            require_accounting_profile,
+        )
+
+        if self.store.settings.recovery_journal_profile is not None:
+            return AllocationCapture(self).allocate(identity, binding)
         with self.store.pools.ordinary.begin() as connection:
             self._peer(connection, identity, "peer:budget:allocate", binding["requesterAgentId"])
+            require_accounting_profile(self.store, connection)
         permits = self._members(binding)
         parent_state = self._parent(binding)
         goal = UUID(binding["rootGoalRef"]["goalId"])
@@ -389,6 +397,7 @@ class AllocationStore:
                     connection, identity, "peer:budget:allocate", binding["requesterAgentId"]
                 )
                 self._current(connection, permits)
+                require_accounting_profile(self.store, connection)
                 row = self.goals.load(connection, goal)
                 self.goals.advance(connection, row)
                 digest = hashlib.sha256(rfc8785.dumps(binding)).hexdigest()
@@ -498,12 +507,15 @@ class AllocationStore:
 
     def claim(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Claim at the original authority without fabricating provider acceptance."""
+        from mycelial.services.recovery_accounting import require_allocation_publication
+
         body = decode_body(content)
         validate_record("AllocationClaim", body)
         binding = body["binding"]
         self._binding(binding)
         with self.store.pools.ordinary.begin() as connection:
             self._peer(connection, identity, "peer:budget:claim", binding["recipientAgentId"])
+            require_allocation_publication(self.store, connection, UUID(body["allocationId"]))
             existing = self._load(connection, UUID(body["allocationId"]))
             if existing["record"]["binding"] != binding:
                 raise ServiceFault("conflict", 409)
@@ -513,6 +525,7 @@ class AllocationStore:
             with self.store.pools.ordinary.begin() as connection:
                 self._peer(connection, identity, "peer:budget:claim", binding["recipientAgentId"])
                 self._current(connection, permits)
+                require_allocation_publication(self.store, connection, UUID(body["allocationId"]))
                 row = self._load(connection, UUID(body["allocationId"]))
                 record = row["record"]
                 if record["binding"] != binding:
