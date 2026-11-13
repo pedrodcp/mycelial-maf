@@ -31,7 +31,10 @@ MAX_SECONDS = 300
 MAX_DEPTH = 64
 MAX_ARRAY = 128
 MAX_BINDINGS = 65536
-SCHEMA_REVISION = "0033_network_backup_view"
+SUPPORTED_CATALOGS = {
+    "0033_network_backup_view": "control-v33",
+    "0034_recovery_capture": "control-v34",
+}
 _METADATA_COLUMNS = (
     "body_id",
     "name",
@@ -308,12 +311,14 @@ class ControlRecordReader:
         fields = _HEADER_FIELDS | ({"backupId"} if metadata.authority_kind == "network" else set())
         if not isinstance(row, dict) or set(row) != fields:
             raise _invalid()
-        if metadata.schema_revision != SCHEMA_REVISION or metadata.authority_kind not in {
+        if metadata.schema_revision not in SUPPORTED_CATALOGS or metadata.authority_kind not in {
             "agent",
             "network",
         }:
             raise ServiceFault("restore_schema_incompatible", 400)
-        if metadata.table_set_version != f"{metadata.authority_kind}-control-v33":
+        if metadata.table_set_version != (
+            f"{metadata.authority_kind}-{SUPPORTED_CATALOGS[metadata.schema_revision]}"
+        ):
             raise ServiceFault("restore_schema_incompatible", 400)
         expected = {
             "authorityRef": {"kind": metadata.authority_kind, "id": metadata.authority_id},

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="45.243" timestamp="2026-11-13T08:57:05.844965+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_capture_postgres" name="test_coordinator_acquire_requires_independent_intent_and_terminal_custody" time="44.974"><failure message="AssertionError: assert {'acquired': ...fenced': True} == {'error': 'jo...eneration': 0}&#10;  &#10;  Differing items:&#10;  {'generation': 1} != {'generation': 0}&#10;  Left contains 3 more items:&#10;  {'acquired': True,&#10;   'fenced': True,&#10;   'holder': '362d9f98-689a-4d46-97b6-b20ba6c69dbd'}...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_capture_postgres.py:57: in test_coordinator_acquire_requires_independent_intent_and_terminal_custody
+    assert denied == {"error": "journal_unavailable", "generation": 0}
+E   AssertionError: assert {'acquired': ...fenced': True} == {'error': 'jo...eneration': 0}
+E     
+E     Differing items:
+E     {'generation': 1} != {'generation': 0}
+E     Left contains 3 more items:
+E     {'acquired': True,
+E      'fenced': True,
+E      'holder': '362d9f98-689a-4d46-97b6-b20ba6c69dbd'}...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

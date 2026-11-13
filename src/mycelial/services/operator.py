@@ -280,6 +280,9 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT SELECT,INSERT,UPDATE ON control.inbox,control.outbox,"
         f"control.delivery_publishers TO {role}",
         f"GRANT SELECT,UPDATE ON control.delivery_usage,control.coordinator TO {role}",
+        "GRANT SELECT,INSERT ON control.recovery_capture_enrollment,"
+        f"control.recovery_journal_outbox TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_journal_outbox TO {role}",
         f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
         f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",
