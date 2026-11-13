@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_recovery_retention_floor_postgres.py::test_original_floor_survives_later_policy_increase PASSED [ 33%]
+tests/integration/test_recovery_retention_floor_postgres.py::test_unpublished_floor_still_expires_and_cleans_with_older_runtime_profile PASSED [ 66%]
+tests/integration/test_restore_denials_postgres.py::test_current_revocation_applies_without_releasing_unknown_work PASSED [100%]
+
+-------- generated xml file: /tmp/31-floor-outage-and-denials-green.xml --------
+======================== 3 passed in 115.71s (0:01:55) =========================

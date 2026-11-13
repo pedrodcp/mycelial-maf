@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="67.741" timestamp="2026-11-13T11:50:44.830778+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_denials_postgres" name="test_current_revocation_applies_without_releasing_unknown_work" time="66.448"><failure message="AssertionError: current independently retained denials cannot be applied&#10;assert 'error' not in {'error': 'restore_denials_sdk_unavailable'}">tests/integration/test_restore_denials_postgres.py:163: in test_current_revocation_applies_without_releasing_unknown_work
+    assert "error" not in applied, (
+E   AssertionError: current independently retained denials cannot be applied
+E   assert 'error' not in {'error': 'restore_denials_sdk_unavailable'}</failure></testcase></testsuite></testsuites>

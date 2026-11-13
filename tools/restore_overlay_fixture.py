@@ -1,0 +1,161 @@
+"""Run the protected quarantine overlay SDK with only target and reader credentials."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from mycelial.services.restore_quarantine import RestoreSettings
+from tools.recovery_journal_fixture import PRODUCER_UID, READER_UID, RecoveryJournalFixture
+
+_SETUP = """
+import json,os,sys
+root=sys.argv[1]
+for name,value in json.load(sys.stdin).items():
+    with open(root+'/'+name,'x',encoding='utf-8') as target:
+        target.write(value)
+    os.chmod(root+'/'+name,0o600)
+    os.chown(root+'/'+name,10004,10004)
+os.chown(root,10004,10004)
+os.chmod(root,0o700)
+"""
+_CALL = """
+import json,sys
+from pathlib import Path
+from mycelial.services.restore_quarantine import RestoreSettings
+from mycelial.services.settings import ServiceFault
+settings=RestoreSettings.model_validate(json.loads(Path(sys.argv[1]).read_text()))
+try:
+    from mycelial.services.restore_denials import (
+        apply_restore_denials,inspect_effective_restore,inspect_restore_denials)
+except ImportError:
+    print(json.dumps({'error':'restore_denials_sdk_unavailable'}))
+    raise SystemExit(7)
+try:
+    result=apply_restore_denials(settings,journal_profile=Path('/reader/profile.json'))
+    print(json.dumps({'application':result,
+        'jobs':inspect_effective_restore(settings,'worker_jobs'),
+        'coordinator':inspect_effective_restore(settings,'coordinator'),
+        'capacity':inspect_effective_restore(settings,'work_capacity'),
+        'denials':inspect_restore_denials(settings)}))
+except ServiceFault as error:
+    print(json.dumps({'error':error.code,'status':error.status}))
+    raise SystemExit(7)
+"""
+
+
+@dataclass(frozen=True)
+class RestoreOverlayClient:
+    """Own only a protected target profile; no source DB or backup signing key."""
+
+    journal: RecoveryJournalFixture
+    volume: str
+    root: Path
+
+    def apply(self) -> dict[str, Any]:
+        """Requery independent custody from a genuine newly started reader process."""
+        result = self.journal._run(
+            "run",
+            "--rm",
+            "--interactive",
+            "--pull",
+            "never",
+            "--network",
+            "host",
+            "--read-only",
+            "--user",
+            f"{READER_UID}:{PRODUCER_UID}",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges",
+            "--memory",
+            "256m",
+            "--cpus",
+            "1",
+            "--pids-limit",
+            "64",
+            "--volume",
+            f"{self.volume}:{self.root}:ro",
+            "--volume",
+            f"{self.journal.volumes[2]}:/socket:ro",
+            "--volume",
+            f"{self.journal.volumes[4]}:/reader:ro",
+            "--entrypoint",
+            "python",
+            self.journal.image,
+            "-I",
+            "-c",
+            _CALL,
+            str(self.root / "overlay-settings.json"),
+            check=False,
+        )
+        if result.returncode not in {0, 7} or len(result.stdout.encode()) > 1048576:
+            raise RuntimeError("restore_overlay_fixture_call_failed")
+        value = json.loads(result.stdout)
+        if not isinstance(value, dict):
+            raise RuntimeError("restore_overlay_fixture_invalid_response")
+        return value
+
+
+@contextmanager
+def overlay_client(
+    journal: RecoveryJournalFixture, settings: RestoreSettings, root: Path
+) -> Iterator[RestoreOverlayClient]:
+    """Preserve marker-bound paths while copying only target credentials into custody.
+
+    The same absolute paths are mounted in the new process, so this fixture never
+    recomputes or substitutes the restore marker's target binding. Backup objects,
+    backup signing/decryption keys and source credentials are not copied.
+    """
+    paths = (
+        settings.target_marker_file,
+        settings.writer_database.password_file,
+        settings.reader_database.password_file,
+        settings.writer_database.ca_file,
+    )
+    if any(Path(path).parent != root for path in paths):
+        raise ValueError("overlay_fixture_flat_target_paths_required")
+    values = {Path(path).name: Path(path).read_text() for path in paths}
+    values["overlay-settings.json"] = settings.model_dump_json()
+    volume = "mycelial-restore-overlay-" + uuid4().hex
+    journal._run("volume", "create", volume)
+    try:
+        journal._run(
+            "run",
+            "--rm",
+            "--interactive",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--read-only",
+            "--user",
+            "0:0",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "CHOWN",
+            "--cap-add",
+            "FOWNER",
+            "--security-opt",
+            "no-new-privileges",
+            "--volume",
+            f"{volume}:{root}",
+            "--entrypoint",
+            "python",
+            journal.image,
+            "-I",
+            "-c",
+            _SETUP,
+            str(root),
+            content=json.dumps(values),
+        )
+        yield RestoreOverlayClient(journal, volume, root)
+    finally:
+        journal._run("volume", "rm", volume, check=False)

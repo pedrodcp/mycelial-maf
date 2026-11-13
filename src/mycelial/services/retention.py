@@ -245,16 +245,18 @@ class RetentionStore:
             and operator_configuration is not None
             and local_configuration >= operator_configuration
         )
-        return configuration_matches and (
-            row["input_seconds"],
-            row["result_seconds"],
-            row["knowledge_seconds"],
-            row["history_seconds"],
-        ) == (
-            settings.input_retention_seconds,
-            settings.result_retention_seconds,
-            settings.knowledge_retention_seconds,
-            settings.history_retention_seconds,
+        # A stricter committed DB ceiling already applies to retained content.
+        # An older, longer runtime profile must not block its mandatory cleanup,
+        # including when independent custody is unavailable. A shorter file still
+        # needs privileged synchronization to persist its floor before removal.
+        return configuration_matches and all(
+            row[column] <= getattr(settings, setting)
+            for column, setting in (
+                ("input_seconds", "input_retention_seconds"),
+                ("result_seconds", "result_retention_seconds"),
+                ("knowledge_seconds", "knowledge_retention_seconds"),
+                ("history_seconds", "history_retention_seconds"),
+            )
         )
 
     def _observe(
