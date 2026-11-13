@@ -72,8 +72,24 @@ A subsequent cleanup poll recomputes health after successful publication.
 
 An obligation reconstructed after removal is evidence from retained authoritative
 bounds and an actual SQL removal proof. It does not prove that independent
-intent existed before removal. First-collection and other owning write capture
-remain pending; this observation slice grants no completeness coverage. Once enrolled, removing or substituting the
-producer profile is an explicit capture failure. This SDK slice does not establish
+intent existed before removal. This observation slice grants no completeness
+coverage. Once enrolled, removing or substituting the producer profile is an
+explicit capture failure. This SDK slice does not establish
 capture coverage for other deletion paths or content families. Journal checkpoints
 continue advertising empty coverage and restored work remains quarantined.
+
+## First-original collection capture
+
+With a configured recovery producer, original-content registration independently
+reserves its first collection plan before committing payload SQL. Retrying the
+same owner, content, classification, content class, consent and absolute deadline
+recovers the first plan. It preserves the first clocks, policy revisions and
+metadata digest; retrying cannot extend retention. A changed binding conflicts.
+
+The source rechecks current owner, policy and pinned producer after custody I/O.
+Content remains unavailable until its committed plan has a matching independent
+terminal receipt. Enrollment survives rollback of the content transaction, so
+omitting the producer profile after a crash cannot silently bypass capture.
+The expiry publisher reuses an exact verified completed obligation and separately
+records observed removal. Legacy, derived, task and file collection and policy
+floor capture still need their own evidence; this slice grants no completeness.
