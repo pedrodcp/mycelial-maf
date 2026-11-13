@@ -392,6 +392,65 @@ raise SystemExit(7)
             stop,
         )
 
+    def pause_custodian(self) -> None:
+        """SIGSTOP only this fixture daemon and observe the actual kernel stopped state."""
+        self._signal_custodian("SIGSTOP", stopped=True)
+
+    def resume_custodian(self) -> None:
+        """SIGCONT the owned daemon; never discard pending connections or custody bytes."""
+        self._signal_custodian("SIGCONT", stopped=False)
+
+    def custodian_is_stopped(self) -> bool:
+        """Observe this exact daemon's Linux state without resuming it."""
+        observe = """
+import sys
+pid=int(open('/custodian/server.pid',encoding='ascii').read())
+assert b'mycelial.services.recovery_journal_operator' in open(f'/proc/{pid}/cmdline','rb').read()
+state=next(line for line in open(f'/proc/{pid}/status') if line.startswith('State:')).split()[1]
+raise SystemExit(0 if state in ('T','t') else 7)
+"""
+        result = self._run(
+            "exec",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            observe,
+            check=False,
+        )
+        if result.returncode not in {0, 7}:
+            raise RuntimeError("journal_fixture_state_unavailable")
+        return result.returncode == 0
+
+    def _signal_custodian(self, name: str, *, stopped: bool) -> None:
+        control = """
+import os,signal,sys,time
+pid=int(open('/custodian/server.pid',encoding='ascii').read())
+assert b'mycelial.services.recovery_journal_operator' in open(f'/proc/{pid}/cmdline','rb').read()
+os.kill(pid,getattr(signal,sys.argv[1]))
+deadline=time.monotonic()+3
+while time.monotonic()<deadline:
+    state=next(line for line in open(f'/proc/{pid}/status') if line.startswith('State:')).split()[1]
+    if (state in ('T','t')) == (sys.argv[2]=='stopped'):
+        raise SystemExit(0)
+    time.sleep(.01)
+raise SystemExit(7)
+"""
+        self._run(
+            "exec",
+            "--user",
+            f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            control,
+            name,
+            "stopped" if stopped else "running",
+        )
+
     def restart_custodian(self) -> None:
         """Restart the same process identity without modifying custody or current anchors."""
         self.stop_custodian()

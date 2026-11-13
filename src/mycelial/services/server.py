@@ -274,6 +274,26 @@ async def _serve(
                         pass
 
             accepting.append(asyncio.create_task(observe_retention()))
+            if settings.recovery_journal_profile is not None:
+
+                async def publish_retention_evidence() -> None:
+                    # This fixed task is independent of observe_retention: slow
+                    # custody cannot delay its next batch of required cleanup.
+                    while not stopped.is_set():
+                        try:
+                            await applications[0].capacity.run(
+                                retention.publish_recovery, control=False
+                            )
+                        except ServiceFault:
+                            # Durable SQL proofs and local failure status remain
+                            # available for bounded, idempotent publication retry.
+                            pass
+                        try:
+                            await asyncio.wait_for(stopped.wait(), timeout=1)
+                        except TimeoutError:
+                            pass
+
+                accepting.append(asyncio.create_task(publish_retention_evidence()))
         if workers is not None:
 
             async def execute_work() -> None:

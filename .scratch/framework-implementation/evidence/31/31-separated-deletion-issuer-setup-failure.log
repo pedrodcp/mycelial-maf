@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[online] PASSED [ 33%]
+tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[custody-outage] PASSED [ 66%]
+tests/integration/test_recovery_deletion_postgres.py::test_stopped_custodian_cannot_delay_required_inline_payload_removal FAILED [100%]
+
+=================================== FAILURES ===================================
+_____ test_stopped_custodian_cannot_delay_required_inline_payload_removal ______
+tests/integration/test_recovery_deletion_postgres.py:257: in test_stopped_custodian_cannot_delay_required_inline_payload_removal
+    fixture = ServiceFixture.start()
+              ^^^^^^^^^^^^^^^^^^^^^^
+tools/identity_fixture.py:260: in start
+    raise RuntimeError("identity_fixture_start_failed") from None
+E   RuntimeError: identity_fixture_start_failed
+-------- generated xml file: /tmp/31-separated-deletion-regression.xml ---------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_deletion_postgres.py::test_stopped_custodian_cannot_delay_required_inline_payload_removal
+=================== 1 failed, 2 passed in 362.92s (0:06:02) ====================

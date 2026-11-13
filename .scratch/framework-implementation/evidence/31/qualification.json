@@ -173,5 +173,67 @@
     "redLog": "31-operator-revocation-red.log",
     "seconds": 4.67,
     "redReason": "Existing real revoke_identity SDK rejects recovery_journal_profile keyword before mutation"
+  },
+  "continuationAdoption": {
+    "candidate": "59e1571",
+    "operatorSlice": "527c1e6",
+    "retryAndReaderCorrection": "e54e3f5",
+    "latestHardening": "59e1571",
+    "originalPendingState": "Preserved reversible git stash and private patch/untracked/evidence backups; superseded source not reapplied",
+    "nativeChecks": {
+      "ruff": "passed",
+      "formatFiles": 312,
+      "mypyFiles": 312,
+      "cataloguePassed": 1,
+      "catalogueSeconds": 2.22,
+      "catalogueJunit": "31-59e1571-native-catalog.xml"
+    },
+    "preHardeningCohort": {
+      "passed": 10,
+      "seconds": 398.23,
+      "junit": "31-pre-hardening-recovery-regressions.xml",
+      "log": "31-pre-hardening-recovery-regressions.log",
+      "limit": "Does not validate latest actual-DB authority/profile pin checks or omission extension"
+    },
+    "latestHardeningCases": {
+      "passed": 2,
+      "seconds": 170.52,
+      "junit": "31-59e1571-hardening-green.xml",
+      "log": "31-59e1571-hardening-green.log"
+    },
+    "independentDeletionReview": {
+      "standardsFindings": 0,
+      "specFindings": 1,
+      "worstSpecPriority": "P1",
+      "status": "resolved by independent cleanup/publication separation",
+      "report": "../../reviews/31-deletion-slice.md",
+      "correctionStandardsFindings": 0,
+      "correctionSpecFindings": 0
+    }
+  },
+  "localDiskPressure": {
+    "setupFailure": "31-reader-membership-disk-pressure-setup.xml",
+    "peakUsedPercent": 80,
+    "action": "Pruned only24 explicit old reclaimable unshared compatibility pip build-cache IDs from2026-11-12; no containers/images/volumes removed",
+    "script": "prune-obsolete-compatibility-cache.py",
+    "afterUsedPercent": 64,
+    "notCounted": "Setup failure and overlapping standalone deletion run are not feature red or qualification evidence"
+  },
+  "separatedDeletionPublication": {
+    "status": "passed; partial observations only, no completeness coverage",
+    "red": "31-stalled-custody-cleanup-red.xml",
+    "redLog": "31-stalled-custody-cleanup-red.log",
+    "redSeconds": 69.26,
+    "redReason": "Kernel-stopped custodian delayed actual payload removal and proof beyond two-second SDK-entry deadline",
+    "green": "31-separated-deletion-complete.xml",
+    "greenLog": "31-separated-deletion-complete.log",
+    "passed": 3,
+    "greenSeconds": 82.8,
+    "preservedSetupFailure": "31-separated-deletion-issuer-setup-failure.xml",
+    "setupResult": "Two cases passed; third failed before behavior while starting unused IdP",
+    "fixtureScope": "Real TLS PostgreSQL +trusted direct SDK principal +genuine Unix peer/key custody; production OIDC not qualified",
+    "checks": "Ruff/format/strict mypy six affected source/test/helper files passed",
+    "review": "../../reviews/31-deletion-slice.md",
+    "behavior": "No custody RPC in local cleanup; separate bounded publisher retries actual proof; post-removal reconstruction never claims pre-existing independent intent; coverage remains empty"
   }
 }
