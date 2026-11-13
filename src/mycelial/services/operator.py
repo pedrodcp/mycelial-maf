@@ -311,6 +311,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_accounting_outbox TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_allocation_closures TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_closures TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_allocation_claims TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_claims TO {role}",
         "REVOKE ALL ON control.recovery_retention_floor_enrollment,"
         f"control.recovery_retention_floor_operations FROM {role}",
         f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",

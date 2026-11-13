@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items / 3 deselected / 1 selected
+
+tests/integration/test_recovery_accounting_postgres.py::test_committed_issuance_denies_provider_claim_until_independent_publication[accounting-publication-outage] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_committed_issuance_denies_provider_claim_until_independent_publication[accounting-publication-outage] _
+tests/integration/test_recovery_accounting_postgres.py:811: in test_committed_issuance_denies_provider_claim_until_independent_publication
+    assert len(claim_commits) == 1, "missing unique independently committed provider claim"
+E   AssertionError: missing unique independently committed provider claim
+E   assert 0 == 1
+E    +  where 0 = len([])
+--------- generated xml file: /tmp/31-allocation-claim-capture-red.xml ---------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_accounting_postgres.py::test_committed_issuance_denies_provider_claim_until_independent_publication[accounting-publication-outage]
+================== 1 failed, 3 deselected in 75.47s (0:01:15) ==================

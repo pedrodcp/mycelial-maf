@@ -124,6 +124,24 @@ egress remain disabled for all scopes.
 
 ## Original retention floors
 
+## Captured request units and provider claims
+
+With an enrolled accounting producer, root goal-plan issuance retains its first
+allocation identity and clock independently before source SQL. Its cumulative
+charge and source relay commit together; independent terminal publication precedes
+acknowledgement. A definite, unchanged initial unclaimed unit can close after its
+acceptance window, with the closure published before reusing its outstanding slot.
+The spent unit and original identity remain retained.
+
+Provider claims likewise pin the first claim clock and exact record fingerprint,
+then publish their terminal before acknowledgement. A pending claim blocks fresh
+consumers; an exact retry reuses the original claim without a second charge.
+Finishing a historical publication after expiry grants no fresh admission.
+Unknown acceptance remains held. Legacy/changed records and other accounting
+transitions need their own complete evidence; no source coverage is granted here.
+
+## Original retention floors
+
 The separately privileged operator SDK `operator.reconfigure_retention(...)`
 accepts a stable operation UUID and a dedicated deletion-scoped journal producer.
 It binds all five proposed periods and the actual authority/owner, independently

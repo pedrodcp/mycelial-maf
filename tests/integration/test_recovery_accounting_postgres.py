@@ -799,6 +799,78 @@ def test_committed_issuance_denies_provider_claim_until_independent_publication(
                     is True
                 )
             final = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            claim_commits = [
+                entry["record"]
+                for entry in final
+                if entry["record"]["phase"] == "commit"
+                and entry["record"]["data"].get("kind") == "allocation_claimed"
+                and entry["record"]["data"]["allocationId"] == plan["allocationId"]
+            ]
+            # First new-evidence assertion: the current provider claim succeeds
+            # locally but has no independently committed claim transition.
+            assert len(claim_commits) == 1, "missing unique independently committed provider claim"
+            claim_commit = claim_commits[0]
+            claim_capsule = claim_commit["data"]
+            assert claim_commit["scopes"] == ["accounting"]
+            assert claim_commit["entities"] == [
+                {"family": "goals", "id": str(goal_id)},
+                {"family": "request_allocations", "id": plan["allocationId"]},
+            ]
+            assert claim_capsule["goalId"] == str(goal_id)
+            assert claim_capsule["allocationId"] == plan["allocationId"]
+            assert (
+                claim_capsule["bindingSha256"] == hashlib.sha256(rfc8785.dumps(binding)).hexdigest()
+            )
+            assert claim_capsule["claimedByAgentId"] == binding["recipientAgentId"]
+            assert claim_capsule["claimedAt"] == claimed["allocation"]["claimedAt"]
+            assert claim_capsule["reservationHeld"] is True
+            assert claim_capsule["unitsCharged"] == claim_capsule["minimumRequestsUsed"] == 1
+            claim_intents = [
+                entry
+                for entry in final
+                if entry["record"]["phase"] == "intent"
+                and entry["record"]["transactionId"] == claim_commit["transactionId"]
+            ]
+            assert len(claim_intents) == 1
+            claim_intent = claim_intents[0]["record"]
+            assert claim_intent["sequence"] < claim_commit["sequence"]
+            assert claim_intent["scopes"] == claim_commit["scopes"]
+            assert claim_intent["entities"] == claim_commit["entities"]
+            assert claim_intent["bindingSha256"] == claim_commit["bindingSha256"]
+            assert claim_capsule["intentHash"] == claim_intents[0]["recordHash"]
+            assert claim_intent["data"]["kind"] == "allocation_claim_planned"
+            assert claim_intent["data"]["claim"] == {**claim_capsule, "intentHash": "0" * 64}
+            with operator.begin() as connection:
+                claim_charged = tuple(
+                    connection.execute(
+                        text(
+                            "SELECT control_bytes,payload_bytes FROM control.storage_usage "
+                            "WHERE singleton"
+                        )
+                    ).one()
+                )
+            journal.restart_custodian()
+            retried_claim = allocate_as_producer(
+                journal, source_volume, network_volume, claim_request
+            )
+            assert "error" not in retried_claim
+            assert retried_claim["allocation"] == claimed["allocation"]
+            assert retried_claim["allocation"]["claimedAt"] == claim_capsule["claimedAt"]
+            assert retried_claim["goal"]["workBudget"]["requestsUsed"] == 1
+            assert retried_claim["outstanding"] == 1
+            with operator.begin() as connection:
+                assert (
+                    tuple(
+                        connection.execute(
+                            text(
+                                "SELECT control_bytes,payload_bytes FROM control.storage_usage "
+                                "WHERE singleton"
+                            )
+                        ).one()
+                    )
+                    == claim_charged
+                )
+            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == final
             captured = [
                 entry["record"]
                 for entry in final
