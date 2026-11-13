@@ -248,3 +248,69 @@ def test_full_custodian_preserves_reserved_terminal_capacity_across_restart(
         assert checkpoint["coverageScopes"] == []
         assert checkpoint["baselineHash"] is None
         assert checkpoint["stateRoot"] is None
+
+
+def test_current_anchor_rejects_valid_older_signed_segments_after_operator_rollback(
+    journal: RecoveryJournalFixture,
+) -> None:
+    """A valid old signed prefix cannot replace the independently anchored current head."""
+    from mycelial.services.recovery_journal import EntityRef, FenceCapsule, IntentRequest
+
+    journal.start_custodian()
+    assert journal.cannot_read_custody(role="producer")
+    assert journal.cannot_read_custody(role="reader")
+    checkpoints: list[dict[str, Any]] = []
+    older_segments: dict[str, str] | None = None
+    for generation in range(2):
+        transition: dict[str, Any] = {
+            "kind": "coordinator_fenced",
+            "beforeGeneration": generation,
+            "afterGeneration": generation + 1,
+            "holderId": str(uuid4()),
+        }
+        request = IntentRequest(
+            transactionId=str(uuid4()),
+            bindingSha256=hashlib.sha256(rfc8785.dumps(transition)).hexdigest(),
+            scopes=["fencing"],
+            entities=[EntityRef(family="coordinator", id=journal.authority_id)],
+        ).model_dump(mode="json", by_alias=True)
+        receipt = journal.sdk("reserve", request=request)
+        assert receipt["phase"] == "intent"
+        capsule = FenceCapsule(intentHash=receipt["recordHash"], **transition).model_dump(
+            mode="json", by_alias=True
+        )
+        committed = journal.sdk("commit", receipt=receipt, capsule=capsule)
+        assert committed["phase"] == "commit"
+        checkpoint = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+        assert checkpoint["completeThrough"] == checkpoint["headSequence"] == committed["sequence"]
+        assert checkpoint["headHash"] == committed["recordHash"]
+        assert checkpoint["unresolvedCount"] == 0
+        assert checkpoint["coverageScopes"] == []
+        checkpoints.append(checkpoint)
+        if generation == 0:
+            older_segments = journal.snapshot_journal("segments")
+            assert older_segments
+    previous, current = checkpoints
+    assert current["headSequence"] > previous["headSequence"]
+    assert current["headHash"] != previous["headHash"]
+    assert current["checkpointRevision"] > previous["checkpointRevision"]
+    current_anchors = journal.snapshot_journal("anchors")
+    assert current_anchors
+    assert older_segments is not None
+    assert journal.snapshot_journal("segments") != older_segments
+    journal.stop_custodian()
+    # A privileged fixture-only disk fault copies opaque, genuinely signed old
+    # bytes. It neither changes signatures nor touches current independent anchors.
+    journal.rollback_segments(older_segments)
+    assert journal.snapshot_journal("segments") == older_segments
+    assert journal.snapshot_journal("anchors") == current_anchors
+    journal.start_must_fail()
+    assert journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32)) == {
+        "error": "journal_unavailable"
+    }
+    # Failed startup must not manufacture a new genesis, advance/roll back an
+    # anchor, truncate uncertainty or bless the older valid signatures as current.
+    assert journal.snapshot_journal("segments") == older_segments
+    assert journal.snapshot_journal("anchors") == current_anchors
+    assert journal.cannot_read_custody(role="producer")
+    assert journal.cannot_read_custody(role="reader")

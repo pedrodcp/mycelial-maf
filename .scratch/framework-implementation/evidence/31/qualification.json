@@ -91,5 +91,13 @@
     "greenSeconds": 48.71,
     "sourceSchema": "0034_recovery_capture",
     "behavior": "Unavailable custody denies source change; successful generation SQL plus relay commits before independent terminal and usable lease"
+  },
+  "journalRollback": {
+    "status": "passed existing guard; no runtime change",
+    "junit": "31-journal-rollback-baseline.xml",
+    "log": "31-journal-rollback-baseline.log",
+    "passed": 1,
+    "seconds": 7.87,
+    "behavior": "Valid older signed segment snapshot cannot supersede current independent anchor; daemon/checkpoint deny without new genesis or anchor rewrite"
   }
 }
