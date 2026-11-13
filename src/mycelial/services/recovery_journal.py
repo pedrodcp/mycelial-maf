@@ -248,7 +248,7 @@ class ClientProfile(JournalModel):
 class EntityRef(JournalModel):
     """Name a supported control entity, never a table or executable path."""
 
-    family: Literal["coordinator", "identity_revocations"]
+    family: Literal["coordinator", "identity_revocations", "registered_content"]
     id: Uuid
 
 
@@ -257,7 +257,7 @@ class IntentRequest(JournalModel):
 
     transactionId: TransactionId
     bindingSha256: Digest
-    scopes: list[Literal["fencing", "revocation"]] = Field(min_length=1, max_length=1)
+    scopes: list[Literal["fencing", "revocation", "deletion"]] = Field(min_length=1, max_length=1)
     entities: list[EntityRef] = Field(min_length=1, max_length=64)
 
     @model_validator(mode="after")
@@ -265,7 +265,13 @@ class IntentRequest(JournalModel):
         """Reject duplicate entity bindings and oversized reservation input."""
         if len({(e.family, e.id) for e in self.entities}) != len(self.entities):
             raise ValueError("journal_duplicate_entity")
-        family = "coordinator" if self.scopes == ["fencing"] else "identity_revocations"
+        family = {
+            "fencing": "coordinator",
+            "revocation": "identity_revocations",
+            "deletion": "registered_content",
+        }[self.scopes[0]]
+        if self.scopes == ["deletion"] and len(self.entities) != 1:
+            raise ValueError("journal_deletion_entity_required")
         if any(entity.family != family for entity in self.entities):
             raise ValueError("journal_scope_family_mismatch")
         if len(canonical(self)) > 32768:
@@ -315,6 +321,85 @@ class IdentityRevokedCapsule(JournalModel):
         return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
 
 
+def _utc_instant(value: str) -> datetime:
+    """Require explicit UTC retention evidence, never local or inferred clocks."""
+    instant = datetime.fromisoformat(value)
+    if instant.utcoffset() != timedelta(0):
+        raise ValueError("journal_utc_required")
+    return instant
+
+
+class DeletionObligationCapsule(JournalModel):
+    """Retain only exact content identity, ancestry and already-permitted clocks."""
+
+    kind: Literal["content_expiry_obligated"]
+    intentHash: Digest
+    contentId: Uuid
+    contentSha256: Digest
+    metadataSha256: Digest
+    contentClass: Literal["input", "result", "knowledge"]
+    collectedAt: str = Field(min_length=20, max_length=40)
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+    sourceIds: list[Uuid] = Field(max_length=63)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject extending lifetimes, duplicate ancestry or ambiguous clocks."""
+        collected = _utc_instant(self.collectedAt)
+        original = _utc_instant(self.originalDeleteBy)
+        effective = _utc_instant(self.effectiveDeleteBy)
+        if original <= collected or effective > original:
+            raise ValueError("journal_invalid_retention_bound")
+        if self.sourceIds != sorted(set(self.sourceIds)) or self.contentId in self.sourceIds:
+            raise ValueError("journal_invalid_retention_ancestry")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind minimal permitted metadata without exposing original content."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class DeletionRemovalCapsule(JournalModel):
+    """Observe local logical removal separately from its obligation or remote erasure."""
+
+    kind: Literal["content_local_removed"]
+    intentHash: Digest
+    contentId: Uuid
+    obligationBindingSha256: Digest
+    deleteBy: str = Field(min_length=20, max_length=40)
+    removedAt: str = Field(min_length=20, max_length=40)
+    payloadBytesReclaimed: SafeInt
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject expiry removal preceding the bound it purports to satisfy."""
+        if _utc_instant(self.removedAt) < _utc_instant(self.deleteBy):
+            raise ValueError("journal_invalid_removal_clock")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact observed proof and the independently recorded obligation."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+TransitionCapsule = (
+    FenceCapsule | IdentityRevokedCapsule | DeletionObligationCapsule | DeletionRemovalCapsule
+)
+CAPSULE_TYPES = (
+    FenceCapsule,
+    IdentityRevokedCapsule,
+    DeletionObligationCapsule,
+    DeletionRemovalCapsule,
+)
+CAPSULE_SCOPES = {
+    "coordinator_fenced": ("fencing", "coordinator"),
+    "identity_revoked": ("revocation", "identity_revocations"),
+    "content_expiry_obligated": ("deletion", "registered_content"),
+    "content_local_removed": ("deletion", "registered_content"),
+}
+
+
 class JournalRecord(JournalModel):
     """Chain a custody append to its verified producer and exact transaction."""
 
@@ -332,7 +417,7 @@ class JournalRecord(JournalModel):
     scopes: list[Scope] = Field(max_length=8)
     entities: list[EntityRef] = Field(max_length=64)
     bindingSha256: Digest
-    data: EpochOpenData | IntentRequest | FenceCapsule | IdentityRevokedCapsule
+    data: EpochOpenData | IntentRequest | TransitionCapsule
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -364,12 +449,13 @@ class JournalRecord(JournalModel):
         ):
             raise ValueError("journal_invalid_intent")
         elif self.phase == "commit":
-            if not isinstance(self.data, (FenceCapsule, IdentityRevokedCapsule)):
+            if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
-            scope = "fencing" if isinstance(self.data, FenceCapsule) else "revocation"
-            family = (
-                "coordinator" if isinstance(self.data, FenceCapsule) else "identity_revocations"
-            )
+            scope, family = CAPSULE_SCOPES[self.data.kind]
+            if isinstance(self.data, (DeletionObligationCapsule, DeletionRemovalCapsule)) and (
+                len(self.entities) != 1 or self.entities[0].id != self.data.contentId
+            ):
+                raise ValueError("journal_deletion_entity_mismatch")
             if (
                 self.scopes != [scope]
                 or not self.entities
@@ -522,7 +608,7 @@ class RpcRequest(JournalModel):
     operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
     intent: IntentRequest | None = None
     receipt: AppendReceipt | None = None
-    capsule: FenceCapsule | IdentityRevokedCapsule | None = None
+    capsule: TransitionCapsule | None = None
     transactionId: TransactionId | None = None
     challenge: Digest | None = None
     afterSequence: SafeInt | None = None
@@ -757,12 +843,15 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
         if isinstance(record.data, EpochOpenData):
             if record.sequence != 1 or record.bindingSha256 != digest(RECORD_DOMAIN, record.data):
                 raise ServiceFault("journal_identity_mismatch", 403)
-        elif isinstance(record.data, (FenceCapsule, IdentityRevokedCapsule)):
+        elif isinstance(record.data, CAPSULE_TYPES):
             if record.data.transition_binding() != record.bindingSha256:
                 raise ServiceFault("journal_identity_mismatch", 403)
         if record.phase != "epoch_open" and (
             not record.entities
-            or any(entity.id != profile.authorityRef.id for entity in record.entities)
+            or any(
+                entity.family != "registered_content" and entity.id != profile.authorityRef.id
+                for entity in record.entities
+            )
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
 
@@ -908,16 +997,12 @@ class JournalClient:
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 
-    def commit_intent(
-        self, receipt: AppendReceipt, capsule: FenceCapsule | IdentityRevokedCapsule
-    ) -> AppendReceipt:
+    def commit_intent(self, receipt: AppendReceipt, capsule: TransitionCapsule) -> AppendReceipt:
         """Publish typed terminal evidence before dependent success or external effects."""
         receipt = AppendReceipt.model_validate(receipt.model_dump())
-        capsule = (
-            FenceCapsule.model_validate(capsule.model_dump())
-            if isinstance(capsule, FenceCapsule)
-            else IdentityRevokedCapsule.model_validate(capsule.model_dump())
-        )
+        if not isinstance(capsule, CAPSULE_TYPES):
+            raise ServiceFault("journal_invalid_request", 400)
+        capsule = type(capsule).model_validate(capsule.model_dump())
         result = self._rpc("commit", receipt=receipt.model_dump(), capsule=capsule.model_dump())
         if (
             not isinstance(result, AppendReceipt)

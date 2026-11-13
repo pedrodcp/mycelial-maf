@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import rfc8785
+from pydantic import ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -396,6 +397,35 @@ class RetentionStore:
         return cleaned, failures
 
     def poll(self) -> dict[str, Any]:
+        """Keep expiry cleanup effective while independent evidence retries remain visible."""
+        from mycelial.services.recovery_deletion import DeletionCapture
+
+        capture = DeletionCapture(self.store)
+        capture_failed = False
+        try:
+            capture.prepare()
+        except ServiceFault, SQLAlchemyError, ValidationError:
+            capture_failed = True
+        # Required deletion and existing access-denial clocks never wait for an
+        # unavailable custodian. An actual SQL proof is needed before completion.
+        result = self._poll_local()
+        try:
+            capture.complete()
+        except ServiceFault, SQLAlchemyError, ValidationError:
+            capture_failed = True
+        if capture_failed:
+            with self.store.pools.ordinary.begin() as connection:
+                self.goals.lock(connection)
+                connection.execute(
+                    text(
+                        "UPDATE control.retention_health SET state='cleanup_failed',"
+                        "failures=greatest(failures,1) WHERE singleton"
+                    )
+                )
+            raise ServiceFault("journal_capture_pending")
+        return result
+
+    def _poll_local(self) -> dict[str, Any]:
         """Clean a fixed batch and retain independent no-replay and removal evidence."""
         try:
             with self.store.pools.ordinary.begin() as connection:

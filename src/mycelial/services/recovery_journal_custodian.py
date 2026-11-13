@@ -23,6 +23,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mycelial.services.recovery_journal import (
+    CAPSULE_TYPES,
     CHECKPOINT_DOMAIN,
     CHECKPOINT_RESERVE,
     MAX_FRAME,
@@ -37,8 +38,6 @@ from mycelial.services.recovery_journal import (
     CustodianSettings,
     EpochOpenData,
     ErrorCode,
-    FenceCapsule,
-    IdentityRevokedCapsule,
     IntentRequest,
     JournalCheckpoint,
     JournalRecord,
@@ -51,6 +50,7 @@ from mycelial.services.recovery_journal import (
     SignedRequest,
     SourceRegistration,
     TransactionState,
+    TransitionCapsule,
     canonical,
     digest,
     peer_credentials,
@@ -397,9 +397,7 @@ class JournalCustodian:
             ):
                 raise ServiceFault("journal_unavailable")
             return
-        if record.phase != "commit" or not isinstance(
-            record.data, (FenceCapsule, IdentityRevokedCapsule)
-        ):
+        if record.phase != "commit" or not isinstance(record.data, CAPSULE_TYPES):
             raise ServiceFault("journal_unavailable")
         transaction = ledger.transactions.get(record.transactionId)
         if transaction is None or transaction.terminal is not None:
@@ -689,12 +687,12 @@ class JournalCustodian:
         self,
         ledger: _Ledger,
         request: RpcRequest,
-        data: IntentRequest | FenceCapsule | IdentityRevokedCapsule,
+        data: IntentRequest | TransitionCapsule,
     ) -> JournalRecord:
         if ledger.anchor.headSequence >= MAX_SAFE:
             raise ServiceFault("journal_capacity_exceeded")
         intent = data if isinstance(data, IntentRequest) else request.intent
-        if isinstance(data, (FenceCapsule, IdentityRevokedCapsule)):
+        if isinstance(data, CAPSULE_TYPES):
             if request.receipt is None:
                 raise ServiceFault("journal_invalid_request", 400)
             transaction = ledger.transactions[request.receipt.transactionId]
@@ -762,7 +760,8 @@ class JournalCustodian:
         if request.operation == "reserve":
             intent = request.intent
             if intent is None or any(
-                entity.id != request.authorityRef.id for entity in intent.entities
+                entity.family != "registered_content" and entity.id != request.authorityRef.id
+                for entity in intent.entities
             ):
                 raise ServiceFault("journal_invalid_request", 400)
             if any(scope not in source.scopes for scope in intent.scopes):
