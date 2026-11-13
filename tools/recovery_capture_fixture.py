@@ -30,7 +30,7 @@ os.chown('/source',10001,10001)
 os.chmod('/source',0o700)
 """
 _ACQUIRE = """
-import json
+import json, sys
 from pathlib import Path
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
@@ -40,6 +40,12 @@ from mycelial.services.store import ControlStore
 settings = ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings = settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json'})
 pools = DatabasePools(settings.database,settings.kind)
+if sys.argv[1] == 'gated':
+    # Real PG fault gate needs a bounded interval exceeding normal lock timeouts.
+    with pools.ordinary.connect() as connection:
+        connection.exec_driver_sql("SET SESSION lock_timeout='15s'")
+        connection.exec_driver_sql("SET SESSION statement_timeout='20s'")
+        connection.commit()
 coordinator = DeliveryCoordinator(
     DeliveryStore(ControlStore(pools,settings)),compatibility_only=True
 )
@@ -106,7 +112,9 @@ def source_profile(journal: RecoveryJournalFixture, settings: ServiceSettings) -
         journal._run("volume", "rm", volume, check=False)
 
 
-def acquire_as_producer(journal: RecoveryJournalFixture, volume: str) -> dict[str, Any]:
+def acquire_as_producer(
+    journal: RecoveryJournalFixture, volume: str, *, gated: bool = False
+) -> dict[str, Any]:
     """Call the real owning SDK with independent UID and exact protected profile."""
     named = dict(
         zip(
@@ -147,6 +155,7 @@ def acquire_as_producer(journal: RecoveryJournalFixture, volume: str) -> dict[st
         "-I",
         "-c",
         _ACQUIRE,
+        "gated" if gated else "normal",
     )
     if len(result.stdout.encode()) > 65536:
         raise RuntimeError("capture_fixture_response_limit")
