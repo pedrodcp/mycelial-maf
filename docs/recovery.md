@@ -105,6 +105,22 @@ Payload, lineage and relay commit together, and terminal custody precedes a
 readable result. New-recipient permission still requires its original-owner flow.
 Task, file and transitive-source variants remain uncovered.
 
+## First owner-original files
+
+An enrolled file producer pins the first owner-original plan independently before
+staging SQL or copying bytes. Staging and its bounded relay commit together;
+checksum verification, file fsync and durable publication precede the atomic
+availability/completion transaction. Only its independently durable terminal
+permits acknowledgement and content reads. A receiving reservation alone never
+attests availability.
+
+If publication fails after availability commits, retain the file, physical quota
+and immutable completion for exact retry. Mandatory expiry cleanup continues
+without custody RPCs. The completion survives payload removal and may finish
+historical publication later; that grants no current read or recreated copy.
+File floors/removal capture and broader provenance families remain incomplete.
+No source completeness or fresh restored authority is granted by this slice.
+
 ## Current denials in quarantine
 
 The protected operator SDK applies current independent evidence with

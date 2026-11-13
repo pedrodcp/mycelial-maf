@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, BinaryIO, cast
+from typing import TYPE_CHECKING, Any, BinaryIO, cast
 from uuid import UUID, uuid4
 
 import rfc8785
@@ -27,6 +27,10 @@ from mycelial.services.origins import ORIGIN_METADATA_BYTES, OriginStore
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
+
+if TYPE_CHECKING:
+    from mycelial.services.recovery_file_collection import FileCollectionCapture
+
 
 __all__ = ["ArtifactLimits", "ArtifactStore", "PrivateVolume"]
 
@@ -173,6 +177,7 @@ class ArtifactStore:
         delete_by: datetime,
         consent: bool,
         content_class: ContentClass,
+        collection: FileCollectionCapture | None = None,
     ) -> tuple[dict[str, Any], UUID | None]:
         if (
             content_class not in {"input", "result", "knowledge"}
@@ -180,6 +185,7 @@ class ArtifactStore:
             or type(size) is not int
             or not 0 <= size <= self.limits.object_bytes
             or type(consent) is not bool
+            or not isinstance(delete_by, datetime)
             or delete_by.tzinfo is None
             or datetime.now(UTC) >= delete_by
         ):
@@ -187,6 +193,9 @@ class ArtifactStore:
         now = datetime.now(UTC)
         with self.store.pools.ordinary.begin() as connection:
             self.origins._owner(connection, identity)
+            from mycelial.services.recovery_file_collection import require_file_collection_profile
+
+            require_file_collection_profile(self.store, connection)
             self._lock(connection)
             policy, _ = self.origins.policy.current(connection, "policy")
             prior = connection.execute(
@@ -247,6 +256,10 @@ class ArtifactStore:
             }
             if old is None or "contentClass" in old["origin_metadata"]:
                 metadata["contentClass"] = content_class
+            if collection is not None:
+                # Only the independently pinned first clocks/metadata may enter
+                # staging SQL. Attempt deadlines remain bounded by that lifetime.
+                manifest, metadata, delete_by = collection.admission(connection, policy, old)
             encoded = rfc8785.dumps(metadata)
             binding = hashlib.sha256(rfc8785.dumps([manifest, consent])).hexdigest()
             if len(encoded) > ORIGIN_METADATA_BYTES or len(rfc8785.dumps(manifest)) > 16384:
@@ -296,6 +309,8 @@ class ArtifactStore:
                         "delete_by": delete_by,
                     },
                 )
+                if collection is not None:
+                    collection.record_reservation(connection)
                 connection.execute(
                     text(
                         "INSERT INTO payload.artifacts VALUES "
@@ -333,8 +348,28 @@ class ArtifactStore:
         row: dict[str, Any] | None = None
         slot: UUID | None = None
         descriptor = -1
+        collection = None
         try:
             self.reconcile(identity)
+            if self.store.settings.recovery_journal_profile is not None:
+                from mycelial.services.recovery_file_collection import FileCollectionCapture
+
+                collection = FileCollectionCapture(
+                    self,
+                    identity,
+                    artifact,
+                    size,
+                    sha256,
+                    media_type,
+                    classification,
+                    context,
+                    delete_by,
+                    allow_minimal_control,
+                    content_class,
+                )
+                completed = collection.prepare()
+                if completed is not None:
+                    return completed
             row, slot = self._reservation(
                 identity,
                 artifact,
@@ -346,6 +381,7 @@ class ArtifactStore:
                 delete_by,
                 allow_minimal_control,
                 content_class,
+                collection,
             )
             if slot is None:
                 # A restored manifest without its file cannot acknowledge an
@@ -394,12 +430,15 @@ class ArtifactStore:
                 # shortening, including a decrease followed by an increase.
                 local_metadata = dict(current["origin_metadata"])
                 local_retention = dict(local_metadata["retention"])
-                local_retention["deleteBy"] = stamp(
-                    min(
-                        current["delete_by"],
-                        datetime.fromisoformat(local_retention["deleteBy"]),
+                if collection is None:
+                    local_retention["deleteBy"] = stamp(
+                        min(
+                            current["delete_by"],
+                            datetime.fromisoformat(local_retention["deleteBy"]),
+                        )
                     )
-                )
+                # Captured first metadata stays immutable; the SQL file-origin
+                # trigger persists any shorter staging floor into minimal lineage.
                 local_metadata["retention"] = local_retention
                 metadata = rfc8785.dumps(local_metadata)
                 connection.execute(
@@ -434,6 +473,11 @@ class ArtifactStore:
                 )
                 # Account origin identity and its separately excluded provenance.
                 charge(connection, 2048, len(metadata))
+                if collection is not None:
+                    collection.record_completion(connection, manifest, metadata)
+            if collection is not None:
+                collection.publish()
+                return self.manifest(identity, artifact)
             return cast(dict[str, Any], manifest)
         except OSError, SQLAlchemyError:
             raise ServiceFault("artifact_storage_unavailable") from None
@@ -465,6 +509,9 @@ class ArtifactStore:
             raise ServiceFault("artifact_expired", 410)
         with self.store.pools.ordinary.begin() as connection:
             self.origins._owner(connection, identity)
+            from mycelial.services.recovery_file_collection import require_file_collection_profile
+
+            require_file_collection_profile(self.store, connection)
             self._receiving(self._row(connection, row["artifact_id"]), row)
             self.origins.policy.current(connection, "policy")
 
