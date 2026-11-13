@@ -250,7 +250,12 @@ class EntityRef(JournalModel):
     """Name a supported control entity, never a table or executable path."""
 
     family: Literal[
-        "coordinator", "identity_revocations", "registered_content", "goals", "request_allocations"
+        "coordinator",
+        "identity_revocations",
+        "registered_content",
+        "goals",
+        "request_allocations",
+        "retention_policy",
     ]
     id: Uuid
 
@@ -495,12 +500,86 @@ def allocation_capsule(
     )
 
 
+class OriginalRetentionFloor(JournalModel):
+    """Bound one covered original-content class without arbitrary configuration JSON."""
+
+    contentClass: Literal["input", "knowledge", "result"]
+    maximumSeconds: int = Field(ge=1, le=2147483647)
+
+
+class OriginalRetentionFloorCapsule(JournalModel):
+    """Retain a monotonic policy floor and its exact existing-collection revision boundary."""
+
+    kind: Literal["original_retention_floor"]
+    intentHash: Digest
+    operationId: Uuid
+    requestBindingSha256: Digest
+    beforeRetentionRevision: PositiveInt
+    afterRetentionRevision: PositiveInt
+    coveredThroughRetentionRevision: PositiveInt
+    floors: list[OriginalRetentionFloor] = Field(max_length=3)
+    family: Literal["original_collection"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject revision resets, uncovered future collections and ambiguous class floors."""
+        classes = [floor.contentClass for floor in self.floors]
+        if (
+            self.afterRetentionRevision != self.beforeRetentionRevision + 1
+            or self.coveredThroughRetentionRevision != self.beforeRetentionRevision
+            or classes != sorted(set(classes))
+        ):
+            raise ValueError("journal_invalid_retention_floor")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact revision-scoped floor, excluding only its intent transport link."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+def retention_floor_transaction_id(authority: AuthorityRef, operation_id: str) -> str:
+    """Keep one authority/operation identity across retries and producer/key changes."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="retention_policy", id=operation_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-original-retention-floor-v1",
+                    authority.model_dump(),
+                    operation_id,
+                    "original_retention_floor",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+class RetentionFloorIntentRequest(JournalModel):
+    """Reserve a closed floor before SQL without changing old generic intent wire bytes."""
+
+    transactionId: TransactionId
+    requestBindingSha256: Digest
+    capsule: OriginalRetentionFloorCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact stable request hash and a not-yet-linked full floor."""
+        if self.capsule.intentHash != "0" * 64 or (
+            self.requestBindingSha256 != self.capsule.requestBindingSha256
+        ):
+            raise ValueError("journal_invalid_retention_floor_intent")
+        return self
+
+
 TransitionCapsule = (
     FenceCapsule
     | IdentityRevokedCapsule
     | DeletionObligationCapsule
     | DeletionRemovalCapsule
     | AllocationIssuedCapsule
+    | OriginalRetentionFloorCapsule
 )
 CAPSULE_TYPES = (
     FenceCapsule,
@@ -508,6 +587,7 @@ CAPSULE_TYPES = (
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     AllocationIssuedCapsule,
+    OriginalRetentionFloorCapsule,
 )
 CAPSULE_SCOPES = {
     "coordinator_fenced": ("fencing", "coordinator"),
@@ -515,6 +595,7 @@ CAPSULE_SCOPES = {
     "content_expiry_obligated": ("deletion", "registered_content"),
     "content_local_removed": ("deletion", "registered_content"),
     "allocation_issued": ("accounting", "request_allocations"),
+    "original_retention_floor": ("deletion", "retention_policy"),
 }
 
 
@@ -703,6 +784,30 @@ class AllocationPlanIntent(JournalModel):
         return self
 
 
+class OriginalRetentionFloorIntent(JournalModel):
+    """Keep the complete first floor in its signed intent before covered SQL mutation."""
+
+    kind: Literal["original_retention_floor_planned"] = "original_retention_floor_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    floor: OriginalRetentionFloorCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject linked proposals, changed request identity and arbitrary entity families."""
+        if (
+            self.floor.intentHash != "0" * 64
+            or self.requestBindingSha256 != self.floor.requestBindingSha256
+            or self.bindingSha256 != self.floor.transition_binding()
+            or self.entities[0].family != "retention_policy"
+        ):
+            raise ValueError("journal_invalid_retention_floor_intent")
+        return self
+
+
 class JournalRecord(JournalModel):
     """Chain a custody append to its verified producer and exact transaction."""
 
@@ -726,6 +831,7 @@ class JournalRecord(JournalModel):
         | TransitionCapsule
         | CollectionPlanIntent
         | AllocationPlanIntent
+        | OriginalRetentionFloorIntent
     )
 
     @model_validator(mode="after")
@@ -750,7 +856,15 @@ class JournalRecord(JournalModel):
         ):
             raise ValueError("journal_missing_producer")
         elif self.phase == "intent" and (
-            not isinstance(self.data, (IntentRequest, CollectionPlanIntent, AllocationPlanIntent))
+            not isinstance(
+                self.data,
+                (
+                    IntentRequest,
+                    CollectionPlanIntent,
+                    AllocationPlanIntent,
+                    OriginalRetentionFloorIntent,
+                ),
+            )
             or self.data.transactionId != self.transactionId
             or self.data.bindingSha256 != self.bindingSha256
             or self.data.scopes != self.scopes
@@ -768,6 +882,11 @@ class JournalRecord(JournalModel):
                 self.authorityRef, inputs.goalId, inputs.requesterAgentId, inputs.requestId
             ):
                 raise ValueError("journal_invalid_allocation_transaction")
+        elif self.phase == "intent" and isinstance(self.data, OriginalRetentionFloorIntent):
+            if self.transactionId != retention_floor_transaction_id(
+                self.authorityRef, self.data.floor.operationId
+            ) or self.entities != [EntityRef(family="retention_policy", id=self.authorityRef.id)]:
+                raise ValueError("journal_invalid_retention_floor_transaction")
         elif self.phase == "commit":
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
@@ -781,6 +900,10 @@ class JournalRecord(JournalModel):
                 EntityRef(family="request_allocations", id=self.data.allocationId),
             ]:
                 raise ValueError("journal_allocation_entity_mismatch")
+            if isinstance(self.data, OriginalRetentionFloorCapsule) and self.entities != [
+                EntityRef(family="retention_policy", id=self.authorityRef.id)
+            ]:
+                raise ValueError("journal_retention_floor_entity_mismatch")
             if (
                 self.scopes != [scope]
                 or not self.entities
@@ -1123,6 +1246,27 @@ class SignedAllocationPlanRequest(JournalModel):
     signature: str
 
 
+class ReserveRetentionFloorRpcRequest(JournalModel):
+    """Select only the closed retention-floor operation without changing old request fields."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_retention_floor"]
+    floorRequest: RetentionFloorIntentRequest
+
+
+class SignedRetentionFloorRequest(JournalModel):
+    """Authenticate the exact floor proposal using its current registered producer key."""
+
+    request: ReserveRetentionFloorRpcRequest
+    signature: str
+
+
 class RpcResponse(JournalModel):
     """Authenticate a finite result/error to its exact canonical request hash."""
 
@@ -1424,11 +1568,18 @@ class JournalClient:
                 "operation": operation,
                 **fields,
             }
-            request: RpcRequest | ReserveCollectionPlanRpcRequest | ReserveAllocationPlanRpcRequest
+            request: (
+                RpcRequest
+                | ReserveCollectionPlanRpcRequest
+                | ReserveAllocationPlanRpcRequest
+                | ReserveRetentionFloorRpcRequest
+            )
             if operation == "reserve_collection_plan":
                 request = ReserveCollectionPlanRpcRequest.model_validate(value)
             elif operation == "reserve_allocation_plan":
                 request = ReserveAllocationPlanRpcRequest.model_validate(value)
+            elif operation == "reserve_retention_floor":
+                request = ReserveRetentionFloorRpcRequest.model_validate(value)
             else:
                 request = RpcRequest.model_validate(value)
             parent = os.stat(Path(profile.socketPath).parent, follow_symlinks=False)
@@ -1442,13 +1593,22 @@ class JournalClient:
             ):
                 raise ServiceFault("journal_identity_mismatch", 403)
             key = read_private_key(Path(profile.signingKeyFile))
-            envelope: SignedRequest | SignedCollectionPlanRequest | SignedAllocationPlanRequest
+            envelope: (
+                SignedRequest
+                | SignedCollectionPlanRequest
+                | SignedAllocationPlanRequest
+                | SignedRetentionFloorRequest
+            )
             if isinstance(request, ReserveCollectionPlanRpcRequest):
                 envelope = SignedCollectionPlanRequest(
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
             elif isinstance(request, ReserveAllocationPlanRpcRequest):
                 envelope = SignedAllocationPlanRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveRetentionFloorRpcRequest):
+                envelope = SignedRetentionFloorRequest(
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
             else:
@@ -1549,6 +1709,26 @@ class JournalClient:
             result.intentReceipt.transactionId != request.transactionId
             or result.inputs != inputs
             or result.requestBindingSha256 != inputs.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_retention_floor(self, request: RetentionFloorIntentRequest) -> AppendReceipt:
+        """Retain the exact revision-scoped floor before acknowledging covered SQL changes."""
+        request = RetentionFloorIntentRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != retention_floor_transaction_id(
+            profile.authorityRef, request.capsule.operationId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_retention_floor", floorRequest=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or (
+                result.transactionId != request.transactionId
+                or result.bindingSha256 != request.capsule.transition_binding()
+            )
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result

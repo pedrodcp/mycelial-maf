@@ -47,11 +47,13 @@ from mycelial.services.recovery_journal import (
     JournalCheckpoint,
     JournalRecord,
     OperatorRegistry,
+    OriginalRetentionFloorIntent,
     RecordPage,
     ReserveAllocationPlanRpcRequest,
     ReserveCollectionPlanRpcRequest,
     ReservedAllocationPlan,
     ReservedCollectionPlan,
+    ReserveRetentionFloorRpcRequest,
     RpcRequest,
     RpcResponse,
     Scope,
@@ -59,6 +61,7 @@ from mycelial.services.recovery_journal import (
     SignedCollectionPlanRequest,
     SignedRecord,
     SignedRequest,
+    SignedRetentionFloorRequest,
     SourceRegistration,
     TransactionState,
     TransitionCapsule,
@@ -72,6 +75,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     read_private_key,
     recv_frame,
+    retention_floor_transaction_id,
     secure_directory,
     send_frame,
     sign,
@@ -82,7 +86,12 @@ from mycelial.services.settings import ServiceFault
 ZERO_HASH = "0" * 64
 MAX_RECORDS = 100000
 MAX_FILES = 100000
-_REQUESTS = TypeAdapter(SignedRequest | SignedCollectionPlanRequest | SignedAllocationPlanRequest)
+_REQUESTS = TypeAdapter(
+    SignedRequest
+    | SignedCollectionPlanRequest
+    | SignedAllocationPlanRequest
+    | SignedRetentionFloorRequest
+)
 
 
 class _Closed(BaseModel):
@@ -405,7 +414,13 @@ class JournalCustodian:
         if record.phase == "intent":
             if (
                 not isinstance(
-                    record.data, (IntentRequest, CollectionPlanIntent, AllocationPlanIntent)
+                    record.data,
+                    (
+                        IntentRequest,
+                        CollectionPlanIntent,
+                        AllocationPlanIntent,
+                        OriginalRetentionFloorIntent,
+                    ),
                 )
                 or record.data.transactionId != record.transactionId
                 or record.data.bindingSha256 != record.bindingSha256
@@ -425,6 +440,15 @@ class JournalCustodian:
                 record.data.inputs.goalId,
                 record.data.inputs.requesterAgentId,
                 record.data.inputs.requestId,
+            ):
+                raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, OriginalRetentionFloorIntent) and (
+                record.transactionId
+                != retention_floor_transaction_id(
+                    record.authorityRef, record.data.floor.operationId
+                )
+                or record.entities
+                != [EntityRef(family="retention_policy", id=record.authorityRef.id)]
             ):
                 raise ServiceFault("journal_unavailable")
             return
@@ -456,6 +480,10 @@ class JournalCustodian:
                 allocation.inputs, allocation.allocationPlan, intent.recordHash
             ):
                 raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, OriginalRetentionFloorIntent) and record.data != (
+            intent.record.data.floor.model_copy(update={"intentHash": intent.recordHash})
+        ):
+            raise ServiceFault("journal_unavailable")
 
     @staticmethod
     def _remember(ledger: _Ledger, entry: _StoredEntry) -> None:
@@ -729,14 +757,29 @@ class JournalCustodian:
     def _record(
         self,
         ledger: _Ledger,
-        request: RpcRequest | ReserveCollectionPlanRpcRequest | ReserveAllocationPlanRpcRequest,
-        data: IntentRequest | CollectionPlanIntent | AllocationPlanIntent | TransitionCapsule,
+        request: RpcRequest
+        | ReserveCollectionPlanRpcRequest
+        | ReserveAllocationPlanRpcRequest
+        | ReserveRetentionFloorRpcRequest,
+        data: IntentRequest
+        | CollectionPlanIntent
+        | AllocationPlanIntent
+        | OriginalRetentionFloorIntent
+        | TransitionCapsule,
     ) -> JournalRecord:
         if ledger.anchor.headSequence >= MAX_SAFE:
             raise ServiceFault("journal_capacity_exceeded")
         intent = (
             data
-            if isinstance(data, (IntentRequest, CollectionPlanIntent, AllocationPlanIntent))
+            if isinstance(
+                data,
+                (
+                    IntentRequest,
+                    CollectionPlanIntent,
+                    AllocationPlanIntent,
+                    OriginalRetentionFloorIntent,
+                ),
+            )
             else None
         )
         if isinstance(data, CAPSULE_TYPES):
@@ -745,7 +788,13 @@ class JournalCustodian:
             transaction = ledger.transactions[request.receipt.transactionId]
             stored_intent = transaction.intent.signed.record.data
             if not isinstance(
-                stored_intent, (IntentRequest, CollectionPlanIntent, AllocationPlanIntent)
+                stored_intent,
+                (
+                    IntentRequest,
+                    CollectionPlanIntent,
+                    AllocationPlanIntent,
+                    OriginalRetentionFloorIntent,
+                ),
             ):
                 raise ServiceFault("journal_unavailable")
             intent = stored_intent
@@ -762,7 +811,15 @@ class JournalCustodian:
             producerServiceId=request.serviceId,
             producerKeyId=request.keyId,
             phase="intent"
-            if isinstance(data, (IntentRequest, CollectionPlanIntent, AllocationPlanIntent))
+            if isinstance(
+                data,
+                (
+                    IntentRequest,
+                    CollectionPlanIntent,
+                    AllocationPlanIntent,
+                    OriginalRetentionFloorIntent,
+                ),
+            )
             else "commit",
             scopes=[scope for scope in intent.scopes],
             entities=intent.entities,
@@ -782,7 +839,10 @@ class JournalCustodian:
 
     def _execute(
         self,
-        request: RpcRequest | ReserveCollectionPlanRpcRequest | ReserveAllocationPlanRpcRequest,
+        request: RpcRequest
+        | ReserveCollectionPlanRpcRequest
+        | ReserveAllocationPlanRpcRequest
+        | ReserveRetentionFloorRpcRequest,
         source: SourceRegistration,
         ledger: _Ledger,
     ) -> (
@@ -801,6 +861,8 @@ class JournalCustodian:
             return self._reserve_collection_plan(request, source, ledger)
         if isinstance(request, ReserveAllocationPlanRpcRequest):
             return self._reserve_allocation_plan(request, source, ledger)
+        if isinstance(request, ReserveRetentionFloorRpcRequest):
+            return self._reserve_retention_floor(request, source, ledger)
         if request.operation == "records":
             return self._records(request, source, ledger)
         if request.operation == "checkpoint":
@@ -895,6 +957,12 @@ class JournalCustodian:
                 planned_commit.inputs,
                 planned_commit.allocationPlan,
                 transaction.intent.signed.recordHash,
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, OriginalRetentionFloorIntent) and capsule != (
+                planned_commit.floor.model_copy(
+                    update={"intentHash": transaction.intent.signed.recordHash}
+                )
             ):
                 raise ServiceFault("journal_conflict", 409)
             entry = self._entry(self._record(ledger, request, capsule))
@@ -1052,6 +1120,42 @@ class JournalCustodian:
             allocationPlan=proposal,
         )
 
+    def _reserve_retention_floor(
+        self,
+        request: ReserveRetentionFloorRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> AppendReceipt:
+        """Retain one exact revision-scoped floor before the covered policy SQL commit."""
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        floor_request = request.floorRequest
+        if floor_request.transactionId != retention_floor_transaction_id(
+            request.authorityRef, floor_request.capsule.operationId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        planned = OriginalRetentionFloorIntent(
+            transactionId=floor_request.transactionId,
+            bindingSha256=floor_request.capsule.transition_binding(),
+            requestBindingSha256=floor_request.requestBindingSha256,
+            scopes=["deletion"],
+            entities=[EntityRef(family="retention_policy", id=request.authorityRef.id)],
+            floor=floor_request.capsule,
+        )
+        existing = ledger.transactions.get(planned.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            if existing.intent.signed.record.data != planned:
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return existing.intent.receipt
+        entry = self._entry(self._record(ledger, request, planned))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return entry.receipt
+
     def _records(
         self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
     ) -> RecordPage:
@@ -1105,7 +1209,10 @@ class JournalCustodian:
 
     def _authorize(
         self,
-        signed: SignedRequest | SignedCollectionPlanRequest | SignedAllocationPlanRequest,
+        signed: SignedRequest
+        | SignedCollectionPlanRequest
+        | SignedAllocationPlanRequest
+        | SignedRetentionFloorRequest,
         peer_uid: int,
         registry: OperatorRegistry,
     ) -> tuple[SourceRegistration, _Ledger]:

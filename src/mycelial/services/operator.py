@@ -237,7 +237,10 @@ def bootstrap(
 
 
 def configure_retention(connection: Connection, settings: ServiceSettings) -> None:
-    """Apply cleanup policy using the separately privileged operator, never runtime DDL."""
+    """Apply bootstrap/legacy periods; enrolled changes require the outer operator adapter."""
+    from mycelial.services.recovery_retention_floor import require_retention_operation
+
+    require_retention_operation(connection, settings)
     connection.execute(
         text(
             "UPDATE control.retention_policy SET input_seconds=:input,result_seconds=:result,"
@@ -252,6 +255,19 @@ def configure_retention(connection: Connection, settings: ServiceSettings) -> No
             "configuration": settings.configuration_retention_seconds,
         },
     )
+
+
+def reconfigure_retention(
+    engine: Engine,
+    settings: ServiceSettings,
+    *,
+    operation_id: UUID,
+    journal_profile: Path,
+) -> dict[str, Any]:
+    """Own independently published original-content floors and restrictive failure handling."""
+    from mycelial.services.recovery_retention_floor import reconfigure_retention as captured
+
+    return captured(engine, settings, operation_id=operation_id, journal_profile=journal_profile)
 
 
 def grant_runtime(connection: Connection, runtime_role: str) -> None:
@@ -293,6 +309,8 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT SELECT,INSERT ON control.recovery_accounting_enrollment,"
         f"control.recovery_accounting_outbox TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_accounting_outbox TO {role}",
+        "REVOKE ALL ON control.recovery_retention_floor_enrollment,"
+        f"control.recovery_retention_floor_operations FROM {role}",
         f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
         f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",

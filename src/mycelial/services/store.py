@@ -306,7 +306,9 @@ class ControlStore:
                             SELECT bool_or(has_table_privilege(current_user,t.name,o.operation))
                             FROM (VALUES ('control.storage_pressure'),('control.event_sources'),
                                 ('control.identity_revocations'),('control.membership_publishers'),
-                                ('control.configuration_recipients'))
+                                ('control.configuration_recipients'),
+                                ('control.recovery_retention_floor_enrollment'),
+                                ('control.recovery_retention_floor_operations'))
                                 AS t(name)
                             CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))
                                 AS o(operation)
