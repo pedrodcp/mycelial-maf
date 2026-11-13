@@ -298,3 +298,12 @@ No further user decision blocks this design or the quarantine-first slice. Exact
 schemas, profile paths and adapter boundaries are routine implementation choices
 within the approved model. If an actual source cannot provide current independent
 capture coverage, the prescribed result is quarantine, not an inferred exception.
+
+## Current inline observation boundary
+
+Mandatory cleanup runs without custody RPCs. A separate bounded publisher and
+fixed service task retry actual SQL removal evidence; profile failures remain
+visible after cleanup. Reconstructed post-removal obligations do not attest
+independently pre-existing intent. This partial observation path leaves coverage
+empty and authority quarantined. The approved first-collection, policy-floor and
+other owning-boundary capture requirements above remain pending.

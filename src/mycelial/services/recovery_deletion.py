@@ -151,35 +151,32 @@ class DeletionCapture:
             elif current != digest:
                 raise ServiceFault("journal_identity_mismatch", 403)
 
-    def prepare(self) -> None:
-        """Record known obligations before this SDK's mandatory local cleanup pass."""
+    def pending(self) -> bool:
+        """Check local progress only; cleanup must never wait for custody transport."""
         selected = self._profile()
         if selected is None or self.store.settings.kind != "agent":
-            return
-        path, profile, digest = selected
+            return False
         with self.store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
-            rows = list(
+            return bool(
                 connection.execute(
                     text(
-                        "SELECT r.*,o.content_sha256,c.delete_by AS effective_delete_by "
-                        "FROM control.retention_candidates() c JOIN control.retained_contents r "
-                        "ON r.content_id::text=c.record_key JOIN control.origin_contents o "
-                        "ON o.artifact_id=r.content_id WHERE c.kind='registered_content' "
-                        "AND c.source_known AND NOT c.removal_blocked "
-                        "AND c.delete_by<=clock_timestamp() ORDER BY r.content_id LIMIT 64"
+                        "SELECT EXISTS(SELECT 1 FROM control.retention_removals m "
+                        "JOIN control.retained_contents r ON r.content_id::text=m.record_key "
+                        "JOIN control.origin_contents o ON o.artifact_id=r.content_id "
+                        "WHERE m.kind='registered_content' AND NOT EXISTS(SELECT 1 FROM "
+                        "control.recovery_deletion_publications p WHERE p.content_id=r.content_id))"
                     )
-                ).mappings()
+                ).scalar_one()
             )
-        if not rows:
-            return
-        with JournalClient(path) as client:
-            for row in rows:
-                self._publish(client, profile, self._obligation(dict(row)), row["content_id"])
-        self._enroll(digest)
 
-    def complete(self) -> None:
-        """Retry at most 64 real removal proofs; absence alone cannot attest deletion."""
+    def publish_removals(self) -> None:
+        """Publish at most 64 observed removals, independently of mandatory cleanup.
+
+        Reconstructed obligations come from retained authoritative SQL evidence.
+        Publishing them after removal attests no independently pre-existing intent
+        or complete source capture. Absence alone cannot attest deletion.
+        """
         selected = self._profile()
         if selected is None or self.store.settings.kind != "agent":
             return

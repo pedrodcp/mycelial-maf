@@ -397,23 +397,41 @@ class RetentionStore:
         return cleaned, failures
 
     def poll(self) -> dict[str, Any]:
-        """Keep expiry cleanup effective while independent evidence retries remain visible."""
+        """Perform due cleanup without any custody RPC, then report local evidence gaps."""
+        from mycelial.services.recovery_deletion import DeletionCapture
+
+        # Neither transport nor a broken profile can delay already-required
+        # deletion. Publication runs in a separate bounded maintenance task.
+        result = self._poll_local()
+        try:
+            capture_pending = DeletionCapture(self.store).pending()
+        except ServiceFault, SQLAlchemyError, ValidationError:
+            capture_pending = True
+        if capture_pending:
+            self._capture_fault()
+            raise ServiceFault("journal_capture_pending")
+        return result
+
+    def publish_recovery(self) -> dict[str, bool]:
+        """Retry observed removal evidence separately, without blocking cleanup polls."""
         from mycelial.services.recovery_deletion import DeletionCapture
 
         capture = DeletionCapture(self.store)
-        capture_failed = False
         try:
-            capture.prepare()
+            capture.publish_removals()
+            pending = capture.pending()
         except ServiceFault, SQLAlchemyError, ValidationError:
-            capture_failed = True
-        # Required deletion and existing access-denial clocks never wait for an
-        # unavailable custodian. An actual SQL proof is needed before completion.
-        result = self._poll_local()
+            self._capture_fault()
+            raise ServiceFault("journal_capture_pending") from None
+        if pending:
+            self._capture_fault()
+        # A later local poll recomputes overall health; publishing must not clear
+        # an unrelated cleanup, provenance or policy failure.
+        return {"pending": pending}
+
+    def _capture_fault(self) -> None:
+        """Retain owner-visible pending evidence without changing deletion outcomes."""
         try:
-            capture.complete()
-        except ServiceFault, SQLAlchemyError, ValidationError:
-            capture_failed = True
-        if capture_failed:
             with self.store.pools.ordinary.begin() as connection:
                 self.goals.lock(connection)
                 connection.execute(
@@ -422,8 +440,8 @@ class RetentionStore:
                         "failures=greatest(failures,1) WHERE singleton"
                     )
                 )
-            raise ServiceFault("journal_capture_pending")
-        return result
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
 
     def _poll_local(self) -> dict[str, Any]:
         """Clean a fixed batch and retain independent no-replay and removal evidence."""

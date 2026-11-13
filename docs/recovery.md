@@ -53,19 +53,27 @@ The local Linux compatibility tests are component evidence. They do not establis
 the reference-host workload, sandbox or release gates, or promise a deadline for
 resuming uncertain external work.
 
-## Inline expiry capture slice
+## Inline expiry observation slice
 
-With an explicitly configured recovery producer, the retention SDK records
+With an explicitly configured recovery producer, the retention SDK publishes
 bounded inline-content expiry obligations and observed local removal separately.
 Records contain immutable content/metadata digests, original/effective clocks,
 local ancestry and actual reclaimed-byte counts; private payload values are
 excluded. A removal record is local logical evidence, not remote or physical
 erasure. Source-local publication markers are deliberately excluded from backups.
 
-An unavailable custodian does not extend content access or delay required cleanup.
-The retention status reports `cleanup_failed` and the SDK returns
-`journal_capture_pending`; an actual SQL removal proof remains available for a
-bounded idempotent publication retry. Once enrolled, removing or substituting the
+The cleanup SDK `poll()` performs no custody RPC. It commits required cleanup
+before checking local publication progress or reporting a profile failure. Pending
+evidence sets retention status to `cleanup_failed` and returns the fixed SDK
+fault `journal_capture_pending`. The separate `publish_recovery()` SDK publishes
+at most 64 actual SQL removal proofs per call; a fixed server task runs it
+independently of cleanup, so stalled custody cannot delay the next cleanup batch.
+A subsequent cleanup poll recomputes health after successful publication.
+
+An obligation reconstructed after removal is evidence from retained authoritative
+bounds and an actual SQL removal proof. It does not prove that independent
+intent existed before removal. First-collection and other owning write capture
+remain pending; this observation slice grants no completeness coverage. Once enrolled, removing or substituting the
 producer profile is an explicit capture failure. This SDK slice does not establish
 capture coverage for other deletion paths or content families. Journal checkpoints
 continue advertising empty coverage and restored work remains quarantined.

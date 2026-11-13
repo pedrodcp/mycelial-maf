@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="69.267" timestamp="2026-11-13T10:16:31.436601+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_deletion_postgres" name="test_stopped_custodian_cannot_delay_required_inline_payload_removal" time="67.956"><failure message="AssertionError: expired payload/proof did not commit within two seconds while custody was kernel-stopped&#10;assert (False, False) == (True, True)&#10;  &#10;  At index 0 diff: False != True&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    (&#10;  -     True,&#10;  -     True,...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_deletion_postgres.py:331: in test_stopped_custodian_cannot_delay_required_inline_payload_removal
+    assert observed == (True, True), (
+E   AssertionError: expired payload/proof did not commit within two seconds while custody was kernel-stopped
+E   assert (False, False) == (True, True)
+E     
+E     At index 0 diff: False != True
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       (
+E     -     True,
+E     -     True,...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

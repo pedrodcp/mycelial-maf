@@ -1,0 +1,29 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_deletion_postgres.py::test_stopped_custodian_cannot_delay_required_inline_payload_removal FAILED [100%]
+
+=================================== FAILURES ===================================
+_____ test_stopped_custodian_cannot_delay_required_inline_payload_removal ______
+tests/integration/test_recovery_deletion_postgres.py:331: in test_stopped_custodian_cannot_delay_required_inline_payload_removal
+    assert observed == (True, True), (
+E   AssertionError: expired payload/proof did not commit within two seconds while custody was kernel-stopped
+E   assert (False, False) == (True, True)
+E     
+E     At index 0 diff: False != True
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       (
+E     -     True,
+E     -     True,...
+E     
+E     ...Full output truncated, use '-vv' to show
+--------- generated xml file: /tmp/31-stalled-custody-cleanup-red.xml ----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_deletion_postgres.py::test_stopped_custodian_cannot_delay_required_inline_payload_removal
+========================= 1 failed in 69.26s (0:01:09) =========================

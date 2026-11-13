@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import json
+import select
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
+from uuid import uuid4
 
 from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
 
@@ -43,7 +48,11 @@ try:
     elif value['operation']=='read':
         origins.read(identity,UUID(value['contentId']))
         result={'readable':True}
+    elif value['operation']=='publish':
+        result=RetentionStore(store).publish_recovery()
     elif value['operation']=='poll':
+        if value.get('announcePoll'):
+            print(json.dumps({'pollStarted':True}),flush=True)
         result=RetentionStore(store).poll()
     else:
         raise ValueError('deletion_fixture_operation_invalid')
@@ -56,10 +65,8 @@ finally:
 """
 
 
-def owner_content_call(
-    journal: RecoveryJournalFixture, volume: str, request: dict[str, Any]
-) -> dict[str, Any]:
-    """Use only public SDK methods with private fixture credentials and actual TLS PG."""
+def _owner_arguments(journal: RecoveryJournalFixture, volume: str) -> list[str]:
+    """Keep the identical bounded producer sandbox for synchronous and async calls."""
     named = dict(
         zip(
             ("custodian", "anchors", "socket", "producer", "reader", "intruder"),
@@ -67,7 +74,7 @@ def owner_content_call(
             strict=True,
         )
     )
-    result = journal._run(
+    return [
         "run",
         "--rm",
         "--interactive",
@@ -100,6 +107,15 @@ def owner_content_call(
         "-I",
         "-c",
         _OWNER,
+    ]
+
+
+def owner_content_call(
+    journal: RecoveryJournalFixture, volume: str, request: dict[str, Any]
+) -> dict[str, Any]:
+    """Use only public SDK methods with private fixture credentials and actual TLS PG."""
+    result = journal._run(
+        *_owner_arguments(journal, volume),
         content=json.dumps(request),
         check=False,
     )
@@ -111,3 +127,44 @@ def owner_content_call(
     if not isinstance(value, dict):
         raise RuntimeError("deletion_fixture_invalid_response")
     return value
+
+
+@contextmanager
+def started_owner_poll(
+    journal: RecoveryJournalFixture, volume: str, request: dict[str, Any]
+) -> Iterator[subprocess.Popen[str]]:
+    """Observe entry into the public poll before timing cleanup, excluding container startup."""
+    name = "mycelial-deletion-stall-" + uuid4().hex
+    arguments = _owner_arguments(journal, volume)
+    arguments[1:1] = ["--name", name]
+    process = subprocess.Popen(
+        [journal.engine, *arguments],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        if process.stdin is None or process.stdout is None:
+            raise RuntimeError("deletion_fixture_missing_pipe")
+        process.stdin.write(json.dumps({**request, "operation": "poll", "announcePoll": True}))
+        process.stdin.close()
+        process.stdin = None
+        ready, _, _ = select.select([process.stdout], [], [], 15)
+        if not ready or process.stdout.readline() != '{"pollStarted": true}\n':
+            raise RuntimeError("deletion_fixture_poll_not_started")
+        yield process
+    finally:
+        try:
+            # Also cover failure before the context yields its entry marker.
+            if journal.custodian_is_stopped():
+                journal.resume_custodian()
+        finally:
+            try:
+                process.communicate(timeout=20)
+            except subprocess.TimeoutExpired:
+                journal._run("rm", "--force", name, check=False)
+                process.kill()
+                process.communicate(timeout=10)
+            finally:
+                journal._run("rm", "--force", name, check=False)
