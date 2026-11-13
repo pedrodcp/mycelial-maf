@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 30
 Milestone: M5
-Execution: In implementation on codex/31-quarantine-restore from develop 21f93ad.
-Updated: 2026-11-12
+Execution: In implementation on codex/31-restore-continuation from develop 21f93ad; original worktree preserved.
+Updated: 2026-11-13
 
 **What to build:** An operator restores verified control records into isolated read-only service and enables only work whose current authority, accounting and effects can be reconciled.
 
@@ -36,6 +36,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
 ## Comments
+
+- 2026-11-13: Resumed the interrupted original work in the writable managed checkout, adopting its 32 commits through `dce2c22` and preserving all pending files plus a separate verified backup. The callback observation and planner publication barrier remain in place. Added real-provider negative-decision reconciliation with separately rechecked `peer:budget:allocate` authority and live membership; provider callbacks retain `peer:budget:claim`. Genuine live-withdrawal red returned `accounting_observation_reconciliation_required` (106.12s); initial green passes (121.11s). Expanded owner-as-peer denial, absent-provider preservation, callback crash/outage and live-retry cases pass together (2 Linux cases, 242.03s). Both independent slice reviewers report no actionable runtime defects. Affected planner compatibility also passes (2 cases, 279.44s); the earlier uncertain-request failure is retained without attributing its cause. Broader source capture, completeness, accepted-task lifecycle reconciliation and whole-ticket review remain pending. Stop after ticket 31 is complete and its PR is created; do not merge or start 32.
 
 - 2026-11-13: First owner-original file plans now precede staging SQL and any byte copy. Verified fsync/publication completion commits atomically with availability, and pending independent publication blocks reads while preserving file/quota/completion for retry. Genuine missing-plan red (8.93s) becomes green (14.77s); expanded public restore replay and live/expired custody-outage cases pass together (three cases, 79.21s). Native Ruff/format/strict mypy pass 346 files and frozen catalogue compatibility passes (1.39s). Independent Standards/Spec reviews report zero hard/actionable findings; the optional duplicated hash comparison is consolidated and re-reviewed. Remaining owning capture, completeness and live reconciliation remain pending. Stop after full ticket31 and PR creation; do not merge or start32.
 

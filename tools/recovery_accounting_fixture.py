@@ -38,6 +38,7 @@ from mycelial.services.authority import AuthorityStore,LiveAuthority
 from mycelial.services.database import DatabasePools
 from mycelial.services.goals import GoalStore
 from mycelial.services.network_client import NetworkClient
+from mycelial.services.planning import PlanningStore,PlanStepSession
 from mycelial.services.settings import ServiceSettings,ServiceFault
 from mycelial.services.store import ControlStore
 value=json.loads(sys.stdin.read(1048577))
@@ -63,19 +64,36 @@ owner=identity(value['ownerIdentity'])
 try:
     if value.get('gated'):
         # Bound genuine fixture SQL gate waits, without mocking membership or custody.
-        with pools.ordinary.connect() as connection:
-            connection.exec_driver_sql("SET SESSION lock_timeout='15s'")
-            connection.exec_driver_sql("SET SESSION statement_timeout='20s'")
-            connection.commit()
+        for pool in (pools.ordinary,pools.control):
+            with pool.connect() as connection:
+                connection.exec_driver_sql("SET SESSION lock_timeout='15s'")
+                connection.exec_driver_sql("SET SESSION statement_timeout='20s'")
+                connection.commit()
     if value.get('operation') == 'claim':
         provider=identity(value['providerIdentity'])
         issued=allocations.claim(provider,rfc8785.dumps({
             'allocationId':value['allocationId'],'binding':value['binding']}))
+    elif value.get('operation') == 'observe_acceptance':
+        provider=identity(value['providerIdentity'])
+        issued=allocations.observe_acceptance(provider,UUID(value['allocationId']),
+                                             value['observation'])
+    elif value.get('operation') == 'outstanding':
+        issued={'outstanding':allocations.outstanding(owner,
+            UUID(value['binding']['rootGoalRef']['goalId']))}
+    elif value.get('operation') == 'abandon_step':
+        PlanningStore(goals).abandon_step(owner,
+            PlanStepSession(UUID(value['attemptId']),value['stepId']))
+        issued={'abandoned':True}
     else:
         issued=allocations.allocate(peer,rfc8785.dumps({'binding':value['binding']}))
     goal=UUID(value['binding']['rootGoalRef']['goalId'])
-    print(json.dumps({'allocation':issued,'goal':goals.read(owner,goal),
-                      'outstanding':allocations.outstanding(owner,goal)}))
+    if value.get('operation') in {'outstanding','abandon_step'}:
+        # Preserve this public command's own result. A later bookkeeping read
+        # must not mask an earlier successful planner mutation with an error.
+        print(json.dumps(issued))
+    else:
+        print(json.dumps({'allocation':issued,'goal':goals.read(owner,goal),
+                          'outstanding':allocations.outstanding(owner,goal)}))
 except ServiceFault as error:
     print(json.dumps({'error':error.code,'status':error.status}))
     raise SystemExit(7)

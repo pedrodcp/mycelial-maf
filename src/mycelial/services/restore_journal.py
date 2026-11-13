@@ -23,6 +23,7 @@ from mycelial.services.recovery_journal import (
     AllocationClaimedCapsule,
     AllocationClaimIntent,
     AllocationIssuedCapsule,
+    AllocationObservationIntent,
     AllocationPlanIntent,
     AuthorityRef,
     ClientProfile,
@@ -42,6 +43,7 @@ from mycelial.services.recovery_journal import (
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
+    allocation_observation_transaction_id,
     allocation_transaction_id,
     canonical,
     collection_capsule,
@@ -53,6 +55,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
+    validate_allocation_observation_records,
     validate_derived_parent_record,
     validate_file_completion,
     verify,
@@ -143,6 +146,11 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
             raise ServiceFault("restore_journal_unavailable")
         validate_file_completion(planned.inputs, planned.collectionPlan, capsule, intent.recordHash)
     elif isinstance(capsule, FileCollectionCompletionCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, AllocationObservationIntent):
+        if capsule != planned.observation.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif capsule.kind == "allocation_observed":
         raise ServiceFault("restore_journal_unavailable")
 
 
@@ -260,6 +268,7 @@ def _read(
                             OriginalRetentionFloorIntent,
                             AllocationClaimCloseIntent,
                             AllocationClaimIntent,
+                            AllocationObservationIntent,
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
@@ -324,6 +333,36 @@ def _read(
                             raise ServiceFault("restore_journal_unavailable")
                     if isinstance(record.data, DerivedCollectionPlanIntent):
                         _derived_parents(record, intents, terminals)
+                    if isinstance(record.data, AllocationObservationIntent):
+                        observation = record.data.observation
+                        if record.transactionId != allocation_observation_transaction_id(
+                            authority, observation.allocationId
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        issue_id = allocation_transaction_id(
+                            authority,
+                            observation.goalId,
+                            observation.requesterAgentId,
+                            observation.requestId,
+                        )
+                        claim_id = allocation_claim_transaction_id(
+                            authority, observation.allocationId
+                        )
+                        issue_intent, claim_intent = intents.get(issue_id), intents.get(claim_id)
+                        observed_issue = terminals.get(issue_id)
+                        observed_claim = terminals.get(claim_id)
+                        if (
+                            issue_intent is None
+                            or claim_intent is None
+                            or observed_issue is None
+                            or observed_claim is None
+                            or not isinstance(issue_intent.record.data, AllocationPlanIntent)
+                            or not isinstance(claim_intent.record.data, AllocationClaimIntent)
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        validate_allocation_observation_records(
+                            observation, observed_issue.record, observed_claim.record, record
+                        )
                     intents[record.transactionId] = signed
                 else:
                     intent = intents.get(record.transactionId)

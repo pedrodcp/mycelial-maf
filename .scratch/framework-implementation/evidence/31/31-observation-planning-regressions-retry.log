@@ -1,0 +1,13 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_planning_postgres.py::test_abandoned_never_sent_steps_release_shared_capacity_without_budget_refunds PASSED [ 50%]
+tests/integration/test_planning_work.py::test_plan_dispatch_rechecks_authority_and_requires_requester_validation[work_environment0] PASSED [100%]
+
+---- generated xml file: /tmp/31-observation-planning-regressions-retry.xml ----
+======================== 2 passed in 279.44s (0:04:39) =========================

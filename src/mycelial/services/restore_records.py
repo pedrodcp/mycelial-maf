@@ -43,6 +43,7 @@ SUPPORTED_CATALOGS = {
     "0041_recovery_allocation_claim": "control-v41",
     "0042_recovery_derived_collection": "control-v42",
     "0043_recovery_file_collection": "control-v43",
+    "0044_recovery_allocation_observe": "control-v44",
 }
 _METADATA_COLUMNS = (
     "body_id",

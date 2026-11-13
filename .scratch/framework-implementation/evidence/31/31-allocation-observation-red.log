@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_allocation_observation_postgres.py::test_first_provider_observation_survives_precommit_crash_without_refunding_unit[accounting-observation-crash] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_first_provider_observation_survives_precommit_crash_without_refunding_unit[accounting-observation-crash] _
+tests/integration/test_recovery_allocation_observation_postgres.py:237: in test_first_provider_observation_survives_precommit_crash_without_refunding_unit
+    assert len(intents) == 1, "missing independently durable provider observation"
+E   AssertionError: missing independently durable provider observation
+E   assert 0 == 1
+E    +  where 0 = len([])
+---------- generated xml file: /tmp/31-allocation-observation-red.xml ----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_allocation_observation_postgres.py::test_first_provider_observation_survives_precommit_crash_without_refunding_unit[accounting-observation-crash]
+========================= 1 failed in 62.31s (0:01:02) =========================
