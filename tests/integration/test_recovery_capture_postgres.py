@@ -1,4 +1,8 @@
-"""Capture genuine source generation transitions before acknowledging fresh authority."""
+"""Capture genuine source generation transitions before acknowledging fresh authority.
+
+These installed SDK cases use actual PostgreSQL/TLS and independently registered
+Unix identities. They do not exercise OIDC or need a running identity provider.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,7 @@ import platform
 import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import rfc8785
@@ -17,7 +21,8 @@ from sqlalchemy import text
 from mycelial.services.database import create_pool
 from tools.recovery_capture_fixture import acquire_as_producer, source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.service_fixture import ServiceFixture
+from tools.recovery_journal_records_fixture import read_record_page
+from tools.restore_drill_fixture import RestoreDrillDatabase
 
 pytestmark = [
     pytest.mark.acceptance("A55", "A77", "A82"),
@@ -35,8 +40,8 @@ def test_coordinator_acquire_requires_independent_intent_and_terminal_custody() 
     fixture = None
     operator = None
     try:
-        fixture = ServiceFixture.start()
-        assert isinstance(fixture, ServiceFixture)
+        fixture = RestoreDrillDatabase.start()
+        assert isinstance(fixture, RestoreDrillDatabase)
         settings, migrator = fixture.provision(
             "capture_acquire",
             agent=UUID(journal.authority_id).int,
@@ -126,8 +131,8 @@ def test_committed_source_replays_exact_terminal_after_custody_failure() -> None
     gate = None
     gate_key = 73203101
     try:
-        fixture = ServiceFixture.start()
-        assert isinstance(fixture, ServiceFixture)
+        fixture = RestoreDrillDatabase.start()
+        assert isinstance(fixture, RestoreDrillDatabase)
         settings, migrator = fixture.provision(
             "capture_terminal",
             agent=UUID(journal.authority_id).int,
@@ -288,6 +293,204 @@ def test_committed_source_replays_exact_terminal_after_custody_failure() -> None
                 gate.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": gate_key})
             finally:
                 gate.close()
+        if operator is not None:
+            operator.dispose()
+        if fixture is not None:
+            fixture.close()
+        journal.close()
+
+
+def test_first_fence_intent_prevents_profile_omission_before_sql() -> None:
+    """A source restart cannot acquire uncaptured authority after its first reserved intent."""
+    journal = RecoveryJournalFixture.start()
+    fixture = None
+    operator = None
+    try:
+        fixture = RestoreDrillDatabase.start()
+        assert isinstance(fixture, RestoreDrillDatabase)
+        settings, migrator = fixture.provision(
+            "first_fence_omission",
+            agent=UUID(journal.authority_id).int,
+            network=UUID("00000000-0000-4000-8000-000000000001").int,
+        )
+        operator = create_pool(migrator, 1, control=False)
+        with operator.begin() as connection:
+            before = dict(
+                connection.execute(
+                    text(
+                        "SELECT singleton,holder,generation,expires_at::text AS expires_at "
+                        "FROM control.coordinator WHERE singleton"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+        assert before["generation"] == 0
+        journal.start_custodian()
+        with source_profile(journal, settings) as volume:
+            interrupted = acquire_as_producer(journal, volume, interrupt_after_intent=True)
+            assert interrupted == {"interruptedAfterIntent": True}
+            records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            intents = [
+                entry
+                for entry in records
+                if entry["record"]["phase"] == "intent"
+                and entry["record"]["scopes"] == ["fencing"]
+                and entry["record"]["producerServiceId"] == journal.producer_service_id
+            ]
+            assert len(intents) == 1
+            intent = intents[0]
+            pending = journal.sdk(
+                "transaction", role="reader", transactionId=intent["record"]["transactionId"]
+            )
+            assert pending["state"] == "pending" and pending["terminalReceipt"] is None
+            assert pending["intentReceipt"]["recordHash"] == intent["recordHash"]
+            with operator.begin() as connection:
+                unchanged = dict(
+                    connection.execute(
+                        text(
+                            "SELECT singleton,holder,generation,expires_at::text AS expires_at "
+                            "FROM control.coordinator WHERE singleton"
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.recovery_journal_outbox")
+                    ).scalar_one()
+                    == 0
+                )
+            assert unchanged == before
+            # A genuinely new runtime process uses the same database credential
+            # but explicitly omits its protected journal profile. The old intent
+            # must survive, and no legacy generation may be acquired or renewed.
+            omitted = acquire_as_producer(journal, volume, omit_profile=True)
+            assert omitted == {"error": "journal_profile_required", "generation": 0}
+            with operator.begin() as connection:
+                after = dict(
+                    connection.execute(
+                        text(
+                            "SELECT singleton,holder,generation,expires_at::text AS expires_at "
+                            "FROM control.coordinator WHERE singleton"
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.recovery_journal_outbox")
+                    ).scalar_one()
+                    == 0
+                )
+            assert after == before
+            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+            assert (
+                journal.sdk(
+                    "transaction", role="reader", transactionId=intent["record"]["transactionId"]
+                )
+                == pending
+            )
+            checkpoint = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+            assert checkpoint["unresolvedCount"] == 1
+            assert checkpoint["completeThrough"] < pending["intentReceipt"]["sequence"]
+            assert checkpoint["coverageScopes"] == []
+            # A later profiled process has a different holder and may reserve a
+            # separate fence. This orphan remains uncertain, never a fake abort.
+    finally:
+        if operator is not None:
+            operator.dispose()
+        if fixture is not None:
+            fixture.close()
+        journal.close()
+
+
+def test_fencing_rejects_settings_that_relabel_another_actual_database() -> None:
+    """Matching journal/settings authority cannot relabel a different live source DB."""
+    journal = RecoveryJournalFixture.start()
+    fixture = None
+    operator = None
+    try:
+        fixture = RestoreDrillDatabase.start()
+        assert isinstance(fixture, RestoreDrillDatabase)
+        actual_agent = uuid4()
+        assert str(actual_agent) != journal.authority_id
+        settings, migrator = fixture.provision(
+            "fence_source_binding",
+            owner=uuid4().int,
+            agent=actual_agent.int,
+            network=uuid4().int,
+        )
+        operator = create_pool(migrator, 1, control=False)
+        with operator.begin() as connection:
+            actual = connection.execute(
+                text(
+                    "SELECT kind,instance_id::text,owner_id::text,network_id::text "
+                    "FROM control.instance WHERE singleton"
+                )
+            ).one()
+            before = dict(
+                connection.execute(
+                    text(
+                        "SELECT singleton,holder,generation,expires_at::text AS expires_at "
+                        "FROM control.coordinator WHERE singleton"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            quota = connection.execute(
+                text(
+                    "SELECT control_bytes,payload_bytes FROM control.storage_usage WHERE singleton"
+                )
+            ).one()
+        assert actual == ("agent", str(actual_agent), settings.owner_id, settings.network_id)
+        assert before["generation"] == 0
+        # Only the configured instance ID is forged. The real B database,
+        # credential, owner and network stay intact, while this profile names A.
+        forged = settings.model_copy(update={"instance_id": journal.authority_id})
+        assert forged.database == settings.database
+        assert forged.owner_id == settings.owner_id and forged.network_id == settings.network_id
+        journal.start_custodian()
+        records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        with source_profile(journal, forged) as volume:
+            denied = acquire_as_producer(journal, volume)
+        assert denied == {"error": "journal_identity_mismatch", "generation": 0}
+        with operator.begin() as connection:
+            unchanged_actual = connection.execute(
+                text(
+                    "SELECT kind,instance_id::text,owner_id::text,network_id::text "
+                    "FROM control.instance WHERE singleton"
+                )
+            ).one()
+            after = dict(
+                connection.execute(
+                    text(
+                        "SELECT singleton,holder,generation,expires_at::text AS expires_at "
+                        "FROM control.coordinator WHERE singleton"
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            after_quota = connection.execute(
+                text(
+                    "SELECT control_bytes,payload_bytes FROM control.storage_usage WHERE singleton"
+                )
+            ).one()
+            enrolled, relayed = connection.execute(
+                text(
+                    "SELECT (SELECT count(*) FROM control.recovery_capture_enrollment),"
+                    "(SELECT count(*) FROM control.recovery_journal_outbox)"
+                )
+            ).one()
+        assert unchanged_actual == actual
+        assert after == before and after_quota == quota
+        assert enrolled == relayed == 0
+        assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+    finally:
         if operator is not None:
             operator.dispose()
         if fixture is not None:

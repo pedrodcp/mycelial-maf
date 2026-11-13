@@ -29,6 +29,7 @@ from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore, charge
 
 MAX_OUTBOX = 1024
+ENROLLMENT_CONTROL_BYTES = 4096
 
 
 def _profile(settings: ServiceSettings) -> tuple[ClientProfile, str]:
@@ -48,12 +49,30 @@ def _profile(settings: ServiceSettings) -> tuple[ClientProfile, str]:
 
 
 def _enrollment(connection: Connection, settings: ServiceSettings) -> str | None:
+    """Bind even unenrolled guards to actual SQL identity, never settings alone."""
+    actual = connection.execute(
+        text(
+            "SELECT kind,instance_id::text,owner_id::text,network_id::text "
+            "FROM control.instance WHERE singleton"
+        )
+    ).one()
+    if tuple(actual) != (
+        settings.kind,
+        settings.instance_id,
+        settings.owner_id,
+        settings.network_id,
+    ):
+        raise ServiceFault("journal_identity_mismatch", 403)
+    # Validate a supplied profile before either enrollment or legacy fresh use.
+    # An omitted profile is permitted only while no permanent pin exists.
+    supplied = _profile(settings)[1] if settings.recovery_journal_profile is not None else None
     recorded = connection.execute(
         text("SELECT profile_sha256 FROM control.recovery_capture_enrollment WHERE singleton")
     ).scalar_one_or_none()
     if recorded is not None:
-        _, current = _profile(settings)
-        if recorded != current:
+        if supplied is None:
+            raise ServiceFault("journal_profile_required")
+        if recorded != supplied:
             raise ServiceFault("journal_identity_mismatch", 403)
     return recorded
 
@@ -129,6 +148,30 @@ def acquire_captured(store: ControlStore, holder: UUID) -> int | None:
     path = store.settings.recovery_journal_profile
     if path is None:
         raise ServiceFault("journal_profile_required")
+    with store.pools.ordinary.begin() as connection:
+        require_schema(connection, runtime=True)
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        enrolled = _enrollment(connection, store.settings)
+        if enrolled is None:
+            # Persist the omission guard before any custody call. Enrollment is
+            # local control state, not a generation grant or capture coverage.
+            charge(connection, ENROLLMENT_CONTROL_BYTES, 0)
+            connection.execute(
+                text(
+                    "INSERT INTO control.recovery_capture_enrollment(singleton,profile_sha256,"
+                    "authority_id,stream_id,epoch,service_id) "
+                    "VALUES(true,:profile,:authority,:stream,:epoch,:service)"
+                ),
+                {
+                    "profile": profile_digest,
+                    "authority": UUID(store.settings.instance_id),
+                    "stream": UUID(profile.streamId),
+                    "epoch": profile.epoch,
+                    "service": UUID(profile.serviceId),
+                },
+            )
+        if _enrollment(connection, store.settings) != profile_digest:
+            raise ServiceFault("journal_identity_mismatch", 403)
     with JournalClient(Path(path)) as client:
         _publish(store, client)
         with store.pools.ordinary.begin() as connection:
@@ -162,6 +205,8 @@ def acquire_captured(store: ControlStore, holder: UUID) -> int | None:
         with store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
             require_capture_barrier(connection, store.settings)
+            if _enrollment(connection, store.settings) != profile_digest:
+                raise ServiceFault("journal_identity_mismatch", 403)
             # Recheck the protected operator profile after independent I/O.
             if _profile(store.settings)[1] != profile_digest:
                 raise ServiceFault("journal_identity_mismatch", 403)
@@ -183,21 +228,8 @@ def acquire_captured(store: ControlStore, holder: UUID) -> int | None:
             if count >= MAX_OUTBOX:
                 raise ServiceFault("journal_capacity_exceeded", 429)
             charge(connection, 8192, 0)
-            connection.execute(
-                text(
-                    "INSERT INTO control.recovery_capture_enrollment(singleton,profile_sha256,"
-                    "authority_id,stream_id,epoch,service_id) VALUES(true,:profile,:authority,"
-                    ":stream,:epoch,:service) ON CONFLICT(singleton) DO NOTHING"
-                ),
-                {
-                    "profile": profile_digest,
-                    "authority": UUID(store.settings.instance_id),
-                    "stream": UUID(profile.streamId),
-                    "epoch": profile.epoch,
-                    "service": UUID(profile.serviceId),
-                },
-            )
-            _enrollment(connection, store.settings)
+            if _enrollment(connection, store.settings) != profile_digest:
+                raise ServiceFault("journal_identity_mismatch", 403)
             connection.execute(
                 text(
                     "INSERT INTO control.recovery_journal_outbox(transaction_id,after_generation,"

@@ -30,15 +30,27 @@ os.chown('/source',10001,10001)
 os.chmod('/source',0o700)
 """
 _ACQUIRE = """
-import json, sys
+import json, os, sys
 from pathlib import Path
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.database import DatabasePools
 from mycelial.services.delivery import DeliveryStore
+from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.settings import ServiceSettings, ServiceFault
 from mycelial.services.store import ControlStore
 settings = ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
-settings = settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json'})
+options=json.loads(sys.argv[2])
+profile=None if options['omitProfile'] else '/producer/profile.json'
+settings = settings.model_copy(update={'recovery_journal_profile':profile})
+if options['interruptAfterIntent']:
+    # The real independently durable intent is acknowledged before this source
+    # exits, before its caller can start the covered SQL generation mutation.
+    reserve=JournalClient.reserve_intent
+    def interrupted_reserve(self,value):
+        reserve(self,value)
+        print(json.dumps({'interruptedAfterIntent':True}),flush=True)
+        os._exit(8)
+    JournalClient.reserve_intent=interrupted_reserve
 pools = DatabasePools(settings.database,settings.kind)
 if sys.argv[1] == 'gated':
     # Real PG fault gate needs a bounded interval exceeding normal lock timeouts.
@@ -113,7 +125,12 @@ def source_profile(journal: RecoveryJournalFixture, settings: ServiceSettings) -
 
 
 def acquire_as_producer(
-    journal: RecoveryJournalFixture, volume: str, *, gated: bool = False
+    journal: RecoveryJournalFixture,
+    volume: str,
+    *,
+    gated: bool = False,
+    omit_profile: bool = False,
+    interrupt_after_intent: bool = False,
 ) -> dict[str, Any]:
     """Call the real owning SDK with independent UID and exact protected profile."""
     named = dict(
@@ -156,7 +173,11 @@ def acquire_as_producer(
         "-c",
         _ACQUIRE,
         "gated" if gated else "normal",
+        json.dumps({"omitProfile": omit_profile, "interruptAfterIntent": interrupt_after_intent}),
+        check=False,
     )
+    if result.returncode not in {0, 8}:
+        raise RuntimeError("capture_fixture_sdk_failed")
     if len(result.stdout.encode()) > 65536:
         raise RuntimeError("capture_fixture_response_limit")
     value = json.loads(result.stdout)
