@@ -33,6 +33,8 @@ from mycelial.services.recovery_journal import (
     REQUEST_DOMAIN,
     RESPONSE_DOMAIN,
     TERMINAL_RESERVE,
+    AllocationPlanIntent,
+    AllocationTransactionState,
     AppendReceipt,
     AuthorityRegistration,
     CollectionPlanIntent,
@@ -46,17 +48,22 @@ from mycelial.services.recovery_journal import (
     JournalRecord,
     OperatorRegistry,
     RecordPage,
+    ReserveAllocationPlanRpcRequest,
     ReserveCollectionPlanRpcRequest,
+    ReservedAllocationPlan,
     ReservedCollectionPlan,
     RpcRequest,
     RpcResponse,
     Scope,
+    SignedAllocationPlanRequest,
     SignedCollectionPlanRequest,
     SignedRecord,
     SignedRequest,
     SourceRegistration,
     TransactionState,
     TransitionCapsule,
+    allocation_capsule,
+    allocation_transaction_id,
     canonical,
     collection_capsule,
     collection_transaction_id,
@@ -75,7 +82,7 @@ from mycelial.services.settings import ServiceFault
 ZERO_HASH = "0" * 64
 MAX_RECORDS = 100000
 MAX_FILES = 100000
-_REQUESTS = TypeAdapter(SignedRequest | SignedCollectionPlanRequest)
+_REQUESTS = TypeAdapter(SignedRequest | SignedCollectionPlanRequest | SignedAllocationPlanRequest)
 
 
 class _Closed(BaseModel):
@@ -397,7 +404,9 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         if record.phase == "intent":
             if (
-                not isinstance(record.data, (IntentRequest, CollectionPlanIntent))
+                not isinstance(
+                    record.data, (IntentRequest, CollectionPlanIntent, AllocationPlanIntent)
+                )
                 or record.data.transactionId != record.transactionId
                 or record.data.bindingSha256 != record.bindingSha256
                 or record.data.scopes != record.scopes
@@ -407,6 +416,15 @@ class JournalCustodian:
                 raise ServiceFault("journal_unavailable")
             if isinstance(record.data, CollectionPlanIntent) and record.transactionId != (
                 collection_transaction_id(record.authorityRef, record.data.inputs.contentId)
+            ):
+                raise ServiceFault("journal_unavailable")
+            if isinstance(
+                record.data, AllocationPlanIntent
+            ) and record.transactionId != allocation_transaction_id(
+                record.authorityRef,
+                record.data.inputs.goalId,
+                record.data.inputs.requesterAgentId,
+                record.data.inputs.requestId,
             ):
                 raise ServiceFault("journal_unavailable")
             return
@@ -430,6 +448,12 @@ class JournalCustodian:
             planned = intent.record.data
             if record.data != collection_capsule(
                 planned.inputs, planned.collectionPlan, intent.recordHash
+            ):
+                raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, AllocationPlanIntent):
+            allocation = intent.record.data
+            if record.data != allocation_capsule(
+                allocation.inputs, allocation.allocationPlan, intent.recordHash
             ):
                 raise ServiceFault("journal_unavailable")
 
@@ -705,18 +729,24 @@ class JournalCustodian:
     def _record(
         self,
         ledger: _Ledger,
-        request: RpcRequest | ReserveCollectionPlanRpcRequest,
-        data: IntentRequest | CollectionPlanIntent | TransitionCapsule,
+        request: RpcRequest | ReserveCollectionPlanRpcRequest | ReserveAllocationPlanRpcRequest,
+        data: IntentRequest | CollectionPlanIntent | AllocationPlanIntent | TransitionCapsule,
     ) -> JournalRecord:
         if ledger.anchor.headSequence >= MAX_SAFE:
             raise ServiceFault("journal_capacity_exceeded")
-        intent = data if isinstance(data, (IntentRequest, CollectionPlanIntent)) else None
+        intent = (
+            data
+            if isinstance(data, (IntentRequest, CollectionPlanIntent, AllocationPlanIntent))
+            else None
+        )
         if isinstance(data, CAPSULE_TYPES):
             if not isinstance(request, RpcRequest) or request.receipt is None:
                 raise ServiceFault("journal_invalid_request", 400)
             transaction = ledger.transactions[request.receipt.transactionId]
             stored_intent = transaction.intent.signed.record.data
-            if not isinstance(stored_intent, (IntentRequest, CollectionPlanIntent)):
+            if not isinstance(
+                stored_intent, (IntentRequest, CollectionPlanIntent, AllocationPlanIntent)
+            ):
                 raise ServiceFault("journal_unavailable")
             intent = stored_intent
         if intent is None:
@@ -731,7 +761,9 @@ class JournalCustodian:
             transactionId=intent.transactionId,
             producerServiceId=request.serviceId,
             producerKeyId=request.keyId,
-            phase="intent" if isinstance(data, (IntentRequest, CollectionPlanIntent)) else "commit",
+            phase="intent"
+            if isinstance(data, (IntentRequest, CollectionPlanIntent, AllocationPlanIntent))
+            else "commit",
             scopes=[scope for scope in intent.scopes],
             entities=intent.entities,
             bindingSha256=intent.bindingSha256,
@@ -750,7 +782,7 @@ class JournalCustodian:
 
     def _execute(
         self,
-        request: RpcRequest | ReserveCollectionPlanRpcRequest,
+        request: RpcRequest | ReserveCollectionPlanRpcRequest | ReserveAllocationPlanRpcRequest,
         source: SourceRegistration,
         ledger: _Ledger,
     ) -> (
@@ -760,11 +792,15 @@ class JournalCustodian:
         | RecordPage
         | ReservedCollectionPlan
         | CollectionTransactionState
+        | ReservedAllocationPlan
+        | AllocationTransactionState
     ):
         if self._poisoned:
             raise ServiceFault("journal_unavailable")
         if isinstance(request, ReserveCollectionPlanRpcRequest):
             return self._reserve_collection_plan(request, source, ledger)
+        if isinstance(request, ReserveAllocationPlanRpcRequest):
+            return self._reserve_allocation_plan(request, source, ledger)
         if request.operation == "records":
             return self._records(request, source, ledger)
         if request.operation == "checkpoint":
@@ -790,6 +826,16 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     requestBindingSha256=planned.requestBindingSha256,
                     collectionPlan=planned.collectionPlan,
+                )
+            if isinstance(transaction.intent.signed.record.data, AllocationPlanIntent):
+                allocation = transaction.intent.signed.record.data
+                return AllocationTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    requestBindingSha256=allocation.requestBindingSha256,
+                    inputs=allocation.inputs,
+                    allocationPlan=allocation.allocationPlan,
                 )
             return TransactionState(
                 state="committed" if transaction.terminal else "pending",
@@ -842,6 +888,12 @@ class JournalCustodian:
             if isinstance(planned_commit, CollectionPlanIntent) and capsule != collection_capsule(
                 planned_commit.inputs,
                 planned_commit.collectionPlan,
+                transaction.intent.signed.recordHash,
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, AllocationPlanIntent) and capsule != allocation_capsule(
+                planned_commit.inputs,
+                planned_commit.allocationPlan,
                 transaction.intent.signed.recordHash,
             ):
                 raise ServiceFault("journal_conflict", 409)
@@ -933,6 +985,73 @@ class JournalCustodian:
             collectionPlan=proposal,
         )
 
+    def _reserve_allocation_plan(
+        self,
+        request: ReserveAllocationPlanRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedAllocationPlan:
+        """Pin first issuance before SQL without granting a new unit on an exact retry."""
+        if source.role != "producer" or "accounting" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        allocation = request.allocationRequest
+        inputs, proposal = allocation.inputs, allocation.proposal
+        if allocation.transactionId != allocation_transaction_id(
+            request.authorityRef, inputs.goalId, inputs.requesterAgentId, inputs.requestId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        stable_binding = inputs.stable_binding()
+        existing = ledger.transactions.get(allocation.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if (
+                not isinstance(prior, AllocationPlanIntent)
+                or prior.inputs != inputs
+                or prior.requestBindingSha256 != stable_binding
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedAllocationPlan(
+                intentReceipt=existing.intent.receipt,
+                requestBindingSha256=prior.requestBindingSha256,
+                inputs=prior.inputs,
+                allocationPlan=prior.allocationPlan,
+            )
+        now = datetime.now(UTC)
+        if (
+            datetime.fromisoformat(proposal.issuedAt) > now
+            or datetime.fromisoformat(inputs.acceptBy) <= now
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        try:
+            capsule = allocation_capsule(inputs, proposal)
+        except ValueError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        planned = AllocationPlanIntent(
+            transactionId=allocation.transactionId,
+            bindingSha256=capsule.transition_binding(),
+            requestBindingSha256=stable_binding,
+            scopes=["accounting"],
+            entities=[
+                EntityRef(family="goals", id=inputs.goalId),
+                EntityRef(family="request_allocations", id=proposal.allocationId),
+            ],
+            inputs=inputs,
+            allocationPlan=proposal,
+        )
+        entry = self._entry(self._record(ledger, request, planned))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedAllocationPlan(
+            intentReceipt=entry.receipt,
+            requestBindingSha256=stable_binding,
+            inputs=inputs,
+            allocationPlan=proposal,
+        )
+
     def _records(
         self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
     ) -> RecordPage:
@@ -986,7 +1105,7 @@ class JournalCustodian:
 
     def _authorize(
         self,
-        signed: SignedRequest | SignedCollectionPlanRequest,
+        signed: SignedRequest | SignedCollectionPlanRequest | SignedAllocationPlanRequest,
         peer_uid: int,
         registry: OperatorRegistry,
     ) -> tuple[SourceRegistration, _Ledger]:
@@ -1035,6 +1154,8 @@ class JournalCustodian:
             | RecordPage
             | ReservedCollectionPlan
             | CollectionTransactionState
+            | ReservedAllocationPlan
+            | AllocationTransactionState
             | None
         ) = None
         error: ErrorCode | None = None

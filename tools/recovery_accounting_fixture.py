@@ -1,0 +1,196 @@
+"""Run allocation SDK accounting with genuine online membership and producer custody."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any
+from uuid import UUID, uuid4
+
+from mycelial.identity import ServiceTokenClient
+from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
+
+_SETUP = """
+import json,os,sys
+for name,value in json.load(sys.stdin).items():
+    path='/network/'+name
+    with open(path,'x',encoding='utf-8') as target:
+        target.write(value)
+    os.chmod(path,0o600)
+    os.chown(path,10001,10001)
+os.chmod('/network',0o700)
+os.chown('/network',10001,10001)
+"""
+_ALLOCATE = """
+import json,ssl,sys
+from pathlib import Path
+from uuid import UUID
+import rfc8785
+from joserfc.jwk import RSAKey,ECKey
+from mycelial.identity import ServiceTokenClient
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.services.allocations import AllocationStore
+from mycelial.services.authority import AuthorityStore,LiveAuthority
+from mycelial.services.database import DatabasePools
+from mycelial.services.goals import GoalStore
+from mycelial.services.network_client import NetworkClient
+from mycelial.services.settings import ServiceSettings,ServiceFault
+from mycelial.services.store import ControlStore
+value=json.loads(sys.stdin.read(1048577))
+settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
+settings=settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json'})
+profile=json.loads(Path('/network/profile.json').read_text())
+tls=ssl.create_default_context(cafile='/network/ca.crt')
+session=ServiceTokenClient(profile['clientId'],profile['tokenEndpoint'],
+    RSAKey.import_key(json.loads(Path('/network/assertion.jwk').read_text())),
+    ECKey.import_key(json.loads(Path('/network/proof.jwk').read_text())),tls=tls)
+network=NetworkClient(profile['networkOrigin'],UUID(settings.network_id),session,tls=tls)
+pools=DatabasePools(settings.database,settings.kind)
+store=ControlStore(pools,settings)
+goals=GoalStore(store)
+authority=LiveAuthority(AuthorityStore(store),network,issuer=profile['issuer'],
+                        principal=UUID(profile['principalId']))
+allocations=AllocationStore(goals,authority)
+def identity(source):
+    return AuthenticatedIdentity(UUID(source['principalId']),UUID(source['receiverId']),
+                                 source['tokenId'],source['proofId'])
+peer=identity(value['peerIdentity'])
+owner=identity(value['ownerIdentity'])
+try:
+    issued=allocations.allocate(peer,rfc8785.dumps({'binding':value['binding']}))
+    goal=UUID(value['binding']['rootGoalRef']['goalId'])
+    print(json.dumps({'allocation':issued,'goal':goals.read(owner,goal),
+                      'outstanding':allocations.outstanding(owner,goal)}))
+except ServiceFault as error:
+    print(json.dumps({'error':error.code,'status':error.status}))
+    raise SystemExit(7)
+finally:
+    pools.close()
+    network.close()
+    session.close()
+"""
+
+
+@contextmanager
+def source_network_profile(
+    journal: RecoveryJournalFixture,
+    session: ServiceTokenClient,
+    *,
+    network_origin: str,
+    issuer: str,
+    principal: UUID,
+    ca_file: Path,
+) -> Iterator[str]:
+    """Copy only this source's synthetic service credentials, never administrator/provider keys."""
+    volume = "mycelial-accounting-network-" + uuid4().hex
+    profile = {
+        "clientId": session.client_id,
+        "tokenEndpoint": session.endpoint,
+        "networkOrigin": network_origin,
+        "issuer": issuer,
+        "principalId": str(principal),
+    }
+    values = {
+        "profile.json": json.dumps(profile),
+        "ca.crt": ca_file.read_text(),
+        "assertion.jwk": json.dumps(session.assertion_key.as_dict(private=True)),
+        "proof.jwk": json.dumps(session.proof_key.as_dict(private=True)),
+    }
+    journal._run("volume", "create", volume)
+    try:
+        journal._run(
+            "run",
+            "--rm",
+            "--interactive",
+            "--pull",
+            "never",
+            "--network",
+            "none",
+            "--read-only",
+            "--user",
+            "0:0",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "CHOWN",
+            "--cap-add",
+            "FOWNER",
+            "--security-opt",
+            "no-new-privileges",
+            "--volume",
+            f"{volume}:/network",
+            "--entrypoint",
+            "python",
+            journal.image,
+            "-I",
+            "-c",
+            _SETUP,
+            content=json.dumps(values),
+        )
+        yield volume
+    finally:
+        journal._run("volume", "rm", volume, check=False)
+
+
+def allocate_as_producer(
+    journal: RecoveryJournalFixture,
+    source_volume: str,
+    network_volume: str,
+    request: dict[str, Any],
+) -> dict[str, Any]:
+    """Use public LiveAuthority with real HTTPS/token calls outside allocation SQL locks."""
+    named = dict(
+        zip(
+            ("custodian", "anchors", "socket", "producer", "reader", "intruder"),
+            journal.volumes,
+            strict=True,
+        )
+    )
+    result = journal._run(
+        "run",
+        "--rm",
+        "--interactive",
+        "--pull",
+        "never",
+        "--network",
+        "host",
+        "--read-only",
+        "--user",
+        f"{PRODUCER_UID}:{PRODUCER_UID}",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--memory",
+        "256m",
+        "--cpus",
+        "1",
+        "--pids-limit",
+        "64",
+        "--volume",
+        f"{source_volume}:/source:ro",
+        "--volume",
+        f"{network_volume}:/network:ro",
+        "--volume",
+        f"{named['socket']}:/socket:ro",
+        "--volume",
+        f"{named['producer']}:/producer:ro",
+        "--entrypoint",
+        "python",
+        journal.image,
+        "-I",
+        "-c",
+        _ALLOCATE,
+        content=json.dumps(request),
+        check=False,
+    )
+    if result.returncode not in {0, 7}:
+        raise AssertionError(result.stderr)
+    if len(result.stdout.encode()) > 1048576:
+        raise RuntimeError("accounting_fixture_response_limit")
+    value = json.loads(result.stdout)
+    if not isinstance(value, dict):
+        raise RuntimeError("accounting_fixture_invalid_response")
+    return value

@@ -37,6 +37,7 @@ SUPPORTED_CATALOGS = {
     "0035_recovery_revocation": "control-v35",
     "0036_recovery_deletion": "control-v36",
     "0037_recovery_collection": "control-v37",
+    "0038_recovery_accounting": "control-v38",
 }
 _METADATA_COLUMNS = (
     "body_id",

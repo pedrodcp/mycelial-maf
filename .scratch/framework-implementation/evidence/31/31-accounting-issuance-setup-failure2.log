@@ -1,0 +1,19 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance _
+tests/integration/test_recovery_accounting_postgres.py:92: in test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance
+    assert "error" not in response
+E   AssertionError: assert 'error' not in {'error': 'forbidden', 'status': 403}
+----------- generated xml file: /tmp/31-accounting-issuance-red2.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance
+========================= 1 failed in 73.08s (0:01:13) =========================

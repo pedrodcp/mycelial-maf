@@ -15,7 +15,7 @@ import shutil
 import subprocess
 from dataclasses import dataclass, field
 from typing import Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -121,8 +121,17 @@ class RecoveryJournalFixture:
         return result
 
     @classmethod
-    def start(cls, *, total_bytes: int = 16777216) -> RecoveryJournalFixture:
+    def start(
+        cls, *, total_bytes: int = 16777216, authority_id: str | None = None
+    ) -> RecoveryJournalFixture:
         """Provision independent volumes/UIDs without importing missing journal modules."""
+        if authority_id is not None:
+            try:
+                parsed = UUID(authority_id)
+                if parsed.version != 4 or str(parsed) != authority_id:
+                    raise ValueError
+            except ValueError, TypeError, AttributeError:
+                raise RuntimeError("journal_fixture_invalid_authority") from None
         engine = shutil.which("docker")
         if engine is None:
             raise RuntimeError("recovery_journal_fixture_requires_docker")
@@ -131,7 +140,7 @@ class RecoveryJournalFixture:
             engine,
             os.environ["MYCELIAL_SERVICE_IMAGE"],
             f"mycelial-journal-{suffix}",
-            str(uuid4()),
+            authority_id if authority_id is not None else str(uuid4()),
             str(uuid4()),
             str(uuid4()),
             str(uuid4()),
