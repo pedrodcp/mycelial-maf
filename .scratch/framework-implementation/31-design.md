@@ -1,6 +1,7 @@
 # 31: Quarantined control restore and independent recovery evidence
 
-Status: implementation in progress; first quarantine slice validated, journal custody in progress.
+Status: implementation in progress; partial source capture and denial overlays validated;
+source completeness and live reconciliation remain pending.
 Updated: 2026-11-13.
 Dependency satisfied: ticket 30 integrated at `21f93ad` through PR #31.
 

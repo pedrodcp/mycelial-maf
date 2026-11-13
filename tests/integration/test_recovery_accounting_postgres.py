@@ -816,3 +816,208 @@ def test_committed_issuance_denies_provider_claim_until_independent_publication(
         if operator is not None:
             operator.dispose()
         journal.close()
+
+
+@pytest.mark.parametrize(
+    "authority_environment", ["accounting-expiry"], indirect=True, scope="module"
+)
+def test_elapsed_unclaimed_allocation_closes_slot_without_refunding_spent_unit(
+    allocation_case: AllocationCase,
+) -> None:
+    """Expired unclaimed capacity can be reused while both request units remain spent."""
+    e, goals, owner, peer, _, previous = allocation_case
+    journal = RecoveryJournalFixture.start(authority_id=e.agent_settings.instance_id)
+    try:
+        registry = journal.read_registry()
+        registry["registryRevision"] = 2
+        for producer in registry["authorities"][0]["sources"]:
+            producer["scopes"] = ["accounting", "fencing"]
+        journal.replace_registry(registry)
+        journal.start_custodian()
+        # The fixture's default acceptance cap is 15 seconds. Explicit owner
+        # activation authorizes this component tracer's 60-second retry window;
+        # the new goal must inherit that profile before allocation is attempted.
+        limits = reference_limits()
+        limits.update(
+            name="accounting-capture-window",
+            version="1",
+            acceptanceSeconds=60,
+            rootOutstandingLimit=1,
+        )
+        policies = PolicyStore(goals.store)
+        policies.register(
+            owner, rfc8785.dumps({"commandId": str(uuid4()), "kind": "limits", "body": limits})
+        )
+        with e.operator.begin() as connection:
+            revision = connection.execute(
+                text("SELECT revision FROM control.activation_slots WHERE slot='limits'")
+            ).scalar_one_or_none()
+        policies.change(
+            owner,
+            rfc8785.dumps(
+                {
+                    "commandId": str(uuid4()),
+                    "kind": "limits",
+                    "definitionRef": definition_reference(limits),
+                    "expectedRevision": revision or 0,
+                    "command": "activate",
+                }
+            ),
+        )
+        goal = goals.submit(
+            owner,
+            rfc8785.dumps(
+                {
+                    "commandId": str(uuid4()),
+                    "goalId": str(uuid4()),
+                    "goalTypeRef": previous["goalTypeRef"],
+                    "requestLimit": 2,
+                    "deadline": (datetime.now(UTC) + timedelta(minutes=3))
+                    .isoformat()
+                    .replace("+00:00", "Z"),
+                }
+            ),
+        )
+        goal_id = UUID(goal["goalRef"]["goalId"])
+        binding = request_binding(e, goal)
+        binding["acceptBy"] = (
+            (datetime.now(UTC) + timedelta(seconds=60)).isoformat().replace("+00:00", "Z")
+        )
+        request = {
+            "binding": binding,
+            "ownerIdentity": {
+                "principalId": str(owner.principal_id),
+                "receiverId": str(owner.receiver_id),
+                "tokenId": owner.token_id,
+                "proofId": owner.proof_id,
+            },
+            "peerIdentity": {
+                "principalId": str(peer.principal_id),
+                "receiverId": str(peer.receiver_id),
+                "tokenId": peer.token_id,
+                "proofId": peer.proof_id,
+            },
+        }
+        with (
+            source_profile(journal, e.agent_settings) as source_volume,
+            source_network_profile(
+                journal,
+                e.gate.session,
+                network_origin=e.gate.network.origin,
+                issuer=e.gate.issuer,
+                principal=e.gate.principal,
+                ca_file=Path(e.agent_settings.database.ca_file),
+            ) as network_volume,
+        ):
+            # Start the short acceptance window after source credential/profile
+            # provisioning; the second request gets its own legitimate deadline.
+            binding["acceptBy"] = (
+                (datetime.now(UTC) + timedelta(seconds=8)).isoformat().replace("+00:00", "Z")
+            )
+            first_response = allocate_as_producer(journal, source_volume, network_volume, request)
+            assert "error" not in first_response
+            first = first_response["allocation"]
+            assert first_response["goal"]["workBudget"]["requestsUsed"] == 1
+            assert first_response["outstanding"] == 1
+            assert first["state"] == "issued"
+            assert first["acceptanceObservation"] == {"state": "unknown"}
+            with e.operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text(
+                            "SELECT reservation_held FROM control.request_allocations "
+                            "WHERE allocation_id=:id"
+                        ),
+                        {"id": UUID(first["allocationId"])},
+                    ).scalar_one()
+                    is True
+                )
+            deadline = time.monotonic() + 12
+            elapsed = False
+            while time.monotonic() < deadline:
+                with e.operator.begin() as connection:
+                    elapsed = connection.execute(
+                        text("SELECT clock_timestamp()>=CAST(:expires AS timestamptz)"),
+                        {"expires": first["expiresAt"]},
+                    ).scalar_one()
+                if elapsed:
+                    break
+                time.sleep(0.02)
+            assert elapsed, "the original allocation acceptance deadline did not elapse"
+            second_binding = {
+                **binding,
+                "requestId": str(uuid4()),
+                "operationId": str(uuid4()),
+                "acceptBy": (datetime.now(UTC) + timedelta(seconds=60))
+                .isoformat()
+                .replace("+00:00", "Z"),
+            }
+            second_response = allocate_as_producer(
+                journal, source_volume, network_volume, {**request, "binding": second_binding}
+            )
+            # This is the behavioral boundary: the current capture path returns
+            # rate_limited429 because it still counts the expired unclaimed slot.
+            assert "error" not in second_response
+            second = second_response["allocation"]
+            assert second["allocationId"] != first["allocationId"]
+            assert second_response["goal"]["workBudget"]["requestsUsed"] == 2
+            assert second_response["outstanding"] == 1
+            assert second["state"] == "issued" and second["unitsCharged"] == 1
+            with e.operator.begin() as connection:
+                rows = (
+                    connection.execute(
+                        text(
+                            "SELECT allocation_id,record,reservation_held "
+                            "FROM control.request_allocations "
+                            "WHERE goal_id=:goal"
+                        ),
+                        {"goal": goal_id},
+                    )
+                    .mappings()
+                    .all()
+                )
+            assert len(rows) == 2
+            by_id = {str(row["allocation_id"]): row for row in rows}
+            closed = by_id[first["allocationId"]]
+            assert closed["reservation_held"] is False
+            assert closed["record"]["allocationId"] == first["allocationId"]
+            assert closed["record"]["binding"] == first["binding"]
+            assert closed["record"]["issuedAt"] == first["issuedAt"]
+            assert closed["record"]["unitsCharged"] == 1
+            assert closed["record"]["state"] == "issued"
+            assert closed["record"]["acceptanceObservation"] == {"state": "unknown"}
+            assert closed["record"]["closeReason"] == "acceptance_elapsed"
+            assert datetime.fromisoformat(
+                closed["record"]["claimClosedAt"]
+            ) >= datetime.fromisoformat(first["expiresAt"])
+            assert by_id[second["allocationId"]]["reservation_held"] is True
+            assert goals.read(owner, goal_id)["workBudget"]["requestsUsed"] == 2
+            records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            commits = [entry["record"] for entry in records if entry["record"]["phase"] == "commit"]
+            issues = [entry for entry in commits if entry["data"]["kind"] == "allocation_issued"]
+            closures = [
+                entry for entry in commits if entry["data"]["kind"] == "allocation_claim_closed"
+            ]
+            assert len(issues) == 2 and len(closures) == 1
+            assert {entry["data"]["allocationId"] for entry in issues} == {
+                first["allocationId"],
+                second["allocationId"],
+            }
+            closure = closures[0]
+            assert closure["scopes"] == ["accounting"]
+            assert closure["data"]["allocationId"] == first["allocationId"]
+            assert closure["data"]["goalId"] == str(goal_id)
+            assert closure["data"]["reason"] == "acceptance_elapsed"
+            assert closure["data"]["reservationHeld"] is False
+            original_issue = next(
+                entry for entry in issues if entry["data"]["allocationId"] == first["allocationId"]
+            )
+            assert original_issue["sequence"] < closure["sequence"]
+            closure_records = [
+                entry["record"]
+                for entry in records
+                if entry["record"]["transactionId"] == closure["transactionId"]
+            ]
+            assert [entry["phase"] for entry in closure_records] == ["intent", "commit"]
+    finally:
+        journal.close()

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="14.266" timestamp="2026-11-13T12:22:51.474329+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_revocation_postgres" name="test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry" time="13.769"><failure message="AssertionError: assert {'revoked': True} == {'error': 'jo...ile_required'}&#10;  &#10;  Left contains 1 more item:&#10;  {'revoked': True}&#10;  Right contains 1 more item:&#10;  {'error': 'journal_profile_required'}&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_revocation_postgres.py:111: in test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry
+    assert omitted == {"error": "journal_profile_required"}
+E   AssertionError: assert {'revoked': True} == {'error': 'jo...ile_required'}
+E     
+E     Left contains 1 more item:
+E     {'revoked': True}
+E     Right contains 1 more item:
+E     {'error': 'journal_profile_required'}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

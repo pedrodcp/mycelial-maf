@@ -57,7 +57,8 @@ if request.get('interruptAfterIntent'):
 engine = create_pool(settings,1,control=False)
 try:
     revoke_identity(engine,request['issuer'],request['kind'],request['reference'],
-                    request['reason'],recovery_journal_profile=Path(sys.argv[2]))
+                    request['reason'],recovery_journal_profile=(
+                        None if request.get('omitProfile') else Path(sys.argv[2])))
     print(json.dumps({'revoked':True}))
 except ServiceFault as error:
     print(json.dumps({'error':error.code}))
@@ -92,6 +93,7 @@ class RevocationProducers:
         *,
         role: Literal["operator", "runtime"] = "operator",
         interrupt_after_intent: bool = False,
+        omit_profile: bool = False,
     ) -> dict[str, Any]:
         """Call the installed operator SDK under the real registered Unix UID."""
         named = dict(
@@ -149,6 +151,7 @@ class RevocationProducers:
                     "reference": reference,
                     "reason": reason,
                     "interruptAfterIntent": interrupt_after_intent,
+                    "omitProfile": omit_profile,
                 }
             ),
             check=False,

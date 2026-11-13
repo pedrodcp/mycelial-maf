@@ -91,8 +91,8 @@ Content remains unavailable until its committed plan has a matching independent
 terminal receipt. Enrollment survives rollback of the content transaction, so
 omitting the producer profile after a crash cannot silently bypass capture.
 The expiry publisher reuses an exact verified completed obligation and separately
-records observed removal. Legacy, derived, task and file collection and policy
-floor capture still need their own evidence; this slice grants no completeness.
+records observed removal. Legacy, derived, task and file collection still need
+their own evidence; this slice grants no completeness.
 
 ## Current denials in quarantine
 

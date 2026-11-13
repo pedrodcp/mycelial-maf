@@ -1,0 +1,19 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items / 3 deselected / 1 selected
+
+tests/integration/test_recovery_accounting_postgres.py::test_elapsed_unclaimed_allocation_closes_slot_without_refunding_spent_unit[accounting-expiry] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_elapsed_unclaimed_allocation_closes_slot_without_refunding_spent_unit[accounting-expiry] _
+tests/integration/test_recovery_accounting_postgres.py:960: in test_elapsed_unclaimed_allocation_closes_slot_without_refunding_spent_unit
+    assert "error" not in second_response
+E   AssertionError: assert 'error' not in {'error': 'rate_limited', 'status': 429}
+-------- generated xml file: /tmp/31-accounting-expiry-closure-red.xml ---------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_accounting_postgres.py::test_elapsed_unclaimed_allocation_closes_slot_without_refunding_spent_unit[accounting-expiry]
+================== 1 failed, 3 deselected in 77.91s (0:01:17) ==================

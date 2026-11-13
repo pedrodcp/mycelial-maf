@@ -107,6 +107,14 @@ def require_allocation_publication(
         ),
         {"id": allocation},
     ).scalar_one_or_none()
+    from mycelial.services.recovery_allocation_closure import require_goal_closure_publication
+
+    goal = connection.execute(
+        text("SELECT goal_id FROM control.request_allocations WHERE allocation_id=:id"),
+        {"id": allocation},
+    ).scalar_one_or_none()
+    if goal is not None:
+        require_goal_closure_publication(store, connection, goal)
     if pending is None:
         return  # No retrospective proof is invented for legacy allocations.
     _profile(store, connection)
@@ -233,6 +241,9 @@ class AllocationCapture:
     def _admission(
         self, connection: Connection, binding: dict[str, Any], row: dict[str, Any]
     ) -> tuple[dict[str, Any], int, ServiceFault | None]:
+        from mycelial.services.recovery_allocation_closure import require_goal_closure_publication
+
+        require_goal_closure_publication(self.store, connection, row["goal_id"])
         limits, depth = self.allocations._scope(connection, row, binding, new=True)
         budget = row["record"]["workBudget"]
         ceiling = budget["requestLimit"]
@@ -307,6 +318,12 @@ class AllocationCapture:
                     raise ServiceFault("accounting_scope_unavailable", 409)
                 self._enroll(connection, profile)
             # Membership queries and custody calls never retain a SQL transaction.
+            permits = self.allocations._members(binding)
+            from mycelial.services.recovery_allocation_closure import AllocationClosure
+
+            AllocationClosure(self).close_elapsed(identity, binding, permits)
+            # Closing a bounded batch may outlive the original membership permits.
+            # Requery outside SQL before considering new issuance authority.
             permits = self.allocations._members(binding)
             error = None
             proposal = None

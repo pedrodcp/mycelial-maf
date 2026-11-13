@@ -18,6 +18,9 @@ from mycelial.services.recovery_journal import (
     CAPSULE_TYPES,
     MAX_SAFE,
     RECORD_DOMAIN,
+    AllocationClaimClosedCapsule,
+    AllocationClaimCloseIntent,
+    AllocationIssuedCapsule,
     AllocationPlanIntent,
     AuthorityRef,
     ClientProfile,
@@ -30,10 +33,12 @@ from mycelial.services.recovery_journal import (
     OriginalRetentionFloorIntent,
     SignedRecord,
     allocation_capsule,
+    allocation_transaction_id,
     canonical,
     collection_capsule,
     digest,
     protected_json,
+    validate_allocation_close_issue,
     verify,
 )
 from mycelial.services.settings import ServiceFault
@@ -101,6 +106,11 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
             raise ServiceFault("restore_journal_unavailable")
     elif isinstance(capsule, OriginalRetentionFloorCapsule):
         # A generic deletion intent never proves the complete policy-floor plan.
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, AllocationClaimCloseIntent):
+        if capsule != planned.closure.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, AllocationClaimClosedCapsule):
         raise ServiceFault("restore_journal_unavailable")
 
 
@@ -189,9 +199,27 @@ def _read(
                             CollectionPlanIntent,
                             AllocationPlanIntent,
                             OriginalRetentionFloorIntent,
+                            AllocationClaimCloseIntent,
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, AllocationClaimCloseIntent):
+                        closure = record.data.closure
+                        issue_id = allocation_transaction_id(
+                            authority, closure.goalId, closure.requesterAgentId, closure.requestId
+                        )
+                        issue = terminals.get(issue_id)
+                        issue_intent = intents.get(issue_id)
+                        if (
+                            issue is None
+                            or issue_intent is None
+                            or not isinstance(issue_intent.record.data, AllocationPlanIntent)
+                            or not isinstance(issue.record.data, AllocationIssuedCapsule)
+                            or issue.record.producerServiceId != record.producerServiceId
+                            or issue.record.producerKeyId != record.producerKeyId
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        validate_allocation_close_issue(closure, issue.record.data)
                     intents[record.transactionId] = signed
                 else:
                     intent = intents.get(record.transactionId)
