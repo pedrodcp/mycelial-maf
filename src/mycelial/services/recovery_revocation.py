@@ -11,7 +11,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import rfc8785
 from pydantic import ValidationError
@@ -218,8 +218,27 @@ def revoke_captured(
         if existing is not None:
             _publish(engine, profile, client, target, existing)
             return
+        # This denial is irreversible and its exact target is stable. Preserve
+        # intent identity even if the source dies before recording its SQL relay.
+        # Scope the name to the registered producer/key and custody epoch so it
+        # cannot substitute for another producer's reservation.
         request = IntentRequest(
-            transactionId=str(uuid4()),
+            transactionId=str(
+                uuid5(
+                    NAMESPACE_URL,
+                    rfc8785.dumps(
+                        [
+                            "mycelial-recovery-revocation-v1",
+                            profile.value.authorityRef.model_dump(),
+                            profile.value.streamId,
+                            profile.value.epoch,
+                            profile.value.serviceId,
+                            profile.value.keyId,
+                            target,
+                        ]
+                    ).decode("utf-8"),
+                )
+            ),
             bindingSha256=capsule.transition_binding(),
             scopes=["revocation"],
             entities=[EntityRef(family="identity_revocations", id=profile.value.authorityRef.id)],
@@ -231,59 +250,62 @@ def revoke_captured(
         with engine.begin() as connection:
             _source(connection, profile, issuer)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
-            if _relay(connection, target, capsule) is not None:
-                # A concurrent winner cannot turn this separately reserved intent
-                # into a definite abort. Preserve its visible uncertainty.
-                raise ServiceFault("journal_capture_pending")
-            count = connection.execute(
-                text("SELECT count(*) FROM control.recovery_revocation_outbox")
-            ).scalar_one()
-            if count >= MAX_REVOCATIONS:
-                raise ServiceFault("journal_capacity_exceeded", 429)
-            # Security denials may use the existing finite safety reserve under
-            # ordinary disk pressure. They still cannot exceed logical bounds.
-            charge(connection, REVOCATION_CONTROL_BYTES, 0, safety=True, admission=False)
-            connection.execute(
-                text(
-                    "INSERT INTO control.recovery_revocation_enrollment(singleton,profile_sha256,"
-                    "authority_kind,authority_id,stream_id,epoch,service_id) "
-                    "VALUES(true,:profile,:kind,:authority,:stream,:epoch,:service) "
-                    "ON CONFLICT(singleton) DO NOTHING"
-                ),
-                {
-                    "profile": profile.sha256,
-                    "kind": profile.value.authorityRef.kind,
-                    "authority": UUID(profile.value.authorityRef.id),
-                    "stream": UUID(profile.value.streamId),
-                    "epoch": profile.value.epoch,
-                    "service": UUID(profile.value.serviceId),
-                },
-            )
-            _source(connection, profile, issuer, enrolled=True)
-            connection.execute(
-                text(
-                    "INSERT INTO control.identity_revocations(issuer,kind,reference,reason_code) "
-                    "VALUES(:issuer,:kind,:reference,:reason) ON CONFLICT DO NOTHING"
-                ),
-                {"issuer": issuer, "kind": kind, "reference": reference, "reason": reason},
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO control.recovery_revocation_outbox(transaction_id,target_sha256,"
-                    "intent_receipt,capsule) VALUES(:id,:target,CAST(:intent AS jsonb),"
-                    "CAST(:capsule AS jsonb))"
-                ),
-                {
-                    "id": UUID(request.transactionId),
-                    "target": target,
-                    "intent": intent.model_dump_json(),
-                    "capsule": capsule.model_dump_json(),
-                },
-            )
+            committed = _relay(connection, target, capsule)
+            if committed is not None and committed.intent != intent:
+                raise ServiceFault("journal_identity_mismatch", 403)
+            if committed is None:
+                count = connection.execute(
+                    text("SELECT count(*) FROM control.recovery_revocation_outbox")
+                ).scalar_one()
+                if count >= MAX_REVOCATIONS:
+                    raise ServiceFault("journal_capacity_exceeded", 429)
+                # Security denials may use the existing finite safety reserve under
+                # ordinary disk pressure. They still cannot exceed logical bounds.
+                charge(connection, REVOCATION_CONTROL_BYTES, 0, safety=True, admission=False)
+                connection.execute(
+                    text(
+                        "INSERT INTO control.recovery_revocation_enrollment"
+                        "(singleton,profile_sha256,"
+                        "authority_kind,authority_id,stream_id,epoch,service_id) "
+                        "VALUES(true,:profile,:kind,:authority,:stream,:epoch,:service) "
+                        "ON CONFLICT(singleton) DO NOTHING"
+                    ),
+                    {
+                        "profile": profile.sha256,
+                        "kind": profile.value.authorityRef.kind,
+                        "authority": UUID(profile.value.authorityRef.id),
+                        "stream": UUID(profile.value.streamId),
+                        "epoch": profile.value.epoch,
+                        "service": UUID(profile.value.serviceId),
+                    },
+                )
+                _source(connection, profile, issuer, enrolled=True)
+                connection.execute(
+                    text(
+                        "INSERT INTO control.identity_revocations"
+                        "(issuer,kind,reference,reason_code) "
+                        "VALUES(:issuer,:kind,:reference,:reason) ON CONFLICT DO NOTHING"
+                    ),
+                    {"issuer": issuer, "kind": kind, "reference": reference, "reason": reason},
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO control.recovery_revocation_outbox"
+                        "(transaction_id,target_sha256,"
+                        "intent_receipt,capsule) VALUES(:id,:target,CAST(:intent AS jsonb),"
+                        "CAST(:capsule AS jsonb))"
+                    ),
+                    {
+                        "id": UUID(request.transactionId),
+                        "target": target,
+                        "intent": intent.model_dump_json(),
+                        "capsule": capsule.model_dump_json(),
+                    },
+                )
         _publish(
             engine,
             profile,
             client,
             target,
-            _Relay(UUID(request.transactionId), intent, capsule, None),
+            committed or _Relay(UUID(request.transactionId), intent, capsule, None),
         )

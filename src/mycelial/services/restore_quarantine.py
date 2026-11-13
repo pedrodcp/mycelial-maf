@@ -226,6 +226,8 @@ def _role(connection: Connection, expected: DatabaseSettings, *, owner: bool) ->
             text(
                 "SELECT current_database() AS database,current_user AS role,r.rolsuper,"
                 "r.rolcreatedb,r.rolcreaterole,r.rolinherit,r.rolreplication,r.rolbypassrls,"
+                "EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) "
+                "AS has_memberships,"
                 "pg_get_userbyid(d.datdba) AS owner FROM pg_roles r CROSS JOIN pg_database d "
                 "WHERE r.rolname=current_user AND d.datname=current_database()"
             )
@@ -245,6 +247,7 @@ def _role(connection: Connection, expected: DatabaseSettings, *, owner: bool) ->
                 "rolinherit",
                 "rolreplication",
                 "rolbypassrls",
+                "has_memberships",
             )
         )
         or (row["owner"] == expected.role) != owner
@@ -269,7 +272,9 @@ def _fresh_target(connection: Connection, settings: RestoreSettings) -> None:
     reader_safe = connection.execute(
         text(
             "SELECT rolcanlogin AND NOT(rolsuper OR rolcreatedb OR rolcreaterole OR rolinherit "
-            "OR rolreplication OR rolbypassrls) FROM pg_roles WHERE rolname=:reader"
+            "OR rolreplication OR rolbypassrls) AND NOT EXISTS("
+            "SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) "
+            "FROM pg_roles r WHERE rolname=:reader"
         ),
         {"reader": settings.reader_database.role},
     ).scalar_one_or_none()

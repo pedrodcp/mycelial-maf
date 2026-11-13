@@ -37,13 +37,23 @@ for root, uid, files in values:
     os.chmod(root,0o700)
 """
 _REVOKE = """
-import json, sys
+import json, os, sys
 from pathlib import Path
 from mycelial.services.database import create_pool
 from mycelial.services.operator import revoke_identity
+from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.settings import DatabaseSettings, ServiceFault
 settings = DatabaseSettings.model_validate(json.loads(Path(sys.argv[1]).read_text()))
 request = json.load(sys.stdin)
+if request.get('interruptAfterIntent'):
+    # Fault injection at the public custody seam: the real append/fsync finishes,
+    # then the source process dies before its caller can start the SQL mutation.
+    reserve = JournalClient.reserve_intent
+    def interrupted_reserve(self, value):
+        reserve(self, value)
+        print(json.dumps({'interruptedAfterIntent':True}), flush=True)
+        os._exit(8)
+    JournalClient.reserve_intent = interrupted_reserve
 engine = create_pool(settings,1,control=False)
 try:
     revoke_identity(engine,request['issuer'],request['kind'],request['reference'],
@@ -81,6 +91,7 @@ class RevocationProducers:
         reason: str,
         *,
         role: Literal["operator", "runtime"] = "operator",
+        interrupt_after_intent: bool = False,
     ) -> dict[str, Any]:
         """Call the installed operator SDK under the real registered Unix UID."""
         named = dict(
@@ -132,11 +143,17 @@ class RevocationProducers:
             f"{directory}/database.json",
             profile,
             content=json.dumps(
-                {"issuer": issuer, "kind": kind, "reference": reference, "reason": reason}
+                {
+                    "issuer": issuer,
+                    "kind": kind,
+                    "reference": reference,
+                    "reason": reason,
+                    "interruptAfterIntent": interrupt_after_intent,
+                }
             ),
             check=False,
         )
-        if result.returncode not in {0, 2, 7} or len(result.stdout.encode()) > 65536:
+        if result.returncode not in {0, 2, 7, 8} or len(result.stdout.encode()) > 65536:
             raise RuntimeError("revocation_fixture_sdk_failed")
         value = json.loads(result.stdout)
         if not isinstance(value, dict):

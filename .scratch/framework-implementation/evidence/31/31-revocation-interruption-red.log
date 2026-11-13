@@ -1,0 +1,19 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_revocation_postgres.py::test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry _
+tests/integration/test_recovery_revocation_postgres.py:93: in test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry
+    assert resumed["unresolvedCount"] == 0
+E   assert 1 == 0
+--------- generated xml file: /tmp/31-revocation-interruption-red.xml ----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_revocation_postgres.py::test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry
+============================== 1 failed in 10.08s ==============================

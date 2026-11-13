@@ -43,6 +43,11 @@ PositiveInt = Annotated[int, Field(ge=1, le=MAX_SAFE)]
 Uuid = Annotated[
     str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 ]
+# Source commands may derive a stable UUIDv5 for an irreversible exact retry.
+# Authority, stream, service and business-entity identities remain UUIDv4.
+TransactionId = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Scope = Literal[
@@ -250,7 +255,7 @@ class EntityRef(JournalModel):
 class IntentRequest(JournalModel):
     """Reserve a stable transaction before covered source mutation."""
 
-    transactionId: Uuid
+    transactionId: TransactionId
     bindingSha256: Digest
     scopes: list[Literal["fencing", "revocation"]] = Field(min_length=1, max_length=1)
     entities: list[EntityRef] = Field(min_length=1, max_length=64)
@@ -320,7 +325,7 @@ class JournalRecord(JournalModel):
     sequence: PositiveInt
     previousHash: Digest
     keyId: KeyId
-    transactionId: Uuid | None
+    transactionId: TransactionId | None
     producerServiceId: Uuid | None
     producerKeyId: KeyId | None
     phase: Literal["epoch_open", "intent", "commit"]
@@ -391,7 +396,7 @@ class AppendReceipt(JournalModel):
     authorityRef: AuthorityRef
     streamId: Uuid
     epoch: PositiveInt
-    transactionId: Uuid
+    transactionId: TransactionId
     phase: Literal["intent", "commit"]
     sequence: PositiveInt
     recordHash: Digest
@@ -518,7 +523,7 @@ class RpcRequest(JournalModel):
     intent: IntentRequest | None = None
     receipt: AppendReceipt | None = None
     capsule: FenceCapsule | IdentityRevokedCapsule | None = None
-    transactionId: Uuid | None = None
+    transactionId: TransactionId | None = None
     challenge: Digest | None = None
     afterSequence: SafeInt | None = None
     limit: Annotated[int, Field(ge=1, le=64)] | None = None

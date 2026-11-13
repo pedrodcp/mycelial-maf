@@ -694,6 +694,59 @@ def test_lost_restore_reply_is_recovered_by_reader_only_status(
             assert preserved["claim_id"] == str(claim) and preserved["state"] == "uncertain"
             # Status observes durable quarantine only; a lost reply grants no
             # execution authority and cannot release an unresolved reservation.
+            administrator = create_pool(
+                e.fixture.operator_settings().model_copy(update={"name": reader.name}),
+                1,
+                control=False,
+            )
+            try:
+                with administrator.begin() as connection:
+                    quoted = connection.dialect.identifier_preparer.quote(reader.role)
+                    connection.exec_driver_sql(  # noqa: S608 -- quoted fixture role.
+                        f"GRANT pg_write_all_data TO {quoted}"
+                    )
+                    connection.exec_driver_sql(
+                        "GRANT USAGE ON SCHEMA quarantine TO pg_write_all_data"
+                    )
+                # NOINHERIT does not prevent an explicit SET ROLE. Prove the
+                # actual inherited capability, rolling back the harmless write.
+                with database.connect() as connection:
+                    transaction = connection.begin()
+                    try:
+                        connection.exec_driver_sql("SET LOCAL ROLE pg_write_all_data")
+                        assert (
+                            connection.execute(
+                                text("UPDATE quarantine.metadata SET imported_records=0")
+                            ).rowcount
+                            == 1
+                        )
+                    finally:
+                        transaction.rollback()
+                unsafe = subprocess.run(
+                    [
+                        sys.executable,
+                        "-m",
+                        "mycelial",
+                        "backup",
+                        "restore-status",
+                        "--config",
+                        str(config),
+                    ],
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                    timeout=30,
+                )
+                assert unsafe.returncode == 3, unsafe.stdout + unsafe.stderr
+                assert unsafe.stdout == ""
+                assert unsafe.stderr == "Backup operation failed: unsafe_restore_database_role.\n"
+            finally:
+                with administrator.begin() as connection:
+                    quoted = connection.dialect.identifier_preparer.quote(reader.role)
+                    connection.exec_driver_sql(  # noqa: S608 -- quoted fixture role.
+                        f"REVOKE pg_write_all_data FROM {quoted}"
+                    )
+                administrator.dispose()
         finally:
             hidden_archive.rename(inputs["directory"])
             hidden_identity.rename(inputs["identity"])
