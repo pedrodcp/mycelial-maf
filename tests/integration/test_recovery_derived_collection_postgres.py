@@ -21,7 +21,7 @@ from mycelial.services.database import create_pool
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_actor, collection_call
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import read_record_page
+from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
 from tools.restore_drill_fixture import RestoreDrillDatabase
 
 pytestmark = [
@@ -257,6 +257,15 @@ def test_derived_first_plan_survives_precommit_loss_and_preserves_source_expiry(
             ]
             assert [entry["record"]["phase"] for entry in transitions] == ["intent", "commit"]
             assert transitions[0] == intent
+            replayed = read_restore_prefix(journal)
+            assert "error" not in replayed
+            assert replayed["records"] == final
+            checkpoint = replayed["checkpoint"]
+            assert checkpoint["headSequence"] == checkpoint["completeThrough"] == 7
+            assert checkpoint["headHash"] == final[-1]["recordHash"]
+            assert checkpoint["unresolvedCount"] == 0
+            assert checkpoint["coverageScopes"] == []
+            assert checkpoint["baselineHash"] is checkpoint["stateRoot"] is None
     finally:
         if gate is not None:
             try:

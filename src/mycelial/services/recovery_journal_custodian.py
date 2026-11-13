@@ -103,7 +103,7 @@ from mycelial.services.recovery_journal import (
     sign,
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
-    validate_derived_parent,
+    validate_derived_parent_record,
     verify,
 )
 from mycelial.services.settings import ServiceFault
@@ -595,16 +595,8 @@ class JournalCustodian:
             )
             if parent is None or parent.terminal is None or binding.contentId in removed:
                 raise ServiceFault("journal_conflict", 409)
-            data = parent.intent.signed.record.data
-            if not isinstance(data, CollectionPlanIntent) or (
-                parent.intent.signed.record.producerServiceId != record.producerServiceId
-                or parent.intent.signed.record.producerKeyId != record.producerKeyId
-                or data.inputs.originalOwnerId != planned.inputs.originalOwnerId
-                or data.inputs.classificationSha256 != planned.inputs.classificationSha256
-            ):
-                raise ServiceFault("journal_conflict", 409)
             try:
-                validate_derived_parent(binding, data.collectionPlan, floors)
+                validate_derived_parent_record(binding, parent.intent.signed.record, record, floors)
             except ValueError:
                 raise ServiceFault("journal_conflict", 409) from None
 

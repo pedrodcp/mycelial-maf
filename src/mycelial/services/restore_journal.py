@@ -50,7 +50,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
-    validate_derived_parent,
+    validate_derived_parent_record,
     verify,
 )
 from mycelial.services.settings import ServiceFault
@@ -158,15 +158,7 @@ def _derived_parents(
         parent = intents.get(identifier)
         if parent is None or identifier not in terminals or binding.contentId in removed:
             raise ServiceFault("restore_journal_unavailable")
-        data = parent.record.data
-        if not isinstance(data, CollectionPlanIntent) or (
-            parent.record.producerServiceId != record.producerServiceId
-            or parent.record.producerKeyId != record.producerKeyId
-            or data.inputs.originalOwnerId != planned.inputs.originalOwnerId
-            or data.inputs.classificationSha256 != planned.inputs.classificationSha256
-        ):
-            raise ServiceFault("restore_journal_unavailable")
-        validate_derived_parent(binding, data.collectionPlan, floors)
+        validate_derived_parent_record(binding, parent.record, record, floors)
 
 
 def _read(

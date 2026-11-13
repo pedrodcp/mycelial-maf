@@ -44,3 +44,13 @@ This covers inline derivation from committed captured local originals. Task, fil
 transitive and other unbound provenance variants still need capture. Source
 completeness, broader recovery reconciliation and final whole-ticket validation
 remain pending; no reference-host or release qualification is claimed.
+
+The review-stage shared pure parent-record validator closes the duplication
+finding. Custody and restore retain separate traversal, commitment/removal checks
+and fixed error mapping; serialized models are unchanged. Read-only re-review
+reports no new findings. The expanded installed characterization passes (17.49s)
+through both custody and public restore-prefix replay as the actual reader UID.
+It verifies the exact seven signed records and challenged mechanical completeness,
+while explicitly asserting empty coverage and absent baseline/state root. Static
+checks pass across 341 files. This is existing-behavior/refactor verification,
+not an invented feature red.
