@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="67.613" timestamp="2026-11-13T15:01:22.160854+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_action_postgres" name="test_action_claim_is_independently_durable_before_destination_effect" time="66.475"><failure message="RuntimeError: recovery_action_fixture_failed">tests/integration/test_recovery_action_postgres.py:130: in test_action_claim_is_independently_durable_before_destination_effect
+    result = action_as_producer(journal, source_volume, network_volume, transport, request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_action_fixture.py:193: in action_as_producer
+    raise RuntimeError("recovery_action_fixture_failed")
+E   RuntimeError: recovery_action_fixture_failed</failure></testcase></testsuite></testsuites>

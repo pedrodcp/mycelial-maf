@@ -1278,7 +1278,8 @@ class JournalCustodian:
         if request.operation == "reserve":
             intent = request.intent
             if intent is None or any(
-                entity.family != "registered_content" and entity.id != request.authorityRef.id
+                entity.family not in {"registered_content", "broker_actions"}
+                and entity.id != request.authorityRef.id
                 for entity in intent.entities
             ):
                 raise ServiceFault("journal_invalid_request", 400)

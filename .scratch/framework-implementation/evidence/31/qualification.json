@@ -26,8 +26,8 @@
   },
   "qualificationLimits": [
     "Fresh control-only quarantine; no fresh-work authority enabled.",
-    "Current signed journals, live reconciliation, fault/restart and disk-loss drill remain unimplemented/unqualified.",
-    "Local Linux component compatibility only; no reference-host release claims."
+    "Bounded custody/capture/denial subsets only; complete owning coverage, baseline, current live recovery reconciliation and updated final drill remain pending.",
+    "Local Linux component compatibility only; no reference-host sandbox, workload or release qualification."
   ],
   "lateChecksumGuard": {
     "status": "passed existing guard; no runtime fix required",
@@ -113,7 +113,8 @@
     "freshWorkEnabled": false,
     "referenceHostQualified": false,
     "preservedFixtureFailure": "31-disk-loss-fixture-reader-red.xml",
-    "fixtureCorrection": "Move source accounting charge from quarantine reader to original source transaction"
+    "fixtureCorrection": "Move source accounting charge from quarantine reader to original source transaction",
+    "candidateScope": "Historical quarantine component drill before the latest capture slices; updated final ticket drill pending"
   },
   "sourceTerminalFailure": {
     "status": "passed existing guard; no runtime change",
@@ -496,6 +497,81 @@
       "passed": 2,
       "seconds": 279.44,
       "initialJunit": "31-observation-planning-regressions-initial.xml"
+    }
+  },
+  "firstPolicyAllowedActionClaim": {
+    "status": "Passed bounded policy-allowed claim capture, custody recovery/expiry/concurrency, and affected legacy broker/approval compatibility; no whole-ticket readiness",
+    "base": "10421f5",
+    "red": "31-action-capture-red.xml",
+    "redSeconds": 74.72,
+    "firstGreen": "31-action-capture-first-green.xml",
+    "firstGreenSeconds": 92.06,
+    "enrollmentRaceRed": "31-action-enrollment-race-red.xml",
+    "enrollmentRaceRedSeconds": 86.23,
+    "correctedCohort": "31-action-enrollment-corrected-green.xml",
+    "correctedCohortPassed": 2,
+    "correctedCohortSeconds": 160.59,
+    "review": "../../reviews/31-action-claim-slice.md",
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 357,
+      "catalogueJunit": "31-v45-native-catalog.xml",
+      "catalogueSeconds": 2.2
+    },
+    "setupFailures": [
+      "31-action-capture-manifest-setup.xml",
+      "31-action-race-disk-pressure.xml"
+    ],
+    "setupCorrections": [
+      "Use strict model JSON parsing for protected adapter configuration",
+      "Prune only unused Docker build cache older than 24 hours; 1.099GB reclaimed, root filesystem 78% to 75%; preserve 80% PostgreSQL safety gate"
+    ],
+    "limits": [
+      "Policy-allowed claims only; no approval consumption capsule",
+      "Claim is independently spent before effect; HTTP success remains unknown business effect",
+      "No source coverage, baseline, complete latest action ledger or fresh restored work"
+    ],
+    "postcommitPublicationRetry": {
+      "red": "31-action-publication-retry-red.xml",
+      "redSeconds": 74.4,
+      "green": "31-action-publication-retry-green.xml",
+      "greenSeconds": 94.9,
+      "passed": 1,
+      "behavior": "Actual independent intent before gated SQL; real custody stopped before source commit; uncertain read-only inspect; exact relay retry without claim/HTTP replay or quota changes",
+      "setupFailure": "31-action-publication-retry-pool-setup.xml",
+      "setupCorrection": "Use a separate bounded fixture gate connection instead of occupying the observer pool"
+    },
+    "characterization": {
+      "junit": "31-action-characterization.xml",
+      "passed": 3,
+      "seconds": 241.49,
+      "cases": [
+        {
+          "name": "test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry[action-terminal-marker]",
+          "seconds": 88.68
+        },
+        {
+          "name": "test_action_claim_is_independently_durable_before_destination_effect",
+          "seconds": 79.796
+        },
+        {
+          "name": "test_legacy_broker_cannot_claim_after_concurrent_source_enrollment[action-enrollment-race]",
+          "seconds": 71.762
+        }
+      ],
+      "behavior": "Both concurrent callers validate pending relay before either requests receipt; original terminal reused after process loss and original parameter expiry; no new journal records, clock/quota changes or HTTPS"
+    },
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0,
+      "originalEnrollmentP2": "Corrected and covered by genuine red/green"
+    },
+    "legacyCompatibility": {
+      "junit": "31-action-legacy-regressions.xml",
+      "passed": 11,
+      "seconds": 163.33,
+      "runner": "run-action-legacy-regressions-linux.sh"
     }
   }
 }

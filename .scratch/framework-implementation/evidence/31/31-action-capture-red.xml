@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="74.721" timestamp="2026-11-13T15:03:12.907240+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_action_postgres" name="test_action_claim_is_independently_durable_before_destination_effect" time="73.585"><failure message="AssertionError: HTTPS effect had no independently durable action claim&#10;assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_action_postgres.py:139: in test_action_claim_is_independently_durable_before_destination_effect
+    assert len(claims) == 1, "HTTPS effect had no independently durable action claim"
+E   AssertionError: HTTPS effect had no independently durable action claim
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

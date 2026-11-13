@@ -24,6 +24,7 @@ class EffectLedger:
         """Bind only loopback and trust a fresh private fixture certificate."""
         self.tls = create_tls_files(directory)
         self.effects: list[dict[str, object]] = []
+        self.before_effect: Callable[[], None] | None = None
         self._lock = threading.Lock()
         ledger = self
 
@@ -48,6 +49,8 @@ class EffectLedger:
                     self.end_headers()
                     self.wfile.write(b"{}")
                     return
+                if ledger.before_effect is not None:
+                    ledger.before_effect()
                 with ledger._lock:
                     ledger.effects.append(body)
                 if self.path == "/effects/lost":
