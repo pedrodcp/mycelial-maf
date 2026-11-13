@@ -186,6 +186,17 @@ read_checkpoint(authority, freshChallenge)
 read_records(authority, epoch, afterSequence, limit<=64)
 ```
 
+The public `JournalClient.iter_records(after_sequence=0, limit=64)` performs one
+bounded read and yields at most that limit; it does not drain a growing tail.
+Only an operator-registered reader may read records, and its current scopes must
+cover the whole epoch's actual record scopes. Pages never silently filter hidden
+records. A typed page binds authority/stream/epoch, cursor/predecessor and current
+anchored head, and includes only complete signed records fitting the existing
+frame bound. The client verifies the entire page's signatures, canonical hashes,
+typed bindings and contiguous links before yielding any record. A fragment is
+neither a trusted genesis/baseline nor evidence of coverage or completeness;
+recovery must join its known prefix and independently challenged current checkpoint.
+
 An append receipt binds authority/epoch/transaction, sequence and record hash.
 Duplicate exact requests return the same receipt; changed binding/content conflicts.
 No receipt is an action grant. Operator registration, epoch fencing and key changes

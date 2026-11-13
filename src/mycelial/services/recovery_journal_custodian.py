@@ -14,7 +14,7 @@ import os
 import re
 import socket
 import stat
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, cast, get_args
@@ -42,8 +42,10 @@ from mycelial.services.recovery_journal import (
     JournalCheckpoint,
     JournalRecord,
     OperatorRegistry,
+    RecordPage,
     RpcRequest,
     RpcResponse,
+    Scope,
     SignedRecord,
     SignedRequest,
     SourceRegistration,
@@ -113,6 +115,7 @@ class _Ledger:
     entries: list[_StoredEntry]
     transactions: dict[str, _Transaction]
     segments: list[str]
+    scopes: set[Scope] = field(default_factory=set)
 
     @property
     def unresolved(self) -> int:
@@ -414,6 +417,7 @@ class JournalCustodian:
     def _remember(ledger: _Ledger, entry: _StoredEntry) -> None:
         record = entry.signed.record
         ledger.entries.append(entry)
+        ledger.scopes.update(record.scopes)
         if record.phase == "intent" and record.transactionId is not None:
             ledger.transactions[record.transactionId] = _Transaction(entry)
         elif record.phase == "commit" and record.transactionId is not None:
@@ -723,9 +727,11 @@ class JournalCustodian:
 
     def _execute(
         self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
-    ) -> AppendReceipt | TransactionState | JournalCheckpoint:
+    ) -> AppendReceipt | TransactionState | JournalCheckpoint | RecordPage:
         if self._poisoned:
             raise ServiceFault("journal_unavailable")
+        if request.operation == "records":
+            return self._records(request, source, ledger)
         if "fencing" not in source.scopes:
             raise ServiceFault("journal_forbidden", 403)
         if request.operation == "checkpoint":
@@ -799,6 +805,57 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         return entry.receipt
 
+    def _records(
+        self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> RecordPage:
+        """Read one bounded contiguous page under current whole-stream reader authority.
+
+        Never filter inaccessible records into a misleading gap-free suffix.
+        The cached scope union is rebuilt only from verified signed records and
+        compared with the freshly registered reader on every request.
+        """
+        if source.role != "reader" or not ledger.scopes.issubset(set(source.scopes)):
+            raise ServiceFault("journal_forbidden", 403)
+        after, limit = request.afterSequence, request.limit
+        if after is None or limit is None or after > ledger.anchor.headSequence:
+            raise ServiceFault("journal_invalid_request", 400)
+        previous = ZERO_HASH if after == 0 else ledger.entries[after - 1].signed.recordHash
+
+        def page(records: list[SignedRecord]) -> RecordPage:
+            return RecordPage(
+                authorityRef=ledger.registration.authorityRef,
+                streamId=ledger.registration.streamId,
+                epoch=ledger.registration.activeEpoch,
+                afterSequence=after,
+                previousHash=previous,
+                headSequence=ledger.anchor.headSequence,
+                headHash=ledger.anchor.headHash,
+                records=records,
+            )
+
+        if after == ledger.anchor.headSequence:
+            return page([])
+        selected: list[SignedRecord] = []
+        result: RecordPage | None = None
+        for entry in ledger.entries[after : after + limit]:
+            candidate = page([*selected, entry.signed])
+            # Ed25519 signatures have exactly 88 canonical base64 characters.
+            # Measure the full response envelope, not just its records: future
+            # large accepted capsules must remain readable under MAX_FRAME.
+            envelope = RpcResponse(
+                requestHash=digest(REQUEST_DOMAIN, request),
+                keyId=self.config.recordKeyId,
+                result=candidate,
+                signature="A" * 88,
+            )
+            if len(canonical(envelope)) > MAX_FRAME:
+                break
+            selected.append(entry.signed)
+            result = candidate
+        if result is None:
+            raise ServiceFault("journal_capacity_exceeded")
+        return result
+
     def _authorize(
         self, signed: SignedRequest, peer_uid: int, registry: OperatorRegistry
     ) -> tuple[SourceRegistration, _Ledger]:
@@ -840,7 +897,7 @@ class JournalCustodian:
         connection.settimeout(self.config.requestSeconds)
         signed = SignedRequest.model_validate(recv_frame(connection))
         request_hash = digest(REQUEST_DOMAIN, signed.request)
-        result: AppendReceipt | TransactionState | JournalCheckpoint | None = None
+        result: AppendReceipt | TransactionState | JournalCheckpoint | RecordPage | None = None
         error: ErrorCode | None = None
         try:
             registry = self._registry()

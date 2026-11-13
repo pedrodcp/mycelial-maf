@@ -156,11 +156,16 @@
     "fixtureCorrection": "Expected full source capacity captured after this test own update, including current monotonic revision; no counter reset or ignored fields"
   },
   "journalRecordPages": {
-    "status": "actual missing SDK API red confirmed; implementation in progress",
+    "status": "passed; bounded signed records only, no capture coverage",
     "red": "31-journal-record-pages-red.xml",
     "redLog": "31-journal-record-pages-red.log",
     "seconds": 3.47,
-    "redReason": "Real installed JournalClient lacks iter_records after independent intent and commit are retained"
+    "redReason": "Real installed JournalClient lacks iter_records after independent intent and commit are retained",
+    "green": "31-journal-record-pages-green.xml",
+    "greenLog": "31-journal-record-pages-green.log",
+    "passed": 1,
+    "greenSeconds": 6.99,
+    "behavior": "One bounded page percall, validated entire signed chain beforeyield; actualreader role/UID/scopes, restart/resume/limitdenials"
   },
   "operatorRevocation": {
     "status": "actual missing scoped SDK interface red confirmed; source and typed protocol implementation pending",
