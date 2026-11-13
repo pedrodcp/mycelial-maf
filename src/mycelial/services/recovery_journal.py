@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from types import TracebackType
 from typing import Annotated, Any, Literal, Self
+from uuid import NAMESPACE_URL, uuid5
 
 import rfc8785
 from cryptography.exceptions import InvalidSignature
@@ -400,6 +401,148 @@ CAPSULE_SCOPES = {
 }
 
 
+class CollectionPolicyRef(JournalModel):
+    """Retain a bounded policy identity without retaining its executable body."""
+
+    name: str = Field(min_length=1, max_length=256)
+    version: str = Field(min_length=1, max_length=256)
+    sha256: Digest
+
+
+class OriginalCollectionInputs(JournalModel):
+    """Pin retry-stable owner input independently of a newly proposed clock."""
+
+    originalOwnerId: Uuid
+    contentId: Uuid
+    contentSha256: Digest
+    classificationSha256: Digest
+    contentClass: Literal["input", "result", "knowledge"]
+    allowMinimalControl: bool
+    requiredDeleteBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an explicit absolute UTC deadline."""
+        _utc_instant(self.requiredDeleteBy)
+        return self
+
+    def stable_binding(self) -> str:
+        """Hash stable inputs; classificationSha256 covers raw UTF-8 label bytes."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+class OriginalCollectionPlan(JournalModel):
+    """Pin the first original collection clock and metadata without retaining content."""
+
+    contentId: Uuid
+    contentSha256: Digest
+    classificationSha256: Digest
+    contentClass: Literal["input", "result", "knowledge"]
+    collectedAt: str = Field(min_length=20, max_length=40)
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+    metadataSha256: Digest
+    policyRef: CollectionPolicyRef
+    policyRevision: PositiveInt
+    retentionPolicyRevision: PositiveInt
+    sourceIds: list[Uuid] = Field(max_length=0)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject derived lineage or a proposed nonpositive/extended first lifetime."""
+        if (
+            not _utc_instant(self.collectedAt)
+            < _utc_instant(self.effectiveDeleteBy)
+            <= (_utc_instant(self.originalDeleteBy))
+        ):
+            raise ValueError("journal_invalid_collection_clock")
+        return self
+
+    def obligation(self, intent_hash: str = "0" * 64) -> DeletionObligationCapsule:
+        """Build the exact full transition whose receipt binds the pinned plan."""
+        return DeletionObligationCapsule(
+            kind="content_expiry_obligated",
+            intentHash=intent_hash,
+            contentId=self.contentId,
+            contentSha256=self.contentSha256,
+            metadataSha256=self.metadataSha256,
+            contentClass=self.contentClass,
+            collectedAt=self.collectedAt,
+            originalDeleteBy=self.originalDeleteBy,
+            effectiveDeleteBy=self.effectiveDeleteBy,
+            sourceIds=self.sourceIds,
+        )
+
+
+def collection_transaction_id(authority: AuthorityRef, content_id: str) -> str:
+    """Derive one authority/content/phase identity, never a new identity for a retry."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=content_id)
+    binding = rfc8785.dumps(
+        [
+            "mycelial-original-collection-v1",
+            authority.model_dump(),
+            content_id,
+            "original_collection",
+        ]
+    )
+    return str(uuid5(NAMESPACE_URL, binding.decode("utf-8")))
+
+
+def collection_capsule(
+    inputs: OriginalCollectionInputs, plan: OriginalCollectionPlan, intent_hash: str = "0" * 64
+) -> DeletionObligationCapsule:
+    """Validate stable identity before building the full pinned transition."""
+    if any(
+        getattr(inputs, key) != getattr(plan, key)
+        for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
+    ) or _utc_instant(plan.originalDeleteBy) > _utc_instant(inputs.requiredDeleteBy):
+        raise ValueError("journal_collection_inputs_mismatch")
+    return plan.obligation(intent_hash)
+
+
+class CollectionPlanRequest(JournalModel):
+    """Propose a first plan without making its clock part of retry identity."""
+
+    transactionId: TransactionId
+    inputs: OriginalCollectionInputs
+    proposal: OriginalCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require stable content identity; temporal admission belongs after first-plan lookup."""
+        if any(
+            getattr(self.inputs, key) != getattr(self.proposal, key)
+            for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
+        ):
+            raise ValueError("journal_collection_inputs_mismatch")
+        return self
+
+
+class CollectionPlanIntent(JournalModel):
+    """Retain the first plan inside its signed durable intent, never a sidecar."""
+
+    kind: Literal["original_collection_planned"] = "original_collection_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    inputs: OriginalCollectionInputs
+    collectionPlan: OriginalCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind stable input and full first-plan hashes without modifying generic intents."""
+        capsule = collection_capsule(self.inputs, self.collectionPlan)
+        if self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)] or (
+            self.requestBindingSha256 != self.inputs.stable_binding()
+            or self.bindingSha256 != capsule.transition_binding()
+        ):
+            raise ValueError("journal_invalid_collection_plan")
+        return self
+
+
 class JournalRecord(JournalModel):
     """Chain a custody append to its verified producer and exact transaction."""
 
@@ -417,7 +560,7 @@ class JournalRecord(JournalModel):
     scopes: list[Scope] = Field(max_length=8)
     entities: list[EntityRef] = Field(max_length=64)
     bindingSha256: Digest
-    data: EpochOpenData | IntentRequest | TransitionCapsule
+    data: EpochOpenData | IntentRequest | TransitionCapsule | CollectionPlanIntent
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -441,13 +584,18 @@ class JournalRecord(JournalModel):
         ):
             raise ValueError("journal_missing_producer")
         elif self.phase == "intent" and (
-            not isinstance(self.data, IntentRequest)
+            not isinstance(self.data, (IntentRequest, CollectionPlanIntent))
             or self.data.transactionId != self.transactionId
             or self.data.bindingSha256 != self.bindingSha256
             or self.data.scopes != self.scopes
             or self.data.entities != self.entities
         ):
             raise ValueError("journal_invalid_intent")
+        elif self.phase == "intent" and isinstance(self.data, CollectionPlanIntent):
+            if self.transactionId != collection_transaction_id(
+                self.authorityRef, self.data.inputs.contentId
+            ):
+                raise ValueError("journal_invalid_collection_transaction")
         elif self.phase == "commit":
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
@@ -516,6 +664,54 @@ class TransactionState(JournalModel):
             or terminal.sequence <= self.intentReceipt.sequence
         ):
             raise ValueError("journal_invalid_terminal_receipt")
+        return self
+
+
+class ReservedCollectionPlan(JournalModel):
+    """Return the first plan and independently durable receipt, never a fresh clock."""
+
+    kind: Literal["original_collection_reserved"] = "original_collection_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    collectionPlan: OriginalCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the receipt to bind the exact returned first transition."""
+        if (
+            self.intentReceipt.phase != "intent"
+            or self.intentReceipt.bindingSha256
+            != (self.collectionPlan.obligation().transition_binding())
+            or self.intentReceipt.transactionId
+            != collection_transaction_id(
+                self.intentReceipt.authorityRef, self.collectionPlan.contentId
+            )
+        ):
+            raise ValueError("journal_invalid_collection_receipt")
+        return self
+
+
+class CollectionTransactionState(JournalModel):
+    """Expose collection state without changing historical generic state serialization."""
+
+    kind: Literal["original_collection_transaction"] = "original_collection_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    collectionPlan: OriginalCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Retain exact generic lifecycle checks and the full first-plan binding."""
+        TransactionState.model_validate(
+            self.model_dump(exclude={"kind", "requestBindingSha256", "collectionPlan"})
+        )
+        ReservedCollectionPlan(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            collectionPlan=self.collectionPlan,
+        )
         return self
 
 
@@ -649,13 +845,42 @@ class SignedRequest(JournalModel):
     signature: str
 
 
+class ReserveCollectionPlanRpcRequest(JournalModel):
+    """Keep collection wire fields distinct from all historical generic request bytes."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_collection_plan"]
+    collectionRequest: CollectionPlanRequest
+
+
+class SignedCollectionPlanRequest(JournalModel):
+    """Authenticate only the closed first-collection operation with its producer key."""
+
+    request: ReserveCollectionPlanRpcRequest
+    signature: str
+
+
 class RpcResponse(JournalModel):
     """Authenticate a finite result/error to its exact canonical request hash."""
 
     version: Version = 1
     requestHash: Digest
     keyId: KeyId
-    result: AppendReceipt | TransactionState | JournalCheckpoint | RecordPage | None = None
+    result: (
+        AppendReceipt
+        | TransactionState
+        | JournalCheckpoint
+        | RecordPage
+        | ReservedCollectionPlan
+        | CollectionTransactionState
+        | None
+    ) = None
     error: ErrorCode | None = None
     signature: str = ""
 
@@ -914,23 +1139,33 @@ class JournalClient:
 
     def _rpc(
         self, operation: str, **fields: Any
-    ) -> AppendReceipt | TransactionState | JournalCheckpoint | RecordPage:
+    ) -> (
+        AppendReceipt
+        | TransactionState
+        | JournalCheckpoint
+        | RecordPage
+        | ReservedCollectionPlan
+        | CollectionTransactionState
+    ):
         if self._closed:
             raise ServiceFault("journal_unavailable")
         try:
             profile = _profile(self.profile_file)
-            request = RpcRequest.model_validate(
-                {
-                    "version": 1,
-                    "authorityRef": profile.authorityRef.model_dump(),
-                    "streamId": profile.streamId,
-                    "epoch": profile.epoch,
-                    "registryRevision": profile.registryRevision,
-                    "serviceId": profile.serviceId,
-                    "keyId": profile.keyId,
-                    "operation": operation,
-                    **fields,
-                }
+            value = {
+                "version": 1,
+                "authorityRef": profile.authorityRef.model_dump(),
+                "streamId": profile.streamId,
+                "epoch": profile.epoch,
+                "registryRevision": profile.registryRevision,
+                "serviceId": profile.serviceId,
+                "keyId": profile.keyId,
+                "operation": operation,
+                **fields,
+            }
+            request: RpcRequest | ReserveCollectionPlanRpcRequest = (
+                ReserveCollectionPlanRpcRequest.model_validate(value)
+                if operation == "reserve_collection_plan"
+                else RpcRequest.model_validate(value)
             )
             parent = os.stat(Path(profile.socketPath).parent, follow_symlinks=False)
             endpoint = os.stat(profile.socketPath, follow_symlinks=False)
@@ -943,7 +1178,13 @@ class JournalClient:
             ):
                 raise ServiceFault("journal_identity_mismatch", 403)
             key = read_private_key(Path(profile.signingKeyFile))
-            envelope = SignedRequest(request=request, signature=sign(key, REQUEST_DOMAIN, request))
+            envelope = (
+                SignedCollectionPlanRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+                if isinstance(request, ReserveCollectionPlanRpcRequest)
+                else SignedRequest(request=request, signature=sign(key, REQUEST_DOMAIN, request))
+            )
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
                 connection.settimeout(5)
                 connection.connect(profile.socketPath)
@@ -964,15 +1205,21 @@ class JournalClient:
             result = response.result
             if isinstance(result, AppendReceipt):
                 _receipt(profile, result)
-            elif isinstance(result, TransactionState):
+            elif isinstance(result, (TransactionState, CollectionTransactionState)):
                 _receipt(profile, result.intentReceipt)
                 if result.terminalReceipt is not None:
                     _receipt(profile, result.terminalReceipt)
+            elif isinstance(result, ReservedCollectionPlan):
+                _receipt(profile, result.intentReceipt)
             elif isinstance(result, JournalCheckpoint):
+                if not isinstance(request, RpcRequest):
+                    raise ServiceFault("journal_identity_mismatch", 403)
                 verify_checkpoint(
                     self.profile_file, result.model_dump(), challenge=request.challenge or ""
                 )
             elif isinstance(result, RecordPage):
+                if not isinstance(request, RpcRequest):
+                    raise ServiceFault("journal_identity_mismatch", 403)
                 _record_page(profile, request, result)
             if result is None:
                 raise ServiceFault("journal_unavailable")
@@ -997,6 +1244,25 @@ class JournalClient:
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 
+    def reserve_collection_plan(self, request: CollectionPlanRequest) -> ReservedCollectionPlan:
+        """Pin or recover the first plan before SQL, excluding proposal time from retry identity."""
+        request = CollectionPlanRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != collection_transaction_id(
+            profile.authorityRef, request.inputs.contentId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_collection_plan", collectionRequest=request.model_dump())
+        if not isinstance(result, ReservedCollectionPlan) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.requestBindingSha256 != request.inputs.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        capsule = collection_capsule(request.inputs, result.collectionPlan)
+        if result.intentReceipt.bindingSha256 != capsule.transition_binding():
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
     def commit_intent(self, receipt: AppendReceipt, capsule: TransitionCapsule) -> AppendReceipt:
         """Publish typed terminal evidence before dependent success or external effects."""
         receipt = AppendReceipt.model_validate(receipt.model_dump())
@@ -1016,11 +1282,13 @@ class JournalClient:
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 
-    def read_transaction(self, transaction_id: str) -> TransactionState:
+    def read_transaction(
+        self, transaction_id: str
+    ) -> TransactionState | CollectionTransactionState:
         """Recover an existing receipt without repeating a business mutation."""
         result = self._rpc("transaction", transactionId=transaction_id)
         if (
-            not isinstance(result, TransactionState)
+            not isinstance(result, (TransactionState, CollectionTransactionState))
             or result.intentReceipt.transactionId != transaction_id
         ):
             raise ServiceFault("journal_identity_mismatch", 403)

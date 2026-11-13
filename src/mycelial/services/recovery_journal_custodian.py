@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Literal, cast, get_args
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from mycelial.services.recovery_journal import (
     CAPSULE_TYPES,
@@ -35,7 +35,10 @@ from mycelial.services.recovery_journal import (
     TERMINAL_RESERVE,
     AppendReceipt,
     AuthorityRegistration,
+    CollectionPlanIntent,
+    CollectionTransactionState,
     CustodianSettings,
+    EntityRef,
     EpochOpenData,
     ErrorCode,
     IntentRequest,
@@ -43,15 +46,20 @@ from mycelial.services.recovery_journal import (
     JournalRecord,
     OperatorRegistry,
     RecordPage,
+    ReserveCollectionPlanRpcRequest,
+    ReservedCollectionPlan,
     RpcRequest,
     RpcResponse,
     Scope,
+    SignedCollectionPlanRequest,
     SignedRecord,
     SignedRequest,
     SourceRegistration,
     TransactionState,
     TransitionCapsule,
     canonical,
+    collection_capsule,
+    collection_transaction_id,
     digest,
     peer_credentials,
     protected_json,
@@ -67,6 +75,7 @@ from mycelial.services.settings import ServiceFault
 ZERO_HASH = "0" * 64
 MAX_RECORDS = 100000
 MAX_FILES = 100000
+_REQUESTS = TypeAdapter(SignedRequest | SignedCollectionPlanRequest)
 
 
 class _Closed(BaseModel):
@@ -388,12 +397,16 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         if record.phase == "intent":
             if (
-                not isinstance(record.data, IntentRequest)
+                not isinstance(record.data, (IntentRequest, CollectionPlanIntent))
                 or record.data.transactionId != record.transactionId
                 or record.data.bindingSha256 != record.bindingSha256
                 or record.data.scopes != record.scopes
                 or record.data.entities != record.entities
                 or record.transactionId in ledger.transactions
+            ):
+                raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, CollectionPlanIntent) and record.transactionId != (
+                collection_transaction_id(record.authorityRef, record.data.inputs.contentId)
             ):
                 raise ServiceFault("journal_unavailable")
             return
@@ -413,6 +426,12 @@ class JournalCustodian:
             or record.producerKeyId != intent.record.producerKeyId
         ):
             raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, CollectionPlanIntent):
+            planned = intent.record.data
+            if record.data != collection_capsule(
+                planned.inputs, planned.collectionPlan, intent.recordHash
+            ):
+                raise ServiceFault("journal_unavailable")
 
     @staticmethod
     def _remember(ledger: _Ledger, entry: _StoredEntry) -> None:
@@ -686,18 +705,18 @@ class JournalCustodian:
     def _record(
         self,
         ledger: _Ledger,
-        request: RpcRequest,
-        data: IntentRequest | TransitionCapsule,
+        request: RpcRequest | ReserveCollectionPlanRpcRequest,
+        data: IntentRequest | CollectionPlanIntent | TransitionCapsule,
     ) -> JournalRecord:
         if ledger.anchor.headSequence >= MAX_SAFE:
             raise ServiceFault("journal_capacity_exceeded")
-        intent = data if isinstance(data, IntentRequest) else request.intent
+        intent = data if isinstance(data, (IntentRequest, CollectionPlanIntent)) else None
         if isinstance(data, CAPSULE_TYPES):
-            if request.receipt is None:
+            if not isinstance(request, RpcRequest) or request.receipt is None:
                 raise ServiceFault("journal_invalid_request", 400)
             transaction = ledger.transactions[request.receipt.transactionId]
             stored_intent = transaction.intent.signed.record.data
-            if not isinstance(stored_intent, IntentRequest):
+            if not isinstance(stored_intent, (IntentRequest, CollectionPlanIntent)):
                 raise ServiceFault("journal_unavailable")
             intent = stored_intent
         if intent is None:
@@ -712,7 +731,7 @@ class JournalCustodian:
             transactionId=intent.transactionId,
             producerServiceId=request.serviceId,
             producerKeyId=request.keyId,
-            phase="intent" if isinstance(data, IntentRequest) else "commit",
+            phase="intent" if isinstance(data, (IntentRequest, CollectionPlanIntent)) else "commit",
             scopes=[scope for scope in intent.scopes],
             entities=intent.entities,
             bindingSha256=intent.bindingSha256,
@@ -730,10 +749,22 @@ class JournalCustodian:
             raise ServiceFault("journal_identity_mismatch", 403)
 
     def _execute(
-        self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
-    ) -> AppendReceipt | TransactionState | JournalCheckpoint | RecordPage:
+        self,
+        request: RpcRequest | ReserveCollectionPlanRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> (
+        AppendReceipt
+        | TransactionState
+        | JournalCheckpoint
+        | RecordPage
+        | ReservedCollectionPlan
+        | CollectionTransactionState
+    ):
         if self._poisoned:
             raise ServiceFault("journal_unavailable")
+        if isinstance(request, ReserveCollectionPlanRpcRequest):
+            return self._reserve_collection_plan(request, source, ledger)
         if request.operation == "records":
             return self._records(request, source, ledger)
         if request.operation == "checkpoint":
@@ -750,6 +781,16 @@ class JournalCustodian:
             receipt = transaction.intent.receipt
             if receipt is None:
                 raise ServiceFault("journal_unavailable")
+            if isinstance(transaction.intent.signed.record.data, CollectionPlanIntent):
+                planned = transaction.intent.signed.record.data
+                return CollectionTransactionState(
+                    kind="original_collection_transaction",
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    requestBindingSha256=planned.requestBindingSha256,
+                    collectionPlan=planned.collectionPlan,
+                )
             return TransactionState(
                 state="committed" if transaction.terminal else "pending",
                 intentReceipt=receipt,
@@ -797,6 +838,13 @@ class JournalCustodian:
                 or capsule.transition_binding() != receipt.bindingSha256
             ):
                 raise ServiceFault("journal_conflict", 409)
+            planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, CollectionPlanIntent) and capsule != collection_capsule(
+                planned_commit.inputs,
+                planned_commit.collectionPlan,
+                transaction.intent.signed.recordHash,
+            ):
+                raise ServiceFault("journal_conflict", 409)
             entry = self._entry(self._record(ledger, request, capsule))
             self._append(ledger, entry, pending_delta=-1)
         else:
@@ -804,6 +852,86 @@ class JournalCustodian:
         if entry.receipt is None:
             raise ServiceFault("journal_unavailable")
         return entry.receipt
+
+    def _reserve_collection_plan(
+        self,
+        request: ReserveCollectionPlanRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedCollectionPlan:
+        """Pin the first plan and its intent together before any covered source write.
+
+        A later proposal is never an instruction to refresh the first collection
+        clock. Only exact stable inputs may recover that same independently
+        durable plan, including when its deadline has subsequently expired.
+        """
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        collection = request.collectionRequest
+        if collection.transactionId != collection_transaction_id(
+            request.authorityRef, collection.inputs.contentId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        stable_binding = collection.inputs.stable_binding()
+        existing = ledger.transactions.get(collection.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if (
+                not isinstance(prior, CollectionPlanIntent)
+                or prior.inputs != collection.inputs
+                or prior.requestBindingSha256 != stable_binding
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            receipt = existing.intent.receipt
+            if receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedCollectionPlan(
+                kind="original_collection_reserved",
+                intentReceipt=receipt,
+                requestBindingSha256=prior.requestBindingSha256,
+                collectionPlan=prior.collectionPlan,
+            )
+
+        # Do not perform this temporal admission check before looking up a
+        # durable first plan. An expired prior plan remains retrievable evidence;
+        # a new intent with an already-expired proposal grants no useful custody.
+        now = datetime.now(UTC)
+        proposal = collection.proposal
+        if (
+            datetime.fromisoformat(proposal.collectedAt) > now
+            or min(
+                datetime.fromisoformat(proposal.originalDeleteBy),
+                datetime.fromisoformat(proposal.effectiveDeleteBy),
+                datetime.fromisoformat(collection.inputs.requiredDeleteBy),
+            )
+            <= now
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        try:
+            capsule = collection_capsule(collection.inputs, proposal)
+        except ValueError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        planned = CollectionPlanIntent(
+            kind="original_collection_planned",
+            transactionId=collection.transactionId,
+            bindingSha256=capsule.transition_binding(),
+            requestBindingSha256=stable_binding,
+            scopes=["deletion"],
+            entities=[EntityRef(family="registered_content", id=collection.inputs.contentId)],
+            inputs=collection.inputs,
+            collectionPlan=proposal,
+        )
+        entry = self._entry(self._record(ledger, request, planned))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedCollectionPlan(
+            kind="original_collection_reserved",
+            intentReceipt=entry.receipt,
+            requestBindingSha256=stable_binding,
+            collectionPlan=proposal,
+        )
 
     def _records(
         self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
@@ -857,7 +985,10 @@ class JournalCustodian:
         return result
 
     def _authorize(
-        self, signed: SignedRequest, peer_uid: int, registry: OperatorRegistry
+        self,
+        signed: SignedRequest | SignedCollectionPlanRequest,
+        peer_uid: int,
+        registry: OperatorRegistry,
     ) -> tuple[SourceRegistration, _Ledger]:
         request = signed.request
         registration = next(
@@ -895,9 +1026,17 @@ class JournalCustodian:
     def _handle(self, connection: socket.socket) -> None:
         _, peer_uid, _ = peer_credentials(connection)
         connection.settimeout(self.config.requestSeconds)
-        signed = SignedRequest.model_validate(recv_frame(connection))
+        signed = _REQUESTS.validate_python(recv_frame(connection))
         request_hash = digest(REQUEST_DOMAIN, signed.request)
-        result: AppendReceipt | TransactionState | JournalCheckpoint | RecordPage | None = None
+        result: (
+            AppendReceipt
+            | TransactionState
+            | JournalCheckpoint
+            | RecordPage
+            | ReservedCollectionPlan
+            | CollectionTransactionState
+            | None
+        ) = None
         error: ErrorCode | None = None
         try:
             registry = self._registry()

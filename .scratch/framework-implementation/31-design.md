@@ -301,6 +301,21 @@ capture coverage, the prescribed result is quarantine, not an inferred exception
 
 ## Current inline observation boundary
 
+First-original registration now pins a closed collection plan in independent
+custody before source payload SQL. Stable owner/content/classification/class/
+consent/absolute-deadline inputs identify the first plan across a crash and retry;
+the first collection clock, policy revisions, metadata hash and effective bound
+cannot be refreshed by retrying. Source enrollment precedes custody and survives
+rollback of the content transaction. Payload, lineage and its local relay commit
+atomically; usable content requires the matching independently durable terminal.
+Current owner, profile and policy revisions are rechecked after external I/O.
+Existing legacy collections gain no invented first clock. Derived, task and file
+collection and retention-floor capture remain separate pending boundaries.
+
+The expiry publisher revalidates an exact completed first-collection obligation
+against current custody before reusing it. Changed bounds need a separate record;
+pending collections are never completed speculatively by the observation path.
+
 Mandatory cleanup runs without custody RPCs. A separate bounded publisher and
 fixed service task retry actual SQL removal evidence; profile failures remain
 visible after cleanup. Reconstructed post-removal obligations do not attest

@@ -1,0 +1,168 @@
+"""Exercise real owner collection SDK processes with independently owned lifetimes."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+from uuid import uuid4
+
+from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
+
+_SOURCE = """
+import json,sys
+from datetime import datetime
+from pathlib import Path
+from uuid import UUID,uuid4
+import rfc8785
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.policy import definition_reference
+from mycelial.services.database import DatabasePools
+from mycelial.services.origins import OriginStore
+from mycelial.services.policy import PolicyStore
+from mycelial.services.settings import ServiceSettings,ServiceFault
+from mycelial.services.store import ControlStore
+value=json.loads(sys.stdin.read(1048577))
+settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
+settings=settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json'})
+pools=DatabasePools(settings.database,settings.kind)
+store=ControlStore(pools,settings)
+identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),'harness','fresh')
+try:
+    if value['operation']=='setup':
+        policies=PolicyStore(store)
+        body=value['policy']
+        policies.register(identity,rfc8785.dumps({'commandId':str(uuid4()),'kind':'policy','body':body}))
+        policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
+            'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
+        result={'policyRef':definition_reference(body)}
+    elif value['operation']=='register':
+        if value.get('gated'):
+            # Fixture-only real SQL fault gate; no transport or SDK substitution.
+            with pools.ordinary.connect() as connection:
+                connection.exec_driver_sql("SET SESSION lock_timeout='15s'")
+                connection.exec_driver_sql("SET SESSION statement_timeout='20s'")
+                connection.commit()
+        origins=OriginStore(store)
+        stored=origins.register_original(identity,UUID(value['contentId']),value['privateValue'].encode(),
+            classification=value['classification'],content_class=value['contentClass'],
+            delete_by=datetime.fromisoformat(value['deleteBy']),
+            allow_minimal_control=value['allowControl'])
+        readable=origins.read(identity,UUID(value['contentId'])).data==value['privateValue'].encode()
+        result={'retention':stored.retention,'originRef':stored.origin_ref,'readable':readable}
+    else:
+        raise ValueError('collection_fixture_operation_invalid')
+    print(json.dumps(result))
+except ServiceFault as error:
+    print(json.dumps({'error':error.code,'status':error.status}))
+    raise SystemExit(7)
+finally:
+    pools.close()
+"""
+
+
+def _arguments(journal: RecoveryJournalFixture, volume: str) -> list[str]:
+    named = dict(
+        zip(
+            ("custodian", "anchors", "socket", "producer", "reader", "intruder"),
+            journal.volumes,
+            strict=True,
+        )
+    )
+    return [
+        "run",
+        "--rm",
+        "--interactive",
+        "--pull",
+        "never",
+        "--network",
+        "host",
+        "--read-only",
+        "--user",
+        f"{PRODUCER_UID}:{PRODUCER_UID}",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges",
+        "--memory",
+        "256m",
+        "--cpus",
+        "1",
+        "--pids-limit",
+        "64",
+        "--volume",
+        f"{volume}:/source:ro",
+        "--volume",
+        f"{named['socket']}:/socket:ro",
+        "--volume",
+        f"{named['producer']}:/producer:ro",
+        "--entrypoint",
+        "python",
+        journal.image,
+        "-I",
+        "-c",
+        _SOURCE,
+    ]
+
+
+def collection_call(
+    journal: RecoveryJournalFixture, volume: str, request: dict[str, Any]
+) -> dict[str, Any]:
+    """Call public policy/collection APIs as the genuinely registered source identity."""
+    result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
+    if result.returncode not in {0, 7}:
+        raise AssertionError(result.stderr)
+    if len(result.stdout.encode()) > 1048576:
+        raise RuntimeError("collection_fixture_response_limit")
+    value = json.loads(result.stdout)
+    if not isinstance(value, dict):
+        raise RuntimeError("collection_fixture_invalid_response")
+    return value
+
+
+@dataclass
+class CollectionActor:
+    """Name exactly one disposable source process/container, never custody or PostgreSQL."""
+
+    journal: RecoveryJournalFixture
+    name: str
+    process: subprocess.Popen[str]
+
+    def kill(self) -> None:
+        """Kill this actor before releasing its SQL gate; its client cannot send COMMIT."""
+        self.journal._run("rm", "--force", self.name, check=False)
+        try:
+            self.process.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.communicate(timeout=5)
+
+
+@contextmanager
+def collection_actor(
+    journal: RecoveryJournalFixture, volume: str, request: dict[str, Any]
+) -> Iterator[CollectionActor]:
+    """Start an interruptible genuine source SDK call without acknowledging its outcome."""
+    name = "mycelial-collection-actor-" + uuid4().hex
+    arguments = _arguments(journal, volume)
+    arguments[1:1] = ["--name", name]
+    process = subprocess.Popen(
+        [journal.engine, *arguments],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    actor = CollectionActor(journal, name, process)
+    try:
+        if process.stdin is None:
+            raise RuntimeError("collection_fixture_missing_pipe")
+        process.stdin.write(json.dumps(request))
+        process.stdin.close()
+        process.stdin = None
+        yield actor
+    finally:
+        actor.kill()

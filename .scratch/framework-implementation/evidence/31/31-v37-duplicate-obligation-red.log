@@ -1,0 +1,35 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 8 items
+
+tests/integration/test_recovery_journal_custody.py::test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart PASSED [ 12%]
+tests/integration/test_recovery_journal_custody.py::test_full_custodian_preserves_reserved_terminal_capacity_across_restart PASSED [ 25%]
+tests/integration/test_recovery_journal_custody.py::test_current_anchor_rejects_valid_older_signed_segments_after_operator_rollback PASSED [ 37%]
+tests/integration/test_recovery_journal_custody.py::test_live_registry_revokes_exact_producer_without_losing_pending_obligations PASSED [ 50%]
+tests/integration/test_recovery_journal_records.py::test_reader_resumes_bounded_signed_record_pages_after_custodian_restart PASSED [ 62%]
+tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[online] FAILED [ 75%]
+tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[custody-outage] FAILED [ 87%]
+tests/integration/test_recovery_deletion_postgres.py::test_stopped_custodian_cannot_delay_required_inline_payload_removal PASSED [100%]
+
+=================================== FAILURES ===================================
+_ test_inline_expiry_captures_obligation_and_observed_local_completion[online] _
+tests/integration/test_recovery_deletion_postgres.py:198: in test_inline_expiry_captures_obligation_and_observed_local_completion
+    assert len(obligations) == len(completions) == 1
+E   AssertionError: assert 2 == 1
+E    +  where 2 = len([{'record': {'version': 1, 'authorityRef': {'kind': 'agent', 'id': 'f1ea4865-6b87-4569-b625-9f3490007c66'}, 'streamId': '01713b56-ebd8-4214-8ca8-57a7a388e0cf', 'epoch': 1, ...}, 'signature': 'KXj7h+baes/9Yvw5TbeZZnUPz9UA0bUWbm16JHhDStZT2o725qujMWnXwGKIPsOiX07FwB2FGaeqNs/KT8KdAQ==', 'recordHash': 'b5f72dba2df55c231c06e604bcbc6f178d3fe6c400950727c0ce4a42bbd69471'}, {'record': {'version': 1, 'authorityRef': {'kind': 'agent', 'id': 'f1ea4865-6b87-4569-b625-9f3490007c66'}, 'streamId': '01713b56-ebd8-4214-8ca8-57a7a388e0cf', 'epoch': 1, ...}, 'signature': '2kPtd48eVjiOWQ4GAPE2eKijhyq+ZkOAgRlKPnyKofZg9SfphqE+qesED2tQmbR3iVSjezGrZACv6adIC9BdCQ==', 'recordHash': '81586fb4c72352f2a2908eac397a50ebb23437ded9c56c99b0be2031c8e5849d'}])
+E    +  and   1 = len([{'record': {'version': 1, 'authorityRef': {'kind': 'agent', 'id': 'f1ea4865-6b87-4569-b625-9f3490007c66'}, 'streamId': '01713b56-ebd8-4214-8ca8-57a7a388e0cf', 'epoch': 1, ...}, 'signature': '6gSnuOv/YZ4+xT50PSNeZOiKhtU4pQXXVVl1a9GDrNkkgZjaHQxm7Gt3mee1Tn41qgw6QQ1q5owtJFkDfv9XBQ==', 'recordHash': '34984f342ac4d1ebe8b7bea7ec533579ce609c2f1b8633cf3c9aa905732a1ff6'}])
+_ test_inline_expiry_captures_obligation_and_observed_local_completion[custody-outage] _
+tests/integration/test_recovery_deletion_postgres.py:198: in test_inline_expiry_captures_obligation_and_observed_local_completion
+    assert len(obligations) == len(completions) == 1
+E   AssertionError: assert 2 == 1
+E    +  where 2 = len([{'record': {'version': 1, 'authorityRef': {'kind': 'agent', 'id': 'e90e8c2b-1c8d-4281-913f-7fe073f47eb9'}, 'streamId': 'bdf80100-d422-4fee-86ae-524f4033df03', 'epoch': 1, ...}, 'signature': 'LQGaUwrVBFqjj3GUelfzviqnkHbFilE3ugKpeFgg4J0PJcZ8FKel2s1ruAQO8q2gH7+3eQSeV4JahmoiPUIcCg==', 'recordHash': '69dc7e3c1d2855d4f2dcaa2bee8bc222d3b9252b9921dd837a58b9f7ec60d047'}, {'record': {'version': 1, 'authorityRef': {'kind': 'agent', 'id': 'e90e8c2b-1c8d-4281-913f-7fe073f47eb9'}, 'streamId': 'bdf80100-d422-4fee-86ae-524f4033df03', 'epoch': 1, ...}, 'signature': 'wRXEDipaS9jl2OkPbjeVzmtfMW+GjAKpbgeoOY52e0OjsaFs1kR68wqy5J1RQA7kQ8IZeyCT2B64ddziYRoxCw==', 'recordHash': '6f8fb4b3b13ae16907710962238ea0c9a080385c6d6ba7b5bde4391195896ae7'}])
+E    +  and   1 = len([{'record': {'version': 1, 'authorityRef': {'kind': 'agent', 'id': 'e90e8c2b-1c8d-4281-913f-7fe073f47eb9'}, 'streamId': 'bdf80100-d422-4fee-86ae-524f4033df03', 'epoch': 1, ...}, 'signature': 'MRT2VwmUlVuB9GqSYSSsd6M3zSDnMcSRE69Z6hPxSZD8YV42y7ykfBG8og7RsJbqzgXovBLh9CUftqaehPnFDQ==', 'recordHash': '62805c718db5bb8330a24c16566a12de4b0b40fcc8954e164478b1d35b8bca35'}])
+------ generated xml file: /tmp/31-v37-affected-recovery-regressions.xml -------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[online]
+FAILED tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[custody-outage]
+=================== 2 failed, 6 passed in 116.94s (0:01:56) ====================
