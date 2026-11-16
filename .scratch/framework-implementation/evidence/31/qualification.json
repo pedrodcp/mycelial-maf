@@ -876,5 +876,47 @@
       "Bounded full scan adds per-barrier cryptographic work; reference-host performance unqualified",
       "Local installed Linux component evidence only; no workload/release qualification"
     ]
+  },
+  "membershipRetainedHistory": {
+    "status": "Five installed cases and focused no-new-intent management assertion pass; no complete revocation scope",
+    "base": "3e28974",
+    "date": "2026-11-16",
+    "red": {
+      "junit": "31-membership-history-red.xml",
+      "seconds": 21.01,
+      "behavior": "Genuine old SDK commits signed suspension3/approval4 beside malformed approval2 marker; live status accepts4 while independent2 remains pending"
+    },
+    "correctedCohort": {
+      "junit": "31-membership-history-characterization.xml",
+      "passed": 5,
+      "seconds": 115.92,
+      "runner": "run-membership-history-linux.sh"
+    },
+    "managementGuard": {
+      "junit": "31-membership-history-management.xml",
+      "passed": 1,
+      "seconds": 24.93,
+      "behavior": "Invalid older history denies a new command before any new journal intent"
+    },
+    "correction": "Bounded per-member full retained-history signature/binding authentication before new plans, owning validation after I/O and current approved use; no per-row SQL/RPC",
+    "baselineImage": "mycelial-receipt-baseline-b9ac054:local",
+    "review": "../../reviews/31-membership-history.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 369,
+      "imports": "passed",
+      "contracts": "passed"
+    },
+    "limits": [
+      "Retained history integrity only; no source completeness, trusted baseline or fresh restored work",
+      "Other publication families require their own retained-evidence audit",
+      "No production OIDC/workload/release qualification",
+      "Bounded per-member cryptographic work; reference-host performance unqualified"
+    ]
   }
 }

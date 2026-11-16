@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="21.009" timestamp="2026-11-16T09:46:50.524956+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_membership_postgres" name="test_pending_approval_denies_fresh_use_and_retries_exact_revision[invalid-history]" time="20.577"><failure message="AssertionError: unsigned source-local progress was accepted as independent custody&#10;assert {'queryId': '...evision': 4}]} == {'error': 'jo...'status': 403}&#10;  &#10;  Left contains 4 more items:&#10;  {'checkedAt': '2026-11-16T09:47:10.773141Z',&#10;   'members': [{'agentId': '00000000-0000-4000-8000-000000000402',&#10;                'revision': 4,&#10;                'state': 'approved'}],&#10;   'networkId': '00000000-0000-4000-8000-000000000400',...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_membership_postgres.py:295: in test_pending_approval_denies_fresh_use_and_retries_exact_revision
+    assert membership_call(journal, source_volume, query) == {
+E   AssertionError: unsigned source-local progress was accepted as independent custody
+E   assert {'queryId': '...evision': 4}]} == {'error': 'jo...'status': 403}
+E
+E     Left contains 4 more items:
+E     {'checkedAt': '2026-11-16T09:47:10.773141Z',
+E      'members': [{'agentId': '00000000-0000-4000-8000-000000000402',
+E                   'revision': 4,
+E                   'state': 'approved'}],
+E      'networkId': '00000000-0000-4000-8000-000000000400',...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

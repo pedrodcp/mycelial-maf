@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -154,7 +155,21 @@ def test_membership_suspension_has_independent_evidence_before_acknowledgement()
         journal.close()
 
 
-@pytest.mark.parametrize("fault", ["outage", "lost-marker", "invalid-marker"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "outage",
+        "lost-marker",
+        "invalid-marker",
+        pytest.param(
+            "invalid-history",
+            marks=pytest.mark.skipif(
+                not os.environ.get("MYCELIAL_RECOVERY_PRE_RECEIPT_IMAGE"),
+                reason="requires genuine b9ac054 runtime for pre-fix membership history",
+            ),
+        ),
+    ],
+)
 def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
     tmp_path: Path, fault: str
 ) -> None:
@@ -199,7 +214,7 @@ def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
                 "reasonCode": "operator_review",
             }
             request = {"operation": "manage", "principalId": ADMIN_ID, "body": command}
-            if fault == "outage":
+            if fault in {"outage", "invalid-history"}:
                 with action_gate(journal, tmp_path / "membership-events") as gate:
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         future = executor.submit(
@@ -243,7 +258,7 @@ def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
                 "error": "journal_capture_pending",
                 "status": 503,
             }
-            if fault == "invalid-marker":
+            if fault in {"invalid-marker", "invalid-history"}:
                 assert membership_call(
                     journal,
                     source_volume,
@@ -253,10 +268,55 @@ def test_pending_approval_denies_fresh_use_and_retries_exact_revision(
                         "body": {"agentId": source.agent_id},
                     },
                 ) == {"corrupted": True}
+                if fault == "invalid-history":
+                    journal.start_custodian()
+                    baseline = os.environ["MYCELIAL_RECOVERY_PRE_RECEIPT_IMAGE"]
+                    for revision, state in ((2, "suspended"), (3, "approved")):
+                        changed = membership_call(
+                            journal,
+                            source_volume,
+                            {
+                                **request,
+                                "body": {
+                                    **command,
+                                    "commandId": str(uuid4()),
+                                    "expectedRevision": revision,
+                                    "state": state,
+                                },
+                            },
+                            image=baseline,
+                        )
+                        assert changed.get("state") == state, changed
+                        assert changed["revision"] == revision + 1
+                    retained = read_record_page(journal, after_sequence=0, limit=64)["records"]
+                    terminals = [r["record"] for r in retained if r["record"]["phase"] == "commit"]
+                    assert [r["data"]["afterRevision"] for r in terminals] == [3, 4]
+                    checkpoint = journal.sdk(
+                        "checkpoint", role="reader", challenge=secrets.token_hex(32)
+                    )
+                    assert checkpoint["unresolvedCount"] == 1
                 assert membership_call(journal, source_volume, query) == {
                     "error": "journal_identity_mismatch",
                     "status": 403,
                 }, "unsigned source-local progress was accepted as independent custody"
+                if fault == "invalid-history":
+                    denied_change = membership_call(
+                        journal,
+                        source_volume,
+                        {
+                            **request,
+                            "body": {
+                                **command,
+                                "commandId": str(uuid4()),
+                                "expectedRevision": 4,
+                                "state": "removed",
+                            },
+                        },
+                    )
+                    assert denied_change == {"error": "journal_identity_mismatch", "status": 403}
+                    assert (
+                        read_record_page(journal, after_sequence=0, limit=64)["records"] == retained
+                    )
                 return
             omitted = membership_call(journal, source_volume, {**request, "omitProfile": True})
             assert omitted["error"] == "journal_profile_required"

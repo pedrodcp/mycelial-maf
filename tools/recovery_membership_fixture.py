@@ -112,6 +112,7 @@ def membership_call(
     request: dict[str, Any],
     *,
     gate_directory: Path | None = None,
+    image: str | None = None,
 ) -> dict[str, Any]:
     """Invoke installed NetworkStore with its real source role and protected profile."""
     named = dict(
@@ -150,7 +151,7 @@ def membership_call(
         f"{named['producer']}:/producer:ro",
         "--entrypoint",
         "python",
-        journal.image,
+        image or journal.image,
         "-I",
         "-c",
         _SOURCE,
