@@ -962,5 +962,39 @@
       "No deletion completeness, source baseline, current reconciliation or restored fresh authority",
       "Trusted protected owner SDK; no production OIDC/workload/release qualification"
     ]
+  },
+  "derivedCollectionRetainedReceipts": {
+    "status": "Four installed original/derived cases pass; no complete deletion scope",
+    "base": "f9caa6d",
+    "date": "2026-11-16",
+    "red": {
+      "junit": "31-derived-receipt-red.xml",
+      "seconds": 17.39,
+      "behavior": "Owner child read returns payload after real postSQL child-source exit and unsigned local marker while independent derived custody stays pending"
+    },
+    "green": {
+      "junit": "31-derived-receipt-green.xml",
+      "passed": 4,
+      "seconds": 68.71,
+      "runner": "run-derived-receipt-linux.sh"
+    },
+    "correction": "Load typed derived relay; authenticate both retained signatures, exact deterministic transaction and existing plan/phase/pair/sequence binding before content use",
+    "review": "../../reviews/31-derived-receipts.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 369,
+      "imports": "passed",
+      "contracts": "passed"
+    },
+    "limits": [
+      "Supported inline derived family with captured original parents only",
+      "No source completeness, baseline, live reconciliation or restored fresh authority",
+      "No production OIDC/reference-host workload/release qualification"
+    ]
   }
 }

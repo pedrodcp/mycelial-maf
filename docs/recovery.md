@@ -297,3 +297,9 @@ First original inline content-use guards authenticate retained collection receip
 pairs and the exact independently pinned plan before selecting private bytes.
 Non-NULL local progress alone cannot release content after a source crash.
 Mandatory expiry/removal stays separate and remains usable during custody faults.
+
+
+The supported inline-derived family likewise authenticates retained receipt pairs
+and its deterministic derived-content transaction. A readable parent does not
+replace the child's independent terminal; parent ancestry and inherited expiry
+checks remain required.

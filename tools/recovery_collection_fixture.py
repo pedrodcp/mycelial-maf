@@ -51,13 +51,16 @@ try:
     elif value['operation']=='read':
         data=OriginStore(store).read(identity,UUID(value['contentId'])).data
         result={'readable':data==value['privateValue'].encode()}
-    elif value['operation']=='corruptPublicationMarker':
+    elif value['operation'] in {'corruptPublicationMarker','corruptDerivedPublicationMarker'}:
         from sqlalchemy import text
         # Corrupt disposable source-local progress through its actual runtime
         # role. Independently signed custody and its keys remain untouched.
+        table=('recovery_derived_collection_outbox'
+               if value['operation']=='corruptDerivedPublicationMarker'
+               else 'recovery_collection_outbox')
         with pools.ordinary.begin() as connection:
             connection.execute(text(
-                "UPDATE control.recovery_collection_outbox SET terminal_receipt="
+                "UPDATE control."+table+" SET terminal_receipt="
                 "intent_receipt || jsonb_build_object('phase','commit',"
                 "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
                 "WHERE content_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
