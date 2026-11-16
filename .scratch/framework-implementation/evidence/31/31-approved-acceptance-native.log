@@ -1,0 +1,551 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/Documents/ChatGPT/multi-agent-framework
+configfile: pyproject.toml
+testpaths: tests
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 805 items
+
+tests/integration/test_approvals_postgres.py sssssssssssssssssssss       [  2%]
+tests/integration/test_artifacts_postgres.py ssssssssssssssss            [  4%]
+tests/integration/test_backup_configuration_verification_postgres.py sss [  4%]
+                                                                         [  4%]
+tests/integration/test_backup_creation_postgres.py ssss                  [  5%]
+tests/integration/test_backup_crypto_cli.py ssssssssss                   [  6%]
+tests/integration/test_backup_expiry_storage.py s                        [  6%]
+tests/integration/test_backup_jobs_cli.py sss                            [  7%]
+tests/integration/test_backup_storage_postgres.py ssss                   [  7%]
+tests/integration/test_broker_postgres.py ssssssssssssssssssssss         [ 10%]
+tests/integration/test_cancellation_postgres.py ssssss                   [ 11%]
+tests/integration/test_configuration_backup_identity_postgres.py sss     [ 11%]
+tests/integration/test_configuration_claims_postgres.py sss              [ 11%]
+tests/integration/test_configuration_retention_postgres.py sssssssss     [ 13%]
+tests/integration/test_control_backup_export_postgres.py sssssssss       [ 14%]
+tests/integration/test_decisions_postgres.py ssssssssssss                [ 15%]
+tests/integration/test_delegation_postgres.py ssssssss                   [ 16%]
+tests/integration/test_delivery_postgres.py sssssssssss                  [ 18%]
+tests/integration/test_disclosure_broker_postgres.py sssss               [ 18%]
+tests/integration/test_disclosure_postgres.py sssssss                    [ 19%]
+tests/integration/test_goal_controls_work.py ssssssssss                  [ 20%]
+tests/integration/test_goal_outcomes_postgres.py ssssssssssssssss        [ 22%]
+tests/integration/test_goals_postgres.py sssssssssssssss                 [ 24%]
+tests/integration/test_human_login_keycloak.py ssssssss                  [ 25%]
+tests/integration/test_knowledge_postgres.py sssssssssssssss             [ 27%]
+tests/integration/test_live_authority.py sssssssssssss                   [ 29%]
+tests/integration/test_network_backup_export_postgres.py ssssssss        [ 30%]
+tests/integration/test_network_configuration_provenance.py s             [ 30%]
+tests/integration/test_network_configuration_receiver.py ss              [ 30%]
+tests/integration/test_network_configuration_sql.py ssss                 [ 30%]
+tests/integration/test_network_directory.py ssssss                       [ 31%]
+tests/integration/test_network_retention_postgres.py sss                 [ 32%]
+tests/integration/test_performance_postgres.py ssssssssssssss            [ 33%]
+tests/integration/test_planning_postgres.py ssssssssssssssssss           [ 36%]
+tests/integration/test_planning_work.py s                                [ 36%]
+tests/integration/test_policy_postgres.py ssssssssssssss                 [ 37%]
+tests/integration/test_quarantine_restore_postgres.py sss                [ 38%]
+tests/integration/test_reassessment_peer.py s                            [ 38%]
+tests/integration/test_reassessment_postgres.py sssssssssss              [ 39%]
+tests/integration/test_recovery_accepted_reconciliation_postgres.py ss   [ 40%]
+tests/integration/test_recovery_accounting_postgres.py ssss              [ 40%]
+tests/integration/test_recovery_accounting_receipts_postgres.py sss      [ 40%]
+tests/integration/test_recovery_action_outcome_postgres.py ssss          [ 41%]
+tests/integration/test_recovery_action_postgres.py ssss                  [ 41%]
+tests/integration/test_recovery_action_receipts_postgres.py ss           [ 42%]
+tests/integration/test_recovery_allocation_observation_postgres.py s     [ 42%]
+tests/integration/test_recovery_allocation_reconciliation_postgres.py s  [ 42%]
+tests/integration/test_recovery_approved_acceptance_postgres.py ssss     [ 42%]
+tests/integration/test_recovery_approved_action_postgres.py ssss         [ 43%]
+tests/integration/test_recovery_capture_postgres.py ssssss               [ 44%]
+tests/integration/test_recovery_collection_postgres.py sss               [ 44%]
+tests/integration/test_recovery_deletion_postgres.py sss                 [ 44%]
+tests/integration/test_recovery_derived_collection_postgres.py s         [ 44%]
+tests/integration/test_recovery_file_collection_postgres.py ssss         [ 45%]
+tests/integration/test_recovery_file_removal_postgres.py ssss            [ 45%]
+tests/integration/test_recovery_journal_custody.py ssss                  [ 46%]
+tests/integration/test_recovery_journal_records.py s                     [ 46%]
+tests/integration/test_recovery_membership_postgres.py sssss             [ 47%]
+tests/integration/test_recovery_postgres.py ssssss                       [ 47%]
+tests/integration/test_recovery_provider_acceptance_postgres.py ssssss   [ 48%]
+tests/integration/test_recovery_retention_floor_postgres.py ss           [ 48%]
+tests/integration/test_recovery_revocation_postgres.py s                 [ 49%]
+tests/integration/test_restore_denials_postgres.py s                     [ 49%]
+tests/integration/test_restore_disk_loss.py s                            [ 49%]
+tests/integration/test_restricted_workers.py sssssssssssssssssssssssssss [ 52%]
+sssssssssss                                                              [ 54%]
+tests/integration/test_restricted_workers_postgres.py s                  [ 54%]
+tests/integration/test_retention_cleanup_postgres.py sss                 [ 54%]
+tests/integration/test_retention_files_postgres.py ssssss                [ 55%]
+tests/integration/test_retention_history_postgres.py sssss               [ 55%]
+tests/integration/test_retention_membership_postgres.py s                [ 56%]
+tests/integration/test_retention_postgres.py ssssssss                    [ 57%]
+tests/integration/test_retention_sql_cleanup_postgres.py ssssssss        [ 58%]
+tests/integration/test_scheduling_postgres.py sss                        [ 58%]
+tests/integration/test_service_identity_keycloak.py ssssssssssssssssssss [ 60%]
+sss                                                                      [ 61%]
+tests/integration/test_services_postgres.py sssssss                      [ 62%]
+tests/integration/test_standing_allocations.py s                         [ 62%]
+tests/integration/test_standing_goals_postgres.py ssssssssssss           [ 63%]
+tests/integration/test_validation_postgres.py ssssssssssssssssssss       [ 66%]
+tests/integration/test_work_postgres.py ssssssssssssssssssss             [ 68%]
+tests/integration/test_work_retention_postgres.py sssss                  [ 69%]
+tests/integration/test_workers_postgres.py ssssssss                      [ 70%]
+tests/test_approvals.py .                                                [ 70%]
+tests/test_artifacts.py ..                                               [ 70%]
+tests/test_backup_profile.py ....                                        [ 71%]
+tests/test_broker.py .....                                               [ 71%]
+tests/test_configuration_approval.py ..                                  [ 72%]
+tests/test_decisions.py ......................                           [ 74%]
+tests/test_delegation_bounds.py ...                                      [ 75%]
+tests/test_delivery.py ............                                      [ 76%]
+tests/test_directory.py .............                                    [ 78%]
+tests/test_disclosure.py ...                                             [ 78%]
+tests/test_goal_work.py .....                                            [ 79%]
+tests/test_goals.py .                                                    [ 79%]
+tests/test_human_login.py ..............................                 [ 83%]
+tests/test_import_boundary.py .......................                    [ 85%]
+tests/test_knowledge.py ..                                               [ 86%]
+tests/test_launcher.py .                                                 [ 86%]
+tests/test_live_authority.py ....                                        [ 86%]
+tests/test_planning.py ........                                          [ 87%]
+tests/test_policy.py ........                                            [ 88%]
+tests/test_restore_catalog_compatibility.py .                            [ 88%]
+tests/test_retry_selection.py ..                                         [ 89%]
+tests/test_scheduling.py ......                                          [ 89%]
+tests/test_service_identity.py ......................................... [ 95%]
+...                                                                      [ 95%]
+tests/test_services.py ........                                          [ 96%]
+tests/test_validation.py ..                                              [ 96%]
+tests/test_work.py ...                                                   [ 97%]
+tests/test_workers.py ........................                           [100%]
+
+---------- generated xml file: /tmp/31-approved-acceptance-native.xml ----------
+=========================== short test summary info ============================
+SKIPPED [1] tests/integration/test_approvals_postgres.py:136: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:187: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:216: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:248: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:281: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:328: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [2] tests/integration/test_approvals_postgres.py:352: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:406: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:445: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:568: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:652: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:687: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [2] tests/integration/test_approvals_postgres.py:713: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:761: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_approvals_postgres.py:809: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [4] tests/integration/test_approvals_postgres.py:890: requires explicit real owner/API/HTTPS approval qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:96: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [2] tests/integration/test_artifacts_postgres.py:141: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:157: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:210: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:228: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:250: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:281: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:297: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:344: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:377: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:405: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:456: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:488: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:552: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [1] tests/integration/test_artifacts_postgres.py:585: requires explicit PostgreSQL/Keycloak private-volume compatibility qualification
+SKIPPED [3] tests/integration/test_backup_configuration_verification_postgres.py:31: requires installed configuration-aware encrypted backup qualification
+SKIPPED [1] tests/integration/test_backup_creation_postgres.py:107: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_creation_postgres.py:164: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_creation_postgres.py:197: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_creation_postgres.py:244: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:131: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:142: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:157: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:167: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:187: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:198: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:210: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_crypto_cli.py:228: requires an explicitly provisioned maintained age binary
+SKIPPED [2] tests/integration/test_backup_crypto_cli.py:246: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_expiry_storage.py:25: requires an explicitly provisioned maintained age binary
+SKIPPED [1] tests/integration/test_backup_jobs_cli.py:50: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_jobs_cli.py:109: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_jobs_cli.py:175: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_storage_postgres.py:23: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_storage_postgres.py:82: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_storage_postgres.py:148: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_backup_storage_postgres.py:216: requires installed PostgreSQL exporter and explicitly provisioned maintained age
+SKIPPED [1] tests/integration/test_broker_postgres.py:339: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:357: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:378: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [2] tests/integration/test_broker_postgres.py:433: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:574: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:621: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [5] tests/integration/test_broker_postgres.py:683: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:798: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:846: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:872: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:886: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:904: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:958: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:992: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:1021: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:1047: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_broker_postgres.py:1080: requires explicit real PostgreSQL/membership/HTTPS broker qualification
+SKIPPED [1] tests/integration/test_cancellation_postgres.py:76: requires explicit real cancellation component qualification
+SKIPPED [1] tests/integration/test_cancellation_postgres.py:128: requires explicit real cancellation component qualification
+SKIPPED [1] tests/integration/test_cancellation_postgres.py:162: requires explicit real cancellation component qualification
+SKIPPED [1] tests/integration/test_cancellation_postgres.py:236: requires explicit real cancellation component qualification
+SKIPPED [2] tests/integration/test_cancellation_postgres.py:268: requires explicit real cancellation component qualification
+SKIPPED [1] tests/integration/test_configuration_backup_identity_postgres.py:47: requires explicit installed original-owner network backup identity qualification
+SKIPPED [1] tests/integration/test_configuration_backup_identity_postgres.py:331: requires explicit installed original-owner network backup identity qualification
+SKIPPED [1] tests/integration/test_configuration_backup_identity_postgres.py:368: requires explicit installed original-owner network backup identity qualification
+SKIPPED [1] tests/integration/test_configuration_claims_postgres.py:171: requires explicit installed original-owner and live network qualification
+SKIPPED [1] tests/integration/test_configuration_claims_postgres.py:199: requires explicit installed original-owner and live network qualification
+SKIPPED [1] tests/integration/test_configuration_claims_postgres.py:277: requires explicit installed original-owner and live network qualification
+SKIPPED [1] tests/integration/test_configuration_retention_postgres.py:39: requires explicit real PostgreSQL owner-definition retention qualification
+SKIPPED [1] tests/integration/test_configuration_retention_postgres.py:65: requires explicit real PostgreSQL owner-definition retention qualification
+SKIPPED [1] tests/integration/test_configuration_retention_postgres.py:131: requires explicit real PostgreSQL owner-definition retention qualification
+SKIPPED [1] tests/integration/test_configuration_retention_postgres.py:166: requires explicit real PostgreSQL owner-definition retention qualification
+SKIPPED [1] tests/integration/test_configuration_retention_postgres.py:207: requires explicit real PostgreSQL owner-definition retention qualification
+SKIPPED [1] tests/integration/test_configuration_retention_postgres.py:343: requires explicit real PostgreSQL owner-definition retention qualification
+SKIPPED [1] tests/integration/test_configuration_retention_postgres.py:583: requires explicit real PostgreSQL owner-definition retention qualification
+SKIPPED [1] tests/integration/test_configuration_retention_postgres.py:627: requires explicit real PostgreSQL owner-definition retention qualification
+SKIPPED [1] tests/integration/test_configuration_retention_postgres.py:754: requires explicit real PostgreSQL owner-definition retention qualification
+SKIPPED [1] tests/integration/test_control_backup_export_postgres.py:39: requires explicit installed PostgreSQL control-backup export qualification
+SKIPPED [1] tests/integration/test_control_backup_export_postgres.py:113: requires explicit installed PostgreSQL control-backup export qualification
+SKIPPED [1] tests/integration/test_control_backup_export_postgres.py:238: requires explicit installed PostgreSQL control-backup export qualification
+SKIPPED [1] tests/integration/test_control_backup_export_postgres.py:296: requires explicit installed PostgreSQL control-backup export qualification
+SKIPPED [1] tests/integration/test_control_backup_export_postgres.py:354: requires explicit installed PostgreSQL control-backup export qualification
+SKIPPED [1] tests/integration/test_control_backup_export_postgres.py:663: requires explicit installed PostgreSQL control-backup export qualification
+SKIPPED [1] tests/integration/test_control_backup_export_postgres.py:749: requires explicit installed PostgreSQL control-backup export qualification
+SKIPPED [1] tests/integration/test_control_backup_export_postgres.py:835: requires explicit installed PostgreSQL control-backup export qualification
+SKIPPED [1] tests/integration/test_control_backup_export_postgres.py:878: requires explicit installed PostgreSQL control-backup export qualification
+SKIPPED [1] tests/integration/test_decisions_postgres.py:97: requires explicit real PostgreSQL/Keycloak decision compatibility qualification
+SKIPPED [1] tests/integration/test_decisions_postgres.py:116: requires explicit real PostgreSQL/Keycloak decision compatibility qualification
+SKIPPED [1] tests/integration/test_decisions_postgres.py:135: requires explicit real PostgreSQL/Keycloak decision compatibility qualification
+SKIPPED [1] tests/integration/test_decisions_postgres.py:165: requires explicit real PostgreSQL/Keycloak decision compatibility qualification
+SKIPPED [5] tests/integration/test_decisions_postgres.py:185: requires explicit real PostgreSQL/Keycloak decision compatibility qualification
+SKIPPED [1] tests/integration/test_decisions_postgres.py:220: requires explicit real PostgreSQL/Keycloak decision compatibility qualification
+SKIPPED [2] tests/integration/test_decisions_postgres.py:248: requires explicit real PostgreSQL/Keycloak decision compatibility qualification
+SKIPPED [1] tests/integration/test_delegation_postgres.py:39: requires explicit real delegation qualification
+SKIPPED [4] tests/integration/test_delegation_postgres.py:148: requires explicit real delegation qualification
+SKIPPED [1] tests/integration/test_delegation_postgres.py:576: requires explicit real delegation qualification
+SKIPPED [1] tests/integration/test_delegation_postgres.py:639: requires explicit real delegation qualification
+SKIPPED [1] tests/integration/test_delegation_postgres.py:678: requires explicit real delegation qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:75: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:96: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:180: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:227: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:327: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:392: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:437: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:691: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:772: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:824: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_delivery_postgres.py:874: requires explicit TLS PostgreSQL delivery compatibility qualification
+SKIPPED [1] tests/integration/test_disclosure_broker_postgres.py:102: requires explicit protected disclosure compatibility qualification
+SKIPPED [1] tests/integration/test_disclosure_broker_postgres.py:126: requires explicit protected disclosure compatibility qualification
+SKIPPED [1] tests/integration/test_disclosure_broker_postgres.py:156: requires explicit protected disclosure compatibility qualification
+SKIPPED [1] tests/integration/test_disclosure_broker_postgres.py:203: requires explicit protected disclosure compatibility qualification
+SKIPPED [1] tests/integration/test_disclosure_broker_postgres.py:268: requires explicit protected disclosure compatibility qualification
+SKIPPED [1] tests/integration/test_disclosure_postgres.py:52: requires explicit real original-authority disclosure qualification
+SKIPPED [1] tests/integration/test_disclosure_postgres.py:370: requires explicit real original-authority disclosure qualification
+SKIPPED [1] tests/integration/test_disclosure_postgres.py:392: requires explicit real original-authority disclosure qualification
+SKIPPED [1] tests/integration/test_disclosure_postgres.py:424: requires explicit real original-authority disclosure qualification
+SKIPPED [1] tests/integration/test_disclosure_postgres.py:447: requires explicit real original-authority disclosure qualification
+SKIPPED [1] tests/integration/test_disclosure_postgres.py:476: requires explicit real original-authority disclosure qualification
+SKIPPED [1] tests/integration/test_disclosure_postgres.py:533: requires explicit real original-authority disclosure qualification
+SKIPPED [1] tests/integration/test_goal_controls_work.py:269: requires explicit real goal/work/worker compatibility qualification
+SKIPPED [6] tests/integration/test_goal_controls_work.py:303: requires explicit real goal/work/worker compatibility qualification
+SKIPPED [1] tests/integration/test_goal_controls_work.py:445: requires explicit real goal/work/worker compatibility qualification
+SKIPPED [2] tests/integration/test_goal_controls_work.py:500: requires explicit real goal/work/worker compatibility qualification
+SKIPPED [1] tests/integration/test_goal_outcomes_postgres.py:159: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [1] tests/integration/test_goal_outcomes_postgres.py:172: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [1] tests/integration/test_goal_outcomes_postgres.py:211: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [1] tests/integration/test_goal_outcomes_postgres.py:232: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [2] tests/integration/test_goal_outcomes_postgres.py:260: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [2] tests/integration/test_goal_outcomes_postgres.py:279: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [2] tests/integration/test_goal_outcomes_postgres.py:300: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [1] tests/integration/test_goal_outcomes_postgres.py:321: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [1] tests/integration/test_goal_outcomes_postgres.py:340: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [4] tests/integration/test_goal_outcomes_postgres.py:366: requires explicit real PostgreSQL/Keycloak goal-outcome qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:116: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:286: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:344: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:373: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:454: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:477: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:508: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:557: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:684: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:740: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:767: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:799: requires explicit real goal allocation compatibility qualification
+SKIPPED [2] tests/integration/test_goals_postgres.py:915: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_goals_postgres.py:1019: requires explicit real goal allocation compatibility qualification
+SKIPPED [1] tests/integration/test_human_login_keycloak.py:69: requires explicit real Linux issuer qualification
+SKIPPED [1] tests/integration/test_human_login_keycloak.py:110: requires explicit real Linux issuer qualification
+SKIPPED [1] tests/integration/test_human_login_keycloak.py:126: requires explicit real Linux issuer qualification
+SKIPPED [3] tests/integration/test_human_login_keycloak.py:237: requires explicit real Linux issuer qualification
+SKIPPED [1] tests/integration/test_human_login_keycloak.py:277: requires explicit real Linux issuer qualification
+SKIPPED [1] tests/integration/test_human_login_keycloak.py:343: requires protected Secret Service session
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:105: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:134: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:185: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:200: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [4] tests/integration/test_knowledge_postgres.py:211: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:234: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:246: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:265: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:280: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:302: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:349: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_knowledge_postgres.py:366: requires explicit real PostgreSQL/Keycloak observation component qualification
+SKIPPED [1] tests/integration/test_live_authority.py:223: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:264: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:304: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:335: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:415: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:455: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:549: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:563: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:660: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:757: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:860: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:911: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [1] tests/integration/test_live_authority.py:1024: requires explicit real PostgreSQL/Keycloak live-authority qualification
+SKIPPED [8] tests/integration/test_network_backup_export_postgres.py:121: requires installed network exporter and real separate source-backup OIDC identity
+SKIPPED [1] tests/integration/test_network_configuration_provenance.py:28: requires explicit installed original-owner configuration qualification
+SKIPPED [1] tests/integration/test_network_configuration_receiver.py:34: requires explicit installed real network configuration qualification
+SKIPPED [1] tests/integration/test_network_configuration_receiver.py:106: requires explicit installed real network configuration qualification
+SKIPPED [3] tests/integration/test_network_configuration_sql.py:179: requires explicit installed network PostgreSQL retention qualification
+SKIPPED [1] tests/integration/test_network_configuration_sql.py:203: requires explicit installed network PostgreSQL retention qualification
+SKIPPED [1] tests/integration/test_network_directory.py:28: requires explicit real network PostgreSQL/Keycloak qualification
+SKIPPED [1] tests/integration/test_network_directory.py:70: requires explicit real network PostgreSQL/Keycloak qualification
+SKIPPED [1] tests/integration/test_network_directory.py:295: requires explicit real network PostgreSQL/Keycloak qualification
+SKIPPED [1] tests/integration/test_network_directory.py:360: requires explicit real network PostgreSQL/Keycloak qualification
+SKIPPED [1] tests/integration/test_network_directory.py:437: requires explicit real network PostgreSQL/Keycloak qualification
+SKIPPED [1] tests/integration/test_network_directory.py:715: requires explicit real network PostgreSQL/Keycloak qualification
+SKIPPED [1] tests/integration/test_network_retention_postgres.py:44: requires explicit installed network PostgreSQL retention qualification
+SKIPPED [1] tests/integration/test_network_retention_postgres.py:266: requires explicit installed network PostgreSQL retention qualification
+SKIPPED [1] tests/integration/test_network_retention_postgres.py:526: requires explicit installed network PostgreSQL retention qualification
+SKIPPED [1] tests/integration/test_performance_postgres.py:27: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [1] tests/integration/test_performance_postgres.py:44: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [1] tests/integration/test_performance_postgres.py:87: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [1] tests/integration/test_performance_postgres.py:132: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [1] tests/integration/test_performance_postgres.py:158: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [1] tests/integration/test_performance_postgres.py:192: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [3] tests/integration/test_performance_postgres.py:205: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [1] tests/integration/test_performance_postgres.py:245: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [1] tests/integration/test_performance_postgres.py:272: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [2] tests/integration/test_performance_postgres.py:309: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [1] tests/integration/test_performance_postgres.py:375: requires explicit PostgreSQL/Keycloak performance component qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:121: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:142: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:158: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:183: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:208: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:224: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:256: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [2] tests/integration/test_planning_postgres.py:300: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:390: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:479: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:501: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:531: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [3] tests/integration/test_planning_postgres.py:559: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:600: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_postgres.py:631: requires explicit real PostgreSQL/Keycloak planning compatibility qualification
+SKIPPED [1] tests/integration/test_planning_work.py:45: requires explicit real planning/work compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:161: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:181: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:215: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:230: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:282: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:334: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:362: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:395: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [2] tests/integration/test_policy_postgres.py:480: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:541: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:576: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:629: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_policy_postgres.py:659: requires explicit real PostgreSQL/Keycloak policy compatibility qualification
+SKIPPED [1] tests/integration/test_quarantine_restore_postgres.py:44: requires installed PostgreSQL, maintained age and protected restore fixture
+SKIPPED [1] tests/integration/test_quarantine_restore_postgres.py:328: requires installed PostgreSQL, maintained age and protected restore fixture
+SKIPPED [1] tests/integration/test_quarantine_restore_postgres.py:508: requires installed PostgreSQL, maintained age and protected restore fixture
+SKIPPED [1] tests/integration/test_reassessment_peer.py:37: requires explicit real peer event component qualification
+SKIPPED [1] tests/integration/test_reassessment_postgres.py:60: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [1] tests/integration/test_reassessment_postgres.py:80: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [1] tests/integration/test_reassessment_postgres.py:131: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [2] tests/integration/test_reassessment_postgres.py:172: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [1] tests/integration/test_reassessment_postgres.py:206: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [1] tests/integration/test_reassessment_postgres.py:228: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [1] tests/integration/test_reassessment_postgres.py:249: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [1] tests/integration/test_reassessment_postgres.py:270: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [1] tests/integration/test_reassessment_postgres.py:311: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [1] tests/integration/test_reassessment_postgres.py:335: requires explicit PostgreSQL/Keycloak reassessment qualification
+SKIPPED [2] tests/integration/test_recovery_accepted_reconciliation_postgres.py:152: requires real captured root HTTPS, provider/disclosure, membership and custody
+SKIPPED [1] tests/integration/test_recovery_accounting_postgres.py:52: requires installed allocation SDK, real online network and independent custody
+SKIPPED [1] tests/integration/test_recovery_accounting_postgres.py:245: requires installed allocation SDK, real online network and independent custody
+SKIPPED [1] tests/integration/test_recovery_accounting_postgres.py:522: requires installed allocation SDK, real online network and independent custody
+SKIPPED [1] tests/integration/test_recovery_accounting_postgres.py:893: requires installed allocation SDK, real online network and independent custody
+SKIPPED [3] tests/integration/test_recovery_accounting_receipts_postgres.py:42: requires installed allocation SDK, real online membership, TLS PG and custody
+SKIPPED [1] tests/integration/test_recovery_action_outcome_postgres.py:36: requires installed source, real HTTPS/membership, TLS PG and independent custody
+SKIPPED [2] tests/integration/test_recovery_action_outcome_postgres.py:97: requires installed source, real HTTPS/membership, TLS PG and independent custody
+SKIPPED [1] tests/integration/test_recovery_action_outcome_postgres.py:332: requires installed source, real HTTPS/membership, TLS PG and independent custody
+SKIPPED [1] tests/integration/test_recovery_action_postgres.py:107: requires installed broker, real HTTPS/membership, TLS PG and independent custody
+SKIPPED [1] tests/integration/test_recovery_action_postgres.py:185: requires installed broker, real HTTPS/membership, TLS PG and independent custody
+SKIPPED [1] tests/integration/test_recovery_action_postgres.py:351: requires installed broker, real HTTPS/membership, TLS PG and independent custody
+SKIPPED [1] tests/integration/test_recovery_action_postgres.py:466: requires installed broker, real HTTPS/membership, TLS PG and independent custody
+SKIPPED [2] tests/integration/test_recovery_action_receipts_postgres.py:36: requires installed protected broker, real membership/HTTPS, TLS PG and custody
+SKIPPED [1] tests/integration/test_recovery_allocation_observation_postgres.py:54: requires installed allocation SDK, real online network and independent custody
+SKIPPED [1] tests/integration/test_recovery_allocation_reconciliation_postgres.py:51: requires real provider/work SDK, live membership, TLS PG and independent custody
+SKIPPED [1] tests/integration/test_recovery_approved_acceptance_postgres.py:95: requires real owner grant, provider acceptance and independent registered custody
+SKIPPED [3] tests/integration/test_recovery_approved_acceptance_postgres.py:162: requires real owner grant, provider acceptance and independent registered custody
+SKIPPED [1] tests/integration/test_recovery_approved_action_postgres.py:89: requires real owner grant, broker/membership HTTPS, TLS PG and independent custody
+SKIPPED [1] tests/integration/test_recovery_approved_action_postgres.py:217: requires real owner grant, broker/membership HTTPS, TLS PG and independent custody
+SKIPPED [2] tests/integration/test_recovery_approved_action_postgres.py:418: requires real owner grant, broker/membership HTTPS, TLS PG and independent custody
+SKIPPED [1] tests/integration/test_recovery_capture_postgres.py:37: requires installed source SDK, private TLS PG and distinct-UID custody
+SKIPPED [2] tests/integration/test_recovery_capture_postgres.py:126: requires installed source SDK, private TLS PG and distinct-UID custody
+SKIPPED [1] tests/integration/test_recovery_capture_postgres.py:126: requires genuine pre-fix b9ac054 image for upgrade history
+SKIPPED [1] tests/integration/test_recovery_capture_postgres.py:375: requires installed source SDK, private TLS PG and distinct-UID custody
+SKIPPED [1] tests/integration/test_recovery_capture_postgres.py:482: requires installed source SDK, private TLS PG and distinct-UID custody
+SKIPPED [1] tests/integration/test_recovery_collection_postgres.py:41: requires installed collection SDK, TLS PG and distinct-UID custody
+SKIPPED [2] tests/integration/test_recovery_collection_postgres.py:275: requires installed collection SDK, TLS PG and distinct-UID custody
+SKIPPED [2] tests/integration/test_recovery_deletion_postgres.py:39: requires installed owner/retention SDK, TLS PG and distinct-UID custody
+SKIPPED [1] tests/integration/test_recovery_deletion_postgres.py:249: requires installed owner/retention SDK, TLS PG and distinct-UID custody
+SKIPPED [1] tests/integration/test_recovery_derived_collection_postgres.py:37: requires installed derived SDK, TLS PG and distinct-UID custody
+SKIPPED [1] tests/integration/test_recovery_file_collection_postgres.py:50: requires installed file SDK, private source volume, TLS PG and independent custody
+SKIPPED [3] tests/integration/test_recovery_file_collection_postgres.py:350: requires installed file SDK, private source volume, TLS PG and independent custody
+SKIPPED [4] tests/integration/test_recovery_file_removal_postgres.py:43: requires installed file SDK, real private-volume expiry, TLS PG and custody
+SKIPPED [1] tests/integration/test_recovery_journal_custody.py:39: requires installed journal SDK and real distinct-UID Unix-socket custody
+SKIPPED [1] tests/integration/test_recovery_journal_custody.py:169: requires installed journal SDK and real distinct-UID Unix-socket custody
+SKIPPED [1] tests/integration/test_recovery_journal_custody.py:254: requires installed journal SDK and real distinct-UID Unix-socket custody
+SKIPPED [1] tests/integration/test_recovery_journal_custody.py:320: requires installed journal SDK and real distinct-UID Unix-socket custody
+SKIPPED [1] tests/integration/test_recovery_journal_records.py:28: requires installed journal SDK and genuine distinct-UID custody
+SKIPPED [1] tests/integration/test_recovery_membership_postgres.py:34: requires protected network SDK, TLS PostgreSQL and independent network custody
+SKIPPED [3] tests/integration/test_recovery_membership_postgres.py:158: requires protected network SDK, TLS PostgreSQL and independent network custody
+SKIPPED [1] tests/integration/test_recovery_membership_postgres.py:158: requires genuine b9ac054 runtime for pre-fix membership history
+SKIPPED [1] tests/integration/test_recovery_postgres.py:39: requires explicit real recovery qualification
+SKIPPED [1] tests/integration/test_recovery_postgres.py:84: requires explicit real recovery qualification
+SKIPPED [3] tests/integration/test_recovery_postgres.py:215: requires explicit real recovery qualification
+SKIPPED [1] tests/integration/test_recovery_postgres.py:374: requires explicit real recovery qualification
+SKIPPED [1] tests/integration/test_recovery_provider_acceptance_postgres.py:59: requires actual provider acceptance, disclosure, root accounting and custody
+SKIPPED [2] tests/integration/test_recovery_provider_acceptance_postgres.py:107: requires actual provider acceptance, disclosure, root accounting and custody
+SKIPPED [3] tests/integration/test_recovery_provider_acceptance_postgres.py:212: requires actual provider acceptance, disclosure, root accounting and custody
+SKIPPED [1] tests/integration/test_recovery_retention_floor_postgres.py:36: requires installed operator SDK, TLS PG and distinct-UID custody
+SKIPPED [1] tests/integration/test_recovery_retention_floor_postgres.py:186: requires installed operator SDK, TLS PG and distinct-UID custody
+SKIPPED [1] tests/integration/test_recovery_revocation_postgres.py:36: requires installed operator SDK, real TLS PG and distinct-UID journal custody
+SKIPPED [1] tests/integration/test_restore_denials_postgres.py:47: requires installed quarantine SDK, encrypted backup and independent custody
+SKIPPED [1] tests/integration/test_restore_disk_loss.py:61: requires explicitly isolated TLS PostgreSQL disk-loss and age drill
+SKIPPED [1] tests/integration/test_restricted_workers.py:250: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [2] tests/integration/test_restricted_workers.py:262: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [5] tests/integration/test_restricted_workers.py:274: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:291: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:317: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [7] tests/integration/test_restricted_workers.py:366: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:390: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:405: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:420: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:445: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [8] tests/integration/test_restricted_workers.py:461: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [3] tests/integration/test_restricted_workers.py:519: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:540: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:560: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:582: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:597: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:646: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers.py:658: requires explicit real rootless-engine/mTLS qualification
+SKIPPED [1] tests/integration/test_restricted_workers_postgres.py:54: requires real PostgreSQL/Keycloak, rootless launcher and restricted image
+SKIPPED [1] tests/integration/test_retention_cleanup_postgres.py:32: requires explicit real PostgreSQL retention metadata qualification
+SKIPPED [1] tests/integration/test_retention_cleanup_postgres.py:82: requires explicit real PostgreSQL retention metadata qualification
+SKIPPED [1] tests/integration/test_retention_cleanup_postgres.py:100: requires explicit real PostgreSQL retention metadata qualification
+SKIPPED [1] tests/integration/test_retention_files_postgres.py:43: requires explicit PostgreSQL private-volume retention qualification
+SKIPPED [2] tests/integration/test_retention_files_postgres.py:82: requires explicit PostgreSQL private-volume retention qualification
+SKIPPED [1] tests/integration/test_retention_files_postgres.py:123: requires explicit PostgreSQL private-volume retention qualification
+SKIPPED [1] tests/integration/test_retention_files_postgres.py:172: requires explicit PostgreSQL private-volume retention qualification
+SKIPPED [1] tests/integration/test_retention_files_postgres.py:207: requires explicit PostgreSQL private-volume retention qualification
+SKIPPED [2] tests/integration/test_retention_history_postgres.py:52: requires explicit PostgreSQL history retention component qualification
+SKIPPED [1] tests/integration/test_retention_history_postgres.py:121: requires explicit PostgreSQL history retention component qualification
+SKIPPED [1] tests/integration/test_retention_history_postgres.py:194: requires explicit PostgreSQL history retention component qualification
+SKIPPED [1] tests/integration/test_retention_history_postgres.py:245: requires explicit PostgreSQL history retention component qualification
+SKIPPED [1] tests/integration/test_retention_membership_postgres.py:27: requires real PostgreSQL/OIDC membership retention qualification
+SKIPPED [1] tests/integration/test_retention_postgres.py:28: requires explicit PostgreSQL retention component qualification
+SKIPPED [1] tests/integration/test_retention_postgres.py:58: requires explicit PostgreSQL retention component qualification
+SKIPPED [1] tests/integration/test_retention_postgres.py:109: requires explicit PostgreSQL retention component qualification
+SKIPPED [1] tests/integration/test_retention_postgres.py:148: requires explicit PostgreSQL retention component qualification
+SKIPPED [1] tests/integration/test_retention_postgres.py:191: requires explicit PostgreSQL retention component qualification
+SKIPPED [2] tests/integration/test_retention_postgres.py:221: requires explicit PostgreSQL retention component qualification
+SKIPPED [1] tests/integration/test_retention_postgres.py:293: requires explicit PostgreSQL retention component qualification
+SKIPPED [1] tests/integration/test_retention_sql_cleanup_postgres.py:42: requires explicit real PostgreSQL expiry-only cleanup qualification
+SKIPPED [1] tests/integration/test_retention_sql_cleanup_postgres.py:123: requires explicit real PostgreSQL expiry-only cleanup qualification
+SKIPPED [1] tests/integration/test_retention_sql_cleanup_postgres.py:159: requires explicit real PostgreSQL expiry-only cleanup qualification
+SKIPPED [1] tests/integration/test_retention_sql_cleanup_postgres.py:193: requires explicit real PostgreSQL expiry-only cleanup qualification
+SKIPPED [1] tests/integration/test_retention_sql_cleanup_postgres.py:253: requires explicit real PostgreSQL expiry-only cleanup qualification
+SKIPPED [1] tests/integration/test_retention_sql_cleanup_postgres.py:337: requires explicit real PostgreSQL expiry-only cleanup qualification
+SKIPPED [1] tests/integration/test_retention_sql_cleanup_postgres.py:380: requires explicit real PostgreSQL expiry-only cleanup qualification
+SKIPPED [1] tests/integration/test_retention_sql_cleanup_postgres.py:435: requires explicit real PostgreSQL expiry-only cleanup qualification
+SKIPPED [1] tests/integration/test_scheduling_postgres.py:107: requires explicit real scheduling qualification
+SKIPPED [1] tests/integration/test_scheduling_postgres.py:193: requires explicit real scheduling qualification
+SKIPPED [1] tests/integration/test_scheduling_postgres.py:253: requires explicit real scheduling qualification
+SKIPPED [1] tests/integration/test_service_identity_keycloak.py:60: real Linux Keycloak/PostgreSQL fixture is opt-in
+SKIPPED [1] tests/integration/test_service_identity_keycloak.py:147: real Linux Keycloak/PostgreSQL fixture is opt-in
+SKIPPED [7] tests/integration/test_service_identity_keycloak.py:200: real Linux Keycloak/PostgreSQL fixture is opt-in
+SKIPPED [1] tests/integration/test_service_identity_keycloak.py:242: real Linux Keycloak/PostgreSQL fixture is opt-in
+SKIPPED [10] tests/integration/test_service_identity_keycloak.py:292: real Linux Keycloak/PostgreSQL fixture is opt-in
+SKIPPED [1] tests/integration/test_service_identity_keycloak.py:356: real Linux Keycloak/PostgreSQL fixture is opt-in
+SKIPPED [1] tests/integration/test_service_identity_keycloak.py:419: real Linux Keycloak/PostgreSQL fixture is opt-in
+SKIPPED [1] tests/integration/test_service_identity_keycloak.py:493: real Linux Keycloak/PostgreSQL fixture is opt-in
+SKIPPED [1] tests/integration/test_services_postgres.py:40: requires explicit real TLS PostgreSQL/service qualification
+SKIPPED [1] tests/integration/test_services_postgres.py:140: requires explicit real TLS PostgreSQL/service qualification
+SKIPPED [1] tests/integration/test_services_postgres.py:206: requires explicit real TLS PostgreSQL/service qualification
+SKIPPED [1] tests/integration/test_services_postgres.py:443: requires explicit real TLS PostgreSQL/service qualification
+SKIPPED [1] tests/integration/test_services_postgres.py:477: requires explicit real TLS PostgreSQL/service qualification
+SKIPPED [1] tests/integration/test_services_postgres.py:532: requires explicit real TLS PostgreSQL/service qualification
+SKIPPED [1] tests/integration/test_services_postgres.py:567: requires explicit real TLS PostgreSQL/service qualification
+SKIPPED [1] tests/integration/test_standing_allocations.py:46: requires explicit real network/PostgreSQL standing allocation qualification
+SKIPPED [1] tests/integration/test_standing_goals_postgres.py:61: requires explicit real PostgreSQL/Keycloak standing-goal qualification
+SKIPPED [1] tests/integration/test_standing_goals_postgres.py:83: requires explicit real PostgreSQL/Keycloak standing-goal qualification
+SKIPPED [1] tests/integration/test_standing_goals_postgres.py:140: requires explicit real PostgreSQL/Keycloak standing-goal qualification
+SKIPPED [2] tests/integration/test_standing_goals_postgres.py:215: requires explicit real PostgreSQL/Keycloak standing-goal qualification
+SKIPPED [1] tests/integration/test_standing_goals_postgres.py:232: requires explicit real PostgreSQL/Keycloak standing-goal qualification
+SKIPPED [1] tests/integration/test_standing_goals_postgres.py:250: requires explicit real PostgreSQL/Keycloak standing-goal qualification
+SKIPPED [3] tests/integration/test_standing_goals_postgres.py:282: requires explicit real PostgreSQL/Keycloak standing-goal qualification
+SKIPPED [1] tests/integration/test_standing_goals_postgres.py:310: requires explicit real PostgreSQL/Keycloak standing-goal qualification
+SKIPPED [1] tests/integration/test_standing_goals_postgres.py:324: requires explicit real PostgreSQL/Keycloak standing-goal qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:107: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [4] tests/integration/test_validation_postgres.py:138: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:166: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [4] tests/integration/test_validation_postgres.py:184: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:225: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:242: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:266: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:281: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:313: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:342: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:362: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:386: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:436: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_validation_postgres.py:454: requires explicit real PostgreSQL/Keycloak validation qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:912: requires explicit real asynchronous work qualification
+SKIPPED [2] tests/integration/test_work_postgres.py:1005: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1053: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1079: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1137: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1171: requires explicit real asynchronous work qualification
+SKIPPED [4] tests/integration/test_work_postgres.py:1204: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1360: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1418: requires explicit real asynchronous work qualification
+SKIPPED [2] tests/integration/test_work_postgres.py:1492: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1666: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1727: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1780: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1800: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_postgres.py:1892: requires explicit real asynchronous work qualification
+SKIPPED [1] tests/integration/test_work_retention_postgres.py:38: requires explicit real PostgreSQL/Keycloak worker retention qualification
+SKIPPED [2] tests/integration/test_work_retention_postgres.py:133: requires explicit real PostgreSQL/Keycloak worker retention qualification
+SKIPPED [1] tests/integration/test_work_retention_postgres.py:258: requires explicit real PostgreSQL/Keycloak worker retention qualification
+SKIPPED [1] tests/integration/test_work_retention_postgres.py:307: requires explicit real PostgreSQL/Keycloak worker retention qualification
+SKIPPED [4] tests/integration/test_workers_postgres.py:129: requires explicit real trusted-worker qualification
+SKIPPED [1] tests/integration/test_workers_postgres.py:201: requires explicit real trusted-worker qualification
+SKIPPED [1] tests/integration/test_workers_postgres.py:311: requires explicit real trusted-worker qualification
+SKIPPED [2] tests/integration/test_workers_postgres.py:357: requires explicit real trusted-worker qualification
+================= 239 passed, 566 skipped in 181.24s (0:03:01) =================

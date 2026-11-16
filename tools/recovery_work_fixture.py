@@ -47,10 +47,11 @@ def observed_reserve(client,request):
         boundary(mode,result.intentReceipt,result.acceptance.taskRef)
     return result
 def observed_commit(client,receipt,capsule):
-    if capsule.kind=='task_accepted' and mode in {'before_terminal','pause_before_terminal'}:
+    acceptance=capsule.kind in {'task_accepted','approved_task_accepted'}
+    if acceptance and mode in {'before_terminal','pause_before_terminal'}:
         boundary(mode,receipt,capsule.taskRef)
     result=commit(client,receipt,capsule)
-    if capsule.kind=='task_accepted' and mode=='after_terminal':
+    if acceptance and mode=='after_terminal':
         boundary(mode,receipt,capsule.taskRef)
     return result
 JournalClient.reserve_task_acceptance=observed_reserve

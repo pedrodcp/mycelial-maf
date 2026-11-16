@@ -10,28 +10,37 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import rfc8785
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Connection, text
 
+from mycelial.services.approvals import ApprovalStore
 from mycelial.services.goals import timestamp
 from mycelial.services.policy import PolicySnapshot
 from mycelial.services.recovery_journal import (
     AppendReceipt,
+    ApprovalConsumption,
+    ApprovalConsumptionPlan,
+    ApprovedTaskAcceptancePlan,
+    ApprovedTaskAcceptedCapsule,
     ClientProfile,
-    EntityRef,
     JournalClient,
     ObservationTaskRef,
     ReservedTaskAcceptance,
     TaskAcceptanceIntent,
     TaskAcceptancePlan,
+    TaskAcceptancePlans,
     TaskAcceptedCapsule,
+    TaskAcceptedCapsules,
     TransactionState,
     protected_json,
+    task_acceptance_entities,
+    task_acceptance_scopes,
     task_acceptance_transaction_id,
     verify_append_receipt,
 )
@@ -58,7 +67,7 @@ class AcceptanceProposal:
     """Carry one checked source plan to the external custody boundary."""
 
     profile: _Profile
-    plan: TaskAcceptancePlan
+    plan: TaskAcceptancePlans
 
 
 @dataclass(frozen=True)
@@ -71,7 +80,7 @@ class PreparedAcceptance:
 
 @dataclass(frozen=True)
 class _Relay:
-    capsule: TaskAcceptedCapsule
+    capsule: TaskAcceptedCapsules
     intent: AppendReceipt
     terminal: AppendReceipt | None
 
@@ -128,6 +137,8 @@ def propose_acceptance(
     snapshot: PolicySnapshot,
     limits: dict[str, Any],
     prepared: PreparedAcceptance | None,
+    *,
+    approval_binding: dict[str, Any],
 ) -> AcceptanceProposal | None:
     """Recheck enrollment under the owning storage lock, then pin safe first facts."""
     if not require_work_profile(store, connection):
@@ -135,10 +146,8 @@ def propose_acceptance(
             raise ServiceFault("journal_identity_mismatch", 403)
         return None
     profile = _profile(store, connection)
-    if snapshot.decision.effect != "allow":
-        # Approval consumption needs its own exact combined acceptance plan.
-        # Never consume an approval through an uncaptured fallback.
-        raise ServiceFault("work_acceptance_approval_capture_required", 409)
+    if snapshot.decision.effect not in {"allow", "require_approval"}:
+        raise ServiceFault("work_acceptance_unavailable", 409)
     if not row["reserved"] or row["decision"]["decision"] != "pending":
         raise ServiceFault("work_acceptance_unavailable", 409)
     enrolled = connection.execute(
@@ -154,7 +163,7 @@ def propose_acceptance(
             {"sha": profile.sha256},
         )
     terms = row["terms"]
-    plan = TaskAcceptancePlan(
+    facts: dict[str, Any] = dict(
         providerAgentId=store.settings.instance_id,
         requesterAgentId=str(row["requester_id"]),
         requesterPrincipalId=str(row["principal_id"]),
@@ -180,6 +189,32 @@ def propose_acceptance(
         inputMode=terms["inputMode"],
         inputRequired=terms["inputRequired"],
     )
+    if snapshot.decision.effect == "require_approval":
+        approvals = ApprovalStore(store)
+        if row["approval_id"] is None or not approvals.ready(
+            connection, row["approval_id"], approval_binding
+        ):
+            raise ServiceFault("approval_unavailable", 403)
+        grant = approvals._load(connection, row["approval_id"])
+        record = grant["record"]
+        expires = approvals._effective_expiry(record, limits["approvalSeconds"])
+        if datetime.now(UTC) >= expires:
+            raise ServiceFault("approval_unavailable", 403)
+        plan: TaskAcceptancePlans = ApprovedTaskAcceptancePlan(
+            **facts,
+            policySha256=snapshot.sha256,
+            approval=ApprovalConsumptionPlan(
+                approvalId=str(row["approval_id"]),
+                bindingSha256=grant["binding_sha256"],
+                beforeRevision=record["revision"],
+                afterRevision=record["revision"] + 1,
+                beforeRecordSha256=_hash(record),
+                grantedAt=record["grantedAt"],
+                expiresAt=timestamp(expires),
+            ),
+        )
+    else:
+        plan = TaskAcceptancePlan(**facts)
     if prepared is not None:
         if (
             profile.sha256 != prepared.proposal.profile.sha256
@@ -199,8 +234,8 @@ def reserve_acceptance(proposal: AcceptanceProposal) -> PreparedAcceptance:
                 transactionId=task_acceptance_transaction_id(profile.value.authorityRef, plan),
                 bindingSha256=plan.transition_binding(),
                 requestBindingSha256=plan.stable_binding(),
-                scopes=["child"],
-                entities=[EntityRef(family="work_tasks", id=plan.taskRef.taskId)],
+                scopes=task_acceptance_scopes(plan),
+                entities=task_acceptance_entities(plan),
                 acceptance=plan,
             )
         )
@@ -235,29 +270,53 @@ def retain_acceptance(
     if count >= MAX_ACCEPTANCES:
         raise ServiceFault("journal_capacity_exceeded", 429)
     charge(connection, RELAY_BYTES, 0)
-    capsule = TaskAcceptedCapsule.model_validate(
-        {
-            **plan.model_dump(),
-            "kind": "task_accepted",
-            "intentHash": prepared.intent.recordHash,
-            "acceptedAt": row["decision"]["decidedAt"],
-            "afterDecisionRevision": row["decision"]["revision"],
-            "afterDecisionSha256": _hash(row["decision"]),
-            "initialTaskSha256": _hash(view),
-            "coordinatorGeneration": generation,
-        }
-    )
+    observed = {
+        **plan.model_dump(),
+        "intentHash": prepared.intent.recordHash,
+        "acceptedAt": row["decision"]["decidedAt"],
+        "afterDecisionRevision": row["decision"]["revision"],
+        "afterDecisionSha256": _hash(row["decision"]),
+        "initialTaskSha256": _hash(view),
+        "coordinatorGeneration": generation,
+    }
+    approval_id = None
+    if isinstance(plan, ApprovedTaskAcceptancePlan):
+        approval_id = UUID(plan.approval.approvalId)
+        grant = ApprovalStore(store)._load(connection, approval_id)
+        record = grant["record"]
+        if (
+            grant["consumed_claim_id"] != UUID(plan.taskRef.taskId)
+            or record["state"] != "consumed"
+            or record["revision"] != plan.approval.afterRevision
+            or grant["binding_sha256"] != plan.approval.bindingSha256
+            or record["grantedAt"] != plan.approval.grantedAt
+        ):
+            raise ServiceFault("work_acceptance_plan_stale", 409)
+        observed["approval"] = ApprovalConsumption(
+            **plan.approval.model_dump(),
+            consumedAt=record["consumedAt"],
+            afterRecordSha256=_hash(record),
+        ).model_dump()
+        capsule: TaskAcceptedCapsules = ApprovedTaskAcceptedCapsule.model_validate(
+            {**observed, "kind": "approved_task_accepted"}
+        )
+    else:
+        capsule = TaskAcceptedCapsule.model_validate({**observed, "kind": "task_accepted"})
+    if capsule.transition_binding() != prepared.intent.bindingSha256:
+        raise ServiceFault("work_acceptance_plan_stale", 409)
     connection.execute(
         text(
             "INSERT INTO control.recovery_work_acceptances "
-            "(requester_id,request_id,task_id,transaction_id,capsule,intent_receipt) "
-            "VALUES(:sender,:request,:task,:tx,CAST(:capsule AS jsonb),CAST(:intent AS jsonb))"
+            "(requester_id,request_id,task_id,transaction_id,capsule,intent_receipt,approval_id) "
+            "VALUES(:sender,:request,:task,:tx,CAST(:capsule AS jsonb),"
+            "CAST(:intent AS jsonb),:approval)"
         ),
         {
             "sender": row["requester_id"],
             "request": row["request_id"],
             "task": row["task_id"],
             "tx": UUID(prepared.intent.transactionId),
+            "approval": approval_id,
             "capsule": capsule.model_dump_json(),
             "intent": prepared.intent.model_dump_json(),
         },
@@ -268,7 +327,7 @@ def _relay(connection: Connection, sender: UUID, request: UUID) -> _Relay | None
     row = (
         connection.execute(
             text(
-                "SELECT capsule,intent_receipt,terminal_receipt "
+                "SELECT capsule,intent_receipt,terminal_receipt,approval_id "
                 "FROM control.recovery_work_acceptances "
                 "WHERE requester_id=:sender AND request_id=:request"
             ),
@@ -280,7 +339,14 @@ def _relay(connection: Connection, sender: UUID, request: UUID) -> _Relay | None
     if row is None:
         return None
     try:
-        capsule = TaskAcceptedCapsule.model_validate(row["capsule"])
+        capsule = TypeAdapter(TaskAcceptedCapsules).validate_python(row["capsule"])
+        expected_approval = (
+            UUID(capsule.approval.approvalId)
+            if isinstance(capsule, ApprovedTaskAcceptedCapsule)
+            else None
+        )
+        if row["approval_id"] != expected_approval:
+            raise ValueError("invalid_acceptance_approval_key")
         if (capsule.requesterAgentId, capsule.requestId) != (str(sender), str(request)):
             raise ValueError("invalid_acceptance_source_key")
         return _Relay(
@@ -318,7 +384,8 @@ def _source(connection: Connection, relay: _Relay) -> None:
     row = (
         connection.execute(
             text(
-                "SELECT r.decision,r.request_sha256,r.task_id AS request_task_id,r.terms,t.record "
+                "SELECT r.decision,r.request_sha256,r.task_id AS request_task_id,r.approval_id,"
+                "r.terms,t.record "
                 "FROM control.work_requests r JOIN control.work_tasks t "
                 "USING(requester_id,request_id) "
                 "WHERE r.requester_id=:sender AND r.request_id=:request AND t.task_id=:task"
@@ -343,6 +410,30 @@ def _source(connection: Connection, relay: _Relay) -> None:
         or row["record"]["revision"] < capsule.initialTaskRevision
     ):
         raise ServiceFault("work_acceptance_evidence_conflict", 409)
+
+    if isinstance(capsule, ApprovedTaskAcceptedCapsule):
+        if row["approval_id"] != UUID(capsule.approval.approvalId):
+            raise ServiceFault("work_acceptance_evidence_conflict", 409)
+        # Publication reports a historical committed consumption. Expiry now must
+        # never spend another grant or erase the original task/consumption clock.
+        grant = (
+            connection.execute(
+                text(
+                    "SELECT record,binding_sha256,consumed_claim_id FROM control.approvals "
+                    "WHERE approval_id=:id"
+                ),
+                {"id": UUID(capsule.approval.approvalId)},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if grant is None or (
+            grant["consumed_claim_id"] != UUID(capsule.taskRef.taskId)
+            or grant["binding_sha256"] != capsule.approval.bindingSha256
+            or _hash(grant["record"]) != capsule.approval.afterRecordSha256
+            or grant["record"]["state"] != "consumed"
+        ):
+            raise ServiceFault("work_acceptance_evidence_conflict", 409)
 
 
 def require_acceptance_publication(

@@ -379,7 +379,13 @@ The new provider enrollment is permanent and actual-database bound. Missing or
 substituted profiles, absent capture for a legacy task and pending/malformed
 publication deny fresh use. Required stopping/expiry runs independently of the
 fresh-use gate. Schema 50 classifies enrollment/relays as excluded source progress.
-Combined approval consumption/acceptance is explicitly unavailable in this first
-family; provider lifecycle/session, negative-decision, complete child capture and
-positive restored work remain pending. A retained acceptance is not a complete
+Owner-approved acceptance uses a separate combined plan and observed capsule,
+preserving the signed policy-allowed format. Custody requires both action and
+child producer scopes and pins the exact grant before-state and first task. The
+owning transaction consumes the grant once and commits acceptance, task and
+immutable relay together. Historical publication verifies the original consumed
+grant/claim/hash; later grant expiry cannot cause another consumption or task.
+Schema51 adds an immutable unique grant association and excludes that source
+progress from restored authority. Provider lifecycle/session, negative-decision,
+complete child capture and positive restored work remain pending. A retained acceptance is not a complete
 execution, stopping or external-effect ledger.

@@ -1750,5 +1750,266 @@
       },
       "scope": "Current-schema isolated disk-loss control/read-only recovery; no full-work recovery deadline or restored fresh authority"
     }
+  },
+  "approvedProviderAcceptance": {
+    "baseline": "3d590230b05d0fcfca91b1baf931c3be98554d49",
+    "scope": "Combined exact owner approval consumption and first provider task acceptance; no complete captured scope, baseline or restored fresh authority",
+    "schemaRevision": "0051_recovery_approved_work",
+    "tableSetVersion": "control-v51",
+    "acceptanceIds": [
+      "A01",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "environment": {
+      "vm": "mycelial-qualification",
+      "vcpus": 4,
+      "memoryGiB": 6,
+      "diskGiB": 32,
+      "imageTag": "mycelial-backup-compat:local",
+      "MYCELIAL_RECOVERY_APPROVED_ACCEPTANCE_INTEGRATION": "1",
+      "MYCELIAL_SERVICE_IMAGE": "mycelial-backup-compat:local",
+      "newWorkAcceptanceSeconds": 60,
+      "newWorkInputSeconds": 90,
+      "newWorkCompletionSeconds": 180,
+      "crashCasesGrantSeconds": 10,
+      "legacyApprovalAcceptanceSeconds": 15,
+      "fixturePrivileges": "Existing isolated UID10001 read-only/dropped-caps/seccomp service; real custody SDK; no source access to custodian signing/storage"
+    },
+    "installation": [
+      "COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/31-approved-acceptance-final.tar.gz --exclude='._*' src tests tools pyproject.toml uv.lock docs/contracts .scratch/framework-implementation/evidence/31/run-approved-acceptance-linux.sh",
+      "limactl copy /tmp/31-approved-acceptance-final.tar.gz mycelial-qualification:/tmp/31-approved-acceptance-final.tar.gz",
+      "cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-approved-acceptance-final.tar.gz",
+      "source ~/mycelial-qualification/toolchain-env.sh",
+      ".venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "bash .scratch/framework-implementation/evidence/31/run-approved-acceptance-linux.sh"
+    ],
+    "reviews": {
+      "Standards": {
+        "actionable": 0,
+        "method": "fresh-context read-only source review"
+      },
+      "Spec": {
+        "actionable": 0,
+        "method": "fresh-context read-only source review; source approval association tightening separately cleared"
+      }
+    },
+    "remaining": [
+      "Original approval proposal/grant changes and broader owning provider lifecycle/session, child/delivery and inherited accounting capture",
+      "Complete captured scopes and fenced trusted baseline",
+      "Latest-state replay and positive live reconciled restored work",
+      "Whole-ticket final review and qualification; no reference-host sandbox/workload/release or full-work recovery bound"
+    ],
+    "red": {
+      "junit": "31-approved-acceptance-red.xml",
+      "rawGzip": "31-approved-acceptance-red.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_APPROVED_ACCEPTANCE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_approved_acceptance_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-approved-acceptance-red.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 96.587,
+      "rawSha256": "7f5a3b171c4ad5d411760e64631a1dcb257a670c7e00c95e40b75e27960ef4b3",
+      "cases": [
+        {
+          "name": "test_owner_approval_consumption_and_task_acceptance_share_independent_custody[work_environment0]",
+          "seconds": 95.472
+        }
+      ],
+      "log": "31-approved-acceptance-red.log",
+      "reason": "Actual still-valid operation-specific owner grant remains granted, but public provider decision stays pending; expected accepted assertion fails.",
+      "image": "sha256:7fc97556f93a44aa54261e0529aa44d81165fd10e265871cc23fbf1a028b743a"
+    },
+    "firstGreen": {
+      "junit": "31-approved-acceptance-first-green.xml",
+      "rawGzip": "31-approved-acceptance-first-green.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_APPROVED_ACCEPTANCE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_approved_acceptance_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-approved-acceptance-first-green.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 96.33,
+      "rawSha256": "4883675832b41c0d1f71500c06668aa31793609a11b963f213dbcafb8ca9d26b",
+      "cases": [
+        {
+          "name": "test_owner_approval_consumption_and_task_acceptance_share_independent_custody[work_environment0]",
+          "seconds": 95.269
+        }
+      ],
+      "log": "31-approved-acceptance-first-green.log",
+      "image": "sha256:1cc9e40245eca4ea1ecb60cf35d773a4e310535811100be68e80048ea9bb24d9"
+    },
+    "preliminaryBoundaries": {
+      "junit": "31-approved-acceptance-boundaries.xml",
+      "rawGzip": "31-approved-acceptance-boundaries.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_APPROVED_ACCEPTANCE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_approved_acceptance_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-approved-acceptance-boundaries.xml",
+      "tests": 3,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 2,
+      "suiteSeconds": 279.753,
+      "rawSha256": "ed3d68093b63a116330f8d7616626a9aa651300ff2717b9cce9f3f1c4787f036",
+      "cases": [
+        {
+          "name": "test_owner_approval_consumption_and_task_acceptance_share_independent_custody[work_environment0]",
+          "seconds": 103.154
+        },
+        {
+          "name": "test_grant_revocation_or_source_exit_preserves_exact_single_consumption[pause_after_intent-work_environment0]",
+          "seconds": 91.585
+        },
+        {
+          "name": "test_grant_revocation_or_source_exit_preserves_exact_single_consumption[before_terminal-work_environment1]",
+          "seconds": 83.921
+        }
+      ],
+      "log": "31-approved-acceptance-boundaries.log",
+      "reason": "Normal and revocation cases pass; crash case fails before grant because new helper emitted +00:00 instead of required Z. Corrected helper uses canonical Z timestamp and original public grant-command response.",
+      "image": "sha256:1cc9e40245eca4ea1ecb60cf35d773a4e310535811100be68e80048ea9bb24d9"
+    },
+    "nativePreGuard": {
+      "junit": "31-approved-acceptance-native.xml",
+      "rawGzip": "31-approved-acceptance-native.xml.raw.gz",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-approved-acceptance-native.xml",
+      "tests": 805,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 566,
+      "passed": 239,
+      "suiteSeconds": 181.124,
+      "rawSha256": "606cb95918beba41aaac3a8c4afe1bfefd34f543ca8aaac9e3fc00350188310b",
+      "log": "31-approved-acceptance-native.log"
+    },
+    "static": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 383,
+      "imports": "passed",
+      "contracts": "passed",
+      "frozenLock": "passed",
+      "commands": [
+        ".venv/bin/ruff check src tests tools",
+        ".venv/bin/ruff format --check src tests tools",
+        ".venv/bin/mypy",
+        ".venv/bin/python tools/check_imports.py",
+        ".venv/bin/python docs/contracts/v1/verify_spec.py",
+        "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+      ]
+    },
+    "notes": [
+      "Initial native selection named two nonexistent files and collected no tests; corrected frozen catalogue case passed1/1 in1.43s before full-suite runs.",
+      "Final Linux source build includes the exact request approval association guard; no approval or work deadlines are extended after creation.",
+      "Mandatory stopping/expiry remains independent of publication; journal coverageScopes=[], baselineHash=None and stateRoot=None."
+    ],
+    "native": {
+      "junit": "31-approved-acceptance-native-final.xml",
+      "rawGzip": "31-approved-acceptance-native-final.xml.raw.gz",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-approved-acceptance-native-final.xml",
+      "tests": 805,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 566,
+      "passed": 239,
+      "suiteSeconds": 176.631,
+      "rawSha256": "02834b756709b760b76e1970c8d8816a7ed7d33d098f8c6cb834271ff961929e",
+      "log": "31-approved-acceptance-native-final.log"
+    },
+    "image": "sha256:125cb946369b7a767e6f203b33dabbb0f586b0e717c899672ecd3b70c383bd7b",
+    "finalBoundaries": {
+      "junit": "31-approved-acceptance-final.xml",
+      "rawGzip": "31-approved-acceptance-final.xml.raw.gz",
+      "command": "bash .scratch/framework-implementation/evidence/31/run-approved-acceptance-linux.sh",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 4,
+      "suiteSeconds": 406.133,
+      "rawSha256": "f334371e1f1ace0920ec4f0fe1cbfe3543d1ac48cef30d7292ef6b3d96680241",
+      "cases": [
+        {
+          "name": "test_owner_approval_consumption_and_task_acceptance_share_independent_custody[work_environment0]",
+          "seconds": 99.822
+        },
+        {
+          "name": "test_grant_revocation_or_source_exit_preserves_exact_single_consumption[pause_after_intent-work_environment0]",
+          "seconds": 94.215
+        },
+        {
+          "name": "test_grant_revocation_or_source_exit_preserves_exact_single_consumption[before_terminal-work_environment1]",
+          "seconds": 105.015
+        },
+        {
+          "name": "test_grant_revocation_or_source_exit_preserves_exact_single_consumption[after_terminal-work_environment2]",
+          "seconds": 106.015
+        }
+      ],
+      "log": "31-approved-acceptance-final.log"
+    },
+    "skippedChecks": [
+      "All566 explicitly skipped integration cases in the native suite require their own opt-in environments; only the selected installed Linux cohorts run here.",
+      "No new populated-v50 upgrade drill or approved-acceptance concurrent publication/custody-daemon-outage cohort in this slice. Historical archive catalogue compatibility passes in the native suite.",
+      "No hosted GitHub Actions dispatched; no production OIDC, reference-host sandbox/workload/release or positive restored-work qualification."
+    ],
+    "compatibility": {
+      "junit": "31-approved-acceptance-compatibility.xml",
+      "rawGzip": "31-approved-acceptance-compatibility.xml.raw.gz",
+      "command": "bash .scratch/framework-implementation/evidence/31/run-approved-acceptance-linux.sh",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "suiteSeconds": 298.455,
+      "rawSha256": "d4e227b02aa7f82aa47838ea23962a1215b75638db055f719e0d8ee2cf5725e1",
+      "cases": [
+        {
+          "name": "test_receiving_owner_approval_reserves_pending_until_exact_single_grant",
+          "seconds": 86.105
+        },
+        {
+          "name": "test_provider_acceptance_retains_original_task_before_acknowledgement[work_environment0]",
+          "seconds": 88.361
+        },
+        {
+          "name": "test_live_acceptance_is_independently_retained_without_releasing_held_work[retry-work_environment0]",
+          "seconds": 123.005
+        }
+      ],
+      "log": "31-approved-acceptance-compatibility.log"
+    },
+    "diskLoss": {
+      "junit": "31-approved-acceptance-disk-loss.xml",
+      "rawGzip": "31-approved-acceptance-disk-loss.xml.raw.gz",
+      "command": "bash .scratch/framework-implementation/evidence/31/run-approved-acceptance-linux.sh",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 15.481,
+      "rawSha256": "c22da07a6374be02997ceff70bee97e46013e0bed91d348bde990814b5229628",
+      "cases": [
+        {
+          "name": "test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage",
+          "seconds": 14.397
+        }
+      ],
+      "log": "31-approved-acceptance-disk-loss.log",
+      "measurements": {
+        "controlRpoSeconds": 1.605094,
+        "freshWorkEnabled": false,
+        "independentIntentSurvived": true,
+        "readOnlyRtoSeconds": 8.535068,
+        "referenceHostQualified": false,
+        "scope": "local-linux-component-only",
+        "sourceDatabaseVolumeDestroyed": true
+      }
+    }
   }
 }

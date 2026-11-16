@@ -1086,7 +1086,14 @@ class WorkStore:
                     self._close(connection, row, "declined", "policy_denied")
                     return None
                 proposal = propose_acceptance(
-                    self.store, connection, row, claimed, snapshot, limits, prepared
+                    self.store,
+                    connection,
+                    row,
+                    claimed,
+                    snapshot,
+                    limits,
+                    prepared,
+                    approval_binding=approval_binding,
                 )
                 if proposal is not None and prepared is None:
                     return proposal
