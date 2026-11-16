@@ -483,7 +483,11 @@ only bounded metadata and hashes. The immutable source relay commits with the
 checkpoint, and independent publication must finish before acknowledgement.
 Schema57 excludes the relay from restored authority. This creation record is
 not supervisor stopping evidence and does not authorize checkpoint continuation.
-Fault, source-loss and expiry qualification for this capture remains pending.
+Component checks cover lost replies, actual custody failure, source exits on
+both sides of publication, concurrent retries, owner cancellation and expiry of
+the independently observed original session deadline. Source loss preserves
+unknown execution and the full running/return holds. Retained-state cleanup,
+checkpoint continuation and broader recovery qualification remain pending.
 
 Other stopping/revocation paths, checkpoint continuation and
 other roles/generations still need their own capture. Full source coverage,

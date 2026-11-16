@@ -3826,7 +3826,7 @@
   },
   "workerCheckpointCapture": {
     "baseline": "a8f3af1",
-    "status": "Committed schema57 checkpoint creation capture; normal and genuine concurrent/retry installed cohort passes; fault/source-loss/expiry and compatibility qualification remain pending",
+    "status": "Eight distinct checkpoint normal/concurrent/lost-reply/realcustody-outage/source-exit/livecancellation/originalexpiry scenarios pass across preserved runs; retained-state cleanup, affected compatibility and broader ticket remain pending",
     "implementationComplete": false,
     "scope": "First installed checkpoint creation acknowledgement; subsequent continuation remains separate pending owning capture",
     "image": "sha256:7fba5cb8022023364f7b0e8c8cba0279c44d1c77d35df2c1826159af411bc286",
@@ -3863,8 +3863,8 @@
       "Same test-only archive/copy/extract sequence using31-worker-checkpoint-ack-red.tar.gz adds acknowledgement gate before return_pending; qualified runtime image unchanged."
     ],
     "remaining": [
-      "Qualify lost replies, custody outages, source loss, expiry/current-authority and affected compatibility",
-      "Captured continuation, complete source coverage/baseline/live restored work and full ticket31 PR remain pending"
+      "Retained checkpoint state expiry/mandatorycleanup and historical publication without recreation; affected compatibility",
+      "Captured continuation, broader owning transitions, complete source coverage/baseline/latest replay/live restored work and full ticket31 PR"
     ],
     "skippedChecks": [
       "No complete checkpoint fault or source-loss qualification yet",
@@ -4164,6 +4164,211 @@
       },
       "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION=1 MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 .venv/bin/python -m pytest tests/integration/test_restore_disk_loss.py::test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage -v -s --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-disk-loss.xml",
       "note": "Schema57 control-only restore compatibility; does not qualify checkpoint state payload recovery, complete coverage, fresh work, reference-host sandbox or release"
+    },
+    "lostReservationReply": {
+      "junit": "31-worker-checkpoint-lost-reply.xml",
+      "rawGzip": "31-worker-checkpoint-lost-reply.xml.raw.gz",
+      "rawSha256": "8d0bbecc66424cdc670b4ebb669bdbfd14950d6eddf4e2934e0f0ef32ca28ffa",
+      "log": "31-worker-checkpoint-lost-reply.log",
+      "image": "sha256:593e05a23ab6d087b265a2531fdd4339e40e867992e6437aa08d18607ab26b1b",
+      "reason": "Real reserve succeeds; only observer reply discarded. Retry preserves complete first plan/intent and original checkpoint ID/createdAt/deleteBy; terminal precedes acknowledgement.",
+      "suiteSeconds": 118.4,
+      "cases": [
+        {
+          "name": "test_checkpoint_acknowledgement_retains_control_after_real_stop_without_replay[checkpoint_lost_reply-work_environment0]",
+          "seconds": 117.319,
+          "failed": false
+        }
+      ],
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -k \"checkpoint_lost_reply\" -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-lost-reply.xml"
+    },
+    "publicationOutage": {
+      "junit": "31-worker-checkpoint-outage.xml",
+      "rawGzip": "31-worker-checkpoint-outage.xml.raw.gz",
+      "rawSha256": "59ef0835d518131e4d74e62b64342d9d5fdcf112d902871a830caebf599bb5be",
+      "log": "31-worker-checkpoint-outage.log",
+      "image": "sha256:593e05a23ab6d087b265a2531fdd4339e40e867992e6437aa08d18607ab26b1b",
+      "reason": "Real custody termination after source SQL denies checkpoint acknowledgement; restart publishes same original intent, retains unknown execution and running+return holds0,1,1/uncertainRunning1, no result or worker replay.",
+      "suiteSeconds": 126.046,
+      "cases": [
+        {
+          "name": "test_checkpoint_publication_outage_denies_ack_and_preserves_unknown_running_hold[work_environment0]",
+          "seconds": 125.013,
+          "failed": false
+        }
+      ],
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -k \"publication_outage\" -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-outage.xml"
+    },
+    "sourceExitInitial": {
+      "junit": "31-worker-checkpoint-source-exit-initial.xml",
+      "rawGzip": "31-worker-checkpoint-source-exit-initial.xml.raw.gz",
+      "rawSha256": "430d56e92b273df1ae47a79331d187486905f5427860af30a4a6930230a831bb",
+      "log": "31-worker-checkpoint-source-exit-initial.log",
+      "image": "sha256:593e05a23ab6d087b265a2531fdd4339e40e867992e6437aa08d18607ab26b1b",
+      "reason": "Partial cohort: before-terminal source exit passes; after-terminal case fails generic missing boundary. Original rootcause remains unclassified; not counted as full cohort qualification.",
+      "suiteSeconds": 232.966,
+      "cases": [
+        {
+          "name": "test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_before_terminal-work_environment0]",
+          "seconds": 123.787,
+          "failed": false
+        },
+        {
+          "name": "test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_after_terminal-work_environment0]",
+          "seconds": 108.031,
+          "failed": true
+        }
+      ],
+      "tests": 2,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -k \"checkpoint_before_terminal or checkpoint_after_terminal\" -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-source-exit.xml"
+    },
+    "faultReview": {
+      "baseline": "d16c4ba",
+      "standards": "Zero hard breaches/actionable smells",
+      "spec": "Zero actionable findings; original plan/clocks, real faults and unknown execution/full holds oracles reviewed",
+      "terminalLogDrain": "Read-only Spec review clears bounded1second final log drain after authoritative exit, marker validation unchanged; original missing-marker rootcause remains unproven",
+      "originalDeadlineOracle": "Spec identifies1oracle gap and clearscorrection: pin publicacceptedcompleteBy while not_started before input/handlerenabling, then assert plan/expiry/finaltask equality. Finalbothrealcases pass238.22s; initialexpirycharacterization retainedseparately.",
+      "finalStandardsFindings": 0,
+      "finalSpecFindings": 0
+    },
+    "sourceExitObservationFailure": {
+      "junit": "31-worker-checkpoint-source-marker.xml",
+      "rawGzip": "31-worker-checkpoint-source-marker.xml.raw.gz",
+      "rawSha256": "bfd4e515d462823c83213c398dcc73a61e5fefe7df824bfa7a53de52dee39156",
+      "log": "31-worker-checkpoint-source-marker.log",
+      "image": "sha256:593e05a23ab6d087b265a2531fdd4339e40e867992e6437aa08d18607ab26b1b",
+      "reason": "Marker is observed after bounded final drain; assertion reads task before asynchronous worker interruption. Explicitly waiting both independent journal commit and publicunknown/recovering corrects the test; no core change.",
+      "suiteSeconds": 116.914,
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -k checkpoint_after_terminal -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-source-marker.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "rawLogGzip": "31-worker-checkpoint-source-marker.log.raw.gz",
+      "rawLogSha256": "374a7ffe232f767f01a55edfaf812dd16cb69a653054c8fbbc06dd4a0e75e89a",
+      "normalization": "Readable XML/log copies strip trailing whitespace and end withnewline; rawXML/rawlog gzip preserve original exactbytes and SHA256"
+    },
+    "sourceExitAfterTerminal": {
+      "junit": "31-worker-checkpoint-source-observation.xml",
+      "rawGzip": "31-worker-checkpoint-source-observation.xml.raw.gz",
+      "rawSha256": "49e549c2d085d6263f3f8f5371a911f9903f250bfb5ad12f4239571276f2dd0e",
+      "log": "31-worker-checkpoint-source-observation.log",
+      "image": "sha256:593e05a23ab6d087b265a2531fdd4339e40e867992e6437aa08d18607ab26b1b",
+      "reason": "Actual post-terminal source exit8, original transaction unchanged, checkpoint clocks unchanged; restarted worker explicitlyobserved recovering/unknown with fullholds and no result/replay.",
+      "suiteSeconds": 122.288,
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -k checkpoint_after_terminal -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-source-observation.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1
+    },
+    "sourceExitQualification": "Both before/after-terminal cases pass across preserved runs: before-terminal in partial initialcohort; after-terminal in final explicit-observation rerun. Initial missingmarker and later prematuretaskread failures remain separate.",
+    "liveCancellationInitial": {
+      "junit": "31-worker-checkpoint-cancellation.xml",
+      "rawGzip": "31-worker-checkpoint-cancellation.xml.raw.gz",
+      "rawSha256": "6c304c2b967b75c7a9bc8cb3d1ac2c691b5dfded881f9263206628a89ff1fe3b",
+      "log": "31-worker-checkpoint-cancellation.log",
+      "reason": "Original liveHTTPS/coordinator, actual running/uncancelled/exactrevision before ownercancel; specific task_stop_requested403 then real supervisor interruption, fullholds and pendingintent/noCPcommit. Originaldeadline pin subsequently strengthened separately.",
+      "suiteSeconds": 114.839,
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -k owner_cancellation -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-cancellation.xml",
+      "image": "sha256:593e05a23ab6d087b265a2531fdd4339e40e867992e6437aa08d18607ab26b1b"
+    },
+    "originalExpiryInitial": {
+      "junit": "31-worker-checkpoint-original-expiry-initial.xml",
+      "rawGzip": "31-worker-checkpoint-original-expiry-initial.xml.raw.gz",
+      "rawSha256": "4f8263653431933f8914f06360a20747a72935278ccfc38fc4605319069c19db",
+      "log": "31-worker-checkpoint-original-expiry-initial.log",
+      "reason": "Actual elapsedsession/taskdeadline deniescheckpoint and retainsunknownholds. Review finds originaldeadline source wasplan-only; retained as characterization, stronger prelaunchpublic accepteddeadline oracle rerun separate.",
+      "suiteSeconds": 128.923,
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -k original_expiry -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-original-expiry.xml",
+      "image": "sha256:593e05a23ab6d087b265a2531fdd4339e40e867992e6437aa08d18607ab26b1b"
+    },
+    "faultNative": {
+      "junit": "31-worker-checkpoint-fault-native.xml",
+      "rawGzip": "31-worker-checkpoint-fault-native.xml.raw.gz",
+      "rawSha256": "f59f08a89c415b661f8b6170cebe99d07e1c56cc3282afc389f2b0c29960f7a2",
+      "log": "31-worker-checkpoint-fault-native.log",
+      "reason": "Full native suite after new installedcheckpoint observer/faulttests. All8 checkpoint Linux cases explicitly skipped by optin/platform gate; native239 passes are separate behavioral coverage, not checkpoint component qualification.",
+      "suiteSeconds": 173.6,
+      "tests": 842,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 603,
+      "passed": 239,
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-fault-native.xml"
+    },
+    "faultStaticValidation": {
+      "ruff": "passed",
+      "format": "409 files already formatted",
+      "mypy": "passed409 source files",
+      "imports": "passed",
+      "lock": "passed111 packages",
+      "contracts": "passed after final code/tests/evidence/docs refresh",
+      "newObserver": "tools/recovery_worker_checkpoint_fixture.py; fixed exclusive registered-source CLI, real supervisor/process/checkpoint/reservation; thread-local context cleaned in finally; no manual SQL/state/authority/receipt fabrication",
+      "fixtureScripts": "Both fixed installed observer/driver strings compile; real source runtime remains2c341da/image593e05a2",
+      "diskObserved": "77% used,7.1GiB available; no services/images/volumes/data removed",
+      "evidence": "Verified raw gzip SHA256 and matching readable testcase identities/times; checked artifacts for private-key/JWT data; readable source-marker failure whitespace normalized with exact raw XML/log retained"
+    },
+    "liveAuthorityBoundaries": {
+      "junit": "31-worker-checkpoint-authority-boundaries.xml",
+      "rawGzip": "31-worker-checkpoint-authority-boundaries.xml.raw.gz",
+      "rawSha256": "656f15d8e9b064b4e6501d82c8055218076f74d1ecf87d09f6584a318cfa0475",
+      "log": "31-worker-checkpoint-authority-boundaries.log",
+      "image": "sha256:593e05a23ab6d087b265a2531fdd4339e40e867992e6437aa08d18607ab26b1b",
+      "tests": 2,
+      "passed": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "suiteSeconds": 238.221,
+      "cases": [
+        {
+          "name": "test_checkpoint_source_recheck_denies_changed_authority_in_original_live_supervisor[owner_cancel-work_environment0]",
+          "seconds": 109.671
+        },
+        {
+          "name": "test_checkpoint_source_recheck_denies_changed_authority_in_original_live_supervisor[original_expiry-work_environment0]",
+          "seconds": 127.409
+        }
+      ],
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -k changed_authority -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-authority-boundaries.xml",
+      "behavior": "Same original live HTTPS service, coordinator and real supervisor. Publicaccepteddeadline pinned while not_started before input/handlerenabling; real independentCPintent then ownercancel or actualoriginalexpiry invalidatescheckpointSQL. Specific403 denial reachesrealpostdispatchinterruption; unknown/fullholds/noresult and pendingintent/nocommit retained; task/plan/expiry preserveindependentoriginaldeadline."
+    },
+    "qualifiedUniqueScenarios": 8,
+    "qualificationBasis": {
+      "normalConcurrent": "finalCohort2/2",
+      "lostReply": "lostReservationReply1/1",
+      "realCustodyOutage": "publicationOutage1/1",
+      "beforeTerminalExit": "passingcase in sourceExitInitial partialcohort (othercasefailure retained)",
+      "afterTerminalExit": "sourceExitAfterTerminal1/1 after explicitpublicrecoverywait",
+      "liveOwnerCancelAndOriginalExpiry": "liveAuthorityBoundaries2/2 with independent prelaunchdeadline pin",
+      "note": "Across preserved runs, not an invented single8-case cohort; earlierfailed/interimruns are distinct artifacts. No new productioncode/image changes during faultqualification."
     }
   }
 }

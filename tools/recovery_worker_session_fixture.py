@@ -18,6 +18,10 @@ WorkerSessionMode = Literal[
     "after_terminal",
     "checkpoint_created",
     "checkpoint_concurrent",
+    "checkpoint_lost_reply",
+    "checkpoint_pause_before_terminal",
+    "checkpoint_before_terminal",
+    "checkpoint_after_terminal",
     "reconcile_stopped",
     "reconcile_lost_reply",
     "reconcile_after_deadline",
@@ -86,10 +90,19 @@ commit=JournalClient.commit_intent
 reserve_checkpoint=recovery_module.reserve_checkpoint
 checkpoint_reservations=0
 checkpoint_reserved=threading.Event()
+lost_checkpoint=None
+recovered_checkpoint=None
 def observed_checkpoint_reserve(proposal):
-    global checkpoint_reservations
+    global checkpoint_reservations,lost_checkpoint,recovered_checkpoint
     result=reserve_checkpoint(proposal)
     checkpoint_reservations+=1
+    if mode=='checkpoint_lost_reply':
+        if lost_checkpoint is None:
+            lost_checkpoint=result
+            # The real independent reservation succeeded; discard only its
+            # reply at the installed observer boundary, after closing custody.
+            raise ServiceFault('journal_unavailable',503)
+        recovered_checkpoint=result
     if mode=='checkpoint_concurrent':
         checkpoint_reserved.set()
         # Close each real custody connection before waiting: the custodian
@@ -123,8 +136,11 @@ def return_boundary(receipt,plan,phase):
         'sessionId':plan.sessionId,'generation':plan.generation,
         'expiresAt':plan.expiresAt,'taskCompleteBy':plan.taskCompleteBy,
         'taskRevision':getattr(plan,'afterTaskRevision',plan.beforeTaskRevision),
+        **({'checkpointId':plan.checkpointId,'createdAt':plan.createdAt,
+            'deleteBy':plan.deleteBy,'stateSha256':plan.stateSha256}
+            if getattr(plan,'kind',None)=='worker_checkpoint_created' else {}),
     }),flush=True)
-    if mode.startswith(('return_pause_','reconcile_pause_')):
+    if mode.startswith(('return_pause_','reconcile_pause_','checkpoint_pause_')):
         deadline=time.monotonic()+45
         while not Path('/tmp/worker-session-release').exists():
             if time.monotonic()>=deadline:
@@ -178,6 +194,10 @@ def boundary(receipt,cap):
         return
     os._exit(8)
 def observed_commit(client,receipt,cap):
+    if cap.kind=='worker_checkpoint_created' and mode in {
+        'checkpoint_pause_before_terminal','checkpoint_before_terminal'
+    }:
+        return_boundary(receipt,cap,'source_commit')
     reconciled=cap.kind=='worker_stop_reconciled'
     if reconciled and mode in {'reconcile_pause_before_terminal','reconcile_before_terminal'}:
         return_boundary(receipt,cap,'source_commit')
@@ -188,6 +208,8 @@ def observed_commit(client,receipt,cap):
     if replacement and mode in {'pause_before_terminal','before_terminal'}:
         boundary(receipt,cap)
     result=commit(client,receipt,cap)
+    if cap.kind=='worker_checkpoint_created' and mode=='checkpoint_after_terminal':
+        return_boundary(result,cap,'independent_commit')
     if reconciled and mode=='reconcile_after_terminal':
         return_boundary(result,cap,'independent_commit')
     if returning and mode=='return_after_terminal':
@@ -255,12 +277,30 @@ try:
             if recovery.checkpoint(old,state,profile)!=checkpoint:
                 raise RuntimeError('worker_checkpoint_fixture_retry_changed_record')
         else:
+            if mode=='checkpoint_lost_reply':
+                try:
+                    recovery.checkpoint(old,state,profile)
+                except ServiceFault as error:
+                    if (error.code,error.status)!=('journal_unavailable',503):
+                        raise
+                else:
+                    raise RuntimeError('worker_checkpoint_fixture_reply_not_lost')
             acknowledged=[recovery.checkpoint(old,state,profile)]
             checkpoint=acknowledged[0]
         print('WORKER_SESSION_BOUNDARY '+json.dumps({
             'mode':mode,'phase':'checkpoint_acknowledged','jobId':str(old.job_id),
             'generation':old.generation,'observedExecution':observed.execution,
             'checkpoint':checkpoint,'acknowledgements':len(acknowledged),
+            'lostReply':lost_checkpoint is not None,
+            'samePlanOnRetry':lost_checkpoint is not None and recovered_checkpoint is not None
+                and lost_checkpoint.proposal.plan==recovered_checkpoint.proposal.plan
+                and lost_checkpoint.intent==recovered_checkpoint.intent,
+            'originalCheckpointId':lost_checkpoint.proposal.plan.checkpointId
+                if lost_checkpoint is not None else None,
+            'originalCreatedAt':lost_checkpoint.proposal.plan.createdAt
+                if lost_checkpoint is not None else None,
+            'originalDeleteBy':lost_checkpoint.proposal.plan.deleteBy
+                if lost_checkpoint is not None else None,
         }),flush=True)
         deadline=time.monotonic()+45
         while not Path('/tmp/worker-session-release').exists():
@@ -427,6 +467,10 @@ def session_driver_command(
         "after_terminal",
         "checkpoint_created",
         "checkpoint_concurrent",
+        "checkpoint_lost_reply",
+        "checkpoint_pause_before_terminal",
+        "checkpoint_before_terminal",
+        "checkpoint_after_terminal",
         "reconcile_stopped",
         "reconcile_lost_reply",
         "reconcile_after_deadline",
@@ -451,6 +495,7 @@ def wait_session_driver(
 ) -> dict[str, Any]:
     """Observe actual SDK output; no session token or verifier is ever returned."""
     deadline = time.monotonic() + 45
+    exited_at: float | None = None
     prefix = (
         "WORKER_SESSION_BOUNDARY "
         if boundary
@@ -494,7 +539,16 @@ def wait_session_driver(
                     "worker_session_fixture_ended:" + json.dumps(safe, sort_keys=True)
                 )
         state = json.loads(fixture.docker("inspect", "--format", "{{json .State}}", container))
-        if not state["Running"] or time.monotonic() >= deadline:
+        if not state["Running"]:
+            # The source can flush its marker and exit between logs() and
+            # inspect(). Give Docker's log reader a bounded final drain before
+            # declaring a marker absent; never restart the source here.
+            now = time.monotonic()
+            exited_at = now if exited_at is None else exited_at
+            if now - exited_at >= 1:
+                safe_exit = {"exitCode": state.get("ExitCode"), "oomKilled": state.get("OOMKilled")}
+                raise RuntimeError("worker_session_fixture_result_missing:" + json.dumps(safe_exit))
+        elif time.monotonic() >= deadline:
             raise RuntimeError("worker_session_fixture_result_missing")
         time.sleep(0.05)
 

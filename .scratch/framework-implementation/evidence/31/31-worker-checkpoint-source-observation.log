@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items / 5 deselected / 1 selected
+
+tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_after_terminal-work_environment0] PASSED [100%]
+
+----- generated xml file: /tmp/31-worker-checkpoint-source-observation.xml -----
+================= 1 passed, 5 deselected in 122.29s (0:02:02) ==================

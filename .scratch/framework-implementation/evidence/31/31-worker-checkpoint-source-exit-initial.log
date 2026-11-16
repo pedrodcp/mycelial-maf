@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items / 4 deselected / 2 selected
+
+tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_before_terminal-work_environment0] PASSED [ 50%]
+tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_after_terminal-work_environment0] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_after_terminal-work_environment0] _
+tests/integration/test_recovery_worker_checkpoint_postgres.py:181: in test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold
+    boundary = wait_session_driver(fixture, driver, boundary=True)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_worker_session_fixture.py:542: in wait_session_driver
+    raise RuntimeError("worker_session_fixture_result_missing")
+E   RuntimeError: worker_session_fixture_result_missing
+-------- generated xml file: /tmp/31-worker-checkpoint-source-exit.xml ---------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_after_terminal-work_environment0] - RuntimeError: worker_session_fixture_result_missing
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============ 1 failed, 1 passed, 4 deselected in 232.96s (0:03:52) =============

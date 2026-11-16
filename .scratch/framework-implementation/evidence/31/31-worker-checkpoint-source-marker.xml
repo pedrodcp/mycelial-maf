@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="116.914" timestamp="2026-11-16T20:18:38.172760+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_checkpoint_postgres" name="test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_after_terminal-work_environment0]" time="115.794"><failure message="AssertionError: assert ('open' == 'open'&#10;  &#10;    open and 'running' == 'recovering'&#10;  &#10;  - recovering&#10;  + running)">tests/integration/test_recovery_worker_checkpoint_postgres.py:222: in test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold
+    assert view["lifecycle"] == "open" and view["progress"] == "recovering"
+E   AssertionError: assert ('open' == 'open'
+E
+E       open and 'running' == 'recovering'
+E
+E     - recovering
+E     + running)</failure></testcase></testsuite></testsuites>
