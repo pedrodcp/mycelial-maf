@@ -3439,7 +3439,7 @@
     "baseline": "adffecf",
     "schemaRevision": "0056_recovery_worker_reconcile",
     "tableSetVersion": "control-v56",
-    "status": "Bounded interrupted-job stopping capture, first green and corrected lost-reply green pass; final seven-case/compatibility/disk-loss cohort running; no full-ticket or scope completeness",
+    "status": "Source committeda8b81a0; final reconciliation7/7, selected compatibility3/3 and schema56 disk-loss1/1 pass; no full-ticket or complete-scope readiness",
     "scope": "Installed ExecutionRecovery.reconcile_stopped for the exact original lost job/revoked latest channel; pre-SQL independent stop plan, atomic trusted stop/capacity/conservative RecoveryDecision relay and terminal before acknowledgement/reuse",
     "acceptanceIds": [
       "A01",
@@ -3721,6 +3721,107 @@
         }
       ],
       "command": ".venv/bin/python -m pytest tests/integration/test_recovery_worker_reconcile_postgres.py -q --junitxml=/tmp/31-worker-reconcile-native-final-collection.xml"
-    }
+    },
+    "sourceCheckpoint": "a8b81a0",
+    "boundaries": {
+      "junit": "31-worker-reconcile-boundaries.xml",
+      "rawGzip": "31-worker-reconcile-boundaries.xml.raw.gz",
+      "log": "31-worker-reconcile-boundaries.log",
+      "command": "bash /tmp/run-worker-reconcile-linux.sh",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 7,
+      "suiteSeconds": 819.618,
+      "rawSha256": "656f5b82e4b73327df41fe093dedf238cd6583abf616f44bf7fb4e7a69bf5616",
+      "cases": [
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_stopped-work_environment0]",
+          "seconds": 111.722
+        },
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_lost_reply-work_environment0]",
+          "seconds": 110.891
+        },
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_after_deadline-work_environment0]",
+          "seconds": 124.62
+        },
+        {
+          "name": "test_reconciliation_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0]",
+          "seconds": 131.483
+        },
+        {
+          "name": "test_reconciliation_source_cas_rechecks_owner_cancellation_before_reservation_transfer[work_environment0]",
+          "seconds": 110.16
+        },
+        {
+          "name": "test_reconciliation_source_loss_keeps_one_pending_place_without_replay[reconcile_before_terminal-work_environment0]",
+          "seconds": 114.342
+        },
+        {
+          "name": "test_reconciliation_source_loss_keeps_one_pending_place_without_replay[reconcile_after_terminal-work_environment0]",
+          "seconds": 115.291
+        }
+      ]
+    },
+    "compatibility": {
+      "junit": "31-worker-reconcile-compatibility.xml",
+      "rawGzip": "31-worker-reconcile-compatibility.xml.raw.gz",
+      "log": "31-worker-reconcile-compatibility.log",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "suiteSeconds": 355.301,
+      "rawSha256": "8ff18419a220233dac7554d72f94858cd4e436ca76532dac9c21e9e503a8ead2",
+      "cases": [
+        {
+          "name": "test_returned_worker_retains_pending_capacity_and_cannot_replay[return_pending-work_environment0]",
+          "seconds": 112.451
+        },
+        {
+          "name": "test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint[60]",
+          "seconds": 107.745
+        },
+        {
+          "name": "test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity[60]",
+          "seconds": 134.022
+        }
+      ],
+      "command": "bash /tmp/run-worker-reconcile-linux.sh compatibility",
+      "configuration": "Three exact node IDs, opt-in flags and command options are recorded in run-worker-reconcile-linux.sh."
+    },
+    "diskLoss": {
+      "junit": "31-worker-reconcile-disk-loss.xml",
+      "rawGzip": "31-worker-reconcile-disk-loss.xml.raw.gz",
+      "log": "31-worker-reconcile-disk-loss.log",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 14.986,
+      "rawSha256": "43751a670c49a0bfc3aa7ce39f71eeedca00c6e745e1e9ef08260c2941303d8b",
+      "cases": [
+        {
+          "name": "test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage",
+          "seconds": 14.063
+        }
+      ],
+      "measurements": {
+        "controlRpoSeconds": 1.381711,
+        "freshWorkEnabled": false,
+        "independentIntentSurvived": true,
+        "readOnlyRtoSeconds": 8.803763,
+        "referenceHostQualified": false,
+        "scope": "local-linux-component-only",
+        "sourceDatabaseVolumeDestroyed": true
+      },
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION=1 MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 .venv/bin/python -m pytest tests/integration/test_restore_disk_loss.py::test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage -v -s --tb=short --no-showlocals --junitxml=/tmp/31-worker-reconcile-disk-loss.xml"
+    },
+    "checkpointStatus": "Completed local component validation only. Broader source coverage, baseline/live restored work and ticket31 PR remain pending."
   }
 }

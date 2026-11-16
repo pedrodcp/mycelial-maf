@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_recovery_worker_return_postgres.py::test_returned_worker_retains_pending_capacity_and_cannot_replay[return_pending-work_environment0] PASSED [ 33%]
+tests/integration/test_recovery_postgres.py::test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint[60] PASSED [ 66%]
+tests/integration/test_cancellation_postgres.py::test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity[60] PASSED [100%]
+
+-------- generated xml file: /tmp/31-worker-reconcile-compatibility.xml --------
+======================== 3 passed in 355.30s (0:05:55) =========================
