@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="87.745" timestamp="2026-11-16T10:23:50.834835+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_action_receipts_postgres" name="test_unsigned_action_marker_cannot_acknowledge_execution[outcome]" time="86.605"><failure message="AssertionError: ('unsigned local action progress permitted execution acknowledgement', {'actionId': '732f83be-111e-4c81-9767-174016d45953', 'state': 'uncertain', 'receipt': {'agentId': '00000000-0000-4000-8000-000000000402', 'outcome': 'succeeded', 'actionId': '732f83be-111e-4c81-9767-174016d45953', 'receiptId': '7a0ac713-ac5d-4d75-a385-4ba20565f0ba', ...}})&#10;assert {'actionId': ...65f0ba', ...}} == {'error': 'jo...'status': 403}&#10;  &#10;  Left contains 3 more items:&#10;[+7 more lines; full report in element text]">tests/integration/test_recovery_action_receipts_postgres.py:124: in test_unsigned_action_marker_cannot_acknowledge_execution
+    assert retried == {"error": "journal_identity_mismatch", "status": 403}, (
+E   AssertionError: ('unsigned local action progress permitted execution acknowledgement', {'actionId': '732f83be-111e-4c81-9767-174016d45953', 'state': 'uncertain', 'receipt': {'agentId': '00000000-0000-4000-8000-000000000402', 'outcome': 'succeeded', 'actionId': '732f83be-111e-4c81-9767-174016d45953', 'receiptId': '7a0ac713-ac5d-4d75-a385-4ba20565f0ba', ...}})
+E   assert {'actionId': ...65f0ba', ...}} == {'error': 'jo...'status': 403}
+E
+E     Left contains 3 more items:
+E     {'actionId': '732f83be-111e-4c81-9767-174016d45953',
+E      'receipt': {'actionId': '732f83be-111e-4c81-9767-174016d45953',
+E                  'agentId': '00000000-0000-4000-8000-000000000402',
+E                  'effectState': 'unknown',
+E                  'evidenceRefs': [],...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

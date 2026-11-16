@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import platform
 from pathlib import Path
+from uuid import UUID
 
 import pytest
+from sqlalchemy import text
 
 from tests.integration.test_broker_postgres import Environment
 from tests.integration.test_broker_postgres import authority_environment as _authority_environment
@@ -32,12 +34,17 @@ pytestmark = [
 
 
 @pytest.mark.parametrize(
-    "authority_environment", ["retained-claim-receipt"], indirect=True, scope="module"
+    "authority_environment,terminal_kind",
+    [("retained-claim-receipt", "action_claimed"), ("retained-outcome-receipt", "action_observed")],
+    indirect=["authority_environment"],
+    scope="module",
+    ids=["claim", "outcome"],
 )
-def test_unsigned_claim_marker_cannot_acknowledge_execution(
+def test_unsigned_action_marker_cannot_acknowledge_execution(
     broker_environment: Environment,
+    terminal_kind: str,
 ) -> None:
-    """A spent claim cannot gain a successful ACK from an unsigned source-local marker."""
+    """Spent claim/outcome progress needs authentic independent evidence before ACK."""
     e, base = broker_environment, broker_environment.authority
     journal = RecoveryJournalFixture.start(authority_id=base.agent_settings.instance_id)
     try:
@@ -67,17 +74,37 @@ def test_unsigned_claim_marker_cannot_acknowledge_execution(
                 source_volume,
                 network_volume,
                 transport,
-                {**request, "interruptBeforeTerminal": True, "terminalKind": "action_claimed"},
+                {**request, "interruptBeforeTerminal": True, "terminalKind": terminal_kind},
             )
             assert interrupted.get("interruptedBeforeTerminal") is True, interrupted
             action = interrupted["actionId"]
-            assert e.destination.effects == []
+            expected_effects = [] if terminal_kind == "action_claimed" else [{"amount": 1}]
+            assert e.destination.effects == expected_effects
             records = read_record_page(journal, after_sequence=0, limit=64)["records"]
-            intents = [r["record"] for r in records if r["record"]["phase"] == "intent"]
+            committed = {
+                r["record"]["transactionId"] for r in records if r["record"]["phase"] == "commit"
+            }
+            intents = [
+                r["record"]
+                for r in records
+                if r["record"]["phase"] == "intent"
+                and r["record"]["transactionId"] not in committed
+            ]
             assert len(intents) == 1
             transaction = intents[0]["transactionId"]
             pending = journal.sdk("transaction", role="reader", transactionId=transaction)
             assert pending["state"] == "pending" and pending["terminalReceipt"] is None
+            with base.operator.begin() as connection:
+                before = connection.execute(
+                    text(
+                        "SELECT claim_id,claimed_at,receipt FROM control.broker_actions "
+                        "WHERE action_id=:id"
+                    ),
+                    {"id": UUID(action)},
+                ).one()
+            assert before.claim_id is not None and before.claimed_at is not None
+            if terminal_kind == "action_observed":
+                assert before.receipt["effectState"] == "unknown"
             assert action_as_producer(
                 journal,
                 source_volume,
@@ -85,16 +112,29 @@ def test_unsigned_claim_marker_cannot_acknowledge_execution(
                 transport,
                 {
                     **request,
-                    "operation": "corruptClaimPublication",
+                    "operation": (
+                        "corruptClaimPublication"
+                        if terminal_kind == "action_claimed"
+                        else "corruptOutcomePublication"
+                    ),
                     "actionId": action,
                 },
             ) == {"corrupted": True}
             retried = action_as_producer(journal, source_volume, network_volume, transport, request)
             assert retried == {"error": "journal_identity_mismatch", "status": 403}, (
-                "unsigned local claim progress permitted execution acknowledgement",
+                "unsigned local action progress permitted execution acknowledgement",
                 retried,
             )
-            assert e.destination.effects == []
+            assert e.destination.effects == expected_effects
+            with base.operator.begin() as connection:
+                after = connection.execute(
+                    text(
+                        "SELECT claim_id,claimed_at,receipt FROM control.broker_actions "
+                        "WHERE action_id=:id"
+                    ),
+                    {"id": UUID(action)},
+                ).one()
+            assert tuple(after) == tuple(before)
             assert journal.sdk("transaction", role="reader", transactionId=transaction) == pending
             assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
     finally:

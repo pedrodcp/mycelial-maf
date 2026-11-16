@@ -1074,5 +1074,45 @@
       "Other outcome/publication families, complete capture/baseline/live reconciliation/final drill still pending",
       "Approved compatibility harness context; no production worker/workload/release qualification"
     ]
+  },
+  "actionOutcomeRetainedReceipts": {
+    "status": "Two claim/outcome boundary cases and valid outcome compatibility pass; no complete action scope",
+    "base": "21460be",
+    "date": "2026-11-16",
+    "red": {
+      "junit": "31-action-outcome-receipt-red.xml",
+      "seconds": 87.74,
+      "behavior": "After one real HTTPS effect and receipt SQL, local unsigned outcome marker permits ACK while independent outcome pending; original business effect remains unknown"
+    },
+    "green": {
+      "junit": "31-action-receipt-characterization.xml",
+      "passed": 2,
+      "seconds": 139.87,
+      "runner": "run-action-outcome-receipt-linux.sh"
+    },
+    "compatibility": {
+      "junit": "31-outcome-receipt-compatibility.xml",
+      "passed": 1,
+      "seconds": 70.0
+    },
+    "correction": "Authenticate observation pair, deterministic identity, exact binding/phases/sequence, authenticated prerequisite claim and actual original receipt SHA/status/result SHA before ACK",
+    "review": "../../reviews/31-action-outcome-receipts.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0,
+      "withdrawnFinding": "Standards P1 required capsule mutation forbidden by immutable v0047 trigger; no runtime bypass found"
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 370,
+      "imports": "passed",
+      "contracts": "passed"
+    },
+    "limits": [
+      "HTTP observation never establishes authoritative business effect",
+      "Source completeness/baseline/live restored reconciliation/final drill remain pending",
+      "Local compatibility only; no production worker/OIDC/workload/release gate"
+    ]
   }
 }
