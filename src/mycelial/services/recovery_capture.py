@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import rfc8785
 from pydantic import ValidationError
 from sqlalchemy import Connection, text
+from sqlalchemy.engine import RowMapping
 
 from mycelial.services.database import require_schema
 from mycelial.services.recovery_journal import (
@@ -24,6 +25,7 @@ from mycelial.services.recovery_journal import (
     IntentRequest,
     JournalClient,
     protected_json,
+    verify_append_receipt,
 )
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore, charge
@@ -91,18 +93,73 @@ def require_capture_barrier(
     ).scalar_one_or_none()
     if pending is not None:
         raise ServiceFault("journal_capture_pending")
-    if (
-        generation is not None
-        and connection.execute(
+    # A newer genuine receipt cannot hide an older malformed non-NULL marker.
+    # Bound both SQL materialization and cryptographic work by the existing
+    # finite relay budget; this is local history integrity, not capture coverage.
+    rows = (
+        connection.execute(
             text(
-                "SELECT 1 FROM control.recovery_journal_outbox "
-                "WHERE after_generation=:generation AND terminal_receipt IS NOT NULL"
+                "SELECT transaction_id,after_generation,intent_receipt,capsule,terminal_receipt "
+                "FROM control.recovery_journal_outbox ORDER BY after_generation LIMIT :limit"
             ),
-            {"generation": generation},
-        ).scalar_one_or_none()
-        is None
+            {"limit": MAX_OUTBOX + 1},
+        )
+        .mappings()
+        .all()
+    )
+    if len(rows) > MAX_OUTBOX:
+        raise ServiceFault("journal_capacity_exceeded", 429)
+    profile = _profile(settings)[0]
+    found = generation is None
+    for row in rows:
+        _validated_relay(profile, row, require_terminal=True)
+        if row["after_generation"] == generation:
+            found = True
+    if not found:
+        raise ServiceFault("journal_capture_pending")
+
+
+def _validated_relay(
+    profile: ClientProfile, row: RowMapping, *, require_terminal: bool
+) -> tuple[AppendReceipt, FenceCapsule]:
+    """Authenticate retained progress before using its immutable generation binding.
+
+    A source SQL marker is not independent evidence. Verify its signatures even
+    when no publication RPC is needed, including after the prior lease expires.
+    """
+    try:
+        intent = AppendReceipt.model_validate(row["intent_receipt"])
+        capsule = FenceCapsule.model_validate(row["capsule"])
+        terminal = (
+            AppendReceipt.model_validate(row["terminal_receipt"])
+            if row["terminal_receipt"] is not None
+            else None
+        )
+    except ValueError, TypeError, ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+    verify_append_receipt(profile, intent)
+    if terminal is not None:
+        verify_append_receipt(profile, terminal)
+    if (
+        intent.phase != "intent"
+        or intent.transactionId != str(row["transaction_id"])
+        or capsule.kind != "coordinator_fenced"
+        or capsule.afterGeneration != row["after_generation"]
+        or capsule.intentHash != intent.recordHash
+        or capsule.transition_binding() != intent.bindingSha256
+        or (require_terminal and terminal is None)
+        or (
+            terminal is not None
+            and (
+                terminal.phase != "commit"
+                or terminal.transactionId != intent.transactionId
+                or terminal.bindingSha256 != intent.bindingSha256
+                or terminal.sequence <= intent.sequence
+            )
+        )
     ):
         raise ServiceFault("journal_capture_pending")
+    return intent, capsule
 
 
 def _publish(store: ControlStore, client: JournalClient) -> None:
@@ -113,7 +170,8 @@ def _publish(store: ControlStore, client: JournalClient) -> None:
         row = (
             connection.execute(
                 text(
-                    "SELECT transaction_id,intent_receipt,capsule "
+                    "SELECT transaction_id,after_generation,intent_receipt,capsule,"
+                    "terminal_receipt "
                     "FROM control.recovery_journal_outbox "
                     "WHERE terminal_receipt IS NULL ORDER BY after_generation LIMIT 1"
                 )
@@ -123,11 +181,7 @@ def _publish(store: ControlStore, client: JournalClient) -> None:
         )
     if row is None:
         return
-    try:
-        intent = AppendReceipt.model_validate(row["intent_receipt"])
-        capsule = FenceCapsule.model_validate(row["capsule"])
-    except ValidationError:
-        raise ServiceFault("journal_invalid_request", 400) from None
+    intent, capsule = _validated_relay(_profile(store.settings)[0], row, require_terminal=False)
     terminal = client.commit_intent(intent, capsule)
     with store.pools.ordinary.begin() as connection:
         require_schema(connection, runtime=True)

@@ -123,7 +123,25 @@ def test_coordinator_acquire_requires_independent_intent_and_terminal_custody() 
         journal.close()
 
 
-def test_committed_source_replays_exact_terminal_after_custody_failure() -> None:
+@pytest.mark.parametrize(
+    "corrupt_terminal,legacy_history",
+    [
+        (False, False),
+        (True, False),
+        pytest.param(
+            True,
+            True,
+            marks=pytest.mark.skipif(
+                not os.environ.get("MYCELIAL_RECOVERY_PRE_RECEIPT_IMAGE"),
+                reason="requires genuine pre-fix b9ac054 image for upgrade history",
+            ),
+        ),
+    ],
+)
+def test_committed_source_replays_exact_terminal_after_custody_failure(
+    corrupt_terminal: bool,
+    legacy_history: bool,
+) -> None:
     """A genuine stopped custodian denies acknowledgement after source SQL commits."""
     journal = RecoveryJournalFixture.start()
     fixture = None
@@ -218,6 +236,60 @@ def test_committed_source_replays_exact_terminal_after_custody_failure() -> None
             recovered_pending = journal.sdk("transaction", role="reader", transactionId=transaction)
             assert recovered_pending["state"] == "pending"
             assert recovered_pending["intentReceipt"] == relay["intent_receipt"]
+            if corrupt_terminal:
+                # Observe actual lease expiry; never rewrite its clock or infer
+                # that the older independently pending transition was aborted.
+                def wait_for_actual_expiry() -> None:
+                    deadline = time.monotonic() + 15
+                    while True:
+                        with operator.begin() as connection:
+                            elapsed = connection.execute(
+                                text(
+                                    "SELECT expires_at<=clock_timestamp() "
+                                    "FROM control.coordinator WHERE singleton"
+                                )
+                            ).scalar_one()
+                        if elapsed:
+                            break
+                        assert time.monotonic() < deadline, "source lease did not actually expire"
+                        time.sleep(0.02)
+
+                wait_for_actual_expiry()
+                if legacy_history:
+                    # Create the pre-fix history through the actual installed
+                    # old runtime, never synthetic receipts or SQL after-images.
+                    previous = acquire_as_producer(
+                        journal,
+                        volume,
+                        corrupt_terminal_receipt=True,
+                        image=os.environ["MYCELIAL_RECOVERY_PRE_RECEIPT_IMAGE"],
+                    )
+                    assert previous["acquired"] is True and previous["generation"] == 2
+                    assert previous["fenced"] is True
+                    wait_for_actual_expiry()
+                rejected = acquire_as_producer(
+                    journal, volume, corrupt_terminal_receipt=not legacy_history
+                )
+                assert rejected == {"error": "journal_identity_mismatch", "generation": 0}, (
+                    "unsigned local progress was accepted by the coordinator barrier",
+                    rejected,
+                )
+                assert (
+                    journal.sdk("transaction", role="reader", transactionId=transaction)
+                    == recovered_pending
+                )
+                if legacy_history:
+                    # The authentic old holder/generation is supplied, but no
+                    # process-local lease validity is invented in this reader.
+                    fenced = acquire_as_producer(
+                        journal, volume, fence=(previous["holder"], previous["generation"])
+                    )
+                    assert fenced == {"error": "journal_identity_mismatch", "generation": 2}
+                with operator.begin() as connection:
+                    assert connection.execute(
+                        text("SELECT generation FROM control.coordinator WHERE singleton")
+                    ).scalar_one() == (2 if legacy_history else 1)
+                return
             retried = acquire_as_producer(journal, volume)
             assert "error" not in retried
             # Acquire may legitimately create a *new*, independently bound fence

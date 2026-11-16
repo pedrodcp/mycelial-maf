@@ -52,6 +52,16 @@ if options['interruptAfterIntent']:
         os._exit(8)
     JournalClient.reserve_intent=interrupted_reserve
 pools = DatabasePools(settings.database,settings.kind)
+if options['corruptTerminalReceipt']:
+    from sqlalchemy import text
+    # Alter only source-local progress using its actual runtime role. Custody
+    # remains an unchanged independently signed pending transaction.
+    with pools.ordinary.begin() as connection:
+        connection.execute(text(
+            "UPDATE control.recovery_journal_outbox SET terminal_receipt="
+            "intent_receipt || jsonb_build_object('phase','commit',"
+            "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+            "WHERE terminal_receipt IS NULL"))
 if sys.argv[1] == 'gated':
     # Real PG fault gate needs a bounded interval exceeding normal lock timeouts.
     with pools.ordinary.connect() as connection:
@@ -62,6 +72,14 @@ coordinator = DeliveryCoordinator(
     DeliveryStore(ControlStore(pools,settings)),compatibility_only=True
 )
 try:
+    if options['fence'] is not None:
+        from uuid import UUID
+        coordinator.holder=UUID(options['fence'][0])
+        coordinator.generation=options['fence'][1]
+        with pools.ordinary.begin() as connection:
+            fenced=coordinator.fence(connection)==coordinator.generation
+        print(json.dumps({'fenced':fenced,'generation':coordinator.generation}))
+        raise SystemExit(0)
     acquired = coordinator.acquire()
     fenced = False
     if acquired:
@@ -131,6 +149,9 @@ def acquire_as_producer(
     gated: bool = False,
     omit_profile: bool = False,
     interrupt_after_intent: bool = False,
+    corrupt_terminal_receipt: bool = False,
+    image: str | None = None,
+    fence: tuple[str, int] | None = None,
 ) -> dict[str, Any]:
     """Call the real owning SDK with independent UID and exact protected profile."""
     named = dict(
@@ -168,12 +189,19 @@ def acquire_as_producer(
         f"{named['producer']}:/producer:ro",
         "--entrypoint",
         "python",
-        journal.image,
+        image or journal.image,
         "-I",
         "-c",
         _ACQUIRE,
         "gated" if gated else "normal",
-        json.dumps({"omitProfile": omit_profile, "interruptAfterIntent": interrupt_after_intent}),
+        json.dumps(
+            {
+                "omitProfile": omit_profile,
+                "interruptAfterIntent": interrupt_after_intent,
+                "corruptTerminalReceipt": corrupt_terminal_receipt,
+                "fence": fence,
+            }
+        ),
         check=False,
     )
     if result.returncode not in {0, 8}:

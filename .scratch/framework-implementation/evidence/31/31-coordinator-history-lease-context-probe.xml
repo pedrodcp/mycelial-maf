@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="20.747" timestamp="2026-11-16T09:36:49.112074+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_capture_postgres" name="test_committed_source_replays_exact_terminal_after_custody_failure[True-True]" time="20.296"><failure message="AssertionError: ('a newer valid generation hid an older invalid terminal', {'error': 'coordinator_fenced', 'generation': 2})&#10;assert {'error': 'co...eneration': 2} == {'error': 'jo...eneration': 2}&#10;  &#10;  Omitting 1 identical items, use -vv to show&#10;  Differing items:&#10;  {'error': 'coordinator_fenced'} != {'error': 'journal_identity_mismatch'}&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    {...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_capture_postgres.py:269: in test_committed_source_replays_exact_terminal_after_custody_failure
+    assert fenced == {"error": "journal_identity_mismatch", "generation": 2}, (
+E   AssertionError: ('a newer valid generation hid an older invalid terminal', {'error': 'coordinator_fenced', 'generation': 2})
+E   assert {'error': 'co...eneration': 2} == {'error': 'jo...eneration': 2}
+E
+E     Omitting 1 identical items, use -vv to show
+E     Differing items:
+E     {'error': 'coordinator_fenced'} != {'error': 'journal_identity_mismatch'}
+E
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       {...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

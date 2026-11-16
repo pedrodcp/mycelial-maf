@@ -816,5 +816,65 @@
       "All other missing families remain pending; inspect source inventory",
       "Local Linux component qualification only; no reference-host workload/release gate"
     ]
+  },
+  "coordinatorRetainedReceipts": {
+    "status": "Six installed cases pass; retained evidence integrity only, no complete fencing scope",
+    "base": "b9ac054",
+    "date": "2026-11-16",
+    "activeLeaseProbe": {
+      "junit": "31-coordinator-marker-active-lease-probe.xml",
+      "seconds": 10.69,
+      "note": "Marker accepted, acquire false; not fresh-authority red"
+    },
+    "firstRed": {
+      "junit": "31-coordinator-marker-expired-lease-red.xml",
+      "seconds": 18.59,
+      "behavior": "Actual source lease expires; malformed local marker permits acknowledged generation2 while generation1 independently pending"
+    },
+    "firstCorrection": {
+      "junit": "31-coordinator-marker-first-green.xml",
+      "passed": 5,
+      "seconds": 59.16,
+      "note": "Latest-only verification; superseded after review"
+    },
+    "historyLeaseProbe": {
+      "junit": "31-coordinator-history-lease-context-probe.xml",
+      "seconds": 20.74,
+      "note": "Real old holder/generation but no valid process-local lease; coordinator_fenced denial, not successful-grant evidence"
+    },
+    "historyRed": {
+      "junit": "31-coordinator-history-expired-red.xml",
+      "seconds": 29.6,
+      "behavior": "Actual old b9ac054 SDK creates genuine gen2 beside malformed gen1; latest-only candidate acknowledges gen3 after both real leases expire"
+    },
+    "baselineImage": {
+      "source": "git archive b9ac054",
+      "image": "mycelial-receipt-baseline-b9ac054:local",
+      "digest": "sha256:73316d3f2b2aaa7b11e6bf5e8c3f56353a4a1ee614813568620b611f30fd4e1a"
+    },
+    "correctedCohort": {
+      "junit": "31-coordinator-receipt-characterization.xml",
+      "passed": 6,
+      "seconds": 88.37,
+      "runner": "run-coordinator-receipt-characterization-linux.sh"
+    },
+    "correction": "Bounded MAX_OUTBOX+1 full retained-history signature/binding authentication, exact explicit-generation presence and original global NULL-terminal guard; no RPC under SQL locks",
+    "review": "../../reviews/31-coordinator-receipts.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 369,
+      "imports": "passed"
+    },
+    "limits": [
+      "Other retained-publication families require separate audit",
+      "No fencing completeness, source baseline, epoch qualification or fresh restored work",
+      "Bounded full scan adds per-barrier cryptographic work; reference-host performance unqualified",
+      "Local installed Linux component evidence only; no workload/release qualification"
+    ]
   }
 }
