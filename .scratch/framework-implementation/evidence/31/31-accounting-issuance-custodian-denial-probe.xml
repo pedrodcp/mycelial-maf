@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="71.775" timestamp="2026-11-16T10:45:00.613738+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accounting_receipts_postgres" name="test_unsigned_issuance_marker_cannot_authorize_provider_claim" time="70.763"><failure message="AssertionError: ('unsigned local issuance progress authorized provider claim', {'error': 'journal_conflict', 'status': 409})&#10;assert {'error': 'jo...'status': 409} == {'error': 'jo...'status': 403}&#10;  &#10;  Differing items:&#10;  {'error': 'journal_conflict'} != {'error': 'journal_identity_mismatch'}&#10;  {'status': 409} != {'status': 403}&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    {...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_accounting_receipts_postgres.py:155: in test_unsigned_issuance_marker_cannot_authorize_provider_claim
+    assert denied == {"error": "journal_identity_mismatch", "status": 403}, (
+E   AssertionError: ('unsigned local issuance progress authorized provider claim', {'error': 'journal_conflict', 'status': 409})
+E   assert {'error': 'jo...'status': 409} == {'error': 'jo...'status': 403}
+E
+E     Differing items:
+E     {'error': 'journal_conflict'} != {'error': 'journal_identity_mismatch'}
+E     {'status': 409} != {'status': 403}
+E
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       {...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

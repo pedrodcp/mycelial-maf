@@ -16,7 +16,7 @@ from uuid import UUID
 
 import rfc8785
 from pydantic import ValidationError
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
@@ -35,10 +35,13 @@ from mycelial.services.recovery_allocation_claim import (
 )
 from mycelial.services.recovery_journal import (
     AllocationObservationIntentRequest,
+    AllocationObservationTransactionState,
     AllocationObservedCapsule,
     AppendReceipt,
+    ClientProfile,
     JournalClient,
     allocation_observation_transaction_id,
+    verify_append_receipt,
 )
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -61,44 +64,44 @@ def require_observation_publication(
     store: ControlStore, connection: Connection, allocation: UUID
 ) -> None:
     """Do not expose a changed decision before its exact independent terminal exists."""
-    pending = connection.execute(
-        text(
-            "SELECT terminal_receipt IS NULL FROM control.recovery_allocation_observations "
-            "WHERE allocation_id=:id"
-        ),
-        {"id": allocation},
-    ).scalar_one_or_none()
-    if pending is not None:
-        _profile(store, connection)
-        if pending:
-            raise ServiceFault("journal_capture_pending")
+    captured = _observation(connection, allocation)
+    if captured is not None:
+        _verify_observation(_profile(store, connection).value, captured)
 
 
-def goal_observation_pending(connection: Connection, goal: UUID) -> bool:
-    """Check local publication without RPC or requiring a currently usable profile.
+def goal_observation_pending(store: ControlStore, connection: Connection, goal: UUID) -> bool:
+    """Conservatively retain capacity when local publication cannot be authenticated.
 
     Mandatory stopping/expiry may retain capacity conservatively while committing
     its denial. It must not roll back because custody or its profile is unavailable.
     """
-    return (
-        connection.execute(
-            text(
-                "SELECT 1 FROM control.recovery_allocation_observations "
-                "WHERE goal_id=:goal AND terminal_receipt IS NULL LIMIT 1"
-            ),
-            {"goal": goal},
-        ).scalar_one_or_none()
-        is not None
-    )
+    try:
+        require_goal_observation_publication(store, connection, goal)
+    except ServiceFault:
+        return True
+    return False
 
 
 def require_goal_observation_publication(
     store: ControlStore, connection: Connection, goal: UUID
 ) -> None:
     """Block reuse of locally released goal capacity until publication completes."""
-    if goal_observation_pending(connection, goal):
-        _profile(store, connection)
+    rows = list(
+        connection.execute(
+            text(
+                "SELECT allocation_id,observation,intent_receipt,terminal_receipt "
+                "FROM control.recovery_allocation_observations WHERE goal_id=:goal "
+                "ORDER BY allocation_id LIMIT :limit"
+            ),
+            {"goal": goal, "limit": MAX_OBSERVATIONS + 1},
+        ).mappings()
+    )
+    if len(rows) > MAX_OBSERVATIONS:
         raise ServiceFault("journal_capture_pending")
+    if rows:
+        profile = _profile(store, connection).value
+        for row in rows:
+            _verify_observation(profile, _parse_observation(row))
 
 
 def _hash(record: dict[str, Any]) -> str:
@@ -109,7 +112,7 @@ def _observation(connection: Connection, allocation: UUID) -> _Observation | Non
     row = (
         connection.execute(
             text(
-                "SELECT observation,intent_receipt,terminal_receipt "
+                "SELECT allocation_id,observation,intent_receipt,terminal_receipt "
                 "FROM control.recovery_allocation_observations WHERE allocation_id=:id"
             ),
             {"id": allocation},
@@ -119,23 +122,31 @@ def _observation(connection: Connection, allocation: UUID) -> _Observation | Non
     )
     if row is None:
         return None
+    return _parse_observation(row)
+
+
+def _parse_observation(row: RowMapping) -> _Observation:
+    """Check the exact plan, transaction and receipt pair for single or goal-wide use."""
     try:
-        capsule = AllocationObservedCapsule.model_validate(row["observation"])
-        intent = AppendReceipt.model_validate(row["intent_receipt"])
-        terminal = (
-            AppendReceipt.model_validate(row["terminal_receipt"])
-            if row["terminal_receipt"] is not None
-            else None
+        state = AllocationObservationTransactionState(
+            state="pending" if row["terminal_receipt"] is None else "committed",
+            observation=row["observation"],
+            intentReceipt=row["intent_receipt"],
+            terminalReceipt=row["terminal_receipt"],
         )
-        if (
-            capsule.allocationId != str(allocation)
-            or capsule.intentHash != "0" * 64
-            or capsule.transition_binding() != intent.bindingSha256
-        ):
+        if state.observation.allocationId != str(row["allocation_id"]):
             raise ValueError
-        return _Observation(capsule, intent, terminal)
+        return _Observation(state.observation, state.intentReceipt, state.terminalReceipt)
     except ValueError, TypeError, ValidationError:
         raise ServiceFault("journal_invalid_request", 400) from None
+
+
+def _verify_observation(profile: ClientProfile, captured: _Observation) -> None:
+    """Authenticate saved progress without custody RPCs while source locks are held."""
+    verify_append_receipt(profile, captured.intent)
+    if captured.terminal is None:
+        raise ServiceFault("journal_capture_pending")
+    verify_append_receipt(profile, captured.terminal)
 
 
 def _decision(capsule: AllocationObservedCapsule) -> dict[str, Any]:

@@ -322,3 +322,13 @@ Outcome acknowledgement similarly verifies its retained receipt pair, exact
 observation transaction, authenticated prerequisite claim and original stored
 receipt/status/result digests. This authenticates an observation; HTTP success
 still grants no authoritative business-effect conclusion or repeat permission.
+
+
+Allocation observation guards authenticate both retained receipt signatures and
+the exact typed decision/transaction pair before exposing released capacity.
+Admission and capacity inspection check the goal's full retained observation
+history within its existing 4,096-record budget. A later valid observation cannot
+hide an older invalid terminal. Planner release checks retain occupied steps when
+publication or its protected verification profile is unavailable; this uncertainty
+does not prevent required expiry. These checks establish no complete accounting
+coverage or authority to resume restored work.
