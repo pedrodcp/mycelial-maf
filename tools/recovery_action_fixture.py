@@ -149,9 +149,11 @@ if value.get('gateIntent'):
         wait_flag(gate+'-intent-release',20)
         return result
     JournalClient.reserve_intent=controlled_reserve
-if value.get('gateCommit') or value.get('interruptAfterTerminal'):
+if (value.get('gateCommit') or value.get('interruptAfterTerminal')
+        or value.get('interruptBeforeTerminal')):
     # Inject loss/delay only at the approved public custody SDK boundary. The
-    # original real signed RPC always runs; no receipt or record is fabricated.
+    # original real signed RPC runs unless the source exits first; no receipt
+    # or transaction outcome is fabricated.
     real_commit=JournalClient.commit_intent
     terminal_kind=value.get('terminalKind')
     if terminal_kind not in {None,'action_claimed','approved_action_claimed','action_observed'}:
@@ -163,6 +165,10 @@ if value.get('gateCommit') or value.get('interruptAfterTerminal'):
                 raise ValueError('missing_commit_gate')
             Path('/gate/'+gate+'-commit').touch(mode=0o600)
             wait_flag(gate+'-commit-release')
+        if value.get('interruptBeforeTerminal') and selected:
+            print(json.dumps({'interruptedBeforeTerminal':True,
+                              'actionId':capsule.actionId}),flush=True)
+            os._exit(8)
         result=real_commit(client,receipt,capsule)
         if value.get('interruptAfterTerminal') and selected:
             print(json.dumps({'interruptedAfterTerminal':True,
@@ -171,6 +177,18 @@ if value.get('gateCommit') or value.get('interruptAfterTerminal'):
         return result
     JournalClient.commit_intent=controlled_commit
 try:
+    if value.get('operation')=='corruptClaimPublication':
+        # Corrupt source-local progress under the actual runtime role. The
+        # independent pending action intent and custody keys remain untouched.
+        with pools.ordinary.begin() as connection:
+            connection.execute(text(
+                "UPDATE control.recovery_action_claims SET terminal_receipt="
+                "intent_receipt || jsonb_build_object('phase','commit',"
+                "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+                "WHERE action_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
+                {'id':value['actionId']})
+        print(json.dumps({'corrupted':True}))
+        raise SystemExit(0)
     broker=ProtectedBroker(store,OperationRegistry((manifest,)),http,authority=authority,
         context_authority=context,secret_resolver=lambda handle:
             'synthetic-secret' if handle=='ledger' else None,compatibility_only=True)
@@ -309,7 +327,11 @@ def action_as_producer(
         content=json.dumps(request),
         check=False,
     )
-    allowed = {0, 7, 8} if request.get("interruptAfterTerminal") else {0, 7}
+    allowed = (
+        {0, 7, 8}
+        if request.get("interruptAfterTerminal") or request.get("interruptBeforeTerminal")
+        else {0, 7}
+    )
     if result.returncode not in allowed or len(result.stdout.encode()) > 65536:
         raise RuntimeError("recovery_action_fixture_failed")
     value = json.loads(result.stdout)
