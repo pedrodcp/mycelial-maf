@@ -15,8 +15,16 @@ Spec: no new actionable findings. The prior P2 duplicate prepared insert is
 corrected in current source: both proposal and reserved paths recheck the saved
 checkpoint under the storage lock before any additional charge or insert. This
 matches idempotent publication in `../31-design.md`. Runtime concurrency
-verification remains pending; the fixture's BrokenBarrierError with only one
-successful reservation does not prove a duplicate insert or validate the fix.
+verification now passes both installed normal/concurrent cases (237.13s) on
+committed source `2c341da`, image `593e05a2`. The fixture's earlier BrokenBarrierError with only
+one successful reservation did not prove a duplicate insert. Bounded diagnostics
+then identified rate_limited429: two simultaneous validations compete for the
+single schema helper. Staggering the second real call until the first has
+validated/reserved respects that limit while overlapping both calls before SQL.
+The corrected installed red has two reservations and one UniqueViolation
+(111.13s) on the earlier image. The Spec reviewer separately clears this final
+race scheduling and oracle: identical acknowledgements, unchanged serial retry
+and exactly one independent commit before supervisor release are all required.
 
 Both reviewers ran no tests/services and made no edits. Full fault/source-loss,
 expiry and compatibility qualification, captured continuation, complete source
