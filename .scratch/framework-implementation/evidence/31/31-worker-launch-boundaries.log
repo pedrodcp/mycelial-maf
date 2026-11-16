@@ -1,0 +1,31 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items
+
+tests/integration/test_recovery_worker_launch_postgres.py::test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0] PASSED [ 20%]
+tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_after_intent-work_environment0] PASSED [ 40%]
+tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_before_terminal-work_environment1] PASSED [ 60%]
+tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2] FAILED [ 80%]
+
+=================================== FAILURES ===================================
+_ test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2] _
+tests/integration/test_recovery_worker_launch_postgres.py:173: in test_worker_launch_barrier_and_source_loss_never_replay_execution
+    decision = decided(e, UUID(message["payload"]["requestId"]))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_work_postgres.py:907: in decided
+    result = e.client.request(request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:89: in request
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable
+----------- generated xml file: /tmp/31-worker-launch-boundaries.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2] - mycelial.services.settings.ServiceFault: temporarily_unavailable
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 3 passed in 544.36s (0:09:04) ====================

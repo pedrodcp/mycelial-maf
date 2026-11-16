@@ -46,6 +46,8 @@ from mycelial.services.recovery_journal import (
     SignedRecord,
     TaskAcceptanceIntent,
     TaskAcceptedCapsules,
+    WorkerLaunchClaimedCapsule,
+    WorkerLaunchIntent,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -119,6 +121,11 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
+    if isinstance(planned, WorkerLaunchIntent):
+        if not isinstance(capsule, WorkerLaunchClaimedCapsule) or capsule.plan() != planned.launch:
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, WorkerLaunchClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, TaskAcceptanceIntent):
         if not isinstance(capsule, TaskAcceptedCapsules) or capsule.plan() != planned.acceptance:
             raise ServiceFault("restore_journal_unavailable")
@@ -316,10 +323,22 @@ def _read(
                             AllocationClaimIntent,
                             AllocationObservationIntent,
                             AllocationTaskIntent,
+                            WorkerLaunchIntent,
                             TaskAcceptanceIntent,
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, WorkerLaunchIntent):
+                        value = record.data.launch
+                        identities = {value.jobId, value.attemptId, value.sessionId, value.resultId}
+                        for prior in intents.values():
+                            if not isinstance(prior.record.data, WorkerLaunchIntent):
+                                continue
+                            other = prior.record.data.launch
+                            if value.taskRef == other.taskRef or identities.intersection(
+                                {other.jobId, other.attemptId, other.sessionId, other.resultId}
+                            ):
+                                raise ServiceFault("restore_journal_unavailable")
                     if isinstance(record.data, TaskAcceptanceIntent):
                         if any(
                             isinstance(prior.record.data, TaskAcceptanceIntent)

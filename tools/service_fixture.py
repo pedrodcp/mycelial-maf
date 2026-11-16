@@ -26,6 +26,7 @@ from tools.identity_fixture import available_port, pinned_image, write_private
 if TYPE_CHECKING:
     from tools.recovery_journal_fixture import RecoveryJournalFixture
     from tools.recovery_work_fixture import WorkAcceptanceFault
+    from tools.recovery_worker_launch_fixture import WorkerLaunchFault
 
 _COPY_CAPTURE_CONFIG = """
 import os
@@ -429,6 +430,7 @@ def start_service(
     *,
     recovery_journal: RecoveryJournalFixture | None = None,
     work_acceptance_fault: WorkAcceptanceFault | None = None,
+    worker_launch_fault: WorkerLaunchFault | None = None,
 ) -> str:
     """Launch one hardened service with only its own read-only secrets/configuration."""
     import json
@@ -561,6 +563,12 @@ def start_service(
         from tools.recovery_work_fixture import acceptance_fault_command
 
         entrypoint, command = acceptance_fault_command(work_acceptance_fault)
+    if worker_launch_fault is not None:
+        if recovery_journal is None or work_acceptance_fault is not None:
+            raise ValueError("worker_launch_fixture_requires_exclusive_registered_source")
+        from tools.recovery_worker_launch_fixture import launch_fault_command
+
+        entrypoint, command = launch_fault_command(worker_launch_fault)
     fixture.docker(
         *(["run", "--detach"] if recovery_journal is None else ["create"]),
         "--name",

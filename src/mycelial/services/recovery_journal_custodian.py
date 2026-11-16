@@ -84,6 +84,7 @@ from mycelial.services.recovery_journal import (
     ReserveDerivedCollectionPlanRpcRequest,
     ReservedFileCollectionPlan,
     ReservedTaskAcceptance,
+    ReservedWorkerLaunch,
     ReserveFileCollectionPlanRpcRequest,
     ReserveRetentionFloorRpcRequest,
     RpcRequest,
@@ -106,6 +107,9 @@ from mycelial.services.recovery_journal import (
     TaskAcceptedCapsules,
     TransactionState,
     TransitionCapsule,
+    WorkerLaunchClaimedCapsule,
+    WorkerLaunchIntent,
+    WorkerLaunchTransactionState,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -136,6 +140,7 @@ from mycelial.services.recovery_journal import (
     validate_derived_parent_record,
     validate_file_completion,
     verify,
+    worker_launch_transaction_id,
 )
 from mycelial.services.settings import ServiceFault
 
@@ -488,6 +493,7 @@ class JournalCustodian:
                         AllocationClaimIntent,
                         AllocationObservationIntent,
                         AllocationTaskIntent,
+                        WorkerLaunchIntent,
                         TaskAcceptanceIntent,
                     ),
                 )
@@ -554,6 +560,8 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_unavailable")
                 self._observation_parents(ledger, record)
+            if isinstance(record.data, WorkerLaunchIntent):
+                self._launch_target(ledger, record.data)
             if isinstance(record.data, TaskAcceptanceIntent):
                 self._acceptance_target(ledger, record.data)
             if isinstance(record.data, AllocationTaskIntent):
@@ -574,6 +582,13 @@ class JournalCustodian:
             or record.producerServiceId != intent.record.producerServiceId
             or record.producerKeyId != intent.record.producerKeyId
         ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, WorkerLaunchIntent):
+            if not isinstance(record.data, WorkerLaunchClaimedCapsule) or (
+                record.data.plan() != intent.record.data.launch
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, WorkerLaunchClaimedCapsule):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, TaskAcceptanceIntent):
             if not isinstance(record.data, TaskAcceptedCapsules) or (
@@ -1112,6 +1127,7 @@ class JournalCustodian:
         | AllocationClaimIntent
         | AllocationObservationIntent
         | AllocationTaskIntent
+        | WorkerLaunchIntent
         | TaskAcceptanceIntent
         | TransitionCapsule
         | FileCollectionCompletionCapsule,
@@ -1133,6 +1149,7 @@ class JournalCustodian:
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
             )
@@ -1159,6 +1176,7 @@ class JournalCustodian:
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
             ):
@@ -1190,6 +1208,7 @@ class JournalCustodian:
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
             )
@@ -1240,7 +1259,9 @@ class JournalCustodian:
         | ReservedAllocationClaim
         | ReservedAllocationObservation
         | ReservedAllocationTask
+        | ReservedWorkerLaunch
         | ReservedTaskAcceptance
+        | WorkerLaunchTransactionState
         | TaskAcceptanceTransactionState
         | AllocationObservationTransactionState
         | AllocationTaskTransactionState
@@ -1346,6 +1367,21 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     observation=observed.observation,
                 )
+            if isinstance(transaction.intent.signed.record.data, WorkerLaunchIntent):
+                launch_observed = (
+                    transaction.terminal.signed.record.data if transaction.terminal else None
+                )
+                if launch_observed is not None and not isinstance(
+                    launch_observed, WorkerLaunchClaimedCapsule
+                ):
+                    raise ServiceFault("journal_unavailable")
+                return WorkerLaunchTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    launch=transaction.intent.signed.record.data.launch,
+                    capsule=launch_observed,
+                )
             if isinstance(transaction.intent.signed.record.data, TaskAcceptanceIntent):
                 acceptance_observed = (
                     transaction.terminal.signed.record.data if transaction.terminal else None
@@ -1379,6 +1415,8 @@ class JournalCustodian:
             intent = request.intent
             if intent is None:
                 raise ServiceFault("journal_invalid_request", 400)
+            if isinstance(intent, WorkerLaunchIntent):
+                return self._reserve_launch(request, intent, source, ledger)
             if isinstance(intent, TaskAcceptanceIntent):
                 return self._reserve_acceptance(request, intent, source, ledger)
             if isinstance(intent, AllocationTaskIntent):
@@ -1428,6 +1466,13 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, WorkerLaunchIntent):
+                if not isinstance(capsule, WorkerLaunchClaimedCapsule) or (
+                    capsule.plan() != planned_commit.launch
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, WorkerLaunchClaimedCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, TaskAcceptanceIntent):
                 if not isinstance(capsule, TaskAcceptedCapsules) or (
                     capsule.plan() != planned_commit.acceptance
@@ -1499,6 +1544,59 @@ class JournalCustodian:
         if entry.receipt is None:
             raise ServiceFault("journal_unavailable")
         return entry.receipt
+
+    @staticmethod
+    def _launch_target(ledger: _Ledger, intent: WorkerLaunchIntent) -> None:
+        """Never bind a first job/session identity to different task launch intents."""
+        value = intent.launch
+        identities = {value.jobId, value.attemptId, value.sessionId, value.resultId}
+        for transaction in ledger.transactions.values():
+            prior = transaction.intent.signed.record.data
+            if (
+                not isinstance(prior, WorkerLaunchIntent)
+                or prior.transactionId == intent.transactionId
+            ):
+                continue
+            other = prior.launch
+            if value.taskRef == other.taskRef or identities.intersection(
+                {other.jobId, other.attemptId, other.sessionId, other.resultId}
+            ):
+                raise ServiceFault("journal_conflict", 409)
+
+    def _reserve_launch(
+        self,
+        request: RpcRequest,
+        intent: WorkerLaunchIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedWorkerLaunch:
+        """Retain one first task identity across duplicate proposals and source loss."""
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.launch.providerAgentId
+            or intent.transactionId
+            != worker_launch_transaction_id(request.authorityRef, intent.launch)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, WorkerLaunchIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedWorkerLaunch(intentReceipt=existing.intent.receipt, launch=prior.launch)
+        self._launch_target(ledger, intent)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedWorkerLaunch(intentReceipt=entry.receipt, launch=intent.launch)
 
     @staticmethod
     def _acceptance_target(ledger: _Ledger, intent: TaskAcceptanceIntent) -> None:
@@ -2254,7 +2352,9 @@ class JournalCustodian:
             | ReservedAllocationClaim
             | ReservedAllocationObservation
             | ReservedAllocationTask
+            | ReservedWorkerLaunch
             | ReservedTaskAcceptance
+            | WorkerLaunchTransactionState
             | TaskAcceptanceTransactionState
             | AllocationObservationTransactionState
             | AllocationTaskTransactionState

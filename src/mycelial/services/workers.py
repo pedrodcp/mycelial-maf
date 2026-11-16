@@ -30,6 +30,17 @@ from mycelial.services.broker import BrokerContext, ProtectedBroker
 from mycelial.services.contracts import validate_record
 from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
+from mycelial.services.recovery_work import require_work_profile
+from mycelial.services.recovery_worker_launch import (
+    LaunchProposal,
+    PreparedLaunch,
+    propose_launch,
+    publish_launch,
+    publish_pending_launch,
+    require_launch_publication,
+    reserve_launch,
+    retain_launch,
+)
 from mycelial.services.registered_bindings import require_journal
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.scheduling import WorkScheduler
@@ -259,10 +270,32 @@ class WorkerStore:
     def prepare(
         self, task_id: UUID, *, recovery: CheckpointLaunch | None = None
     ) -> tuple[WorkerSession, WorkerHandler, dict[str, Any], Any]:
-        """Atomically reserve capacity and close duplicate launch before any external execution."""
+        """Publish the exact durable launch claim before returning channel authority."""
+        result = self._prepare(task_id, recovery=recovery)
+        if isinstance(result, LaunchProposal):
+            prepared = reserve_launch(result)
+            result = self._prepare(task_id, recovery=recovery, prepared=prepared)
+        if isinstance(result, LaunchProposal):
+            raise ServiceFault("worker_launch_plan_stale", 409)
+        publish_launch(self.store, task_id)
+        return result
+
+    def _prepare(
+        self,
+        task_id: UUID,
+        *,
+        recovery: CheckpointLaunch | None = None,
+        prepared: PreparedLaunch | None = None,
+    ) -> tuple[WorkerSession, WorkerHandler, dict[str, Any], Any] | LaunchProposal:
+        """Repeat ordinary authority/schema/membership checks around custody, outside SQL."""
         with self.store.pools.ordinary.begin() as connection:
             generation = self.work.fence(connection, None)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            captured = require_work_profile(self.store, connection)
+            if captured and recovery is not None:
+                # Checkpoint continuation needs its own captured generation/CAS.
+                # An initial launch record can never authorize a second attempt.
+                raise ServiceFault("worker_continuation_capture_required", 409)
             task, request = self._task(connection, task_id)
             handler, _ = self._requirements(connection, task, request, pinned=False)
             value = task["input"]
@@ -318,6 +351,20 @@ class WorkerStore:
             if previous is not None:
                 deadline = min(deadline, datetime.fromisoformat(previous["job"]["completeBy"]))
             terms = task["record"]["acceptedTerms"]
+            proposal = propose_launch(
+                self.store,
+                connection,
+                task,
+                request,
+                handler.registration,
+                input_refs,
+                limits,
+                deadline,
+                prepared,
+            )
+            if proposal is not None and prepared is None:
+                return proposal
+            plan = prepared.proposal.plan if prepared is not None else None
             context = {
                 "kind": "task",
                 "taskRef": task["record"]["taskRef"],
@@ -327,9 +374,11 @@ class WorkerStore:
                 },
             }
             job = dict(
-                jobId=str(uuid4()),
+                jobId=plan.jobId if plan is not None else str(uuid4()),
                 agentId=self.store.settings.instance_id,
-                attemptId=str(uuid4()) if previous is None else previous["job"]["attemptId"],
+                attemptId=(plan.attemptId if plan is not None else str(uuid4()))
+                if previous is None
+                else previous["job"]["attemptId"],
                 generation=1 if previous is None else previous["job"]["generation"] + 1,
                 context=context,
                 role="capability",
@@ -348,7 +397,7 @@ class WorkerStore:
                     "artifactId": str(recovery.checkpoint),
                 }
             session = dict(
-                sessionId=str(uuid4()),
+                sessionId=plan.sessionId if plan is not None else str(uuid4()),
                 agentId=job["agentId"],
                 jobId=job["jobId"],
                 generation=job["generation"],
@@ -384,7 +433,7 @@ class WorkerStore:
                     "sha": hashlib.sha256(token.encode()).hexdigest(),
                     "record": rfc8785.dumps(job).decode(),
                     "session": rfc8785.dumps(session).decode(),
-                    "result": uuid4(),
+                    "result": UUID(plan.resultId) if plan is not None else uuid4(),
                     "delete_by": task["input_delete_by"],
                 },
             )
@@ -406,6 +455,18 @@ class WorkerStore:
                 state="unknown", observedAt=timestamp(now)
             )
             self.work._save_task(connection, task)
+            if prepared is not None:
+                retain_launch(
+                    self.store,
+                    connection,
+                    prepared,
+                    task,
+                    job,
+                    session,
+                    self.holder,
+                    generation,
+                    capacity,
+                )
             return (
                 WorkerSession(UUID(job["jobId"]), token, job["generation"], generation),
                 handler,
@@ -451,6 +512,7 @@ class WorkerStore:
             or datetime.now(UTC) >= datetime.fromisoformat(session["expiresAt"])
         ):
             raise ServiceFault("job_authority_unavailable", 403)
+        require_launch_publication(self.store, connection, row["task_id"])
         task, request = self._task(connection, row["task_id"])
         handler, limits = self._requirements(connection, task, request, pinned=True)
         registered_refs, _ = self._registered_inputs(connection, task, tuple(job["inputRefs"]))
@@ -478,6 +540,8 @@ class WorkerStore:
             self.work.fence(connection, None)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             self.context(connection, previous)
+            if require_work_profile(self.store, connection):
+                raise ServiceFault("worker_session_replacement_capture_required", 409)
             row = (
                 connection.execute(
                     text("SELECT * FROM control.worker_jobs WHERE job_id=:id FOR UPDATE"),
@@ -817,6 +881,7 @@ class WorkerStore:
     def poll(self) -> None:
         """Observe readiness and start in durable owner order without waiting for completion."""
         self.interrupted()
+        publish_pending_launch(self.store)
         self.executions = {future for future in self.executions if not future.done()}
         candidates = self.scheduler.candidates()
         for task_id in candidates:
@@ -903,6 +968,7 @@ class WorkerStore:
             require_acceptance_publication(
                 self.store, connection, task["requester_id"], task["request_id"]
             )
+            require_launch_publication(self.store, connection, task_id)
             if not result:
                 return self.work.cancellation.view(connection, task)
             retained = (
