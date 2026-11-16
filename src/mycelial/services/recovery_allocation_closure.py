@@ -14,7 +14,7 @@ from uuid import UUID
 
 import rfc8785
 from pydantic import ValidationError
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, RowMapping, text
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.authority import MembershipPermit
@@ -25,8 +25,11 @@ from mycelial.services.recovery_journal import (
     AllocationClaimClosedCapsule,
     AllocationClaimCloseIntentRequest,
     AppendReceipt,
+    ClientProfile,
     JournalClient,
+    TransactionState,
     allocation_close_transaction_id,
+    verify_append_receipt,
 )
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -50,23 +53,29 @@ def require_goal_closure_publication(
     store: ControlStore, connection: Connection, goal: UUID
 ) -> None:
     """Do not reuse released capacity before every local closure has terminal custody."""
-    pending = connection.execute(
-        text(
-            "SELECT 1 FROM control.recovery_allocation_closures "
-            "WHERE goal_id=:goal AND terminal_receipt IS NULL LIMIT 1"
-        ),
-        {"goal": goal},
-    ).scalar_one_or_none()
-    if pending is not None:
-        _profile(store, connection)
+    rows = list(
+        connection.execute(
+            text(
+                "SELECT allocation_id,capsule,intent_receipt,terminal_receipt "
+                "FROM control.recovery_allocation_closures WHERE goal_id=:goal "
+                "ORDER BY allocation_id LIMIT :limit"
+            ),
+            {"goal": goal, "limit": MAX_CLOSURES + 1},
+        ).mappings()
+    )
+    if len(rows) > MAX_CLOSURES:
         raise ServiceFault("journal_capture_pending")
+    if rows:
+        profile = _profile(store, connection).value
+        for row in rows:
+            _verify_closure(profile, _parse_closure(row))
 
 
 def _closure(connection: Connection, allocation: UUID) -> _Closure | None:
     row = (
         connection.execute(
             text(
-                "SELECT capsule,intent_receipt,terminal_receipt "
+                "SELECT allocation_id,capsule,intent_receipt,terminal_receipt "
                 "FROM control.recovery_allocation_closures WHERE allocation_id=:id"
             ),
             {"id": allocation},
@@ -76,21 +85,38 @@ def _closure(connection: Connection, allocation: UUID) -> _Closure | None:
     )
     if row is None:
         return None
+    return _parse_closure(row)
+
+
+def _parse_closure(row: RowMapping) -> _Closure:
+    """Validate the exact retained closure and its typed receipt pair once per row."""
     try:
         capsule = AllocationClaimClosedCapsule.model_validate(row["capsule"])
-        intent = AppendReceipt.model_validate(row["intent_receipt"])
-        terminal = (
-            AppendReceipt.model_validate(row["terminal_receipt"])
-            if row["terminal_receipt"] is not None
-            else None
+        state = TransactionState(
+            state="pending" if row["terminal_receipt"] is None else "committed",
+            intentReceipt=row["intent_receipt"],
+            terminalReceipt=row["terminal_receipt"],
         )
-        if capsule.allocationId != str(allocation) or (
-            capsule.transition_binding() != intent.bindingSha256
+        intent = state.intentReceipt
+        if (
+            capsule.allocationId != str(row["allocation_id"])
+            or capsule.intentHash != "0" * 64
+            or capsule.transition_binding() != intent.bindingSha256
+            or intent.transactionId
+            != allocation_close_transaction_id(intent.authorityRef, capsule.allocationId)
         ):
             raise ValueError
-        return _Closure(capsule, intent, terminal)
+        return _Closure(capsule, intent, state.terminalReceipt)
     except ValueError, TypeError, ValidationError:
         raise ServiceFault("journal_invalid_request", 400) from None
+
+
+def _verify_closure(profile: ClientProfile, captured: _Closure) -> None:
+    """Authenticate local progress without custody I/O under source authority locks."""
+    verify_append_receipt(profile, captured.intent)
+    if captured.terminal is None:
+        raise ServiceFault("journal_capture_pending")
+    verify_append_receipt(profile, captured.terminal)
 
 
 def _hash(record: dict[str, Any]) -> str:
