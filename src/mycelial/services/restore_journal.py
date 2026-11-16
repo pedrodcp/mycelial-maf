@@ -43,6 +43,8 @@ from mycelial.services.recovery_journal import (
     OriginalRetentionFloorCapsule,
     OriginalRetentionFloorIntent,
     SignedRecord,
+    TaskAcceptanceIntent,
+    TaskAcceptedCapsule,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -116,6 +118,11 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
+    if isinstance(planned, TaskAcceptanceIntent):
+        if not isinstance(capsule, TaskAcceptedCapsule) or capsule.plan() != planned.acceptance:
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, TaskAcceptedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, AllocationTaskIntent):
         if capsule != planned.reconciliation.model_copy(update={"intentHash": intent.recordHash}):
             raise ServiceFault("restore_journal_unavailable")
@@ -308,9 +315,18 @@ def _read(
                             AllocationClaimIntent,
                             AllocationObservationIntent,
                             AllocationTaskIntent,
+                            TaskAcceptanceIntent,
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, TaskAcceptanceIntent):
+                        if any(
+                            isinstance(prior.record.data, TaskAcceptanceIntent)
+                            and prior.record.data.acceptance.taskRef
+                            == record.data.acceptance.taskRef
+                            for prior in intents.values()
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
                     if isinstance(record.data, AllocationTaskIntent):
                         _task_parent(record, record.data.reconciliation, terminals)
                     if isinstance(record.data, AllocationClaimCloseIntent):

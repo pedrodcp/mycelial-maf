@@ -258,6 +258,7 @@ class EntityRef(JournalModel):
         "request_allocations",
         "retention_policy",
         "broker_actions",
+        "work_tasks",
     ]
     id: Uuid
 
@@ -1191,6 +1192,108 @@ def validate_allocation_observation_parents(
         raise ValueError("journal_allocation_observation_parent_mismatch")
 
 
+class TaskAcceptancePlan(JournalModel):
+    """Pin one server task and source acceptance CAS without retaining private terms."""
+
+    providerAgentId: Uuid
+    requesterAgentId: Uuid
+    requesterPrincipalId: Uuid
+    requestId: Uuid
+    taskRef: ObservationTaskRef
+    rootGoalAgentId: Uuid
+    rootGoalId: Uuid
+    allocationId: Uuid
+    operationId: Uuid
+    parentTaskRef: ObservationTaskRef | None
+    requestSha256: Digest
+    claimedAllocationSha256: Digest
+    acceptedTermsSha256: Digest
+    capabilitySha256: Digest
+    beforeDecisionRevision: PositiveInt
+    beforeDecisionSha256: Digest
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    inheritedLimitsSha256: Digest
+    receivedAt: str = Field(min_length=20, max_length=40)
+    acceptEndsAt: str = Field(min_length=20, max_length=40)
+    completeBy: str = Field(min_length=20, max_length=40)
+    authorization: Literal["policy_allow"] = "policy_allow"
+    pendingReservationHeld: Literal[True] = True
+    inputMode: Literal["inline", "deferred"]
+    inputRequired: bool
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the provider/task identity and original finite acceptance window exact."""
+        if self.taskRef.agentId != self.providerAgentId or not (
+            _utc_instant(self.receivedAt)
+            < _utc_instant(self.acceptEndsAt)
+            <= _utc_instant(self.completeBy)
+        ):
+            raise ValueError("journal_invalid_task_acceptance_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the complete first task identity and authority/source plan."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first task ID across source exit, never mint a replacement task."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"taskRef"}))).hexdigest()
+
+
+class TaskAcceptedCapsule(TaskAcceptancePlan):
+    """Retain the actual atomic provider acceptance and initial non-executing task."""
+
+    kind: Literal["task_accepted"]
+    intentHash: Digest
+    acceptedAt: str = Field(min_length=20, max_length=40)
+    afterDecisionRevision: PositiveInt
+    afterDecisionSha256: Digest
+    initialTaskSha256: Digest
+    initialTaskRevision: Literal[1] = 1
+    initialExecutionState: Literal["not_started"] = "not_started"
+    coordinatorGeneration: PositiveInt
+
+    @model_validator(mode="after")
+    def valid_acceptance(self) -> Self:
+        """Keep observed acceptance within its original window and increment exactly once."""
+        if self.afterDecisionRevision != self.beforeDecisionRevision + 1 or not (
+            _utc_instant(self.receivedAt)
+            <= _utc_instant(self.acceptedAt)
+            < _utc_instant(self.acceptEndsAt)
+        ):
+            raise ValueError("journal_invalid_task_acceptance")
+        return self
+
+    def plan(self) -> TaskAcceptancePlan:
+        """Project the exact reserved plan without source observation fields."""
+        return TaskAcceptancePlan.model_validate(
+            self.model_dump(include=set(TaskAcceptancePlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the reservation; the signed terminal retains actual acceptance observations."""
+        return self.plan().transition_binding()
+
+
+def task_acceptance_transaction_id(authority: AuthorityRef, plan: TaskAcceptancePlan) -> str:
+    """Retain one acceptance identity per original addressed requester/request."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-task-acceptance-v1",
+                    authority.model_dump(),
+                    plan.requesterAgentId,
+                    plan.requestId,
+                ]
+            ).decode(),
+        )
+    )
+
+
 class AllocationTaskState(JournalModel):
     """Retain only closed live-task safety facts and a digest, never task content."""
 
@@ -1445,9 +1548,11 @@ TransitionCapsule = (
     | AllocationClaimedCapsule
     | AllocationObservedCapsule
     | AllocationTaskReconciledCapsule
+    | TaskAcceptedCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
+    "task_accepted": ("child", "work_tasks"),
     "coordinator_fenced": ("fencing", "coordinator"),
     "identity_revoked": ("revocation", "identity_revocations"),
     "membership_changed": ("revocation", "memberships"),
@@ -2056,6 +2161,7 @@ CAPSULE_TYPES = (
     AllocationClaimedCapsule,
     AllocationObservedCapsule,
     AllocationTaskReconciledCapsule,
+    TaskAcceptedCapsule,
     OriginalRetentionFloorCapsule,
     FileCollectionCompletionCapsule,
 )
@@ -2116,6 +2222,29 @@ class AllocationTaskIntent(JournalModel):
         return self
 
 
+class TaskAcceptanceIntent(JournalModel):
+    """Retain the first provider acceptance plan before its owning SQL transaction."""
+
+    kind: Literal["task_acceptance_planned"] = "task_acceptance_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["child"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    acceptance: TaskAcceptancePlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind both stable request facts and the exact first task identity."""
+        if (
+            self.bindingSha256 != self.acceptance.transition_binding()
+            or self.requestBindingSha256 != self.acceptance.stable_binding()
+            or self.entities != [EntityRef(family="work_tasks", id=self.acceptance.taskRef.taskId)]
+        ):
+            raise ValueError("journal_invalid_task_acceptance_intent")
+        return self
+
+
 class JournalRecord(JournalModel):
     """Chain a custody append to its verified producer and exact transaction."""
 
@@ -2147,6 +2276,7 @@ class JournalRecord(JournalModel):
         | AllocationClaimIntent
         | AllocationObservationIntent
         | AllocationTaskIntent
+        | TaskAcceptanceIntent
     )
 
     @model_validator(mode="after")
@@ -2184,6 +2314,7 @@ class JournalRecord(JournalModel):
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    TaskAcceptanceIntent,
                 ),
             )
             or self.data.transactionId != self.transactionId
@@ -2240,10 +2371,26 @@ class JournalRecord(JournalModel):
                 != allocation_task_transaction_id(self.authorityRef, self.data.reconciliation)
             ):
                 raise ValueError("journal_invalid_allocation_task_transaction")
+        elif self.phase == "intent" and isinstance(self.data, TaskAcceptanceIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.acceptance.providerAgentId
+                or self.transactionId
+                != task_acceptance_transaction_id(self.authorityRef, self.data.acceptance)
+            ):
+                raise ValueError("journal_invalid_task_acceptance_transaction")
         elif self.phase == "commit":
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
+            if isinstance(self.data, TaskAcceptedCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities != [EntityRef(family="work_tasks", id=self.data.taskRef.taskId)]
+                or self.transactionId
+                != task_acceptance_transaction_id(self.authorityRef, self.data.plan())
+            ):
+                raise ValueError("journal_invalid_task_acceptance_transaction")
             if isinstance(self.data, MembershipChangedCapsule):
                 if (
                     self.authorityRef.kind != "network"
@@ -2437,6 +2584,56 @@ class TransactionState(JournalModel):
             or terminal.sequence <= self.intentReceipt.sequence
         ):
             raise ValueError("journal_invalid_terminal_receipt")
+        return self
+
+
+class ReservedTaskAcceptance(JournalModel):
+    """Return the first immutable acceptance plan and its authentic reservation."""
+
+    kind: Literal["task_acceptance_reserved"] = "task_acceptance_reserved"
+    intentReceipt: AppendReceipt
+    acceptance: TaskAcceptancePlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind exact provider identity, first task and deterministic transaction."""
+        value, receipt = self.acceptance, self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.authorityRef.kind != "agent"
+            or receipt.authorityRef.id != value.providerAgentId
+            or receipt.transactionId != task_acceptance_transaction_id(receipt.authorityRef, value)
+            or receipt.bindingSha256 != value.transition_binding()
+        ):
+            raise ValueError("journal_invalid_task_acceptance_receipt")
+        return self
+
+
+class TaskAcceptanceTransactionState(JournalModel):
+    """Expose the exact provider plan/outcome without making it execution authority."""
+
+    kind: Literal["task_acceptance_transaction"] = "task_acceptance_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    acceptance: TaskAcceptancePlan
+    capsule: TaskAcceptedCapsule | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Authenticate receipt shapes and join committed observations to the first plan."""
+        ReservedTaskAcceptance(intentReceipt=self.intentReceipt, acceptance=self.acceptance)
+        TransactionState(
+            state=self.state, intentReceipt=self.intentReceipt, terminalReceipt=self.terminalReceipt
+        )
+        if (self.state == "committed") != (self.capsule is not None) or (
+            self.capsule is not None
+            and (
+                self.capsule.plan() != self.acceptance
+                or self.capsule.intentHash != self.intentReceipt.recordHash
+            )
+        ):
+            raise ValueError("journal_invalid_task_acceptance_state")
         return self
 
 
@@ -2869,7 +3066,7 @@ class RpcRequest(JournalModel):
     serviceId: Uuid
     keyId: KeyId
     operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
-    intent: IntentRequest | AllocationTaskIntent | None = None
+    intent: IntentRequest | AllocationTaskIntent | TaskAcceptanceIntent | None = None
     receipt: AppendReceipt | None = None
     capsule: TransitionCapsule | None = None
     transactionId: TransactionId | None = None
@@ -3124,8 +3321,10 @@ class RpcResponse(JournalModel):
         | ReservedAllocationClaim
         | ReservedAllocationObservation
         | ReservedAllocationTask
+        | ReservedTaskAcceptance
         | AllocationObservationTransactionState
         | AllocationTaskTransactionState
+        | TaskAcceptanceTransactionState
         | AllocationClaimTransactionState
         | None
     ) = None
@@ -3329,7 +3528,13 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                         raise ServiceFault("journal_identity_mismatch", 403)
                 elif (
                     entity.family
-                    not in {"registered_content", "goals", "request_allocations", "broker_actions"}
+                    not in {
+                        "registered_content",
+                        "goals",
+                        "request_allocations",
+                        "broker_actions",
+                        "work_tasks",
+                    }
                     and entity.id != profile.authorityRef.id
                 ):
                     raise ServiceFault("journal_identity_mismatch", 403)
@@ -3409,8 +3614,10 @@ class JournalClient:
         | ReservedAllocationClaim
         | ReservedAllocationObservation
         | ReservedAllocationTask
+        | ReservedTaskAcceptance
         | AllocationObservationTransactionState
         | AllocationTaskTransactionState
+        | TaskAcceptanceTransactionState
         | AllocationClaimTransactionState
     ):
         if self._closed:
@@ -3554,6 +3761,7 @@ class JournalClient:
                     AllocationClaimTransactionState,
                     AllocationObservationTransactionState,
                     AllocationTaskTransactionState,
+                    TaskAcceptanceTransactionState,
                 ),
             ):
                 verify_append_receipt(profile, result.intentReceipt)
@@ -3569,6 +3777,8 @@ class JournalClient:
                     ReservedAllocationClaim,
                     ReservedAllocationObservation,
                     ReservedAllocationTask,
+                    ReservedTaskAcceptance,
+                    TaskAcceptanceTransactionState,
                 ),
             ):
                 verify_append_receipt(profile, result.intentReceipt)
@@ -3601,6 +3811,22 @@ class JournalClient:
                 result.transactionId != request.transactionId
                 or result.bindingSha256 != request.bindingSha256
             )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_task_acceptance(self, request: TaskAcceptanceIntent) -> ReservedTaskAcceptance:
+        """Pin or recover one original provider task before accepting work."""
+        request = TaskAcceptanceIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != task_acceptance_transaction_id(
+            profile.authorityRef, request.acceptance
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedTaskAcceptance) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.acceptance.stable_binding() != request.requestBindingSha256
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
@@ -3828,6 +4054,7 @@ class JournalClient:
         | AllocationClaimTransactionState
         | AllocationObservationTransactionState
         | AllocationTaskTransactionState
+        | TaskAcceptanceTransactionState
     ):
         """Recover an existing receipt without repeating a business mutation."""
         result = self._rpc("transaction", transactionId=transaction_id)
@@ -3843,6 +4070,7 @@ class JournalClient:
                     AllocationClaimTransactionState,
                     AllocationObservationTransactionState,
                     AllocationTaskTransactionState,
+                    TaskAcceptanceTransactionState,
                 ),
             )
             or result.intentReceipt.transactionId != transaction_id

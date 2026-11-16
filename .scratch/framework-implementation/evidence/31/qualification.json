@@ -1507,5 +1507,248 @@
       "reasonForRepeat": "Five-case cohort captures passing stdout; repeat with -s retains exact measured control RPO/read-only RTO",
       "command": ".venv/bin/python -m pytest tests/integration/test_restore_disk_loss.py::test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage -v -s --tb=short --no-showlocals --junitxml=/tmp/31-task-lifecycle-disk-loss-metrics.xml"
     }
+  },
+  "firstProviderOwnedAcceptance": {
+    "status": "Owning policy-allowed acceptance: earlier six boundary cases, six final affected compatibility cases, final three optimized warm/cold/authority cases and schema50 disk-loss/native/static checks pass; no complete scope or restored work",
+    "date": "2026-11-16",
+    "base": "fcdf107",
+    "schemaRevision": "0050_recovery_work_accept",
+    "tableSet": "control-v50",
+    "acceptanceIds": [
+      "A01",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "red": {
+      "junit": "31-provider-acceptance-red.xml",
+      "seconds": 103.55,
+      "behavior": "Real disclosed provider acknowledges accepted waiting task but independent journal has no task acceptance"
+    },
+    "failedCandidates": [
+      {
+        "junit": "31-provider-acceptance-reader-red.xml",
+        "seconds": 118.29,
+        "reason": "Source creates and publishes acceptance; typed journal reader lacks work_tasks family allowance; corrected closed typed reader validation"
+      },
+      {
+        "junit": "31-provider-acceptance-cold-trust-red.xml",
+        "seconds": 121.26,
+        "reason": "Real source exit after intent then restart declines valid pending request403; cold outgoing trust cache is empty before pre-claim scope check. Fresh protected-client scope token is now checked outside SQL, keeping locked checks and authenticated claim"
+      },
+      {
+        "junit": "31-provider-acceptance-stale-install-catalog.xml",
+        "seconds": 1.64,
+        "reason": "Native new50 catalogue test ran against previously installed49 wheel before reinstall; reinstalled then pass"
+      },
+      {
+        "junit": "31-provider-acceptance-approval-deadline-red.xml",
+        "seconds": 201.69,
+        "passed": 3,
+        "failures": 1,
+        "reason": "Original15s legacy approval request expires under added unconditional token initialization; ServiceTokenClient always exchanges fresh. Warm trust now skips redundant initialization, retaining actual root-request fresh token and both locked scope checks; same unchanged deadline cohort rerunning"
+      }
+    ],
+    "firstGreen": {
+      "junit": "31-provider-acceptance-first-green.xml",
+      "passed": 1,
+      "seconds": 121.82,
+      "behavior": "Real acceptance/task, independent terminal, journal read/custodian restart/idempotent request and read-only full-prefix replay"
+    },
+    "nativeBeforeCorrection": {
+      "junit": "31-provider-acceptance-native-before-cold-trust.xml",
+      "passed": 239,
+      "skipped": 562,
+      "seconds": 206.72,
+      "note": "Before cold outgoing trust correction; not final candidate evidence"
+    },
+    "catalogue": {
+      "junit": "31-provider-acceptance-native-catalog.xml",
+      "passed": 1,
+      "seconds": 1.85
+    },
+    "runner": "run-provider-acceptance-linux.sh",
+    "buildLog": "31-provider-acceptance-build.log",
+    "buildCommands": {
+      "nativeFrozenReinstall": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxFrozenReinstall": ".venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxImageCommand": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "linuxToolchain": "source \"$HOME/mycelial-qualification/toolchain-env.sh\"; cd \"$HOME/mycelial-qualification/src/retention\""
+    },
+    "review": "../../reviews/31-provider-acceptance.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "limits": [
+      "Policy-allowed owning acceptance only; no combined owner-approval/task capture fallback",
+      "No provider lifecycle/session, negative-decision or complete child/accounting/delivery scope",
+      "No trusted capture baseline, epoch completion or positive restored fresh work",
+      "Actual custody outage, concurrent enrollment and concurrent exact source publication require further evidence",
+      "Local4vCPU/6GiB/32GiB Linux VM gives component compatibility only; no production OIDC/reference-host sandbox/workload/release qualification",
+      "No hosted GitHub Actions dispatched"
+    ],
+    "boundaries": {
+      "junit": "31-provider-acceptance-boundaries.xml",
+      "log": "31-provider-acceptance-boundaries.log",
+      "passed": 6,
+      "seconds": 669.39,
+      "cases": [
+        {
+          "name": "test_provider_acceptance_retains_original_task_before_acknowledgement[work_environment0]",
+          "seconds": 123.996
+        },
+        {
+          "name": "test_pending_acceptance_preserves_authority_checks_and_publication_barriers[pause_after_intent-work_environment0]",
+          "seconds": 111.869
+        },
+        {
+          "name": "test_pending_acceptance_preserves_authority_checks_and_publication_barriers[pause_before_terminal-work_environment1]",
+          "seconds": 114.262
+        },
+        {
+          "name": "test_source_exit_recovers_first_task_without_reaccepting_or_refunding[after_intent-work_environment0]",
+          "seconds": 113.715
+        },
+        {
+          "name": "test_source_exit_recovers_first_task_without_reaccepting_or_refunding[before_terminal-work_environment1]",
+          "seconds": 104.475
+        },
+        {
+          "name": "test_source_exit_recovers_first_task_without_reaccepting_or_refunding[after_terminal-work_environment2]",
+          "seconds": 99.728
+        }
+      ],
+      "behaviors": [
+        "Normal real provider task and immutable independent acceptance",
+        "Actual owner policy revocation after intent completes while paused, blocks acceptance and preserves unresolved intent",
+        "Real requester/task/owner read503 until task terminal publication; same task and spent allowance after release",
+        "Source death after intent recovers first independently reserved task on cold restart",
+        "Source death after acceptance SQL recovers the same original decision/TaskRef/clock without reaccepting",
+        "Source death after independent terminal preserves that receipt and source decision; custody/source restart and full read-only replay remain quarantined"
+      ],
+      "image": "sha256:091fbb95262b14280121bbab394f94117a4cc746261900cef5e8d6fb8ea5f39a",
+      "note": "Before warm-cache-only optimization; SQL/publication paths unchanged; final optimized warm/cold/authority trio also passes below"
+    },
+    "nativeBeforeWarmInitialization": {
+      "junit": "31-provider-acceptance-native-before-warm.xml",
+      "passed": 239,
+      "skipped": 562,
+      "seconds": 211.15,
+      "strictMypyFiles": 380,
+      "ruff": "passed",
+      "format": "passed",
+      "imports": "passed",
+      "contracts": "passed",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-provider-native-final.xml",
+      "permissions": "Localhost network permitted for native HTTPS/browser callbacks",
+      "additionalCommands": [
+        ".venv/bin/ruff check src tests tools",
+        ".venv/bin/ruff format --check src tests tools",
+        ".venv/bin/mypy",
+        ".venv/bin/python tools/check_imports.py",
+        ".venv/bin/python docs/contracts/v1/verify_spec.py",
+        "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+      ],
+      "lock": "passed",
+      "note": "Before cache-only initialization optimization; superseded by the recorded final native run"
+    },
+    "compatibility": {
+      "junit": "31-provider-acceptance-compatibility.xml",
+      "log": "31-provider-acceptance-compatibility.log",
+      "passed": 6,
+      "seconds": 362.35,
+      "cases": [
+        {
+          "name": "test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input",
+          "seconds": 88.609
+        },
+        {
+          "name": "test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work[False]",
+          "seconds": 39.323
+        },
+        {
+          "name": "test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work[True]",
+          "seconds": 42.038
+        },
+        {
+          "name": "test_receiving_owner_approval_reserves_pending_until_exact_single_grant",
+          "seconds": 34.074
+        },
+        {
+          "name": "test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task",
+          "seconds": 33.614
+        },
+        {
+          "name": "test_live_acceptance_is_independently_retained_without_releasing_held_work[retry-work_environment0]",
+          "seconds": 123.587
+        }
+      ],
+      "behavior": "Unchanged legacy15s acceptance/input/approval, lost-reply source restart and earlier captured root settlement all pass after avoiding redundant warm issuer exchange",
+      "image": "sha256:7fc97556f93a44aa54261e0529aa44d81165fd10e265871cc23fbf1a028b743a"
+    },
+    "native": {
+      "junit": "31-provider-acceptance-native-final.xml",
+      "passed": 239,
+      "skipped": 562,
+      "seconds": 177.77,
+      "strictMypyFiles": 380,
+      "ruff": "passed",
+      "format": "passed",
+      "imports": "passed",
+      "contracts": "passed",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-provider-native-warm-final.xml",
+      "permissions": "Localhost network permitted for native HTTPS/browser callbacks",
+      "additionalCommands": [
+        ".venv/bin/ruff check src tests tools",
+        ".venv/bin/ruff format --check src tests tools",
+        ".venv/bin/mypy",
+        ".venv/bin/python tools/check_imports.py",
+        ".venv/bin/python docs/contracts/v1/verify_spec.py",
+        "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+      ],
+      "lock": "passed",
+      "junitSuiteSeconds": 177.621
+    },
+    "image": "sha256:7fc97556f93a44aa54261e0529aa44d81165fd10e265871cc23fbf1a028b743a",
+    "warmFinal": {
+      "junit": "31-provider-acceptance-warm-final.xml",
+      "log": "31-provider-acceptance-warm-final.log",
+      "passed": 3,
+      "seconds": 284.48,
+      "image": "sha256:7fc97556f93a44aa54261e0529aa44d81165fd10e265871cc23fbf1a028b743a",
+      "cases": [
+        {
+          "name": "test_provider_acceptance_retains_original_task_before_acknowledgement[work_environment0]",
+          "seconds": 94.118
+        },
+        {
+          "name": "test_source_exit_recovers_first_task_without_reaccepting_or_refunding[after_intent-work_environment0]",
+          "seconds": 100.183
+        },
+        {
+          "name": "test_pending_acceptance_preserves_authority_checks_and_publication_barriers[pause_after_intent-work_environment0]",
+          "seconds": 89.205
+        }
+      ],
+      "behavior": "Final optimized candidate preserves normal captured acceptance, cold source first-task recovery and actual policy withdrawal after intent"
+    },
+    "diskLoss": {
+      "junit": "31-provider-acceptance-disk-loss.xml",
+      "log": "31-provider-acceptance-disk-loss.log",
+      "passed": 1,
+      "seconds": 14.78,
+      "image": "sha256:7fc97556f93a44aa54261e0529aa44d81165fd10e265871cc23fbf1a028b743a",
+      "measurements": {
+        "controlRpoSeconds": 1.485293,
+        "freshWorkEnabled": false,
+        "independentIntentSurvived": true,
+        "readOnlyRtoSeconds": 8.634877,
+        "referenceHostQualified": false,
+        "scope": "local-linux-component-only",
+        "sourceDatabaseVolumeDestroyed": true
+      },
+      "scope": "Current-schema isolated disk-loss control/read-only recovery; no full-work recovery deadline or restored fresh authority"
+    }
   }
 }

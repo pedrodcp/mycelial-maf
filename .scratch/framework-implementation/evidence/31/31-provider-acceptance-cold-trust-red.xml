@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="121.259" timestamp="2026-11-16T12:56:23.322243+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_provider_acceptance_postgres" name="test_source_exit_recovers_first_task_without_reaccepting_or_refunding[after_intent-work_environment0]" time="119.925"><failure message="AssertionError: {'decline': {'code': 'policy_denied'}, 'decision': 'declined', 'revision': 2, 'decidedAt': '2026-11-16T12:58:21.702552Z', 'requestId': '642abedd-4207-4c64-891f-64cb77c65ccc', 'updatedAt': '2026-11-16T12:58:21.702552Z', 'providerAgentId': '00000000-0000-4000-8000-000000000412', 'requesterAgentId': '00000000-0000-4000-8000-000000000402'}&#10;assert 'declined' == 'accepted'&#10;  &#10;  - accepted&#10;  + declined">tests/integration/test_recovery_provider_acceptance_postgres.py:176: in test_source_exit_recovers_first_task_without_reaccepting_or_refunding
+    assert decision["decision"] == "accepted", decision
+E   AssertionError: {'decline': {'code': 'policy_denied'}, 'decision': 'declined', 'revision': 2, 'decidedAt': '2026-11-16T12:58:21.702552Z', 'requestId': '642abedd-4207-4c64-891f-64cb77c65ccc', 'updatedAt': '2026-11-16T12:58:21.702552Z', 'providerAgentId': '00000000-0000-4000-8000-000000000412', 'requesterAgentId': '00000000-0000-4000-8000-000000000402'}
+E   assert 'declined' == 'accepted'
+E
+E     - accepted
+E     + declined</failure></testcase></testsuite></testsuites>

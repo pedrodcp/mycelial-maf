@@ -42,7 +42,7 @@ from tests.integration.test_disclosure_postgres import (
 )
 from tests.integration.test_goals_postgres import allocation_case as _allocation_case
 from tests.integration.test_live_authority import environment as _authority_environment
-from tools.authority_fixture import PEER_AUDIENCE
+from tools.authority_fixture import PEER_AUDIENCE, AuthorityFixture
 from tools.human_fixture import HUMAN_AUDIENCE
 from tools.identity_fixture import client_config, write_private
 from tools.recovery_journal_fixture import RecoveryJournalFixture
@@ -377,6 +377,38 @@ class WorkEnvironment:
     acceptance_seconds: int = 15
     candidate_limit: int = 3
     recovery_journal: RecoveryJournalFixture | None = None
+    provider_journal: RecoveryJournalFixture | None = None
+
+
+def capture_work_service(
+    request: pytest.FixtureRequest,
+    fixture: AuthorityFixture,
+    settings: ServiceSettings,
+    scopes: list[str],
+) -> RecoveryJournalFixture:
+    """Register one actual service UID and release only its mounted custody after teardown."""
+    journal = RecoveryJournalFixture.start(authority_id=settings.instance_id)
+
+    def close_capture() -> None:
+        try:
+            for container in tuple(fixture.containers):
+                mounts = json.loads(
+                    fixture.docker("inspect", "--format", "{{json .Mounts}}", container)
+                )
+                if any(mount.get("Name") == journal.volumes[3] for mount in mounts):
+                    fixture.docker("rm", "--force", "--volumes", container)
+                    fixture.containers.remove(container)
+        finally:
+            journal.close()
+
+    request.addfinalizer(close_capture)
+    registry = journal.read_registry()
+    registry["registryRevision"] = 2
+    for producer in registry["authorities"][0]["sources"]:
+        producer["scopes"] = scopes
+    journal.replace_registry(registry)
+    journal.start_custodian()
+    return journal
 
 
 @pytest.fixture
@@ -561,35 +593,23 @@ def work_environment(
         }
     )
     if isinstance(configuration, dict) and configuration.get("capture_root"):
-        journal = RecoveryJournalFixture.start(authority_id=root_settings.instance_id)
-
-        def close_capture() -> None:
-            # This fixture's root service is the only service mounting this
-            # producer volume. Remove it before releasing named custody volumes,
-            # including after an interrupted optional service setup.
-            try:
-                for container in tuple(fixture.containers):
-                    mounts = json.loads(
-                        fixture.docker("inspect", "--format", "{{json .Mounts}}", container)
-                    )
-                    if any(mount.get("Name") == journal.volumes[3] for mount in mounts):
-                        fixture.docker("rm", "--force", "--volumes", container)
-                        fixture.containers.remove(container)
-            finally:
-                journal.close()
-
-        request.addfinalizer(close_capture)
-        registry = journal.read_registry()
-        registry["registryRevision"] = 2
-        for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["accounting", "fencing"]
-        journal.replace_registry(registry)
-        journal.start_custodian()
+        journal = capture_work_service(request, fixture, root_settings, ["accounting", "fencing"])
+    provider_journal = None
+    if isinstance(configuration, dict) and configuration.get("capture_provider"):
+        provider_journal = capture_work_service(request, fixture, settings, ["child", "fencing"])
     fixture.docker("stop", "--time", "1", base.service_container)
     base.service_container = start_service(
         fixture, root_settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
     )
-    container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+    container = start_service(
+        fixture,
+        settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=provider_journal,
+        work_acceptance_fault=configuration.get("provider_acceptance_fault")
+        if isinstance(configuration, dict)
+        else None,
+    )
     policies = PolicyClient(
         settings.control_origin, UUID(settings.instance_id), owner, tls=fixture.tls
     )
@@ -750,6 +770,7 @@ def work_environment(
             acceptance_seconds,
             candidate_limit,
             journal,
+            provider_journal,
         )
     finally:
         if long_goal is not None:

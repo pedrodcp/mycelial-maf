@@ -12,7 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFault
 
-SCHEMA_REVISION = "0049_recovery_allocation_task"
+SCHEMA_REVISION = "0050_recovery_work_accept"
 
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:

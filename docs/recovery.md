@@ -363,3 +363,23 @@ worker sessions or the authoritative effect adapter. Legacy/missing prerequisite
 remain unavailable. Schema49 classifies the bounded immutable source relays as
 excluded progress; it does not add them to control archives or declare a complete
 accounting scope.
+
+
+A provider configured with a journal can now independently capture its first
+policy-allowed acceptance. Custody pins one original server task ID and exact
+request, terms, allocation-claim, policy and limit bindings before SQL. Admission
+then repeats the online claim/disclosure and final authority checks; the actual
+acceptance, task and immutable relay commit together. Signed terminal publication
+precedes request/task acknowledgement, task input or continuation/worker use, and
+owner task/result reads. A bounded publisher retries source progress without
+accepting again or changing the original clocks. Cold restart establishes outgoing
+token trust through the protected client before the existing locked scope check.
+
+The new provider enrollment is permanent and actual-database bound. Missing or
+substituted profiles, absent capture for a legacy task and pending/malformed
+publication deny fresh use. Required stopping/expiry runs independently of the
+fresh-use gate. Schema 50 classifies enrollment/relays as excluded source progress.
+Combined approval consumption/acceptance is explicitly unavailable in this first
+family; provider lifecycle/session, negative-decision, complete child capture and
+positive restored work remain pending. A retained acceptance is not a complete
+execution, stopping or external-effect ledger.

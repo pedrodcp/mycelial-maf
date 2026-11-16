@@ -9,7 +9,7 @@ from uuid import UUID
 
 from sqlalchemy import Connection, text
 
-from mycelial.identity.models import VerifiedTrust
+from mycelial.identity.models import IdentityUnavailable, VerifiedTrust
 from mycelial.services.agent_configuration import load_agent_profile
 from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.settings import ServiceFault
@@ -91,6 +91,24 @@ class PeerAuthorityClients:
                 trust.proof_thumbprint,
                 assertion=self.session.assertion_key.thumbprint(),
             )
+
+    def prepare_scope(self, scope: str) -> None:
+        """Initialize outgoing token trust outside the caller's SQL transaction.
+
+        A restarted service has no cached token trust. Its retained request must
+        still pass the ordinary local scope/revocation check, rather than being
+        declined merely because no earlier outgoing request warmed this process.
+        Warm callers retain the locked check and the actual request's fresh token
+        exchange; another exchange here would add no authority evidence.
+        """
+        with self._lock:
+            if self._trust:
+                return
+        try:
+            token = self.session.fetch_token(scope)
+        except IdentityUnavailable:
+            raise ServiceFault("temporarily_unavailable") from None
+        self.check_token(token.value)
 
     def require_scope(self, connection: Connection, scope: str) -> None:
         """Fence a concrete outgoing operation against the local current maximum grant."""

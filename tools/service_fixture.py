@@ -25,6 +25,7 @@ from tools.identity_fixture import available_port, pinned_image, write_private
 
 if TYPE_CHECKING:
     from tools.recovery_journal_fixture import RecoveryJournalFixture
+    from tools.recovery_work_fixture import WorkAcceptanceFault
 
 _COPY_CAPTURE_CONFIG = """
 import os
@@ -427,6 +428,7 @@ def start_service(
     image: str,
     *,
     recovery_journal: RecoveryJournalFixture | None = None,
+    work_acceptance_fault: WorkAcceptanceFault | None = None,
 ) -> str:
     """Launch one hardened service with only its own read-only secrets/configuration."""
     import json
@@ -551,6 +553,14 @@ def start_service(
         # of separately bounded agent and worker containers. Keep room for each
         # process and staged content; the worker's own limits still apply.
         memory, cpus, scratch = "768m", "2", "64m"
+    entrypoint: list[str] = []
+    command = ["serve", "--config", "/service/service.toml"]
+    if work_acceptance_fault is not None:
+        if recovery_journal is None:
+            raise ValueError("acceptance_fixture_requires_registered_source")
+        from tools.recovery_work_fixture import acceptance_fault_command
+
+        entrypoint, command = acceptance_fault_command(work_acceptance_fault)
     fixture.docker(
         *(["run", "--detach"] if recovery_journal is None else ["create"]),
         "--name",
@@ -582,10 +592,9 @@ def start_service(
         "max-file=3",
         *service_mounts,
         *journal_mounts,
+        *entrypoint,
         image,
-        "serve",
-        "--config",
-        "/service/service.toml",
+        *command,
     )
     if recovery_journal is not None:
         # Provision only this service's private configuration for its registered
