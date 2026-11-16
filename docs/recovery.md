@@ -309,3 +309,10 @@ First-file manifest and stream access also authenticate the saved receipt pair
 and validate retained availability completion against the pinned copy plan and
 intent. Invalid local progress cannot allocate a stream or expose the file, and
 required local expiry remains independent of custody availability.
+
+
+Broker claim publication guards authenticate both retained receipt signatures and
+the exact claim/action transaction before execution-call acknowledgement or
+dependent use. Outcome capture also authenticates its prerequisite claim before
+using that terminal's record hash. An unsigned local marker grants no new send,
+consumption or acknowledgement; uncertain read-only inspection remains separate.

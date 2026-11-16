@@ -40,6 +40,7 @@ from mycelial.services.recovery_journal import (
     action_claim_transaction_id,
     action_observation_transaction_id,
     protected_json,
+    verify_append_receipt,
 )
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -111,18 +112,65 @@ def require_action_profile(store: ControlStore, connection: Connection) -> bool:
     return enrolled
 
 
-def require_action_publication(store: ControlStore, connection: Connection, action: UUID) -> None:
-    """Deny claim/receipt acknowledgement and sending with pending terminal custody."""
-    enrolled = require_action_profile(store, connection)
-    captured = connection.execute(
+def _published_claim(
+    store: ControlStore, connection: Connection, action: UUID
+) -> AppendReceipt | None:
+    """Authenticate a saved claim pair before acknowledgement or dependent use.
+
+    Local progress is not independent custody. This verifies retained evidence
+    only; it does not repeat the claim, consume a grant or send an operation.
+    """
+    row = connection.execute(
         text(
-            "SELECT terminal_receipt IS NOT NULL FROM control.recovery_action_claims "
+            "SELECT capsule,intent_receipt,terminal_receipt FROM control.recovery_action_claims "
             "WHERE action_id=:id"
         ),
         {"id": action},
-    ).scalar_one_or_none()
-    if captured is False:
+    ).one_or_none()
+    if row is None:
+        return None
+    profile = _profile(store, connection).value
+    try:
+        capsule = _CAPSULE.validate_python(row.capsule)
+        intent = AppendReceipt.model_validate(row.intent_receipt)
+        terminal = (
+            AppendReceipt.model_validate(row.terminal_receipt)
+            if row.terminal_receipt is not None
+            else None
+        )
+    except ValueError, TypeError, ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+    verify_append_receipt(profile, intent)
+    if terminal is None:
         raise ServiceFault("journal_capture_pending")
+    verify_append_receipt(profile, terminal)
+    if (
+        capsule.actionId != str(action)
+        or capsule.intentHash != "0" * 64
+        or intent.phase != "intent"
+        or intent.bindingSha256 != capsule.transition_binding()
+        or intent.transactionId
+        != action_claim_transaction_id(
+            profile.authorityRef,
+            profile.streamId,
+            profile.epoch,
+            profile.serviceId,
+            profile.keyId,
+            str(action),
+        )
+        or terminal.phase != "commit"
+        or terminal.transactionId != intent.transactionId
+        or terminal.bindingSha256 != intent.bindingSha256
+        or terminal.sequence <= intent.sequence
+    ):
+        raise ServiceFault("journal_capture_pending")
+    return terminal
+
+
+def require_action_publication(store: ControlStore, connection: Connection, action: UUID) -> None:
+    """Deny claim/receipt acknowledgement and sending with pending terminal custody."""
+    enrolled = require_action_profile(store, connection)
+    captured = _published_claim(store, connection, action)
     if (
         captured is None
         and enrolled
@@ -498,6 +546,9 @@ class ActionObservationCapture:
 
     def _claim(self, connection: Connection, action: UUID) -> AppendReceipt:
         """Revalidate the original committed claim, including any consumed grant."""
+        receipt = _published_claim(self.store, connection, action)
+        if receipt is None:
+            raise ServiceFault("action_capture_unavailable", 409)
         saved = connection.execute(
             text(
                 "SELECT capsule,intent_receipt,terminal_receipt "
@@ -513,12 +564,6 @@ class ActionObservationCapture:
             AppendReceipt.model_validate(saved.intent_receipt),
         )
         ActionClaimCapture(self.broker)._assert_committed(connection, prepared)
-        receipt = AppendReceipt.model_validate(saved.terminal_receipt)
-        if receipt.phase != "commit" or (
-            receipt.transactionId != prepared.intent.transactionId
-            or receipt.bindingSha256 != prepared.intent.bindingSha256
-        ):
-            raise ServiceFault("journal_capture_pending")
         return receipt
 
     def _plan(

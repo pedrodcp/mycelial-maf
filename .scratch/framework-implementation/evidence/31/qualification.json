@@ -1030,5 +1030,49 @@
       "No complete source scope/baseline/positive restored work/live reconciliation",
       "No production OIDC/encrypted-volume/power-loss/reference-host workload/release qualification"
     ]
+  },
+  "actionClaimRetainedReceipts": {
+    "status": "Malformed-marker claim acknowledgement denied; valid policy/approved claims pass; no complete action scope",
+    "base": "8625eca",
+    "date": "2026-11-16",
+    "red": {
+      "junit": "31-action-claim-receipt-red.xml",
+      "seconds": 74.07,
+      "behavior": "Exact execute retry acknowledges uncertain claim using unsigned local marker while independent claim pending; no HTTPS effect occurred or repeated"
+    },
+    "green": {
+      "junit": "31-action-claim-receipt-green.xml",
+      "passed": 1,
+      "seconds": 74.45,
+      "runner": "run-action-claim-receipt-linux.sh"
+    },
+    "compatibility": {
+      "junit": "31-action-claim-receipt-compatibility.xml",
+      "passed": 2,
+      "seconds": 136.53,
+      "runner": "run-action-claim-receipt-compatibility-linux.sh",
+      "cases": [
+        "policy allowed actual destination boundary",
+        "owner-approved consumption and destination boundary"
+      ]
+    },
+    "correction": "Shared typed retained claim authentication verifies both signatures, deterministic transaction and capsule/action/phase/pair/sequence binding before ACK/dependent use and observation prerequisite hash",
+    "review": "../../reviews/31-action-claim-receipts.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 370,
+      "imports": "passed",
+      "contracts": "passed"
+    },
+    "limits": [
+      "Acknowledgement red only; no claim of an unrecorded or repeated external effect",
+      "Other outcome/publication families, complete capture/baseline/live reconciliation/final drill still pending",
+      "Approved compatibility harness context; no production worker/workload/release qualification"
+    ]
   }
 }
