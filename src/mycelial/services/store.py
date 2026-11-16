@@ -509,6 +509,9 @@ class ControlStore:
                     ).scalar_one_or_none()
                     if state != "approved":
                         raise ServiceFault("forbidden", 403)
+                    from mycelial.services.recovery_membership import require_membership_publication
+
+                    require_membership_publication(self, connection, principal.agent_id)
                 return principal
             administrator = connection.execute(
                 text("SELECT administrator_id FROM control.network_authority")

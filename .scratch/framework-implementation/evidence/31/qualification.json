@@ -740,5 +740,81 @@
       "Trusted protected SDK identity seam; no production OIDC/encrypted-volume/reference-host workload qualification",
       "No source coverage, baseline or fresh restored work"
     ]
+  },
+  "networkMembershipChanges": {
+    "status": "Four installed cases and affected legacy compatibility pass; no revocation-scope completeness",
+    "base": "e6c9f84",
+    "date": "2026-11-16",
+    "schema": "0048_recovery_membership",
+    "tableSet": "control-v48",
+    "red": {
+      "junit": "31-membership-capture-red.xml",
+      "seconds": 12.75,
+      "behavior": "Acknowledged suspension lacks independent evidence"
+    },
+    "firstGreen": {
+      "junit": "31-membership-first-green.xml",
+      "passed": 1,
+      "seconds": 14.06
+    },
+    "historicalReplayRed": {
+      "junit": "31-membership-replay-red.xml",
+      "seconds": 24.5,
+      "behavior": "Actual runtime SQL reuses old published approval after suspension"
+    },
+    "invalidMarkerRed": {
+      "junit": "31-membership-marker-red.xml",
+      "seconds": 13.62,
+      "behavior": "Invalid source-local terminal signature accepted by live membership status; independent custody untouched"
+    },
+    "correctedCohort": {
+      "junit": "31-membership-characterization.xml",
+      "passed": 4,
+      "seconds": 92.45,
+      "runner": "run-membership-capture-green-linux.sh"
+    },
+    "earlierCandidates": [
+      "31-membership-first-error.xml",
+      "31-membership-entity-guard-error.xml",
+      "31-membership-reader-guard-error.xml",
+      "31-membership-faults-initial.xml",
+      "31-membership-faults-corrected.xml",
+      "31-membership-replay-green.xml"
+    ],
+    "legacyCompatibility": {
+      "junit": "31-membership-compatibility-initial.xml",
+      "passed": 6,
+      "failed": 1,
+      "seconds": 301.31,
+      "failure": "Native CLI invocation omitted documented D-Bus/Secret Service setup; separately corrected rerun passes",
+      "targetedRerun": {
+        "junit": "31-membership-cli-compatibility.xml",
+        "passed": 1,
+        "seconds": 74.56,
+        "runner": "run-membership-cli-compatibility-linux.sh"
+      }
+    },
+    "native": {
+      "catalogue": "31-membership-native-final.xml",
+      "cataloguePassed": 1,
+      "catalogueSeconds": 1.42,
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 369,
+      "imports": "passed",
+      "contracts": "passed"
+    },
+    "review": "../../reviews/31-membership-slice.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0,
+      "optionalStandardsHeuristics": 1
+    },
+    "limits": [
+      "No source scope coverage, fenced baseline, latest-state reconciliation or fresh restored work",
+      "No production OIDC claim from protected membership SDK seam",
+      "All other missing families remain pending; inspect source inventory",
+      "Local Linux component qualification only; no reference-host workload/release gate"
+    ]
   }
 }

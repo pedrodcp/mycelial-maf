@@ -35,7 +35,7 @@ from mycelial.services.restore_journal import read_restore_evidence
 from mycelial.services.settings import ServiceFault
 try:
     evidence=read_restore_evidence(Path('/reader/profile.json'),
-        AuthorityRef(kind='agent',id=sys.argv[1]))
+        AuthorityRef(kind=sys.argv[2],id=sys.argv[1]))
     print(json.dumps({'records':[record.model_dump(mode='json') for record in evidence.records],
         'checkpoint':evidence.checkpoint.model_dump(mode='json')}))
 except ServiceFault as error:
@@ -56,6 +56,7 @@ def read_restore_prefix(journal: RecoveryJournalFixture) -> dict[str, Any]:
         "-c",
         _RESTORE_PREFIX,
         journal.authority_id,
+        journal.authority_kind,
         check=False,
     )
     if result.returncode not in {0, 7} or len(result.stdout.encode()) > 1048576:

@@ -252,6 +252,7 @@ class EntityRef(JournalModel):
     family: Literal[
         "coordinator",
         "identity_revocations",
+        "memberships",
         "registered_content",
         "goals",
         "request_allocations",
@@ -282,7 +283,11 @@ class IntentRequest(JournalModel):
             "deletion": "registered_content",
             "action": "broker_actions",
         }[self.scopes[0]]
-        if self.scopes[0] in {"deletion", "action"} and len(self.entities) != 1:
+        if self.scopes == ["revocation"] and self.entities[0].family == "memberships":
+            family = "memberships"
+        if (self.scopes[0] in {"deletion", "action"} or family == "memberships") and (
+            len(self.entities) != 1
+        ):
             raise ValueError("journal_single_entity_required")
         if any(entity.family != family for entity in self.entities):
             raise ValueError("journal_scope_family_mismatch")
@@ -331,6 +336,111 @@ class IdentityRevokedCapsule(JournalModel):
     def transition_binding(self) -> str:
         """Hash the exact public denial independently of its intent transport link."""
         return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+MembershipState = Literal["requested", "approved", "suspended", "removed"]
+
+
+class MembershipChangePlan(JournalModel):
+    """Reserve exact network-owned membership before-state and one permitted CAS change."""
+
+    kind: Literal["membership_changed"]
+    intentHash: Digest
+    agentId: Uuid
+    ownerId: Uuid
+    memberPrincipalId: Uuid
+    actorPrincipalId: Uuid
+    commandId: Uuid
+    commandBodySha256: Digest
+    ledgerBindingSha256: Digest
+    beforeRevision: PositiveInt
+    afterRevision: PositiveInt
+    beforeState: MembershipState
+    afterState: Literal["approved", "suspended", "removed"]
+    beforeRecordSha256: Digest
+    beforeChangedAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Permit one original revision increment and only the owned membership lifecycle."""
+        transitions = {
+            "requested": {"approved", "removed"},
+            "approved": {"suspended", "removed"},
+            "suspended": {"approved", "removed"},
+            "removed": set(),
+        }
+        if (
+            self.afterRevision != self.beforeRevision + 1
+            or self.afterState not in transitions[self.beforeState]
+        ):
+            raise ValueError("journal_invalid_membership_change")
+        _utc_instant(self.beforeChangedAt)
+        return self
+
+    def transition_binding(self) -> str:
+        """Seal every known identity, command, before-state and target before source SQL."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class MembershipChangedCapsule(MembershipChangePlan):
+    """Retain actual membership SQL after-state, never a token or private reason."""
+
+    changedAt: str = Field(min_length=20, max_length=40)
+    afterRecordSha256: Digest
+    eventId: Uuid
+    eventBodySha256: Digest
+
+    @model_validator(mode="after")
+    def valid_clock(self) -> Self:
+        """Reject a source clock regression without renewing membership authority."""
+        if _utc_instant(self.changedAt) < _utc_instant(self.beforeChangedAt):
+            raise ValueError("journal_invalid_membership_clock")
+        return self
+
+    def transition_binding(self) -> str:
+        """Join the reservation; the full signed terminal also binds actual SQL observations."""
+        return hashlib.sha256(
+            canonical(
+                self.model_dump(
+                    exclude={
+                        "intentHash",
+                        "changedAt",
+                        "afterRecordSha256",
+                        "eventId",
+                        "eventBodySha256",
+                    }
+                )
+            )
+        ).hexdigest()
+
+
+def membership_change_transaction_id(
+    authority: AuthorityRef,
+    stream: str,
+    epoch: int,
+    service: str,
+    key: str,
+    actor: str,
+    command: str,
+) -> str:
+    """Keep one stable command identity within its actual registered network source epoch."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-membership-change-v1",
+                    authority.model_dump(),
+                    stream,
+                    epoch,
+                    service,
+                    key,
+                    actor,
+                    command,
+                ]
+            ).decode("utf-8"),
+        )
+    )
 
 
 class ActionClaimedCapsule(JournalModel):
@@ -1171,6 +1281,7 @@ class RetentionFloorIntentRequest(JournalModel):
 TransitionCapsule = (
     FenceCapsule
     | IdentityRevokedCapsule
+    | MembershipChangedCapsule
     | ActionClaimedCapsule
     | ApprovedActionClaimedCapsule
     | ActionObservedCapsule
@@ -1185,6 +1296,7 @@ TransitionCapsule = (
 CAPSULE_SCOPES = {
     "coordinator_fenced": ("fencing", "coordinator"),
     "identity_revoked": ("revocation", "identity_revocations"),
+    "membership_changed": ("revocation", "memberships"),
     "action_claimed": ("action", "broker_actions"),
     "approved_action_claimed": ("action", "broker_actions"),
     "action_observed": ("action", "broker_actions"),
@@ -1778,6 +1890,7 @@ class AllocationClaimIntent(JournalModel):
 CAPSULE_TYPES = (
     FenceCapsule,
     IdentityRevokedCapsule,
+    MembershipChangedCapsule,
     ActionClaimedCapsule,
     ApprovedActionClaimedCapsule,
     ActionObservedCapsule,
@@ -1937,6 +2050,24 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
+            if isinstance(self.data, MembershipChangedCapsule):
+                if (
+                    self.authorityRef.kind != "network"
+                    or self.entities != [EntityRef(family="memberships", id=self.data.agentId)]
+                    or self.producerServiceId is None
+                    or self.producerKeyId is None
+                    or self.transactionId
+                    != membership_change_transaction_id(
+                        self.authorityRef,
+                        self.streamId,
+                        self.epoch,
+                        self.producerServiceId,
+                        self.producerKeyId,
+                        self.data.actorPrincipalId,
+                        self.data.commandId,
+                    )
+                ):
+                    raise ValueError("journal_invalid_membership_transaction")
             if isinstance(
                 self.data,
                 (ActionClaimedCapsule, ApprovedActionClaimedCapsule, ActionObservedCapsule),
@@ -2903,7 +3034,8 @@ def _registered_key(keys: list[KeyRegistration], identifier: str) -> KeyRegistra
     return key
 
 
-def _receipt(profile: ClientProfile, receipt: AppendReceipt) -> None:
+def verify_append_receipt(profile: ClientProfile, receipt: AppendReceipt) -> None:
+    """Authenticate fresh or retained custody receipts against protected profile keys."""
     if (
         receipt.authorityRef != profile.authorityRef
         or receipt.streamId != profile.streamId
@@ -2950,16 +3082,19 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
         elif isinstance(record.data, CAPSULE_TYPES):
             if record.data.transition_binding() != record.bindingSha256:
                 raise ServiceFault("journal_identity_mismatch", 403)
-        if record.phase != "epoch_open" and (
-            not record.entities
-            or any(
-                entity.family
-                not in {"registered_content", "goals", "request_allocations", "broker_actions"}
-                and entity.id != profile.authorityRef.id
-                for entity in record.entities
-            )
-        ):
-            raise ServiceFault("journal_identity_mismatch", 403)
+        if record.phase != "epoch_open":
+            if not record.entities:
+                raise ServiceFault("journal_identity_mismatch", 403)
+            for entity in record.entities:
+                if entity.family == "memberships":
+                    if profile.authorityRef.kind != "network":
+                        raise ServiceFault("journal_identity_mismatch", 403)
+                elif (
+                    entity.family
+                    not in {"registered_content", "goals", "request_allocations", "broker_actions"}
+                    and entity.id != profile.authorityRef.id
+                ):
+                    raise ServiceFault("journal_identity_mismatch", 403)
 
 
 def verify_checkpoint(
@@ -3167,7 +3302,7 @@ class JournalClient:
                 raise ServiceFault(response.error, status)
             result = response.result
             if isinstance(result, AppendReceipt):
-                _receipt(profile, result)
+                verify_append_receipt(profile, result)
             elif isinstance(
                 result,
                 (
@@ -3180,9 +3315,9 @@ class JournalClient:
                     AllocationObservationTransactionState,
                 ),
             ):
-                _receipt(profile, result.intentReceipt)
+                verify_append_receipt(profile, result.intentReceipt)
                 if result.terminalReceipt is not None:
-                    _receipt(profile, result.terminalReceipt)
+                    verify_append_receipt(profile, result.terminalReceipt)
             elif isinstance(
                 result,
                 (
@@ -3194,7 +3329,7 @@ class JournalClient:
                     ReservedAllocationObservation,
                 ),
             ):
-                _receipt(profile, result.intentReceipt)
+                verify_append_receipt(profile, result.intentReceipt)
             elif isinstance(result, JournalCheckpoint):
                 if not isinstance(request, RpcRequest):
                     raise ServiceFault("journal_identity_mismatch", 403)

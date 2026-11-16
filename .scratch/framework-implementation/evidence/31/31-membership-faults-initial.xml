@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="59.373" timestamp="2026-11-16T09:04:08.957418+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_membership_postgres" name="test_membership_suspension_has_independent_evidence_before_acknowledgement" time="13.878" /><testcase classname="tests.integration.test_recovery_membership_postgres" name="test_pending_approval_denies_fresh_use_and_retries_exact_revision[outage]" time="14.910"><failure message="RuntimeError: recovery_journal_fixture_command_failed">tests/integration/test_recovery_membership_postgres.py:252: in test_pending_approval_denies_fresh_use_and_retries_exact_revision
+    journal.restart_custodian()
+tools/recovery_journal_fixture.py:473: in restart_custodian
+    self.stop_custodian()
+tools/recovery_journal_fixture.py:401: in stop_custodian
+    self._run(
+tools/recovery_journal_fixture.py:121: in _run
+    raise RuntimeError("recovery_journal_fixture_command_failed")
+E   RuntimeError: recovery_journal_fixture_command_failed</failure></testcase><testcase classname="tests.integration.test_recovery_membership_postgres" name="test_pending_approval_denies_fresh_use_and_retries_exact_revision[lost-marker]" time="30.117" /></testsuite></testsuites>

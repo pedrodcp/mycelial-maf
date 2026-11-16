@@ -5,7 +5,7 @@ Status: ready-for-agent
 Blocked by: 30
 Milestone: M5
 Execution: In implementation on codex/31-restore-continuation from develop 21f93ad; original worktree preserved.
-Updated: 2026-11-13
+Updated: 2026-11-16
 
 **What to build:** An operator restores verified control records into isolated read-only service and enables only work whose current authority, accounting and effects can be reconciled.
 
@@ -36,6 +36,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
 ## Comments
+
+- 2026-11-16: First network membership management capture adds independent pre-SQL intent, atomic membership/command/event relay and terminal-before-ack/current-approved-use barriers (schema48). Genuine missing-evidence red 12.75s; first green 14.06s. Real daemon loss, source exit and concurrent exact retries preserve revisions; private reasons remain excluded. Spec review finds runtime SQL historical approval reuse (actual-role red 24.50s), corrected with forward lifecycle, fixed identity/scalar-record checks and OLD-bound relay. Second Spec review finds unverified local receipt signatures (red 13.62s); shared protected-key verification now authenticates retained intent and terminal. All four corrected installed cases pass 92.45s; fresh Standards/Spec report zero actionable defects, with one optional lifecycle-map duplication heuristic. Legacy network/reader compatibility has 6 passes and a native CLI credential-store failure from an invocation missing documented D-Bus/Secret Service setup; targeted rerun with fresh native Secret Service passes (1 case, 74.56s). Native Ruff/format/strict mypy 369 files/import/contract checks pass, frozen catalogue 1.42s. No revocation completeness, baseline or restored fresh work is claimed. Full ticket and PR to develop remain pending; do not merge/start 32.
 
 - 2026-11-13: Characterized unchanged first-available-file expiry through the existing generic deletion protocol; no production code/schema/type change was needed. The initial test wrongly demanded a file-specific event (28.49s); both reviewers rejected that expectation, and its output is retained as an assumption failure rather than a product red. Corrected signed hash/clock/ancestry binding to first file plan/availability and separate filesystem/SQL observations pass 31.62s. Normal, real read-only volume and SIGSTOP custody cases pass together (3 cases, 112.14s). Actual source death after unlink/fsync before proof SQL commit preserves the reservation until real retry finalization (1 case, 35.30s). Source-inspected unconditional retry fsync is not isolated fsync-I/O/power-loss qualification. Both fresh reviewers report zero actionable defects; Ruff/format/strict mypy pass 364 files. No complete deletion family, baseline or restored fresh work is claimed.
 

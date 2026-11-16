@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="11.238" timestamp="2026-11-16T08:49:49.160741+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_membership_postgres" name="test_membership_suspension_has_independent_evidence_before_acknowledgement" time="10.685"><failure message="KeyError: 'state'">tests/integration/test_recovery_membership_postgres.py:96: in test_membership_suspension_has_independent_evidence_before_acknowledgement
+    assert suspended["state"] == "suspended"
+           ^^^^^^^^^^^^^^^^^^
+E   KeyError: 'state'</failure></testcase></testsuite></testsuites>

@@ -99,6 +99,7 @@ class RecoveryJournalFixture:
     reader_service_id: str
     total_bytes: int = 16777216
     volumes: list[str] = field(default_factory=list)
+    authority_kind: Literal["agent", "network", "identity"] = "agent"
 
     def _run(
         self,
@@ -122,9 +123,15 @@ class RecoveryJournalFixture:
 
     @classmethod
     def start(
-        cls, *, total_bytes: int = 16777216, authority_id: str | None = None
+        cls,
+        *,
+        total_bytes: int = 16777216,
+        authority_id: str | None = None,
+        authority_kind: Literal["agent", "network", "identity"] = "agent",
     ) -> RecoveryJournalFixture:
         """Provision independent volumes/UIDs without importing missing journal modules."""
+        if authority_kind not in {"agent", "network", "identity"}:
+            raise RuntimeError("journal_fixture_invalid_authority")
         if authority_id is not None:
             try:
                 parsed = UUID(authority_id)
@@ -145,6 +152,7 @@ class RecoveryJournalFixture:
             str(uuid4()),
             str(uuid4()),
             total_bytes=total_bytes,
+            authority_kind=authority_kind,
         )
         mounts: list[str] = []
         try:
@@ -245,7 +253,7 @@ class RecoveryJournalFixture:
             "publicKey": public["checkpoint"],
             "state": "active",
         }
-        authority = {"kind": "agent", "id": self.authority_id}
+        authority = {"kind": self.authority_kind, "id": self.authority_id}
         sources = [
             {
                 "serviceId": service,
