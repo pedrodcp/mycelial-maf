@@ -47,6 +47,18 @@ try:
         result=RetentionStore(store).poll()
     elif operation=='publish':
         result=RetentionStore(store).publish_recovery()
+    elif operation=='corruptPublicationMarker':
+        from sqlalchemy import text
+        # Alter only source-local progress using the source runtime role. The
+        # independent pending file plan and its signatures stay unchanged.
+        with pools.ordinary.begin() as connection:
+            connection.execute(text(
+                "UPDATE control.recovery_file_collection_outbox SET terminal_receipt="
+                "intent_receipt || jsonb_build_object('phase','commit',"
+                "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+                "WHERE content_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
+                {'id':value['contentId']})
+        result={'corrupted':True}
     elif operation=='status':
         result=RetentionStore(store).status(identity)
     else:

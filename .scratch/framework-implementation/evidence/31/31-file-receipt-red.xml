@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="17.459" timestamp="2026-11-16T10:07:31.285433+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_file_collection_postgres" name="test_available_file_survives_custody_outage_and_publishes_retained_completion[invalid-marker]" time="16.457"><failure message="AssertionError: ('unsigned local progress permitted file use', 'read', {'complete': True, 'sizeBytes': 60416, 'contentSha256': 'e0659ce9ade019240d279cd7566b45f49ea41d8e298a57c29f3a63c82667a4ad', 'readable': True})&#10;assert {'complete': ...adable': True} == {'error': 'jo...'status': 403}&#10;  &#10;  Left contains 4 more items:&#10;  {'complete': True,&#10;   'contentSha256': 'e0659ce9ade019240d279cd7566b45f49ea41d8e298a57c29f3a63c82667a4ad',&#10;   'readable': True,&#10;   'sizeBytes': 60416}&#10;[+3 more lines; full report in element text]">tests/integration/test_recovery_file_collection_postgres.py:544: in test_available_file_survives_custody_outage_and_publishes_retained_completion
+    assert denied == {"error": "journal_identity_mismatch", "status": 403}, (
+E   AssertionError: ('unsigned local progress permitted file use', 'read', {'complete': True, 'sizeBytes': 60416, 'contentSha256': 'e0659ce9ade019240d279cd7566b45f49ea41d8e298a57c29f3a63c82667a4ad', 'readable': True})
+E   assert {'complete': ...adable': True} == {'error': 'jo...'status': 403}
+E
+E     Left contains 4 more items:
+E     {'complete': True,
+E      'contentSha256': 'e0659ce9ade019240d279cd7566b45f49ea41d8e298a57c29f3a63c82667a4ad',
+E      'readable': True,
+E      'sizeBytes': 60416}
+E     Right contains 2 more items:...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>
