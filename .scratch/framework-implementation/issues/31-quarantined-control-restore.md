@@ -15,7 +15,7 @@ Updated: 2026-11-16
 - [ ] Apply independently retained current deletion/revocation/fencing records, expire restored authority and revoke old sessions/coordinator claims before considering fresh work.
 - [ ] Missing latest usage/action/child ledgers or deletion history quarantines affected state; payload loss stays explicit and missing records never prove non-execution.
 - [ ] Requery live identity/membership and reconcile supervisor, allocations, child tasks and external effects before enabling proven-safe operations; unknown effects retain reservations/tombstones.
-- [ ] Run the specified disk-loss drill with known control/payload records, verify excluded payloads stay excluded and measure control RPO/read-only RTO against the one-hour gates without inventing a full-work recovery bound.
+- [x] Run the specified disk-loss drill with known control/payload records, verify excluded payloads stay excluded and measure control RPO/read-only RTO against the one-hour gates without inventing a full-work recovery bound.
 - [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
 - [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
@@ -36,6 +36,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
 ## Comments
+
+- 2026-11-16: Refreshed current-schema disk-loss drill exposes missing SOURCE_COLUMNS classifications for recovery tables47/48 (strict export rejection, red 4.71s). Exact source-only classification fixes it; archive TABLES stay unchanged and progress stays excluded. Real isolated source-volume destruction and read-only encrypted control restore pass (15.55s): control RPO1.484430s, read-only RTO9.216492s, independent pending intent survives, payload exclusions/latest-usage uncertainty preserved, fresh work disabled. Marked only the bounded disk-loss acceptance criterion complete; all remaining criteria and whole-ticket completion remain pending. Fresh Standards/Spec report zero findings; native catalogue/static/contract checks pass. This establishes no reference-host workload/release or full-work recovery bound.
 
 - 2026-11-16: Outcome receipt authentication reproduces exact execute retry acknowledging a locally marked outcome after one actual HTTPS effect and receipt SQL while independent outcome custody remains pending (red 87.74s). Business effect stays unknown and the effect is never repeated. The guard now authenticates both observation receipts, deterministic identity/binding/phases/sequence, its authenticated prerequisite claim and actual stored receipt/status/result digests. Two claim/outcome cases pass 139.87s; valid outcome publication/retry passes 70.00s. Standards withdrew its initial P1 after checking immutable v0047 constraints; final Standards/Spec have zero actionable findings. Native Ruff/format/strict mypy 370 files/import/contract checks pass. Broader source coverage, baseline, live reconciliation and full ticket qualification remain pending.
 

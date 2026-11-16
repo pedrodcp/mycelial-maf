@@ -1114,5 +1114,32 @@
       "Source completeness/baseline/live restored reconciliation/final drill remain pending",
       "Local compatibility only; no production worker/OIDC/workload/release gate"
     ]
+  },
+  "currentSchemaDiskLossRefresh": {
+    "base": "4791057",
+    "schema": "0048_recovery_membership",
+    "red": {
+      "junit": "31-v48-disk-loss-schema-red.xml",
+      "seconds": 4.71,
+      "reason": "Strict exporter rejects missing SOURCE_COLUMNS classifications for source-local recovery tables"
+    },
+    "correction": "Exact source-only classifications47/48; exported TABLES unchanged",
+    "green": {
+      "junit": "31-v48-disk-loss-schema-green.xml",
+      "passed": 1,
+      "seconds": 15.55,
+      "controlRpoSeconds": 1.48443,
+      "readOnlyRtoSeconds": 9.216492,
+      "sourceDatabaseVolumeDestroyed": true,
+      "independentIntentSurvived": true,
+      "freshWorkEnabled": false,
+      "referenceHostQualified": false
+    },
+    "review": "../../reviews/31-catalog48-drill.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "nativeCatalogue": "31-catalog48-native.xml"
   }
 }

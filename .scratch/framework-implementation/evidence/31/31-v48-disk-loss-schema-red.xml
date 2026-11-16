@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="4.715" timestamp="2026-11-16T10:34:34.822429+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_disk_loss" name="test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage" time="3.769"><failure message="mycelial.services.settings.ServiceFault: backup_source_schema_incompatible">tests/integration/test_restore_disk_loss.py:181: in test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage
+    with StreamingSnapshot(
+.venv/lib/python3.14/site-packages/mycelial/services/control_exports.py:230: in __enter__
+    raise ServiceFault("backup_source_schema_incompatible")
+E   mycelial.services.settings.ServiceFault: backup_source_schema_incompatible</failure></testcase></testsuite></testsuites>
