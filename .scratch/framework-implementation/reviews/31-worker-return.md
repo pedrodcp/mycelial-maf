@@ -28,7 +28,9 @@ Initial P2: the expiry case unconditionally expected a pending slot. Corrected
 capsule/public capacity expectations are zero pending/running/return after original
 deadline expiry and one pending otherwise. Fresh-context source review and focused
 corrected-test re-review report zero remaining actionable findings. The reviewers
-ran no tests/services and made no edits.
+ran no tests/services and made no edits. Both axes also re-reviewed the final
+start_custodian recovery correction and qualification claims, with no actionable
+finding.
 
 ## Spec
 
@@ -54,7 +56,7 @@ return rather than create a competing final job outcome.
 The first fault cohort fails at a mismatched fixture observer: SIGTERM already
 removed the daemon, while the subsequent helper expects a live SIGSTOP process.
 Removing that assertion keeps the real process-disappearance verification in
-stop_custodian. The corrected fault/compatibility/disk-loss cohort is running.
+stop_custodian. A second run reaches actual outage503/old-channel403, then attempts a duplicate stop via restart_custodian; the recovery call now uses start_custodian. The corrected four-case cohort passes486.73s: actual custody outage/recovery, owner cancellation between intent and source CAS, and source exit before/after terminal publication. Original identity/intent/deadlines and one pending place survive without replay; the cancellation case retains unknown running/return holds. All three selected completion/trusted-stop checkpoint/scheduling compatibility cases pass350.17s. Schema55 disk loss passes15.55s: actual source database volume destroyed, independent intent retained, control RPO1.523419s/read-only RTO9.070732s, fresh work disabled. All seven new return cases pass on the final runtime across the preserved runs, including the normal case in the initial partial cohort. No wholly green initial cohort is claimed.
 These failed runs are retained separately; they are not runtime passes.
 
 Native suite239 passes/588 explicit integration skips (JUnit204.137s); catalogue

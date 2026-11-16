@@ -3006,7 +3006,7 @@
     "baseline": "5bf94da",
     "schemaRevision": "0055_recovery_worker_return",
     "tableSetVersion": "control-v55",
-    "status": "Bounded return-to-pending implementation; final Linux fault/compatibility/disk-loss validation running; no full-ticket or complete-scope readiness",
+    "status": "Bounded return-to-pending capture and all seven new final-runtime cases pass across preserved runs; selected compatibility3/3 and schema55 disk-loss1/1 pass; no full-ticket or complete-scope readiness",
     "scope": "First capability WorkerStore.return_pending from a genuine supervisor stop; original request/job/channel identity, expiry-aware pending transfer and publication before acknowledgement/reuse",
     "acceptanceIds": [
       "A01",
@@ -3059,7 +3059,8 @@
       ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
       "Same archive/install/build sequence with 31-worker-return-boundaries.tar.gz builds final runtime image; subsequent disposition-fix/admission-fix archives change only test helpers/assertions/initial fixture bounds.",
       "limactl shell mycelial-qualification bash -lc 'cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-worker-return-admission-fix.tar.gz && bash /tmp/run-worker-return-linux.sh resume'",
-      "Test-only 31-worker-return-fault-fixture-fix.tar.gz removes live-SIGSTOP assertion after actual daemon termination; final runtime image unchanged."
+      "Test-only 31-worker-return-fault-fixture-fix.tar.gz removes live-SIGSTOP assertion after actual daemon termination; final runtime image unchanged.",
+      "Test-only 31-worker-return-restart-fixture-fix.tar.gz uses start_custodian after explicit daemon removal; final runtime image unchanged."
     ],
     "runner": "run-worker-return-linux.sh",
     "reviews": {
@@ -3067,13 +3068,16 @@
         "initialP2": "Expired return test unconditionally expected one pending slot",
         "correction": "Use expiry-specific expected_capacity=(0,0,0) for capsule and public capacity; other modes=(1,0,0)",
         "remainingActionable": 0,
-        "method": "Fresh-context read-only source review and focused corrected-source/test re-review; no tests/services/edits"
+        "method": "Fresh-context read-only source review and focused corrected-source/test re-review; no tests/services/edits",
+        "finalFixtureReReview": "Read-only re-review of start_custodian recovery correction and bounded review claims; zero remaining actionable findings; reviewers ran no tests/services and made no edits."
       },
       "Spec": {
         "initialP2": "Same expired capacity expectation",
         "correction": "Expiry-aware expectation; cancellation race additionally asserts unconfirmed stopping",
         "remainingActionable": 0,
-        "method": "Fresh-context read-only source review and corrected-source/test re-review; genuine installed supervisor and custody seams support bounded claims; full ticket remains partial"
+        "method": "Fresh-context read-only source review and corrected-source/test re-review; genuine installed supervisor and custody seams support bounded claims; full ticket remains partial",
+        "fixtureCorrection": "Read-only re-review confirmed stop_custodian already verifies process disappearance and removing live-SIGSTOP observer preserves real outage proof. Explicitly terminated daemon must subsequently use start_custodian.",
+        "finalFixtureReReview": "Read-only re-review of start_custodian recovery correction and bounded review claims; zero remaining actionable findings; reviewers ran no tests/services and made no edits."
       }
     },
     "remaining": [
@@ -3099,7 +3103,9 @@
         ".venv/bin/python tools/check_imports.py",
         ".venv/bin/python docs/contracts/v1/verify_spec.py",
         "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
-      ]
+      ],
+      "diagnosticPrototype": "Explicit Ruff check/format passed after documenting and formatting this nonqualification prototype; original run source remains at07df76d",
+      "formatIncludingDiagnosticFiles": 402
     },
     "red": {
       "junit": "31-worker-return-red.xml",
@@ -3259,7 +3265,8 @@
           "remainingAcceptSeconds": -0.458
         }
       ],
-      "conclusion": "Short bound borderline relative to actual admission/result latency; exact internal declining call not traced. One short accepted, so no universal static minimum-duration denial established. Initial new expiry window30/35/45 then passed without renewal."
+      "conclusion": "Short bound borderline relative to actual admission/result latency; exact internal declining call not traced. One short accepted, so no universal static minimum-duration denial established. Initial new expiry window30/35/45 then passed without renewal.",
+      "prototypeRunVersion": "07df76d; prototype subsequently formatted/documented without changing request behavior; no diagnostic rerun claimed"
     },
     "finalDispositions": {
       "junit": "31-worker-return-dispositions-final.xml",
@@ -3302,6 +3309,130 @@
       "notRunFaultCases": 3,
       "compatibilityNotRun": 3,
       "diskLossNotRun": 1
-    }
+    },
+    "restartFixtureFailure": {
+      "junit": "31-worker-return-restart-fixture-failure.xml",
+      "rawGzip": "31-worker-return-restart-fixture-failure.xml.raw.gz",
+      "log": "31-worker-return-restart-fixture-failure.log",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 127.26,
+      "rawSha256": "05e7b9e8cef8809acab29fe5544429f558adab46a72843119323a2819f5bc486",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RETURN_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_return_postgres.py::test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold tests/integration/test_recovery_worker_return_postgres.py::test_return_source_cas_rechecks_owner_cancellation_before_reservation_transfer tests/integration/test_recovery_worker_return_postgres.py::test_return_source_loss_keeps_one_pending_place_without_replay -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-return-faults.xml",
+      "reason": "Real daemon termination, journal_unavailable503 and old channel403 passed; restart_custodian then attempted to stop the already dead process. Corrected test-only recovery call to start_custodian. Runtime/image unchanged.",
+      "notRunFaultCases": 3,
+      "compatibilityNotRun": 3,
+      "diskLossNotRun": 1
+    },
+    "sourceCheckpoint": "07df76d",
+    "faults": {
+      "junit": "31-worker-return-faults.xml",
+      "rawGzip": "31-worker-return-faults.xml.raw.gz",
+      "log": "31-worker-return-faults.log",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RETURN_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_return_postgres.py::test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold tests/integration/test_recovery_worker_return_postgres.py::test_return_source_cas_rechecks_owner_cancellation_before_reservation_transfer tests/integration/test_recovery_worker_return_postgres.py::test_return_source_loss_keeps_one_pending_place_without_replay -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-return-faults.xml",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 4,
+      "suiteSeconds": 486.728,
+      "rawSha256": "fe651e937f573376ddfbbd7f82611e9fde18b68dba7280898c6b46bb7a9ad6ac",
+      "cases": [
+        {
+          "name": "test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0]",
+          "seconds": 137.466
+        },
+        {
+          "name": "test_return_source_cas_rechecks_owner_cancellation_before_reservation_transfer[work_environment0]",
+          "seconds": 112.869
+        },
+        {
+          "name": "test_return_source_loss_keeps_one_pending_place_without_replay[return_before_terminal-work_environment0]",
+          "seconds": 119.062
+        },
+        {
+          "name": "test_return_source_loss_keeps_one_pending_place_without_replay[return_after_terminal-work_environment0]",
+          "seconds": 116.269
+        }
+      ]
+    },
+    "finalRuntimeNewCases": {
+      "uniquePassed": 7,
+      "sourceResultEntries": [
+        "initialDispositionFixtureFailure (normal mode only)",
+        "finalDispositions",
+        "faults"
+      ],
+      "cases": [
+        "test_returned_worker_retains_pending_capacity_and_cannot_replay[return_pending-work_environment0]",
+        "test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0]",
+        "test_returned_worker_retains_pending_capacity_and_cannot_replay[return_conflicting_use-work_environment0]",
+        "test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0]",
+        "test_return_source_cas_rechecks_owner_cancellation_before_reservation_transfer[work_environment0]",
+        "test_return_source_loss_keeps_one_pending_place_without_replay[return_before_terminal-work_environment0]",
+        "test_return_source_loss_keeps_one_pending_place_without_replay[return_after_terminal-work_environment0]"
+      ],
+      "note": "Initial disposition cohort includes a separately preserved expiry-fixture failure; this aggregate counts only its passed normal case, not a wholly green run."
+    },
+    "compatibility": {
+      "junit": "31-worker-return-compatibility.xml",
+      "rawGzip": "31-worker-return-compatibility.xml.raw.gz",
+      "log": "31-worker-return-compatibility.log",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "suiteSeconds": 350.171,
+      "rawSha256": "3a9efd6e584724fd933e41b3042b4cc24914b978d3a79be027d40a30c45c698a",
+      "cases": [
+        {
+          "name": "test_worker_completion_retains_stop_and_capacity_release_before_acknowledgement[work_environment0]",
+          "seconds": 108.957
+        },
+        {
+          "name": "test_checkpoint_continues_same_attempt_only_after_trusted_stop[60]",
+          "seconds": 102.195
+        },
+        {
+          "name": "test_admission_start_race_preserves_return_places_and_unknown_execution[60]",
+          "seconds": 137.944
+        }
+      ],
+      "command": "bash /tmp/run-worker-return-linux.sh compatibility",
+      "configuration": "Three exact nodes, flags and opt-in environment are in run-worker-return-linux.sh."
+    },
+    "diskLoss": {
+      "junit": "31-worker-return-disk-loss.xml",
+      "rawGzip": "31-worker-return-disk-loss.xml.raw.gz",
+      "log": "31-worker-return-disk-loss.log",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 15.548,
+      "rawSha256": "39cb7867dc1638392fda33b834bdc57dff5ed34691b6f7c8fc65556dbde3e7e9",
+      "cases": [
+        {
+          "name": "test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage",
+          "seconds": 14.528
+        }
+      ],
+      "measurements": {
+        "controlRpoSeconds": 1.523419,
+        "freshWorkEnabled": false,
+        "independentIntentSurvived": true,
+        "readOnlyRtoSeconds": 9.070732,
+        "referenceHostQualified": false,
+        "scope": "local-linux-component-only",
+        "sourceDatabaseVolumeDestroyed": true
+      },
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION=1 MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 .venv/bin/python -m pytest tests/integration/test_restore_disk_loss.py::test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage -v -s --tb=short --no-showlocals --junitxml=/tmp/31-worker-return-disk-loss.xml"
+    },
+    "checkpointStatus": "Source implementation committed07df76d; final evidence and one-line test-only daemon recovery correction committed separately on current ticket branch. Full ticket31 remains incomplete."
   }
 }

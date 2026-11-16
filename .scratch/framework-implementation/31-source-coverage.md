@@ -131,3 +131,15 @@ checkpoint continuation still need owning capture. Every scope remains uncovered
 coverageScopes is empty, baselineHash/stateRoot are absent and restored fresh work
 stays disabled. Exact component results and limitations are recorded in
 `evidence/31/qualification.json` and `reviews/31-worker-return.md`.
+
+
+Schema55 component qualification now includes all seven return cases on the final
+runtime across preserved runs (normal in the initial partial cohort, expiry and
+conflicting-use2/2 in281.55s, four fault cases4/4 in486.73s). Three selected
+finish/trusted-stop checkpoint/scheduling compatibility cases pass350.17s, then
+schema55 disk loss passes15.55s (control RPO1.523419s/read-only RTO9.070732s;
+fresh work disabled). Earlier invalid-bound/short-admission/daemon-fixture failures
+and the failed nonqualification diagnostic are preserved separately. Native239
+passes/588 explicit skips and static checks pass. Both review axes report zero
+remaining actionable findings for this bounded slice. Broader capture, baseline
+and live reconciled restored work remain pending.

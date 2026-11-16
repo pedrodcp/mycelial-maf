@@ -16,3 +16,7 @@ The expiry regression now creates its request with initial windows 30/35/45 and
 waits the original job completeBy. It never renews an accepted deadline or content
 permission. The final expiry case passed. Exact failed diagnostic artifacts and
 configuration are recorded separately in evidence/31/qualification.json.
+
+The prototype was formatted and documented after its diagnostic run; the exact
+run version is preserved in checkpoint `07df76d`. Formatting is not a rerun or
+new qualification.

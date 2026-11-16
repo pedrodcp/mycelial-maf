@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_recovery_worker_return_postgres.py::test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0] PASSED [ 25%]
+tests/integration/test_recovery_worker_return_postgres.py::test_return_source_cas_rechecks_owner_cancellation_before_reservation_transfer[work_environment0] PASSED [ 50%]
+tests/integration/test_recovery_worker_return_postgres.py::test_return_source_loss_keeps_one_pending_place_without_replay[return_before_terminal-work_environment0] PASSED [ 75%]
+tests/integration/test_recovery_worker_return_postgres.py::test_return_source_loss_keeps_one_pending_place_without_replay[return_after_terminal-work_environment0] PASSED [100%]
+
+------------- generated xml file: /tmp/31-worker-return-faults.xml -------------
+======================== 4 passed in 486.73s (0:08:06) =========================

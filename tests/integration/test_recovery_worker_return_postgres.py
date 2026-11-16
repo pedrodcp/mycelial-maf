@@ -244,7 +244,7 @@ def test_return_publication_outage_blocks_acknowledgement_and_retries_original_h
         503,
     )
     assert failed["oldChannelStatus"] == 403
-    journal.restart_custodian()
+    journal.start_custodian()
     view = published_return(e, task)
     assert view["lifecycle"] == "open" and view["progress"] == "recovering"
     assert view["executionObservation"]["state"] == "stopped" and "resultRef" not in view
