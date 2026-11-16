@@ -272,7 +272,8 @@ def test_first_collection_plan_survives_crash_before_sql_commit_and_retry() -> N
         journal.close()
 
 
-def test_unpublished_content_cannot_be_read_using_an_unsigned_local_marker() -> None:
+@pytest.mark.parametrize("family", ["original", "derived"])
+def test_unpublished_content_cannot_be_read_using_an_unsigned_local_marker(family: str) -> None:
     """A real source death and malformed local progress cannot stand in for custody."""
     journal = RecoveryJournalFixture.start()
     source = None
@@ -322,11 +323,26 @@ def test_unpublished_content_cannot_be_read_using_an_unsigned_local_marker() -> 
                 "allowControl": True,
                 "deleteBy": (datetime.now(UTC) + timedelta(minutes=3)).isoformat(),
             }
+            if family == "derived":
+                parent = uuid4()
+                assert (
+                    collection_call(journal, volume, {**request, "contentId": str(parent)})[
+                        "readable"
+                    ]
+                    is True
+                )
+                request.update(operation="register_derived", sources=[str(parent)])
             assert collection_call(
                 journal, volume, {**request, "interruptBeforeTerminal": True}
             ) == {"interruptedBeforeTerminal": True}
             records = read_record_page(journal, after_sequence=0, limit=64)["records"]
-            intents = [r["record"] for r in records if r["record"]["phase"] == "intent"]
+            intents = [
+                r["record"]
+                for r in records
+                if r["record"]["phase"] == "intent"
+                and r["record"]["entities"]
+                == [{"family": "registered_content", "id": str(content)}]
+            ]
             assert len(intents) == 1
             transaction = intents[0]["transactionId"]
             pending = journal.sdk("transaction", role="reader", transactionId=transaction)
@@ -337,7 +353,16 @@ def test_unpublished_content_cannot_be_read_using_an_unsigned_local_marker() -> 
                 "status": 503,
             }
             assert collection_call(
-                journal, volume, {**request, "operation": "corruptPublicationMarker"}
+                journal,
+                volume,
+                {
+                    **request,
+                    "operation": (
+                        "corruptDerivedPublicationMarker"
+                        if family == "derived"
+                        else "corruptPublicationMarker"
+                    ),
+                },
             ) == {"corrupted": True}
             assert collection_call(journal, volume, read) == {
                 "error": "journal_identity_mismatch",

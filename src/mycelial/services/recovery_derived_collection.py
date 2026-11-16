@@ -45,6 +45,7 @@ from mycelial.services.recovery_journal import (
     JournalClient,
     derived_collection_capsule,
     derived_collection_transaction_id,
+    verify_append_receipt,
 )
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
@@ -67,17 +68,17 @@ def require_derived_publication(
     store: ControlStore, connection: Connection, artifact: UUID
 ) -> None:
     """Keep all actual content consumers behind the same persisted terminal barrier."""
-    pending = connection.execute(
-        text(
-            "SELECT terminal_receipt IS NULL FROM control.recovery_derived_collection_outbox "
-            "WHERE content_id=:id"
-        ),
-        {"id": artifact},
-    ).scalar_one_or_none()
-    if pending is None:
+    relay = _relay(connection, artifact)
+    if relay is None:
         return
-    _profile(store, connection)
-    if pending:
+    profile = _profile(store, connection).value
+    verify_append_receipt(profile, relay.intent)
+    if relay.terminal is None:
+        raise ServiceFault("journal_capture_pending")
+    verify_append_receipt(profile, relay.terminal)
+    if relay.intent.transactionId != derived_collection_transaction_id(
+        profile.authorityRef, str(artifact)
+    ):
         raise ServiceFault("journal_capture_pending")
 
 
