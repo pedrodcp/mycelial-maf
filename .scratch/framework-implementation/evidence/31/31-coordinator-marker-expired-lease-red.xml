@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="18.597" timestamp="2026-11-16T09:31:06.365840+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_capture_postgres" name="test_committed_source_replays_exact_terminal_after_custody_failure[True]" time="18.105"><failure message="AssertionError: ('unsigned local progress was accepted by the coordinator barrier', {'acquired': True, 'generation': 2, 'holder': 'a290060c-7d4d-46bf-82cf-3fef1fe019d6', 'fenced': True})&#10;assert {'acquired': ...fenced': True} == {'error': 'jo...eneration': 0}&#10;  &#10;  Differing items:&#10;  {'generation': 2} != {'generation': 0}&#10;  Left contains 3 more items:&#10;  {'acquired': True,&#10;   'fenced': True,&#10;   'holder': 'a290060c-7d4d-46bf-82cf-3fef1fe019d6'}...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_capture_postgres.py:241: in test_committed_source_replays_exact_terminal_after_custody_failure
+    assert rejected == {"error": "journal_identity_mismatch", "generation": 0}, (
+E   AssertionError: ('unsigned local progress was accepted by the coordinator barrier', {'acquired': True, 'generation': 2, 'holder': 'a290060c-7d4d-46bf-82cf-3fef1fe019d6', 'fenced': True})
+E   assert {'acquired': ...fenced': True} == {'error': 'jo...eneration': 0}
+E
+E     Differing items:
+E     {'generation': 2} != {'generation': 0}
+E     Left contains 3 more items:
+E     {'acquired': True,
+E      'fenced': True,
+E      'holder': 'a290060c-7d4d-46bf-82cf-3fef1fe019d6'}...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

@@ -276,3 +276,11 @@ commit. Historical command replay after suspension/removal does not reapprove th
 member. Covered event publication also waits for its terminal; notifications never
 replace authenticated live membership queries. This bounded capture family grants
 no revocation-scope completeness, capture baseline or restored fresh-work authority.
+
+
+Coordinator fresh-use barriers also authenticate all retained fencing receipts,
+including older generations. A newer genuine receipt cannot hide an older
+malformed local terminal. Verification is bounded to the existing 1,024-relay
+budget and checks signatures, transaction/capsule bindings and exact requested
+generation. Invalid evidence denies use after lease expiry; it does not become
+an abort, stopping proof or permission to discard the older independent intent.
