@@ -32,6 +32,7 @@ from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
 from mycelial.services.recovery_journal import WorkerCapacity
 from mycelial.services.recovery_work import require_work_profile
+from mycelial.services.recovery_worker_checkpoint import publish_pending_checkpoint
 from mycelial.services.recovery_worker_launch import (
     LaunchProposal,
     PreparedLaunch,
@@ -983,6 +984,7 @@ class WorkerStore:
         self.interrupted()
         publish_pending_stop(self.store)
         publish_pending_replacement(self.store)
+        publish_pending_checkpoint(self.store)
         publish_pending_launch(self.store)
         self.executions = {future for future in self.executions if not future.done()}
         candidates = self.scheduler.candidates()

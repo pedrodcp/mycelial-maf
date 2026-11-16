@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="110.353" timestamp="2026-11-16T19:32:54.290066+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_checkpoint_postgres" name="test_checkpoint_acknowledgement_retains_control_after_real_stop_without_replay[work_environment0]" time="109.208"><failure message="KeyError: 'records'">tests/integration/test_recovery_worker_checkpoint_postgres.py:69: in test_checkpoint_acknowledgement_retains_control_after_real_stop_without_replay
+    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'records'</failure></testcase></testsuite></testsuites>

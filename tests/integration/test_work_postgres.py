@@ -601,6 +601,8 @@ def work_environment(
             provider_scopes.append("action")
         if configuration.get("capture_provider_worker"):
             provider_scopes.extend(["accounting", "session"])
+        if configuration.get("capture_provider_checkpoint"):
+            provider_scopes.append("deletion")
         provider_scopes.sort()
         provider_journal = capture_work_service(request, fixture, settings, provider_scopes)
     fixture.docker("stop", "--time", "1", base.service_container)

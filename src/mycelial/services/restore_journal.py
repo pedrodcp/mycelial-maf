@@ -46,6 +46,9 @@ from mycelial.services.recovery_journal import (
     SignedRecord,
     TaskAcceptanceIntent,
     TaskAcceptedCapsules,
+    WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointIntent,
+    WorkerCheckpointPlan,
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
     WorkerReconcileStopIntent,
@@ -76,6 +79,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
+    validate_worker_checkpoint_parent,
     validate_worker_session_parent,
     validate_worker_stop_parent,
     verify,
@@ -132,6 +136,14 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
+    if isinstance(planned, WorkerCheckpointIntent):
+        if (
+            not isinstance(capsule, WorkerCheckpointCreatedCapsule)
+            or capsule.plan() != planned.checkpoint
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, WorkerCheckpointCreatedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, WorkerStopIntents):
         if not isinstance(capsule, WorkerStoppedCapsules) or capsule.plan() != planned.stopping:
             raise ServiceFault("restore_journal_unavailable")
@@ -200,6 +212,45 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
             raise ServiceFault("restore_journal_unavailable")
     elif capsule.kind == "allocation_observed":
         raise ServiceFault("restore_journal_unavailable")
+
+
+def _checkpoint_parent(
+    record: JournalRecord,
+    plan: WorkerCheckpointPlan,
+    terminals: dict[str, SignedRecord],
+    before_sequence: int,
+) -> None:
+    """Join a checkpoint to the original launch/latest channel at its reservation."""
+    initials = [
+        r
+        for r in terminals.values()
+        if r.record.sequence < before_sequence
+        and isinstance(r.record.data, WorkerLaunchClaimedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    previous = [
+        r
+        for r in terminals.values()
+        if r.record.sequence < before_sequence
+        and isinstance(r.record.data, WorkerSessionReplacedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    if len(initials) != 1:
+        raise ServiceFault("restore_journal_unavailable")
+    initial = initials[0]
+    head = max(previous, key=lambda item: item.record.sequence) if previous else initial
+    if (initial.record.producerServiceId, initial.record.producerKeyId) != (
+        record.producerServiceId,
+        record.producerKeyId,
+    ) or not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    prior = head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+    try:
+        validate_worker_checkpoint_parent(
+            plan, initial.record.data, prior, initial.recordHash, head.recordHash
+        )
+    except ValueError:
+        raise ServiceFault("restore_journal_unavailable") from None
 
 
 def _stop_parent(
@@ -422,6 +473,7 @@ def _read(
                             AllocationObservationIntent,
                             AllocationTaskIntent,
                             WorkerSessionReplacementIntent,
+                            WorkerCheckpointIntent,
                             WorkerStopIntent,
                             WorkerReturnIntent,
                             WorkerReconcileStopIntent,
@@ -430,6 +482,23 @@ def _read(
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, WorkerCheckpointIntent):
+                        if any(
+                            (
+                                isinstance(prior.record.data, WorkerStopIntents)
+                                and prior.record.data.stopping.jobId == record.data.checkpoint.jobId
+                            )
+                            or (
+                                isinstance(prior.record.data, WorkerCheckpointIntent)
+                                and prior.record.data.checkpoint.checkpointId
+                                == record.data.checkpoint.checkpointId
+                            )
+                            for prior in intents.values()
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        _checkpoint_parent(
+                            record, record.data.checkpoint, terminals, record.sequence
+                        )
                     if isinstance(record.data, WorkerStopIntents):
                         _stop_parent(record, record.data.stopping, terminals)
                     if isinstance(record.data, WorkerSessionReplacementIntent):
@@ -593,6 +662,10 @@ def _read(
                     _terminal(intent, signed)
                     if isinstance(record.data, WorkerSessionReplacedCapsule):
                         _session_parent(record, record.data.plan(), terminals)
+                    if isinstance(record.data, WorkerCheckpointCreatedCapsule):
+                        _checkpoint_parent(
+                            record, record.data.plan(), terminals, intent.record.sequence
+                        )
                     if isinstance(record.data, WorkerStoppedCapsules):
                         _stop_parent(record, record.data.plan(), terminals)
                     if isinstance(record.data, AllocationTaskReconciledCapsule):

@@ -21,6 +21,18 @@ from mycelial.schema_validation import validate_instance, validate_schemas
 from mycelial.services.contracts import validate_record
 from mycelial.services.recovery_journal import WorkerCapacity, WorkerReconcileStopPlan
 from mycelial.services.recovery_work import require_work_profile
+from mycelial.services.recovery_worker_checkpoint import (
+    CheckpointProposal,
+    CheckpointSnapshot,
+    PreparedCheckpoint,
+    existing_checkpoint,
+    propose_checkpoint,
+    publish_checkpoint,
+    require_checkpoint_publication,
+    reserve_checkpoint,
+    retain_checkpoint,
+    storage_snapshot,
+)
 from mycelial.services.recovery_worker_stop import (
     PreparedStop,
     StopProposal,
@@ -131,11 +143,29 @@ class ExecutionRecovery:
         """Validate bounded state and bind it to the current input, handler and action ledger."""
         self.enabled()
         validate_schemas([profile.state_schema])
-        reference = profile.reference()
         validate_instance(profile.state_schema, state)
         content = rfc8785.dumps(state)
+        result = self._checkpoint(session, content, profile, None)
+        if isinstance(result, CheckpointProposal):
+            prepared = reserve_checkpoint(result)
+            result = self._checkpoint(session, content, profile, prepared)
+        if isinstance(result, CheckpointProposal):
+            raise ServiceFault("checkpoint_plan_stale", 409)
+        publish_checkpoint(self.store, UUID(result["checkpointId"]))
+        return result
+
+    def _checkpoint(
+        self,
+        session: WorkerSession,
+        content: bytes,
+        profile: CheckpointProfile,
+        prepared: PreparedCheckpoint | None,
+    ) -> dict[str, Any] | CheckpointProposal:
+        """Repeat current channel/content/action checks around independent custody."""
+        reference = profile.reference()
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, session.coordinator_generation)
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             self.work.policy._lock_authority(connection)
             context = self.workers.context(connection, session)
             if context.job["handlerRef"] != profile.handler_ref:
@@ -144,12 +174,16 @@ class ExecutionRecovery:
                 connection, UUID(context.job["context"]["taskRef"]["taskId"])
             )
             ledger, refs = self.ledger(connection, task["task_id"])
-            identifier = uuid4()
+            identifier = UUID(prepared.proposal.plan.checkpointId) if prepared else uuid4()
             sources = self.workers.output_sources(connection, context.job)
             if sources is None:
                 raise ServiceFault("checkpoint_source_unavailable", 409)
             source_ids, source_bound = sources
-            created = datetime.now(UTC)
+            created = (
+                datetime.fromisoformat(prepared.proposal.plan.createdAt)
+                if prepared
+                else datetime.now(UTC)
+            )
             until = self.workers.output_expiry(
                 connection,
                 task,
@@ -178,6 +212,36 @@ class ExecutionRecovery:
                 actionReceiptRefs=refs,
             )
             validate_record("CheckpointRecord", record)
+            row = (
+                connection.execute(
+                    text("SELECT * FROM control.worker_jobs WHERE job_id=:id FOR UPDATE"),
+                    {"id": session.job_id},
+                )
+                .mappings()
+                .one()
+            )
+            handler = self.workers.catalog.select(context.job["contractRef"])
+            snapshot = CheckpointSnapshot(
+                record,
+                digest(task["input"]),
+                ledger,
+                digest(handler.registration),
+                digest([dict(value) for value in context.inherited_limits]),
+                until,
+                source_ids,
+                len(content),
+            )
+            proposal = propose_checkpoint(self.store, connection, row, task, snapshot, prepared)
+            if proposal is not None:
+                # Another caller may have saved the independently selected
+                # checkpoint while this caller was reserving custody. Recheck
+                # under the storage lock before charging or inserting again.
+                previous = existing_checkpoint(self.store, connection, proposal, snapshot)
+                if previous is not None:
+                    return previous
+                if prepared is None:
+                    return proposal
+            before_storage = storage_snapshot(connection)
             check_disk(connection, dispatch=True)
             charge(connection, 8192, len(content))
             connection.execute(
@@ -204,6 +268,8 @@ class ExecutionRecovery:
                 text("INSERT INTO payload.worker_checkpoints VALUES (:id,:content)"),
                 {"id": identifier, "content": content},
             )
+            if prepared is not None:
+                retain_checkpoint(self.store, connection, prepared, snapshot, before_storage)
             return record
 
     def reconcile_stopped(self, job_id: UUID, outcome: ProcessOutcome) -> None:
@@ -501,6 +567,7 @@ class CheckpointLaunch:
         ):
             raise ServiceFault("supervisor_stop_unknown", 409)
         require_not_quarantined(connection, "worker_checkpoints", str(self.checkpoint))
+        require_checkpoint_publication(self.recovery.store, connection, self.checkpoint)
         checkpoint = (
             connection.execute(
                 text(

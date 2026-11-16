@@ -1,4 +1,28 @@
-# Ticket31 checkpoint capture RED tracer review
+# Ticket31 checkpoint capture review
+
+## Schema57 implementation review
+
+Fixed point: `666e7ea`. Two fresh-context read-only reviewers assessed the
+checkpoint creation slice, including the new module, migration and frozen backup
+catalogue. The normal installed Linux acknowledgement/restart tracer passes
+(119.11s); this is component evidence, not complete checkpoint qualification.
+
+Standards: no hard documented-standard breaches or material smell findings.
+The prior P1 missing explicit runtime privileges is corrected: runtime receives
+SELECT/INSERT and only UPDATE(terminal_receipt), and startup checks those grants.
+
+Spec: no new actionable findings. The prior P2 duplicate prepared insert is
+corrected in current source: both proposal and reserved paths recheck the saved
+checkpoint under the storage lock before any additional charge or insert. This
+matches idempotent publication in `../31-design.md`. Runtime concurrency
+verification remains pending; the fixture's BrokenBarrierError with only one
+successful reservation does not prove a duplicate insert or validate the fix.
+
+Both reviewers ran no tests/services and made no edits. Full fault/source-loss,
+expiry and compatibility qualification, captured continuation, complete source
+coverage and live restored work remain pending.
+
+## Earlier RED tracer review
 
 Baseline: `a8f3af1`. This checkpoint adds only a genuine failing test and fixed
 installed supervisor driver mode. Core checkpoint capture is not implemented yet;

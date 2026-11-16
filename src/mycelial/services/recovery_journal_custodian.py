@@ -84,6 +84,7 @@ from mycelial.services.recovery_journal import (
     ReserveDerivedCollectionPlanRpcRequest,
     ReservedFileCollectionPlan,
     ReservedTaskAcceptance,
+    ReservedWorkerCheckpoint,
     ReservedWorkerLaunch,
     ReservedWorkerReconciledStop,
     ReservedWorkerSessionReplacement,
@@ -109,6 +110,9 @@ from mycelial.services.recovery_journal import (
     TaskAcceptedCapsules,
     TransactionState,
     TransitionCapsule,
+    WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointIntent,
+    WorkerCheckpointPlan,
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
     WorkerLaunchTransactionState,
@@ -151,9 +155,11 @@ from mycelial.services.recovery_journal import (
     validate_allocation_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
+    validate_worker_checkpoint_parent,
     validate_worker_session_parent,
     validate_worker_stop_parent,
     verify,
+    worker_checkpoint_transaction_id,
     worker_launch_transaction_id,
     worker_session_transaction_id,
     worker_stop_transaction_id,
@@ -510,6 +516,7 @@ class JournalCustodian:
                         AllocationObservationIntent,
                         AllocationTaskIntent,
                         WorkerSessionReplacementIntent,
+                        WorkerCheckpointIntent,
                         WorkerStopIntent,
                         WorkerReturnIntent,
                         WorkerReconcileStopIntent,
@@ -580,6 +587,14 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_unavailable")
                 self._observation_parents(ledger, record)
+            if isinstance(record.data, WorkerCheckpointIntent):
+                self._checkpoint_parent(
+                    ledger,
+                    record.data.checkpoint,
+                    record.producerServiceId,
+                    record.producerKeyId,
+                    record.sequence,
+                )
             if isinstance(record.data, WorkerStopIntents):
                 self._stop_parent(
                     ledger, record.data.stopping, record.producerServiceId, record.producerKeyId
@@ -611,6 +626,20 @@ class JournalCustodian:
             or record.producerServiceId != intent.record.producerServiceId
             or record.producerKeyId != intent.record.producerKeyId
         ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, WorkerCheckpointIntent):
+            if not isinstance(record.data, WorkerCheckpointCreatedCapsule) or (
+                record.data.plan() != intent.record.data.checkpoint
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._checkpoint_parent(
+                ledger,
+                record.data.plan(),
+                record.producerServiceId,
+                record.producerKeyId,
+                intent.record.sequence,
+            )
+        elif isinstance(record.data, WorkerCheckpointCreatedCapsule):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, WorkerStopIntents):
             if (
@@ -1178,6 +1207,7 @@ class JournalCustodian:
         | AllocationObservationIntent
         | AllocationTaskIntent
         | WorkerSessionReplacementIntent
+        | WorkerCheckpointIntent
         | WorkerStopIntent
         | WorkerReturnIntent
         | WorkerReconcileStopIntent
@@ -1204,6 +1234,7 @@ class JournalCustodian:
                     AllocationObservationIntent,
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
+                    WorkerCheckpointIntent,
                     WorkerStopIntent,
                     WorkerReturnIntent,
                     WorkerReconcileStopIntent,
@@ -1235,6 +1266,7 @@ class JournalCustodian:
                     AllocationObservationIntent,
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
+                    WorkerCheckpointIntent,
                     WorkerStopIntent,
                     WorkerReturnIntent,
                     WorkerReconcileStopIntent,
@@ -1271,6 +1303,7 @@ class JournalCustodian:
                     AllocationObservationIntent,
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
+                    WorkerCheckpointIntent,
                     WorkerStopIntent,
                     WorkerReturnIntent,
                     WorkerReconcileStopIntent,
@@ -1327,6 +1360,7 @@ class JournalCustodian:
         | ReservedAllocationTask
         | ReservedWorkerSessionReplacement
         | ReservedWorkerReconciledStop
+        | ReservedWorkerCheckpoint
         | ReservedWorkerLaunch
         | ReservedTaskAcceptance
         | WorkerSessionReplacementTransactionState
@@ -1499,6 +1533,8 @@ class JournalCustodian:
             intent = request.intent
             if intent is None:
                 raise ServiceFault("journal_invalid_request", 400)
+            if isinstance(intent, WorkerCheckpointIntent):
+                return self._reserve_checkpoint(request, intent, source, ledger)
             if isinstance(intent, WorkerStopIntents):
                 return self._reserve_stop(request, intent, source, ledger)
             if isinstance(intent, WorkerSessionReplacementIntent):
@@ -1554,6 +1590,20 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, WorkerCheckpointIntent):
+                if not isinstance(capsule, WorkerCheckpointCreatedCapsule) or (
+                    capsule.plan() != planned_commit.checkpoint
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._checkpoint_parent(
+                    ledger,
+                    capsule.plan(),
+                    source.serviceId,
+                    source.keyId,
+                    transaction.intent.signed.record.sequence,
+                )
+            elif isinstance(capsule, WorkerCheckpointCreatedCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, WorkerStopIntents):
                 if (
                     not isinstance(capsule, WorkerStoppedCapsules)
@@ -1672,6 +1722,101 @@ class JournalCustodian:
                 {other.jobId, other.attemptId, other.sessionId, other.resultId}
             ):
                 raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _checkpoint_parent(
+        ledger: _Ledger,
+        plan: WorkerCheckpointPlan,
+        service_id: str | None,
+        key_id: str | None,
+        before_sequence: int | None = None,
+    ) -> None:
+        """Validate the latest channel at reservation time, including historical publication."""
+        cut = before_sequence if before_sequence is not None else ledger.anchor.headSequence + 1
+        if any(
+            isinstance(t.intent.signed.record.data, WorkerStopIntents)
+            and t.intent.signed.record.data.stopping.jobId == plan.jobId
+            and t.intent.signed.record.sequence < cut
+            for t in ledger.transactions.values()
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        initials = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and t.terminal.signed.record.sequence < cut
+            and isinstance(t.terminal.signed.record.data, WorkerLaunchClaimedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        previous = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and t.terminal.signed.record.sequence < cut
+            and isinstance(t.terminal.signed.record.data, WorkerSessionReplacedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        if len(initials) != 1:
+            raise ServiceFault("journal_conflict", 409)
+        initial = initials[0]
+        head = max(previous, key=lambda item: item.record.sequence) if previous else initial
+        if (initial.record.producerServiceId, initial.record.producerKeyId) != (service_id, key_id):
+            raise ServiceFault("journal_conflict", 409)
+        if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+            raise ServiceFault("journal_conflict", 409)
+        prior = (
+            head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+        )
+        try:
+            validate_worker_checkpoint_parent(
+                plan, initial.record.data, prior, initial.recordHash, head.recordHash
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    def _reserve_checkpoint(
+        self,
+        request: RpcRequest,
+        intent: WorkerCheckpointIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedWorkerCheckpoint:
+        """Retain the first checkpoint ID and original bounds across ambiguous replies."""
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.checkpoint.providerAgentId
+            or intent.transactionId
+            != worker_checkpoint_transaction_id(request.authorityRef, intent.checkpoint)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, WorkerCheckpointIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedWorkerCheckpoint(
+                intentReceipt=existing.intent.receipt, checkpoint=prior.checkpoint
+            )
+        self._checkpoint_parent(ledger, intent.checkpoint, source.serviceId, source.keyId)
+        if any(
+            isinstance(t.intent.signed.record.data, WorkerCheckpointIntent)
+            and t.intent.signed.record.data.checkpoint.checkpointId
+            == intent.checkpoint.checkpointId
+            for t in ledger.transactions.values()
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedWorkerCheckpoint(intentReceipt=entry.receipt, checkpoint=intent.checkpoint)
 
     @staticmethod
     def _stop_parent(
@@ -2659,6 +2804,7 @@ class JournalCustodian:
             | ReservedAllocationTask
             | ReservedWorkerSessionReplacement
             | ReservedWorkerReconciledStop
+            | ReservedWorkerCheckpoint
             | ReservedWorkerLaunch
             | ReservedTaskAcceptance
             | WorkerSessionReplacementTransactionState

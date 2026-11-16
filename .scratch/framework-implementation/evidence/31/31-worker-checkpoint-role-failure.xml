@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="116.851" timestamp="2026-11-16T19:28:55.623996+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_checkpoint_postgres" name="test_checkpoint_acknowledgement_retains_control_after_real_stop_without_replay[work_environment0]" time="115.652"><failure message="RuntimeError: worker_session_fixture_result_missing">tests/integration/test_recovery_worker_checkpoint_postgres.py:65: in test_checkpoint_acknowledgement_retains_control_after_real_stop_without_replay
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_worker_session_fixture.py:408: in wait_session_driver
+    raise RuntimeError("worker_session_fixture_result_missing")
+E   RuntimeError: worker_session_fixture_result_missing</failure></testcase></testsuite></testsuites>

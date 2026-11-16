@@ -27,7 +27,11 @@ from tests.integration.test_recovery_worker_session_postgres import (
 )
 from tests.integration.test_work_postgres import WorkEnvironment
 from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
-from tools.recovery_worker_session_fixture import release_session_boundary, wait_session_driver
+from tools.recovery_worker_session_fixture import (
+    WorkerSessionMode,
+    release_session_boundary,
+    wait_session_driver,
+)
 from tools.service_fixture import start_service
 
 pytestmark = [
@@ -48,24 +52,28 @@ pytestmark = [
             "candidates": 3,
             "capture_provider": True,
             "capture_provider_worker": True,
+            "capture_provider_checkpoint": True,
         }
     ],
     indirect=True,
 )
+@pytest.mark.parametrize("mode", ["checkpoint_created", "checkpoint_concurrent"])
 def test_checkpoint_acknowledgement_retains_control_after_real_stop_without_replay(
     work_environment: WorkEnvironment,
+    mode: WorkerSessionMode,
 ) -> None:
     e = work_environment
     fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
     assert journal is not None
-    settings, task_id = prepared_session_driver(
-        e, "checkpoint_created", source=RECONCILE_WORKER_SOURCE
-    )
+    settings, task_id = prepared_session_driver(e, mode, source=RECONCILE_WORKER_SOURCE)
     boundary = wait_session_driver(fixture, e.container, boundary=True)
     assert boundary["phase"] == "checkpoint_acknowledged"
     assert boundary["observedExecution"] == "completed"
+    assert boundary["acknowledgements"] == (2 if mode == "checkpoint_concurrent" else 1)
     checkpoint = boundary["checkpoint"]
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    page = read_record_page(journal, after_sequence=0, limit=64)
+    assert "records" in page, page
+    records = page["records"]
     checkpoints = [
         item
         for item in records
