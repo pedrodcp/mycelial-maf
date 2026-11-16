@@ -3434,5 +3434,293 @@
       "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION=1 MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 .venv/bin/python -m pytest tests/integration/test_restore_disk_loss.py::test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage -v -s --tb=short --no-showlocals --junitxml=/tmp/31-worker-return-disk-loss.xml"
     },
     "checkpointStatus": "Source implementation committed07df76d; final evidence and one-line test-only daemon recovery correction committed separately on current ticket branch. Full ticket31 remains incomplete."
+  },
+  "workerStopReconciliationCapture": {
+    "baseline": "adffecf",
+    "schemaRevision": "0056_recovery_worker_reconcile",
+    "tableSetVersion": "control-v56",
+    "status": "Bounded interrupted-job stopping capture, first green and corrected lost-reply green pass; final seven-case/compatibility/disk-loss cohort running; no full-ticket or scope completeness",
+    "scope": "Installed ExecutionRecovery.reconcile_stopped for the exact original lost job/revoked latest channel; pre-SQL independent stop plan, atomic trusted stop/capacity/conservative RecoveryDecision relay and terminal before acknowledgement/reuse",
+    "acceptanceIds": [
+      "A01",
+      "A52",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "redImage": "sha256:544aa4a08f3ca45b797def591b0f28861de70214aed2d2290bfc1590e79622d1",
+    "registrationFailureImage": "sha256:8af60521f62f3ef0ae2e3f067f6053c5d6718f0850412d71a6fa2a38e7777b59",
+    "firstGreenImage": "sha256:a96c259e790deeda32d6c458f1ebf0ee7683f2e1684b23a810e8537b36c7665a",
+    "finalImage": "sha256:7fba5cb8022023364f7b0e8c8cba0279c44d1c77d35df2c1826159af411bc286",
+    "environment": {
+      "vm": "mycelial-qualification",
+      "vcpus": 4,
+      "memoryGiB": 6,
+      "diskGiB": 32,
+      "python": "3.14.7",
+      "pytest": "9.2.0",
+      "MYCELIAL_SERVICE_IMAGE": "mycelial-backup-compat:local",
+      "MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION": "1",
+      "sourceUid": 10001,
+      "custodianUid": 10002,
+      "stopScopes": [
+        "accounting",
+        "child",
+        "session"
+      ],
+      "initialAcceptInputCompleteSeconds": [
+        60,
+        60,
+        180
+      ],
+      "expiryInitialAcceptInputCompleteSeconds": [
+        30,
+        35,
+        45
+      ],
+      "faultPauseSeconds": 45,
+      "coordinator": "Real fixture acquire and renew every2s; no task/job/session/content deadline renewal",
+      "seams": "Existing public WorkClient/WorkerClient/JournalClient and installed protected supervisor; real worker exit, actual original supervisor handle conservatively projected stopped, completion/output discarded; no fabricated authority/session/receipt",
+      "profile": "Local trusted_process compatibility shared source/supervisor/worker fixture, not production sandbox/cgroups/OIDC or reference-host qualification"
+    },
+    "installation": [
+      "COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/31-worker-reconcile-first-green.tar.gz --exclude='._*' src tests tools pyproject.toml uv.lock docs/contracts",
+      "limactl copy /tmp/31-worker-reconcile-first-green.tar.gz mycelial-qualification:/tmp/31-worker-reconcile-first-green.tar.gz",
+      "cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-worker-reconcile-first-green.tar.gz",
+      "source ~/mycelial-qualification/toolchain-env.sh",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "Same copy/install/build sequence for registration-fix and reply-green stages. Final boundaries archive changes only tests/installed fixture source passed as protected python entrypoint; runtime image unchanged.",
+      "limactl shell mycelial-qualification bash -lc 'cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-worker-reconcile-boundaries.tar.gz && bash /tmp/run-worker-reconcile-linux.sh'"
+    ],
+    "runner": "run-worker-reconcile-linux.sh",
+    "reviews": {
+      "Standards": {
+        "hardViolations": 0,
+        "optionalHeuristics": [
+          "Explicit local StopProposal/bool/None flow could use a named result",
+          "Common stop proposal facts could be extracted; kept explicit to keep security/source bindings visible and frozen layouts separate"
+        ],
+        "remainingActionable": 0,
+        "method": "Fresh-context read-only initial review, original-plan recovery correction review and expanded seven-case test/fixture review; no tests/services/edits"
+      },
+      "Spec": {
+        "initialP2": "Lost reserve reply regenerates observedAt/stopEvidenceId/recoveryDecisionId under fixed transaction, causing journal_conflict on unchanged source retry",
+        "reproduced": "Actual JournalClient reservation succeeds, installed observer loses reply, exact source retry receives409;107.26s",
+        "correction": "Closed ReservedWorkerReconciledStop returns authenticated first plan/receipt. Stable source/request/outcome comparison excludes only initial observation IDs/time/actor metadata. Source adopts original plan, repeats current coordinator fence and exact source CAS; changed source stays denied. First actor remains historical, never current execution permission.",
+        "remainingActionable": 0,
+        "method": "Fresh-context read-only source/correction/expanded test review; no tests/services/edits"
+      }
+    },
+    "cacheRecovery": {
+      "script": "prune-worker-reconcile-cache.py",
+      "log": "31-worker-reconcile-cache-prune.log",
+      "command": "limactl shell mycelial-qualification bash -lc 'python3 /tmp/prune-worker-reconcile-cache.py > /tmp/31-worker-reconcile-cache-prune.log'",
+      "action": "Only eight pinned reclaimable/unshared/unused immutable pip-install cache entries created08:49\u201309:41 today and last used9\u201310hours ago; all images, containers, volumes and data preserved",
+      "rootBeforePercent": 79,
+      "rootAfterPercent": 75
+    },
+    "remaining": [
+      "Mandatory interruption/revocation capture, checkpoint state/continuation and other worker roles/generations",
+      "Broader owning source capture, complete scopes, fenced baseline/latest replay and positive live reconciled restored work",
+      "Whole-ticket review/qualification and PR to develop; do not merge/start32"
+    ],
+    "skippedChecks": [
+      "Native run590 integration cases explicitly skipped; final separate native collection skips all7 new Linux-only cases; behavioral claims require the real Linux cohort",
+      "No populated-v55 upgrade drill, genuine never-started variant, new-coordinator retry after pre-SQL process death or source-CAS rebase/definite-abort protocol",
+      "No complete scope, production OIDC, reference-host sandbox/workload/release qualification or full-work recovery bound"
+    ],
+    "static": {
+      "ruff": "passed",
+      "formatFiles": 404,
+      "strictMypyFiles": 404,
+      "imports": "passed",
+      "contracts": "passed",
+      "frozenLock": "passed",
+      "commands": [
+        ".venv/bin/ruff check src tests tools",
+        ".venv/bin/ruff format --check src tests tools",
+        ".venv/bin/mypy",
+        ".venv/bin/python tools/check_imports.py",
+        ".venv/bin/python docs/contracts/v1/verify_spec.py",
+        "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+      ]
+    },
+    "red": {
+      "junit": "31-worker-reconcile-red.xml",
+      "rawGzip": "31-worker-reconcile-red.xml.raw.gz",
+      "log": "31-worker-reconcile-red.log",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 108.709,
+      "rawSha256": "46650f78750b5fb08001ffaef62123940d953fe7bdbd605d1a4f11382a84d285",
+      "cases": [
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[work_environment0]",
+          "seconds": 107.533
+        }
+      ],
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_reconcile_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-reconcile-red.xml",
+      "reason": "Genuine installed recovery twice acknowledged original lost-job stopping/capacity release with no independent worker_stop_reconciled record"
+    },
+    "registrationFailure": {
+      "junit": "31-worker-reconcile-registration-failure.xml",
+      "rawGzip": "31-worker-reconcile-registration-failure.xml.raw.gz",
+      "log": "31-worker-reconcile-registration-failure.log",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 118.805,
+      "rawSha256": "7891b90b41ac06de87b8480a23a5d3030b01398695522b21d6be7f4c31f426d3",
+      "cases": [
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[work_environment0]",
+          "seconds": 117.446
+        }
+      ],
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_reconcile_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-reconcile-first-green.xml",
+      "reason": "New intent omitted from JournalRecord.valid closed intent tuple; real custody reservation returned journal_unavailable503. Adding only that type registration makes original tracer green."
+    },
+    "firstGreen": {
+      "junit": "31-worker-reconcile-first-green.xml",
+      "rawGzip": "31-worker-reconcile-first-green.xml.raw.gz",
+      "log": "31-worker-reconcile-first-green.log",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 114.706,
+      "rawSha256": "b6296794649972d8ee65c4ac9df75b9032582cde666ef37a257d69c4f9a26580",
+      "cases": [
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[work_environment0]",
+          "seconds": 113.623
+        }
+      ],
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_reconcile_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-reconcile-first-green.xml"
+    },
+    "lostReplyRed": {
+      "junit": "31-worker-reconcile-reply-red.xml",
+      "rawGzip": "31-worker-reconcile-reply-red.xml.raw.gz",
+      "log": "31-worker-reconcile-reply-red.log",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 107.265,
+      "rawSha256": "97d60c8d7ce6dd0b572725ad5b54ffcd9d61b74276f7e47e50b3f0de244feda7",
+      "cases": [
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_lost_reply-work_environment0]",
+          "seconds": 106.146
+        }
+      ],
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_reconcile_postgres.py -k reconcile_lost_reply -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-reconcile-reply-red.xml",
+      "reason": "Genuine reservation succeeded then reply was lost; retry generated replacement IDs and received journal_conflict409",
+      "deselected": 1
+    },
+    "lostReplyGreen": {
+      "junit": "31-worker-reconcile-reply-green.xml",
+      "rawGzip": "31-worker-reconcile-reply-green.xml.raw.gz",
+      "log": "31-worker-reconcile-reply-green.log",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 119.486,
+      "rawSha256": "706cf8ecdffdc6bda7bea4040f9c7f26a530a5bd9582c0d2bca86108030444b3",
+      "cases": [
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_lost_reply-work_environment0]",
+          "seconds": 118.346
+        }
+      ],
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_reconcile_postgres.py -k reconcile_lost_reply -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-reconcile-reply-green.xml",
+      "deselected": 1
+    },
+    "native": {
+      "junit": "31-worker-reconcile-native.xml",
+      "rawGzip": "31-worker-reconcile-native.xml.raw.gz",
+      "log": "31-worker-reconcile-native.log",
+      "tests": 829,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 590,
+      "passed": 239,
+      "suiteSeconds": 176.944,
+      "rawSha256": "b7e38bd519de4031d7398d6dba9d19d85ac08befa7a42225c773497d0e1dc257",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-worker-reconcile-native.xml",
+      "note": "Runtime final candidate; two new Linux cases existed at collection. Five additional Linux-only fault/expiry cases added afterward, final separate native collection explicitly skips all7."
+    },
+    "catalogue": {
+      "junit": "31-worker-reconcile-catalog.xml",
+      "rawGzip": "31-worker-reconcile-catalog.xml.raw.gz",
+      "log": "31-worker-reconcile-catalog.log",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 1.43,
+      "rawSha256": "6d4143fdb6d26c70270a8cf42a55e9de0c90c1ddddb21be579f812f42f49a07e",
+      "cases": [
+        {
+          "name": "test_restore_reader_accepts_only_explicitly_paired_catalogues",
+          "seconds": 0.01
+        }
+      ],
+      "command": ".venv/bin/python -m pytest tests/test_restore_catalog_compatibility.py -q --junitxml=/tmp/31-worker-reconcile-catalog.xml"
+    },
+    "nativeFinalCollection": {
+      "junit": "31-worker-reconcile-native-final-collection.xml",
+      "rawGzip": "31-worker-reconcile-native-final-collection.xml.raw.gz",
+      "log": "31-worker-reconcile-native-final-collection.log",
+      "tests": 7,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 7,
+      "passed": 0,
+      "suiteSeconds": 1.44,
+      "rawSha256": "ed297b7c3d019b422af70183af438d1762d8f177f60812389b108f550dcf7cc1",
+      "cases": [
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_stopped-work_environment0]",
+          "seconds": 0.0
+        },
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_lost_reply-work_environment0]",
+          "seconds": 0.0
+        },
+        {
+          "name": "test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_after_deadline-work_environment0]",
+          "seconds": 0.0
+        },
+        {
+          "name": "test_reconciliation_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0]",
+          "seconds": 0.0
+        },
+        {
+          "name": "test_reconciliation_source_cas_rechecks_owner_cancellation_before_reservation_transfer[work_environment0]",
+          "seconds": 0.0
+        },
+        {
+          "name": "test_reconciliation_source_loss_keeps_one_pending_place_without_replay[reconcile_before_terminal-work_environment0]",
+          "seconds": 0.0
+        },
+        {
+          "name": "test_reconciliation_source_loss_keeps_one_pending_place_without_replay[reconcile_after_terminal-work_environment0]",
+          "seconds": 0.0
+        }
+      ],
+      "command": ".venv/bin/python -m pytest tests/integration/test_recovery_worker_reconcile_postgres.py -q --junitxml=/tmp/31-worker-reconcile-native-final-collection.xml"
+    }
   }
 }

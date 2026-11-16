@@ -55,6 +55,7 @@ SUPPORTED_CATALOGS = {
     "0053_recovery_worker_session": "control-v53",
     "0054_recovery_worker_stop": "control-v54",
     "0055_recovery_worker_return": "control-v55",
+    "0056_recovery_worker_reconcile": "control-v56",
 }
 _METADATA_COLUMNS = (
     "body_id",

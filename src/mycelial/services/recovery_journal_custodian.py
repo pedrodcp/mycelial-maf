@@ -85,6 +85,7 @@ from mycelial.services.recovery_journal import (
     ReservedFileCollectionPlan,
     ReservedTaskAcceptance,
     ReservedWorkerLaunch,
+    ReservedWorkerReconciledStop,
     ReservedWorkerSessionReplacement,
     ReserveFileCollectionPlanRpcRequest,
     ReserveRetentionFloorRpcRequest,
@@ -111,6 +112,7 @@ from mycelial.services.recovery_journal import (
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
     WorkerLaunchTransactionState,
+    WorkerReconcileStopIntent,
     WorkerReturnIntent,
     WorkerSessionReplacedCapsule,
     WorkerSessionReplacementIntent,
@@ -510,6 +512,7 @@ class JournalCustodian:
                         WorkerSessionReplacementIntent,
                         WorkerStopIntent,
                         WorkerReturnIntent,
+                        WorkerReconcileStopIntent,
                         WorkerLaunchIntent,
                         TaskAcceptanceIntent,
                     ),
@@ -1177,6 +1180,7 @@ class JournalCustodian:
         | WorkerSessionReplacementIntent
         | WorkerStopIntent
         | WorkerReturnIntent
+        | WorkerReconcileStopIntent
         | WorkerLaunchIntent
         | TaskAcceptanceIntent
         | TransitionCapsule
@@ -1202,6 +1206,7 @@ class JournalCustodian:
                     WorkerSessionReplacementIntent,
                     WorkerStopIntent,
                     WorkerReturnIntent,
+                    WorkerReconcileStopIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1232,6 +1237,7 @@ class JournalCustodian:
                     WorkerSessionReplacementIntent,
                     WorkerStopIntent,
                     WorkerReturnIntent,
+                    WorkerReconcileStopIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1267,6 +1273,7 @@ class JournalCustodian:
                     WorkerSessionReplacementIntent,
                     WorkerStopIntent,
                     WorkerReturnIntent,
+                    WorkerReconcileStopIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1319,6 +1326,7 @@ class JournalCustodian:
         | ReservedAllocationObservation
         | ReservedAllocationTask
         | ReservedWorkerSessionReplacement
+        | ReservedWorkerReconciledStop
         | ReservedWorkerLaunch
         | ReservedTaskAcceptance
         | WorkerSessionReplacementTransactionState
@@ -1778,7 +1786,7 @@ class JournalCustodian:
         intent: WorkerStopIntents,
         source: SourceRegistration,
         ledger: _Ledger,
-    ) -> AppendReceipt:
+    ) -> AppendReceipt | ReservedWorkerReconciledStop:
         """Reserve one exact genuine supervisor outcome before task/capacity release."""
         if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
             raise ServiceFault("journal_forbidden", 403)
@@ -1792,7 +1800,19 @@ class JournalCustodian:
         existing = ledger.transactions.get(intent.transactionId)
         if existing is not None:
             self._owner(existing, source)
-            if existing.intent.signed.record.data != intent:
+            prior = existing.intent.signed.record.data
+            if isinstance(intent, WorkerReconcileStopIntent):
+                if (
+                    not isinstance(prior, WorkerReconcileStopIntent)
+                    or prior.stopping.stable_binding() != intent.stopping.stable_binding()
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                if existing.intent.receipt is None:
+                    raise ServiceFault("journal_unavailable")
+                return ReservedWorkerReconciledStop(
+                    intentReceipt=existing.intent.receipt, reconciliation=prior.stopping
+                )
+            if prior != intent:
                 raise ServiceFault("journal_conflict", 409)
             if existing.intent.receipt is None:
                 raise ServiceFault("journal_unavailable")
@@ -1802,6 +1822,10 @@ class JournalCustodian:
         self._append(ledger, entry, pending_delta=1)
         if entry.receipt is None:
             raise ServiceFault("journal_unavailable")
+        if isinstance(intent, WorkerReconcileStopIntent):
+            return ReservedWorkerReconciledStop(
+                intentReceipt=entry.receipt, reconciliation=intent.stopping
+            )
         return entry.receipt
 
     def _reserve_session(
@@ -2634,6 +2658,7 @@ class JournalCustodian:
             | ReservedAllocationObservation
             | ReservedAllocationTask
             | ReservedWorkerSessionReplacement
+            | ReservedWorkerReconciledStop
             | ReservedWorkerLaunch
             | ReservedTaskAcceptance
             | WorkerSessionReplacementTransactionState

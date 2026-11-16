@@ -937,7 +937,8 @@ class WorkerStore:
                 "ownerAgentId": job["agentId"],
                 "artifactId": str(observation),
             }
-        session.update(state="revoked", revokedAt=now)
+        session["state"] = "revoked"
+        session.setdefault("revokedAt", now)
         validate_record("WorkerJob", job)
         validate_record("JobSessionRecord", session)
         connection.execute(
