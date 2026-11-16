@@ -207,6 +207,7 @@ class ControlStore:
                         ('control.recovery_allocation_claims',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_observations',ARRAY['SELECT','INSERT']),
                         ('control.recovery_work_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_worker_sessions',ARRAY['SELECT','INSERT']),
                         ('control.recovery_worker_launches',ARRAY['SELECT','INSERT']),
                         ('control.recovery_work_acceptances',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_tasks',ARRAY['SELECT','INSERT']),
@@ -346,6 +347,13 @@ class ControlStore:
                         text(
                             "SELECT has_column_privilege(current_user,"
                             "'control.recovery_allocation_tasks','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_worker_sessions','terminal_receipt','UPDATE')"
                         )
                     ).scalar_one()
                     is not True

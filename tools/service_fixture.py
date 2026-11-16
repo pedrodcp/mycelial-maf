@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from tools.recovery_journal_fixture import RecoveryJournalFixture
     from tools.recovery_work_fixture import WorkAcceptanceFault
     from tools.recovery_worker_launch_fixture import WorkerLaunchFault
+    from tools.recovery_worker_session_fixture import WorkerSessionMode
 
 _COPY_CAPTURE_CONFIG = """
 import os
@@ -431,6 +432,8 @@ def start_service(
     recovery_journal: RecoveryJournalFixture | None = None,
     work_acceptance_fault: WorkAcceptanceFault | None = None,
     worker_launch_fault: WorkerLaunchFault | None = None,
+    worker_session_task: UUID | None = None,
+    worker_session_mode: WorkerSessionMode = "normal",
 ) -> str:
     """Launch one hardened service with only its own read-only secrets/configuration."""
     import json
@@ -569,6 +572,16 @@ def start_service(
         from tools.recovery_worker_launch_fixture import launch_fault_command
 
         entrypoint, command = launch_fault_command(worker_launch_fault)
+    if worker_session_task is not None:
+        if (
+            recovery_journal is None
+            or work_acceptance_fault is not None
+            or worker_launch_fault is not None
+        ):
+            raise ValueError("worker_session_driver_requires_exclusive_registered_source")
+        from tools.recovery_worker_session_fixture import session_driver_command
+
+        entrypoint, command = session_driver_command(worker_session_task, worker_session_mode)
     fixture.docker(
         *(["run", "--detach"] if recovery_journal is None else ["create"]),
         "--name",
@@ -644,7 +657,12 @@ def start_service(
             _COPY_CAPTURE_CONFIG,
         )
         fixture.docker("start", name)
-    wait_for_service_ready(fixture, settings, name)
+    if worker_session_task is not None:
+        from tools.recovery_worker_session_fixture import wait_session_driver
+
+        wait_session_driver(fixture, name, ready=True)
+    else:
+        wait_for_service_ready(fixture, settings, name)
     return name
 
 

@@ -277,7 +277,38 @@ def _verify(profile: WorkCaptureProfile, relay: _Relay, *, pending: bool = False
         raise ServiceFault("journal_capture_pending")
 
 
-def _source(connection: Connection, relay: _Relay) -> None:
+def launch_evidence(
+    store: ControlStore,
+    connection: Connection,
+    task: UUID,
+) -> tuple[WorkerLaunchClaimedCapsule, str]:
+    """Authenticate original launch receipts without authorizing a current generation."""
+    relay = _relay(connection, task)
+    if relay is None:
+        raise ServiceFault("worker_launch_capture_required", 409)
+    _verify(work_capture_profile(store, connection), relay)
+    if relay.terminal is None:
+        raise ServiceFault("journal_capture_pending")
+    return relay.capsule, relay.terminal.recordHash
+
+
+def launch_record_hashes(row: Any, initial: WorkerLaunchClaimedCapsule) -> tuple[str, str]:
+    """Compare historical initial records after separately verifying generation history.
+
+    This projection only verifies hashes. It never writes or recreates an active
+    session, and its caller must authenticate every later replacement first.
+    """
+    job, session = dict(row["job"]), dict(row["session"])
+    job.update(state="starting", updatedAt=job["createdAt"], generation=1)
+    job.pop("supervisorEvidenceRef", None)
+    session.update(
+        state="active", generation=1, sessionId=initial.sessionId, issuedAt=initial.createdAt
+    )
+    session.pop("revokedAt", None)
+    return _hash(job), _hash(session)
+
+
+def _source(connection: Connection, relay: _Relay, profile: WorkCaptureProfile) -> None:
     cap = relay.capsule
     row = (
         connection.execute(
@@ -293,20 +324,23 @@ def _source(connection: Connection, relay: _Relay) -> None:
     )
     if row is None:
         raise ServiceFault("worker_launch_evidence_conflict", 409)
-    # Legitimate stopping/revocation changes lifecycle fields. Reconstruct only
-    # the initial safe records, never an active session token or execution grant.
-    job, session = dict(row["job"]), dict(row["session"])
-    job.update(state="starting", updatedAt=job["createdAt"])
-    job.pop("supervisorEvidenceRef", None)
-    session["state"] = "active"
-    session.pop("revokedAt", None)
+    from mycelial.services.recovery_worker_session import verify_session_history
+
+    verify_session_history(
+        profile,
+        connection,
+        cap,
+        relay.terminal.recordHash if relay.terminal is not None else None,
+        row,
+    )
+    initial_job_hash, initial_session_hash = launch_record_hashes(row, cap)
     if (
         str(row["job_id"]) != cap.jobId
         or str(row["result_id"]) != cap.resultId
         or str(row["holder"]) != cap.supervisorId
         or row["coordinator_generation"] != cap.coordinatorGeneration
-        or _hash(job) != cap.initialJobSha256
-        or _hash(session) != cap.initialSessionSha256
+        or initial_job_hash != cap.initialJobSha256
+        or initial_session_hash != cap.initialSessionSha256
         or row["record"]["taskRef"] != cap.taskRef.model_dump()
         or _hash(row["record"]["acceptedTerms"]) != cap.acceptedTermsSha256
         or row["record"]["revision"] < cap.afterTaskRevision
@@ -332,8 +366,9 @@ def require_launch_publication(store: ControlStore, connection: Connection, task
     relay = _relay(connection, task)
     if relay is None:
         raise ServiceFault("worker_launch_capture_required", 409)
-    _verify(work_capture_profile(store, connection), relay)
-    _source(connection, relay)
+    profile = work_capture_profile(store, connection)
+    _verify(profile, relay)
+    _source(connection, relay, profile)
 
 
 def publish_launch(store: ControlStore, task: UUID) -> None:
@@ -346,7 +381,7 @@ def publish_launch(store: ControlStore, task: UUID) -> None:
             return
         profile = work_capture_profile(store, connection)
         _verify(profile, relay, pending=True)
-        _source(connection, relay)
+        _source(connection, relay, profile)
     if relay.terminal is not None:
         return
     with JournalClient(profile.path) as client:

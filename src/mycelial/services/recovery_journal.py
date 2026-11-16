@@ -1325,6 +1325,138 @@ def worker_launch_entities(plan: WorkerLaunchPlan) -> list[EntityRef]:
     ]
 
 
+class WorkerSessionReplacementPlan(JournalModel):
+    """Pin exact active channel before-state and one replacement on the original job."""
+
+    providerAgentId: Uuid
+    taskRef: ObservationTaskRef
+    jobId: Uuid
+    attemptId: Uuid
+    resultId: Uuid
+    supervisorId: Uuid
+    coordinatorGeneration: PositiveInt
+    initialLaunchRecordHash: Digest
+    previousRecordHash: Digest
+    beforeGeneration: PositiveInt
+    afterGeneration: PositiveInt
+    previousSessionId: Uuid
+    nextSessionId: Uuid
+    beforeJobSha256: Digest
+    beforeSessionSha256: Digest
+    beforeJobState: Literal["starting", "running"]
+    jobCreatedAt: str = Field(min_length=20, max_length=40)
+    previousIssuedAt: str = Field(min_length=20, max_length=40)
+    expiresAt: str = Field(min_length=20, max_length=40)
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    inheritedLimitsSha256: Digest
+    capacityUnchanged: Literal[True] = True
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Advance once, fence the previous identity and keep its original authority end."""
+        if (
+            self.providerAgentId != self.taskRef.agentId
+            or self.afterGeneration != self.beforeGeneration + 1
+            or self.nextSessionId == self.previousSessionId
+            or not _utc_instant(self.jobCreatedAt)
+            <= _utc_instant(self.previousIssuedAt)
+            < _utc_instant(self.expiresAt)
+        ):
+            raise ValueError("journal_invalid_worker_session_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind original job, exact CAS and reserved next public identity, without credentials."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first next session ID across an ambiguous reservation reply."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"nextSessionId"}))).hexdigest()
+
+
+class WorkerSessionReplacedCapsule(WorkerSessionReplacementPlan):
+    """Observe an atomic old-channel fence and replacement, never process relaunch."""
+
+    kind: Literal["worker_session_replaced"]
+    intentHash: Digest
+    replacedAt: str = Field(min_length=20, max_length=40)
+    afterJobSha256: Digest
+    afterSessionSha256: Digest
+
+    @model_validator(mode="after")
+    def valid_replacement(self) -> Self:
+        """Keep the observed replacement within the original finite job/session lifetime."""
+        if (
+            not _utc_instant(self.previousIssuedAt)
+            <= _utc_instant(self.replacedAt)
+            < _utc_instant(self.expiresAt)
+        ):
+            raise ValueError("journal_invalid_worker_session_clock")
+        return self
+
+    def plan(self) -> WorkerSessionReplacementPlan:
+        """Project the exact independent reservation without observed after-fields."""
+        return WorkerSessionReplacementPlan.model_validate(
+            self.model_dump(include=set(WorkerSessionReplacementPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the original before-state while terminal signature seals actual observations."""
+        return self.plan().transition_binding()
+
+
+def worker_session_transaction_id(
+    authority: AuthorityRef, plan: WorkerSessionReplacementPlan
+) -> str:
+    """Keep one next-generation replacement identity per original job/source generation."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-worker-session-replacement-v1",
+                    authority.model_dump(),
+                    plan.jobId,
+                    plan.beforeGeneration,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def validate_worker_session_parent(
+    plan: WorkerSessionReplacementPlan,
+    initial: WorkerLaunchClaimedCapsule,
+    previous: WorkerSessionReplacedCapsule | None,
+    initial_hash: str,
+    previous_hash: str,
+) -> None:
+    """Reject substituted jobs, generation gaps, forks or refreshed original clocks."""
+    if (
+        plan.initialLaunchRecordHash != initial_hash
+        or plan.previousRecordHash != previous_hash
+        or plan.providerAgentId != initial.providerAgentId
+        or plan.taskRef != initial.taskRef
+        or plan.jobId != initial.jobId
+        or plan.attemptId != initial.attemptId
+        or plan.resultId != initial.resultId
+        or plan.supervisorId != initial.supervisorId
+        or plan.coordinatorGeneration != initial.coordinatorGeneration
+        or plan.jobCreatedAt != initial.createdAt
+        or plan.expiresAt != initial.completeBy
+        or plan.beforeGeneration != (previous.afterGeneration if previous is not None else 1)
+        or plan.previousSessionId
+        != (previous.nextSessionId if previous is not None else initial.sessionId)
+        or plan.previousIssuedAt
+        != (previous.replacedAt if previous is not None else initial.createdAt)
+        or plan.beforeSessionSha256
+        != (previous.afterSessionSha256 if previous is not None else initial.initialSessionSha256)
+    ):
+        raise ValueError("journal_worker_session_parent_mismatch")
+
+
 class TaskAcceptancePlan(JournalModel):
     """Pin one server task and source acceptance CAS without retaining private terms."""
 
@@ -1799,12 +1931,14 @@ TransitionCapsule = (
     | AllocationClaimedCapsule
     | AllocationObservedCapsule
     | AllocationTaskReconciledCapsule
+    | WorkerSessionReplacedCapsule
     | WorkerLaunchClaimedCapsule
     | TaskAcceptedCapsule
     | ApprovedTaskAcceptedCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
+    "worker_session_replaced": ("session", "worker_jobs"),
     "worker_launch_claimed": ("session", "worker_jobs"),
     "task_accepted": ("child", "work_tasks"),
     "approved_task_accepted": ("child", "work_tasks"),
@@ -2416,6 +2550,7 @@ CAPSULE_TYPES = (
     AllocationClaimedCapsule,
     AllocationObservedCapsule,
     AllocationTaskReconciledCapsule,
+    WorkerSessionReplacedCapsule,
     WorkerLaunchClaimedCapsule,
     TaskAcceptedCapsule,
     ApprovedTaskAcceptedCapsule,
@@ -2476,6 +2611,30 @@ class AllocationTaskIntent(JournalModel):
             ]
         ):
             raise ValueError("journal_invalid_allocation_task_intent")
+        return self
+
+
+class WorkerSessionReplacementIntent(JournalModel):
+    """Retain the first provider replacement plan before its owning SQL transaction."""
+
+    kind: Literal["worker_session_replacement_planned"] = "worker_session_replacement_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["session"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    replacement: WorkerSessionReplacementPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind both stable request facts and the exact first task identity."""
+        if (
+            self.bindingSha256 != self.replacement.transition_binding()
+            or self.requestBindingSha256 != self.replacement.stable_binding()
+            or self.scopes != ["session"]
+            or self.entities != [EntityRef(family="worker_jobs", id=self.replacement.jobId)]
+        ):
+            raise ValueError("journal_invalid_worker_session_replacement_intent")
         return self
 
 
@@ -2558,6 +2717,7 @@ class JournalRecord(JournalModel):
         | AllocationClaimIntent
         | AllocationObservationIntent
         | AllocationTaskIntent
+        | WorkerSessionReplacementIntent
         | WorkerLaunchIntent
         | TaskAcceptanceIntent
     )
@@ -2597,6 +2757,7 @@ class JournalRecord(JournalModel):
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    WorkerSessionReplacementIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -2655,6 +2816,14 @@ class JournalRecord(JournalModel):
                 != allocation_task_transaction_id(self.authorityRef, self.data.reconciliation)
             ):
                 raise ValueError("journal_invalid_allocation_task_transaction")
+        elif self.phase == "intent" and isinstance(self.data, WorkerSessionReplacementIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.replacement.providerAgentId
+                or self.transactionId
+                != worker_session_transaction_id(self.authorityRef, self.data.replacement)
+            ):
+                raise ValueError("journal_invalid_worker_session_transaction")
         elif self.phase == "intent" and isinstance(self.data, WorkerLaunchIntent):
             if (
                 self.authorityRef.kind != "agent"
@@ -2675,6 +2844,14 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
+            if isinstance(self.data, WorkerSessionReplacedCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities != [EntityRef(family="worker_jobs", id=self.data.jobId)]
+                or self.transactionId
+                != worker_session_transaction_id(self.authorityRef, self.data.plan())
+            ):
+                raise ValueError("journal_invalid_worker_session_transaction")
             if isinstance(self.data, WorkerLaunchClaimedCapsule) and (
                 self.authorityRef.kind != "agent"
                 or self.authorityRef.id != self.data.providerAgentId
@@ -2893,6 +3070,60 @@ class TransactionState(JournalModel):
             or terminal.sequence <= self.intentReceipt.sequence
         ):
             raise ValueError("journal_invalid_terminal_receipt")
+        return self
+
+
+class ReservedWorkerSessionReplacement(JournalModel):
+    """Return the first immutable replacement plan and its authentic reservation."""
+
+    kind: Literal["worker_session_replacement_reserved"] = "worker_session_replacement_reserved"
+    intentReceipt: AppendReceipt
+    replacement: WorkerSessionReplacementPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind exact provider identity, first task and deterministic transaction."""
+        value, receipt = self.replacement, self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.authorityRef.kind != "agent"
+            or receipt.authorityRef.id != value.providerAgentId
+            or receipt.transactionId != worker_session_transaction_id(receipt.authorityRef, value)
+            or receipt.bindingSha256 != value.transition_binding()
+        ):
+            raise ValueError("journal_invalid_worker_session_replacement_receipt")
+        return self
+
+
+class WorkerSessionReplacementTransactionState(JournalModel):
+    """Expose the exact provider plan/outcome without making it execution authority."""
+
+    kind: Literal["worker_session_replacement_transaction"] = (
+        "worker_session_replacement_transaction"
+    )
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    replacement: WorkerSessionReplacementPlan
+    capsule: WorkerSessionReplacedCapsule | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Authenticate receipt shapes and join committed observations to the first plan."""
+        ReservedWorkerSessionReplacement(
+            intentReceipt=self.intentReceipt, replacement=self.replacement
+        )
+        TransactionState(
+            state=self.state, intentReceipt=self.intentReceipt, terminalReceipt=self.terminalReceipt
+        )
+        if (self.state == "committed") != (self.capsule is not None) or (
+            self.capsule is not None
+            and (
+                self.capsule.plan() != self.replacement
+                or self.capsule.intentHash != self.intentReceipt.recordHash
+            )
+        ):
+            raise ValueError("journal_invalid_worker_session_replacement_state")
         return self
 
 
@@ -3426,7 +3657,12 @@ class RpcRequest(JournalModel):
     keyId: KeyId
     operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
     intent: (
-        IntentRequest | AllocationTaskIntent | TaskAcceptanceIntent | WorkerLaunchIntent | None
+        IntentRequest
+        | AllocationTaskIntent
+        | TaskAcceptanceIntent
+        | WorkerLaunchIntent
+        | WorkerSessionReplacementIntent
+        | None
     ) = None
     receipt: AppendReceipt | None = None
     capsule: TransitionCapsule | None = None
@@ -3682,10 +3918,12 @@ class RpcResponse(JournalModel):
         | ReservedAllocationClaim
         | ReservedAllocationObservation
         | ReservedAllocationTask
+        | ReservedWorkerSessionReplacement
         | ReservedWorkerLaunch
         | ReservedTaskAcceptance
         | AllocationObservationTransactionState
         | AllocationTaskTransactionState
+        | WorkerSessionReplacementTransactionState
         | WorkerLaunchTransactionState
         | TaskAcceptanceTransactionState
         | AllocationClaimTransactionState
@@ -3980,10 +4218,12 @@ class JournalClient:
         | ReservedAllocationClaim
         | ReservedAllocationObservation
         | ReservedAllocationTask
+        | ReservedWorkerSessionReplacement
         | ReservedWorkerLaunch
         | ReservedTaskAcceptance
         | AllocationObservationTransactionState
         | AllocationTaskTransactionState
+        | WorkerSessionReplacementTransactionState
         | WorkerLaunchTransactionState
         | TaskAcceptanceTransactionState
         | AllocationClaimTransactionState
@@ -4129,6 +4369,7 @@ class JournalClient:
                     AllocationClaimTransactionState,
                     AllocationObservationTransactionState,
                     AllocationTaskTransactionState,
+                    WorkerSessionReplacementTransactionState,
                     WorkerLaunchTransactionState,
                     TaskAcceptanceTransactionState,
                 ),
@@ -4146,8 +4387,10 @@ class JournalClient:
                     ReservedAllocationClaim,
                     ReservedAllocationObservation,
                     ReservedAllocationTask,
+                    ReservedWorkerSessionReplacement,
                     ReservedWorkerLaunch,
                     ReservedTaskAcceptance,
+                    WorkerSessionReplacementTransactionState,
                     WorkerLaunchTransactionState,
                     TaskAcceptanceTransactionState,
                 ),
@@ -4182,6 +4425,24 @@ class JournalClient:
                 result.transactionId != request.transactionId
                 or result.bindingSha256 != request.bindingSha256
             )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_worker_session_replacement(
+        self, request: WorkerSessionReplacementIntent
+    ) -> ReservedWorkerSessionReplacement:
+        """Pin or recover one original provider task before accepting work."""
+        request = WorkerSessionReplacementIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != worker_session_transaction_id(
+            profile.authorityRef, request.replacement
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedWorkerSessionReplacement) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.replacement.stable_binding() != request.requestBindingSha256
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
@@ -4441,6 +4702,7 @@ class JournalClient:
         | AllocationClaimTransactionState
         | AllocationObservationTransactionState
         | AllocationTaskTransactionState
+        | WorkerSessionReplacementTransactionState
         | WorkerLaunchTransactionState
         | TaskAcceptanceTransactionState
     ):
@@ -4458,6 +4720,7 @@ class JournalClient:
                     AllocationClaimTransactionState,
                     AllocationObservationTransactionState,
                     AllocationTaskTransactionState,
+                    WorkerSessionReplacementTransactionState,
                     WorkerLaunchTransactionState,
                     TaskAcceptanceTransactionState,
                 ),

@@ -2308,5 +2308,232 @@
       "sha256OfSortedDigestMap": "30fa09959ca344810796d2e80d806deaf28aa47f5fd853d835e07b74a49fdc2f",
       "command": "Network-disabled/read-only/drop-caps image Python enumerates installed mycelial *.py digests; compared against src/mycelial for exact names and bytes."
     }
+  },
+  "workerSessionReplacementCapture": {
+    "baseline": "cc8f140",
+    "schemaRevision": "0053_recovery_worker_session",
+    "tableSetVersion": "control-v53",
+    "scope": "Supervisor replacement of the existing capability job channel; no new process, deadline or capacity grant; no complete recovered scope",
+    "image": "sha256:7e5ba63e99631cae3e598d64a04acb10820d4b516020b681b6b2e40bcda20497",
+    "acceptanceIds": [
+      "A01",
+      "A52",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "environment": {
+      "vm": "mycelial-qualification",
+      "vcpus": 4,
+      "memoryGiB": 6,
+      "diskGiB": 32,
+      "MYCELIAL_SERVICE_IMAGE": "mycelial-backup-compat:local",
+      "MYCELIAL_RECOVERY_WORKER_SESSION_INTEGRATION": "1",
+      "newWorkAcceptanceSeconds": 60,
+      "newWorkInputSeconds": 60,
+      "newWorkCompletionSeconds": 180,
+      "sourceUid": 10001,
+      "custodianUid": 10002,
+      "producerScopes": [
+        "accounting",
+        "child",
+        "fencing",
+        "session"
+      ],
+      "driver": "Existing installed supervisor public prepare/replace_session/guard, real protected config and coordinator, no HTTP endpoint or fabricated credential/authority. Normal HTTP runtime is stopped before driver acquires its genuine coordinator. Driver never executes the worker.",
+      "faults": "Closed real JournalClient reserve/commit boundaries. Concurrent calls synchronize after real reserve before SQL; 45s pause or actual os._exit8; tokens/verifiers never printed or sent to journal.",
+      "profile": "Existing trusted_process local compatibility (768MiB/2CPU/64MiB source tmpfs), not production split agent/worker cgroups"
+    },
+    "installation": [
+      "COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/31-worker-session-first-green.tar.gz --exclude='._*' src tests tools pyproject.toml uv.lock docs/contracts",
+      "limactl copy /tmp/31-worker-session-first-green.tar.gz mycelial-qualification:/tmp/31-worker-session-first-green.tar.gz",
+      "cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-worker-session-first-green.tar.gz",
+      "source ~/mycelial-qualification/toolchain-env.sh",
+      ".venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/31-worker-session-boundaries.tar.gz --exclude='._*' tests tools",
+      "limactl copy /tmp/31-worker-session-boundaries.tar.gz mycelial-qualification:/tmp/31-worker-session-boundaries.tar.gz",
+      "tar -xzf /tmp/31-worker-session-boundaries.tar.gz"
+    ],
+    "reviews": {
+      "Standards": {
+        "actionable": 0,
+        "method": "Fresh-context read-only source review plus revised driver/race/fault assertions; optional duplicate head-selector heuristic not a violation",
+        "followup": "Suggested recovering/publication test race withdrawn: public WorkStore.task verifies replacement history and cannot return TaskView while a terminal is pending."
+      },
+      "Spec": {
+        "actionable": 0,
+        "method": "Fresh-context read-only source/spec review; no tooling independently executed"
+      }
+    },
+    "remaining": [
+      "Diagnose disclosure-preflight503 and finish legacy/first-launch compatibility; this checkpoint does not establish compatibility qualification.",
+      "Worker stop/revocation/outcome, other roles/job generations and captured checkpoint continuation",
+      "Broader child/delivery/inherited accounting, complete scopes, fenced baseline/latest-state replay, independent acceptance closure and positive live reconciled restored work",
+      "Whole-ticket final review/qualification and PR to develop; do not merge/start32"
+    ],
+    "skippedChecks": [
+      "577 integration cases explicitly skipped in native run; only selected real installed Linux cohorts run here",
+      "No captured checkpoint continuation, complete session scope, production OIDC, reference-host sandbox/workload/release or full-work recovery bound",
+      "No separate custody-daemon outage or populated-v52 upgrade drill in this slice; real live pending barrier and source exits qualify the stated boundaries"
+    ],
+    "red": {
+      "junit": "31-worker-session-red.xml",
+      "rawGzip": "31-worker-session-red.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_SESSION_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_session_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-session-red.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 132.033,
+      "rawSha256": "c04e783f5a43cf904843d50002d5a16c0219a51d866aa9f9d9c8de61a3331284",
+      "cases": [
+        {
+          "name": "test_replacing_worker_session_retains_original_job_and_revokes_old_channel[work_environment0]",
+          "seconds": 130.592
+        }
+      ],
+      "log": "31-worker-session-red.log",
+      "reason": "Real supervisor acquired its coordinator and prepared a captured job, then replace_session returned worker_session_replacement_capture_required409; expected replaced.",
+      "image": "sha256:c31f01bb4e87940f2a26931439bfbe1d59bd85cc344c43663fdd83b74d5ddc58"
+    },
+    "firstGreen": {
+      "junit": "31-worker-session-first-green.xml",
+      "rawGzip": "31-worker-session-first-green.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_SESSION_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_session_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-session-first-green.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 128.462,
+      "rawSha256": "1f4925f6ac83c31d88ce47412325ac4269d28aa4600b98f662e26d24e83a7d18",
+      "cases": [
+        {
+          "name": "test_replacing_worker_session_retains_original_job_and_revokes_old_channel[work_environment0]",
+          "seconds": 127.067
+        }
+      ],
+      "log": "31-worker-session-first-green.log"
+    },
+    "boundaries": {
+      "junit": "31-worker-session-boundaries.xml",
+      "rawGzip": "31-worker-session-boundaries.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_SESSION_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_session_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-session-boundaries.xml",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 6,
+      "suiteSeconds": 770.881,
+      "rawSha256": "3fb502bc649837e6b1e25d6d0cfb40040e6280dda093adf6c20e7d7db21148e7",
+      "cases": [
+        {
+          "name": "test_replacing_worker_session_retains_original_job_and_revokes_old_channel[work_environment0]",
+          "seconds": 129.722
+        },
+        {
+          "name": "test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[twice-work_environment0]",
+          "seconds": 125.043
+        },
+        {
+          "name": "test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[concurrent-work_environment1]",
+          "seconds": 124.706
+        },
+        {
+          "name": "test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[pause_before_terminal-work_environment0]",
+          "seconds": 125.919
+        },
+        {
+          "name": "test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[before_terminal-work_environment1]",
+          "seconds": 135.008
+        },
+        {
+          "name": "test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[after_terminal-work_environment2]",
+          "seconds": 129.051
+        }
+      ],
+      "log": "31-worker-session-boundaries.log"
+    },
+    "native": {
+      "junit": "31-worker-session-native.xml",
+      "rawGzip": "31-worker-session-native.xml.raw.gz",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-worker-session-native.xml",
+      "tests": 816,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 577,
+      "passed": 239,
+      "suiteSeconds": 199.261,
+      "rawSha256": "d9e11172907f2e4640c7ff07d4d79d8e652dce3251a63222e749c9a646497149",
+      "log": "31-worker-session-native.log"
+    },
+    "static": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 393,
+      "imports": "passed",
+      "contracts": "passed",
+      "frozenLock": "passed",
+      "commands": [
+        ".venv/bin/ruff check src tests tools",
+        ".venv/bin/ruff format --check src tests tools",
+        ".venv/bin/mypy",
+        ".venv/bin/python tools/check_imports.py",
+        ".venv/bin/python docs/contracts/v1/verify_spec.py",
+        "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+      ]
+    },
+    "compatibility": {
+      "junit": "31-worker-session-compatibility.xml",
+      "rawGzip": "31-worker-session-compatibility.xml.raw.gz",
+      "command": "limactl shell mycelial-qualification bash /tmp/run-worker-session-linux.sh compatibility",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 103.698,
+      "rawSha256": "956b557119e36725a5528ee98c61fd9b657deb43cc27218500b43a86fb887616",
+      "cases": [
+        {
+          "name": "test_session_replacement_and_duplicate_launch_are_fenced[60]",
+          "seconds": 102.231
+        }
+      ],
+      "log": "31-worker-session-compatibility.log",
+      "reason": "Disclosure preflight.offer returned temporarily_unavailable503 before supervisor replacement; cause unverified. Remaining2 selected cases not run because -x.",
+      "notRunCases": 2
+    },
+    "checkpointStatus": "Committing current ticket checkpoint at user direction; full ticket and compatibility qualification remain incomplete",
+    "diskLoss": {
+      "junit": "31-worker-session-disk-loss.xml",
+      "rawGzip": "31-worker-session-disk-loss.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION=1 MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 .venv/bin/python -m pytest tests/integration/test_restore_disk_loss.py::test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage -v -s --tb=short --no-showlocals --junitxml=/tmp/31-worker-session-disk-loss.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 23.851,
+      "rawSha256": "9f815234ebd53576333a4b86cbe377098efb9d1e67aabb76b43f8350e1b6ce1d",
+      "cases": [
+        {
+          "name": "test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage",
+          "seconds": 22.229
+        }
+      ],
+      "log": "31-worker-session-disk-loss.log",
+      "measurements": {
+        "controlRpoSeconds": 2.045503,
+        "freshWorkEnabled": false,
+        "independentIntentSurvived": true,
+        "readOnlyRtoSeconds": 13.403895,
+        "referenceHostQualified": false,
+        "scope": "local-linux-component-only",
+        "sourceDatabaseVolumeDestroyed": true
+      }
+    }
   }
 }

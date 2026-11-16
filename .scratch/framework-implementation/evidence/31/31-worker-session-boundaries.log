@@ -1,0 +1,17 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_recovery_worker_session_postgres.py::test_replacing_worker_session_retains_original_job_and_revokes_old_channel[work_environment0] PASSED [ 16%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[twice-work_environment0] PASSED [ 33%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[concurrent-work_environment1] PASSED [ 50%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[pause_before_terminal-work_environment0] PASSED [ 66%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[before_terminal-work_environment1] PASSED [ 83%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[after_terminal-work_environment2] PASSED [100%]
+
+---------- generated xml file: /tmp/31-worker-session-boundaries.xml -----------
+======================== 6 passed in 770.88s (0:12:50) =========================

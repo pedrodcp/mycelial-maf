@@ -48,6 +48,9 @@ from mycelial.services.recovery_journal import (
     TaskAcceptedCapsules,
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
+    WorkerSessionReplacedCapsule,
+    WorkerSessionReplacementIntent,
+    WorkerSessionReplacementPlan,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -67,6 +70,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
+    validate_worker_session_parent,
     verify,
 )
 from mycelial.services.settings import ServiceFault
@@ -121,6 +125,14 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
+    if isinstance(planned, WorkerSessionReplacementIntent):
+        if (
+            not isinstance(capsule, WorkerSessionReplacedCapsule)
+            or capsule.plan() != planned.replacement
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, WorkerSessionReplacedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, WorkerLaunchIntent):
         if not isinstance(capsule, WorkerLaunchClaimedCapsule) or capsule.plan() != planned.launch:
             raise ServiceFault("restore_journal_unavailable")
@@ -176,6 +188,43 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
             raise ServiceFault("restore_journal_unavailable")
     elif capsule.kind == "allocation_observed":
         raise ServiceFault("restore_journal_unavailable")
+
+
+def _session_parent(
+    record: JournalRecord,
+    plan: WorkerSessionReplacementPlan,
+    terminals: dict[str, SignedRecord],
+) -> None:
+    initials = [
+        r
+        for r in terminals.values()
+        if isinstance(r.record.data, WorkerLaunchClaimedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    previous = [
+        r
+        for r in terminals.values()
+        if isinstance(r.record.data, WorkerSessionReplacedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    if len(initials) != 1:
+        raise ServiceFault("restore_journal_unavailable")
+    initial = initials[0]
+    head = max(previous, key=lambda value: value.record.sequence) if previous else initial
+    if (initial.record.producerServiceId, initial.record.producerKeyId) != (
+        record.producerServiceId,
+        record.producerKeyId,
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    prior = head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+    try:
+        validate_worker_session_parent(
+            plan, initial.record.data, prior, initial.recordHash, head.recordHash
+        )
+    except ValueError:
+        raise ServiceFault("restore_journal_unavailable") from None
 
 
 def _task_parent(
@@ -323,14 +372,38 @@ def _read(
                             AllocationClaimIntent,
                             AllocationObservationIntent,
                             AllocationTaskIntent,
+                            WorkerSessionReplacementIntent,
                             WorkerLaunchIntent,
                             TaskAcceptanceIntent,
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, WorkerSessionReplacementIntent):
+                        _session_parent(record, record.data.replacement, terminals)
+                        target = record.data.replacement.nextSessionId
+                        for prior in intents.values():
+                            prior_value = prior.record.data
+                            if isinstance(prior_value, WorkerLaunchIntent) and target in {
+                                prior_value.launch.jobId,
+                                prior_value.launch.attemptId,
+                                prior_value.launch.sessionId,
+                                prior_value.launch.resultId,
+                            }:
+                                raise ServiceFault("restore_journal_unavailable")
+                            if (
+                                isinstance(prior_value, WorkerSessionReplacementIntent)
+                                and prior_value.replacement.nextSessionId == target
+                            ):
+                                raise ServiceFault("restore_journal_unavailable")
                     if isinstance(record.data, WorkerLaunchIntent):
                         value = record.data.launch
                         identities = {value.jobId, value.attemptId, value.sessionId, value.resultId}
+                        if any(
+                            isinstance(prior.record.data, WorkerSessionReplacementIntent)
+                            and prior.record.data.replacement.nextSessionId in identities
+                            for prior in intents.values()
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
                         for prior in intents.values():
                             if not isinstance(prior.record.data, WorkerLaunchIntent):
                                 continue
@@ -458,6 +531,8 @@ def _read(
                     if intent is None or record.transactionId in terminals:
                         raise ServiceFault("restore_journal_unavailable")
                     _terminal(intent, signed)
+                    if isinstance(record.data, WorkerSessionReplacedCapsule):
+                        _session_parent(record, record.data.plan(), terminals)
                     if isinstance(record.data, AllocationTaskReconciledCapsule):
                         _task_parent(record, record.data, terminals)
                     terminals[record.transactionId] = signed
