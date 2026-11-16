@@ -1224,5 +1224,56 @@
       "linuxImageCommand": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
       "linuxToolchain": "source \"$HOME/mycelial-qualification/toolchain-env.sh\"; cd \"$HOME/mycelial-qualification/src/retention\""
     }
+  },
+  "allocationClosureRetainedReceipts": {
+    "status": "Four installed cases pass; no complete accounting capture",
+    "base": "b750a90",
+    "date": "2026-11-16",
+    "red": {
+      "junit": "31-allocation-closure-receipt-red.xml",
+      "seconds": 81.29,
+      "behavior": "Actual second allocation under a one-slot limit is acknowledged after genuine expiry, closure SQL, source exit and runtime-role unsigned marker while independent closure remains pending"
+    },
+    "correction": "Authenticate both saved closure signatures and exact capsule/deterministic transaction/pair/phases/sequence; shared parser and bounded full per-goal history check; no custody RPC under SQL locks",
+    "runner": "run-allocation-closure-receipt-linux.sh",
+    "image": "sha256:f468e627353bdfe2f6b7debd251a94307109ea84d77ffe944206dfd82525917e",
+    "review": "../../reviews/31-allocation-closure-receipts.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "native": {
+      "junit": "31-allocation-closure-receipt-native.xml",
+      "passed": 10,
+      "seconds": 1.55,
+      "strictMypyFiles": 371,
+      "ruff": "passed",
+      "format": "passed",
+      "imports": "passed",
+      "contracts": "passed",
+      "command": ".venv/bin/python -m pytest tests/test_goals.py tests/test_planning.py tests/test_restore_catalog_compatibility.py --tb=short --no-showlocals --junitxml=.scratch/framework-implementation/evidence/31/31-allocation-closure-receipt-native.xml"
+    },
+    "buildCommands": {
+      "nativeFrozenReinstall": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxFrozenReinstall": ".venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxImageCommand": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "linuxToolchain": "source \"$HOME/mycelial-qualification/toolchain-env.sh\"; cd \"$HOME/mycelial-qualification/src/retention\""
+    },
+    "limits": [
+      "First unchanged captured unclaimed elapsed-allocation closure only",
+      "No complete source capture, trusted baseline, positive restored work or live recovery qualification",
+      "No production OIDC/reference-host performance/sandbox/workload/release qualification"
+    ],
+    "green": {
+      "junit": "31-allocation-closure-receipt-cohort.xml",
+      "passed": 4,
+      "seconds": 280.02,
+      "cases": [
+        "existing safe issuance denial",
+        "observation invalid-receipt admission denial",
+        "closure invalid-receipt admission denial after actual expiry",
+        "legitimate elapsed closure and slot reuse without refund"
+      ]
+    }
   }
 }

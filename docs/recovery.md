@@ -332,3 +332,11 @@ hide an older invalid terminal. Planner release checks retain occupied steps whe
 publication or its protected verification profile is unavailable; this uncertainty
 does not prevent required expiry. These checks establish no complete accounting
 coverage or authority to resume restored work.
+
+
+The first captured unclaimed-allocation closure family also authenticates both
+retained receipts, the exact closure capsule and deterministic transaction before
+its released slots can support new allocation authority. Its full per-goal history
+is checked within the existing 4,096-closure budget. Local progress cannot replace
+independent terminal custody, and the original elapsed window and cumulative
+charge are preserved.

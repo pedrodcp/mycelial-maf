@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import platform
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -40,10 +41,14 @@ pytestmark = [
 
 @pytest.mark.parametrize(
     "authority_environment,terminal_kind",
-    [("issuance-receipt", "allocation_issued"), ("observation-receipt", "allocation_observed")],
+    [
+        ("issuance-receipt", "allocation_issued"),
+        ("observation-receipt", "allocation_observed"),
+        ("closure-receipt", "allocation_claim_closed"),
+    ],
     indirect=["authority_environment"],
     scope="module",
-    ids=["issuance", "observation"],
+    ids=["issuance", "observation", "closure"],
 )
 def test_unsigned_accounting_marker_cannot_authorize_dependent_use(
     allocation_case: AllocationCase,
@@ -98,8 +103,9 @@ def test_unsigned_accounting_marker_cannot_authorize_dependent_use(
             ),
         )
         binding = request_binding(e, goal)
+        window = 15 if terminal_kind == "allocation_claim_closed" else 60
         binding["acceptBy"] = (
-            (datetime.now(UTC) + timedelta(seconds=60)).isoformat().replace("+00:00", "Z")
+            (datetime.now(UTC) + timedelta(seconds=window)).isoformat().replace("+00:00", "Z")
         )
         request: dict[str, Any] = {
             "binding": binding,
@@ -129,10 +135,11 @@ def test_unsigned_accounting_marker_cannot_authorize_dependent_use(
             ) as network_volume,
         ):
             interrupted_request = request
-            if terminal_kind == "allocation_observed":
+            if terminal_kind != "allocation_issued":
                 issued = allocate_as_producer(journal, source_volume, network_volume, request)
                 assert "error" not in issued, issued
                 allocation = issued["allocation"]["allocationId"]
+            if terminal_kind == "allocation_observed":
                 claimed = allocate_as_producer(
                     journal,
                     source_volume,
@@ -148,6 +155,24 @@ def test_unsigned_accounting_marker_cannot_authorize_dependent_use(
                         "state": "declined",
                         "reportedByAgentId": binding["recipientAgentId"],
                         "observedAt": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+                    },
+                }
+            elif terminal_kind == "allocation_claim_closed":
+                # Wait for the genuine first acceptance window, never a changed
+                # source/custodian clock or an operator-edited allocation record.
+                remaining = (
+                    datetime.fromisoformat(binding["acceptBy"]) - datetime.now(UTC)
+                ).total_seconds()
+                if remaining > 0:
+                    time.sleep(remaining + 0.05)
+                interrupted_request = {
+                    **request,
+                    "binding": {
+                        **binding,
+                        "requestId": str(uuid4()),
+                        "acceptBy": (datetime.now(UTC) + timedelta(seconds=60))
+                        .isoformat()
+                        .replace("+00:00", "Z"),
                     },
                 }
             interrupted = allocate_as_producer(
@@ -188,8 +213,13 @@ def test_unsigned_accounting_marker_cannot_authorize_dependent_use(
                 )
             if terminal_kind == "allocation_issued":
                 assert before[0]["state"] == "issued" and before[1] is True
-            else:
+            elif terminal_kind == "allocation_observed":
                 assert before[0]["acceptanceObservation"]["state"] == "declined"
+                assert before[1:] == (False, False)
+            else:
+                assert before[0]["state"] == "issued"
+                assert before[0]["acceptanceObservation"] == {"state": "unknown"}
+                assert before[0]["claimClosedAt"] == binding["acceptBy"]
                 assert before[1:] == (False, False)
             assert allocate_as_producer(
                 journal,
@@ -197,17 +227,17 @@ def test_unsigned_accounting_marker_cannot_authorize_dependent_use(
                 network_volume,
                 {
                     **request,
-                    "operation": (
-                        "corruptIssuancePublication"
-                        if terminal_kind == "allocation_issued"
-                        else "corruptObservationPublication"
-                    ),
+                    "operation": {
+                        "allocation_issued": "corruptIssuancePublication",
+                        "allocation_observed": "corruptObservationPublication",
+                        "allocation_claim_closed": "corruptClosurePublication",
+                    }[terminal_kind],
                     "allocationId": allocation,
                 },
             ) == {"corrupted": True}
             journal.restart_custodian()
             use_request = {**request, "operation": "claim", "allocationId": allocation}
-            if terminal_kind == "allocation_observed":
+            if terminal_kind != "allocation_issued":
                 use_request = {
                     **request,
                     "binding": {

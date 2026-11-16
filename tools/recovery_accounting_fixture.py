@@ -60,7 +60,7 @@ if value.get('interruptBeforeTerminal'):
     from mycelial.services.recovery_journal import JournalClient
     real_commit=JournalClient.commit_intent
     terminal_kind=value.get('terminalKind','allocation_issued')
-    if terminal_kind not in {'allocation_issued','allocation_observed'}:
+    if terminal_kind not in {'allocation_issued','allocation_observed','allocation_claim_closed'}:
         raise ValueError('invalid_fixture_terminal_kind')
     def interrupted_commit(client,receipt,capsule):
         if capsule.kind==terminal_kind:
@@ -75,12 +75,16 @@ def identity(source):
 peer=identity(value['peerIdentity'])
 owner=identity(value['ownerIdentity'])
 try:
-    if value.get('operation') in {'corruptIssuancePublication','corruptObservationPublication'}:
+    progress_tables={
+        'corruptIssuancePublication':'recovery_accounting_outbox',
+        'corruptObservationPublication':'recovery_allocation_observations',
+        'corruptClosurePublication':'recovery_allocation_closures',
+    }
+    if value.get('operation') in progress_tables:
         from sqlalchemy import text
         # Use only the actual runtime role's mutable local progress field.
         # The independently pending transaction and its keys stay untouched.
-        table=('recovery_accounting_outbox' if value['operation']=='corruptIssuancePublication'
-               else 'recovery_allocation_observations')
+        table=progress_tables[value['operation']]
         with pools.ordinary.begin() as connection:
             changed=connection.execute(text(
                 "UPDATE control."+table+" SET terminal_receipt="
