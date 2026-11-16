@@ -727,16 +727,20 @@ class AllocationStore:
                     self._current(connection, permits)
                     require_observation_publication(self.store, connection, allocation)
                     return dict(self._load(connection, allocation)["record"])
-            # First negative decisions share the existing typed observation
-            # capsule. Accepted tasks also need independently captured later
-            # lifecycle/continuation transitions before releasing their holds.
-            if view is not None:
+            # First live acceptance retains task identity and its full hold.
+            # Changed lifecycle/continuation state needs its own captured
+            # transition; acceptance alone never establishes settlement.
+            if view is not None and (
+                view["lifecycle"] != "open" or view["cancellation"]["state"] != "none"
+            ):
                 raise ServiceFault("accounting_observation_reconciliation_required", 409)
             observation = {
                 "state": decision["decision"],
                 "reportedByAgentId": binding["recipientAgentId"],
                 "observedAt": decision["decidedAt"],
             }
+            if view is not None:
+                observation["taskRef"] = view["taskRef"]
             validate_record("AcceptanceObservation", observation)
             return AllocationObservationCapture(self, reconciliation=permits).observe(
                 identity, allocation, observation

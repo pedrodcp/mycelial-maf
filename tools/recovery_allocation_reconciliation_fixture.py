@@ -31,7 +31,7 @@ os.chown('/peer',10001,10001)
 """
 
 _SOURCE = """
-import json,ssl,sys
+import json,os,ssl,sys
 from pathlib import Path
 from uuid import UUID
 from joserfc.jwk import RSAKey,ECKey
@@ -43,10 +43,21 @@ from mycelial.services.database import DatabasePools
 from mycelial.services.goals import GoalStore
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.peer_configuration import PeerAuthorityClients
+from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.settings import ServiceSettings,ServiceFault
 from mycelial.services.store import ControlStore
 from mycelial.services.work_client import WorkClient
 value=json.loads(sys.stdin.read(1048577))
+if value.get('interruptAfterTerminal'):
+    commit=JournalClient.commit_intent
+    def interrupted_commit(client,receipt,capsule):
+        result=commit(client,receipt,capsule)
+        if capsule.kind=='allocation_observed':
+            print(json.dumps({'interruptedAfterTerminal':True,
+                              'allocationId':capsule.allocationId}),flush=True)
+            os._exit(8)
+        return result
+    JournalClient.commit_intent=interrupted_commit
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={
     'recovery_journal_profile':'/producer/profile.json',
@@ -215,7 +226,7 @@ def reconcile_as_producer(
         content=json.dumps(request),
         check=False,
     )
-    if result.returncode not in {0, 7} or len(result.stdout.encode()) > 1048576:
+    if result.returncode not in {0, 7, 8} or len(result.stdout.encode()) > 1048576:
         raise RuntimeError("reconciliation_fixture_sdk_failed")
     value = json.loads(result.stdout)
     if not isinstance(value, dict):

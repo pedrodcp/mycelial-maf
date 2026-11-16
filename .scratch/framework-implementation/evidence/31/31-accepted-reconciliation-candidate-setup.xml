@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="87.231" timestamp="2026-11-16T11:19:15.061374+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accepted_reconciliation_postgres" name="test_live_acceptance_is_independently_retained_without_releasing_held_work[work_environment0]" time="85.875"><error message="failed on setup with &quot;KeyError: 'candidates'&quot;">tests/integration/test_work_postgres.py:670: in work_environment
+    candidate_limit: int = configuration["candidates"] if isinstance(configuration, dict) else 3
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'candidates'</error></testcase></testsuite></testsuites>

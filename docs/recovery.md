@@ -340,3 +340,14 @@ its released slots can support new allocation authority. Its full per-goal histo
 is checked within the existing 4,096-closure budget. Local progress cannot replace
 independent terminal custody, and the original elapsed window and cumulative
 charge are preserved.
+
+
+Live allocation reconciliation can retain the addressed provider's first accepted
+task observation while that task is open and uncancelled. It verifies the real
+request/task identities and accepted terms through the configured authenticated
+peer, then uses the existing independent observation capture and publication
+barrier. The exact task reference and original acceptance clock survive retries.
+The request unit stays spent and reserved. Changed lifecycle or cancellation
+requires separate captured reconciliation; acceptance never establishes stopping,
+settled external effects or permission to release capacity. This is a root-side
+observation, not capture coverage of the provider's acceptance write.
