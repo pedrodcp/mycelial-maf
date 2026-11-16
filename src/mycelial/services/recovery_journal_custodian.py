@@ -85,6 +85,7 @@ from mycelial.services.recovery_journal import (
     ReservedFileCollectionPlan,
     ReservedTaskAcceptance,
     ReservedWorkerLaunch,
+    ReservedWorkerSessionReplacement,
     ReserveFileCollectionPlanRpcRequest,
     ReserveRetentionFloorRpcRequest,
     RpcRequest,
@@ -110,6 +111,10 @@ from mycelial.services.recovery_journal import (
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
     WorkerLaunchTransactionState,
+    WorkerSessionReplacedCapsule,
+    WorkerSessionReplacementIntent,
+    WorkerSessionReplacementPlan,
+    WorkerSessionReplacementTransactionState,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -139,8 +144,10 @@ from mycelial.services.recovery_journal import (
     validate_allocation_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
+    validate_worker_session_parent,
     verify,
     worker_launch_transaction_id,
+    worker_session_transaction_id,
 )
 from mycelial.services.settings import ServiceFault
 
@@ -493,6 +500,7 @@ class JournalCustodian:
                         AllocationClaimIntent,
                         AllocationObservationIntent,
                         AllocationTaskIntent,
+                        WorkerSessionReplacementIntent,
                         WorkerLaunchIntent,
                         TaskAcceptanceIntent,
                     ),
@@ -560,6 +568,11 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_unavailable")
                 self._observation_parents(ledger, record)
+            if isinstance(record.data, WorkerSessionReplacementIntent):
+                self._session_parent(
+                    ledger, record.data.replacement, record.producerServiceId, record.producerKeyId
+                )
+                self._session_target(ledger, record.data)
             if isinstance(record.data, WorkerLaunchIntent):
                 self._launch_target(ledger, record.data)
             if isinstance(record.data, TaskAcceptanceIntent):
@@ -582,6 +595,16 @@ class JournalCustodian:
             or record.producerServiceId != intent.record.producerServiceId
             or record.producerKeyId != intent.record.producerKeyId
         ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, WorkerSessionReplacementIntent):
+            if not isinstance(record.data, WorkerSessionReplacedCapsule) or (
+                record.data.plan() != intent.record.data.replacement
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._session_parent(
+                ledger, record.data.plan(), record.producerServiceId, record.producerKeyId
+            )
+        elif isinstance(record.data, WorkerSessionReplacedCapsule):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, WorkerLaunchIntent):
             if not isinstance(record.data, WorkerLaunchClaimedCapsule) or (
@@ -1127,6 +1150,7 @@ class JournalCustodian:
         | AllocationClaimIntent
         | AllocationObservationIntent
         | AllocationTaskIntent
+        | WorkerSessionReplacementIntent
         | WorkerLaunchIntent
         | TaskAcceptanceIntent
         | TransitionCapsule
@@ -1149,6 +1173,7 @@ class JournalCustodian:
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    WorkerSessionReplacementIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1176,6 +1201,7 @@ class JournalCustodian:
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    WorkerSessionReplacementIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1208,6 +1234,7 @@ class JournalCustodian:
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    WorkerSessionReplacementIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1259,8 +1286,10 @@ class JournalCustodian:
         | ReservedAllocationClaim
         | ReservedAllocationObservation
         | ReservedAllocationTask
+        | ReservedWorkerSessionReplacement
         | ReservedWorkerLaunch
         | ReservedTaskAcceptance
+        | WorkerSessionReplacementTransactionState
         | WorkerLaunchTransactionState
         | TaskAcceptanceTransactionState
         | AllocationObservationTransactionState
@@ -1367,6 +1396,21 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     observation=observed.observation,
                 )
+            if isinstance(transaction.intent.signed.record.data, WorkerSessionReplacementIntent):
+                replacement_observed = (
+                    transaction.terminal.signed.record.data if transaction.terminal else None
+                )
+                if replacement_observed is not None and not isinstance(
+                    replacement_observed, WorkerSessionReplacedCapsule
+                ):
+                    raise ServiceFault("journal_unavailable")
+                return WorkerSessionReplacementTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    replacement=transaction.intent.signed.record.data.replacement,
+                    capsule=replacement_observed,
+                )
             if isinstance(transaction.intent.signed.record.data, WorkerLaunchIntent):
                 launch_observed = (
                     transaction.terminal.signed.record.data if transaction.terminal else None
@@ -1415,6 +1459,8 @@ class JournalCustodian:
             intent = request.intent
             if intent is None:
                 raise ServiceFault("journal_invalid_request", 400)
+            if isinstance(intent, WorkerSessionReplacementIntent):
+                return self._reserve_session(request, intent, source, ledger)
             if isinstance(intent, WorkerLaunchIntent):
                 return self._reserve_launch(request, intent, source, ledger)
             if isinstance(intent, TaskAcceptanceIntent):
@@ -1466,6 +1512,14 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, WorkerSessionReplacementIntent):
+                if not isinstance(capsule, WorkerSessionReplacedCapsule) or (
+                    capsule.plan() != planned_commit.replacement
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._session_parent(ledger, capsule.plan(), source.serviceId, source.keyId)
+            elif isinstance(capsule, WorkerSessionReplacedCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, WorkerLaunchIntent):
                 if not isinstance(capsule, WorkerLaunchClaimedCapsule) or (
                     capsule.plan() != planned_commit.launch
@@ -1553,6 +1607,11 @@ class JournalCustodian:
         for transaction in ledger.transactions.values():
             prior = transaction.intent.signed.record.data
             if (
+                isinstance(prior, WorkerSessionReplacementIntent)
+                and prior.replacement.nextSessionId in identities
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if (
                 not isinstance(prior, WorkerLaunchIntent)
                 or prior.transactionId == intent.transactionId
             ):
@@ -1562,6 +1621,106 @@ class JournalCustodian:
                 {other.jobId, other.attemptId, other.sessionId, other.resultId}
             ):
                 raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _session_parent(
+        ledger: _Ledger,
+        plan: WorkerSessionReplacementPlan,
+        service_id: str | None,
+        key_id: str | None,
+    ) -> None:
+        """Join the last committed generation and the original supervisor/job claim."""
+        initials = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerLaunchClaimedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        previous = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerSessionReplacedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        if len(initials) != 1:
+            raise ServiceFault("journal_conflict", 409)
+        initial = initials[0]
+        head = max(previous, key=lambda value: value.record.sequence) if previous else initial
+        if (initial.record.producerServiceId, initial.record.producerKeyId) != (service_id, key_id):
+            raise ServiceFault("journal_conflict", 409)
+        if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+            raise ServiceFault("journal_conflict", 409)
+        prior = (
+            head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+        )
+        try:
+            validate_worker_session_parent(
+                plan, initial.record.data, prior, initial.recordHash, head.recordHash
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _session_target(ledger: _Ledger, intent: WorkerSessionReplacementIntent) -> None:
+        """Reserve each public channel identity once, including unresolved reservations."""
+        target = intent.replacement.nextSessionId
+        for transaction in ledger.transactions.values():
+            prior = transaction.intent.signed.record.data
+            if isinstance(prior, WorkerLaunchIntent) and target in {
+                prior.launch.jobId,
+                prior.launch.attemptId,
+                prior.launch.sessionId,
+                prior.launch.resultId,
+            }:
+                raise ServiceFault("journal_conflict", 409)
+            if (
+                isinstance(prior, WorkerSessionReplacementIntent)
+                and prior.transactionId != intent.transactionId
+                and prior.replacement.nextSessionId == target
+            ):
+                raise ServiceFault("journal_conflict", 409)
+
+    def _reserve_session(
+        self,
+        request: RpcRequest,
+        intent: WorkerSessionReplacementIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedWorkerSessionReplacement:
+        """Retain one first task identity across duplicate proposals and source loss."""
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.replacement.providerAgentId
+            or intent.transactionId
+            != worker_session_transaction_id(request.authorityRef, intent.replacement)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, WorkerSessionReplacementIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedWorkerSessionReplacement(
+                intentReceipt=existing.intent.receipt, replacement=prior.replacement
+            )
+        self._session_parent(ledger, intent.replacement, source.serviceId, source.keyId)
+        self._session_target(ledger, intent)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedWorkerSessionReplacement(
+            intentReceipt=entry.receipt, replacement=intent.replacement
+        )
 
     def _reserve_launch(
         self,
@@ -2352,8 +2511,10 @@ class JournalCustodian:
             | ReservedAllocationClaim
             | ReservedAllocationObservation
             | ReservedAllocationTask
+            | ReservedWorkerSessionReplacement
             | ReservedWorkerLaunch
             | ReservedTaskAcceptance
+            | WorkerSessionReplacementTransactionState
             | WorkerLaunchTransactionState
             | TaskAcceptanceTransactionState
             | AllocationObservationTransactionState

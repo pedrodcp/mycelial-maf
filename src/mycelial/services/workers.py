@@ -41,6 +41,15 @@ from mycelial.services.recovery_worker_launch import (
     reserve_launch,
     retain_launch,
 )
+from mycelial.services.recovery_worker_session import (
+    PreparedReplacement,
+    ReplacementProposal,
+    propose_replacement,
+    publish_pending_replacement,
+    publish_replacements,
+    reserve_replacement,
+    retain_replacement,
+)
 from mycelial.services.registered_bindings import require_journal
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.scheduling import WorkScheduler
@@ -531,17 +540,37 @@ class WorkerStore:
         )
 
     def replace_session(self, previous: WorkerSession) -> WorkerSession:
-        """Fence an old bound stream before attaching a replacement; never launch another job.
+        """Fence the old stream and publish replacement before returning new authority.
 
-        This installed supervisor compatibility operation is not exposed over HTTP.
-        It does not resume code or permit automatic execution repetition.
+        Installed supervisor compatibility operation only. It neither resumes
+        code nor permits process execution repetition; tokens are never retained.
         """
+        with self.store.pools.ordinary.begin() as connection:
+            captured = require_work_profile(self.store, connection)
+        if captured:
+            publish_replacements(self.store, previous.job_id)
+        result = self._replace_session(previous)
+        if isinstance(result, ReplacementProposal):
+            prepared = reserve_replacement(result)
+            result = self._replace_session(previous, prepared)
+        if isinstance(result, ReplacementProposal):
+            raise ServiceFault("worker_session_plan_stale", 409)
+        if captured:
+            publish_replacements(self.store, previous.job_id)
+        return result
+
+    def _replace_session(
+        self,
+        previous: WorkerSession,
+        prepared: PreparedReplacement | None = None,
+    ) -> WorkerSession | ReplacementProposal:
+        """Recheck current channel and live authority around the external custody call."""
+        self.guard(previous)
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
-            self.context(connection, previous)
-            if require_work_profile(self.store, connection):
-                raise ServiceFault("worker_session_replacement_capture_required", 409)
+            context = self.context(connection, previous)
+            captured = require_work_profile(self.store, connection)
             row = (
                 connection.execute(
                     text("SELECT * FROM control.worker_jobs WHERE job_id=:id FOR UPDATE"),
@@ -550,10 +579,25 @@ class WorkerStore:
                 .mappings()
                 .one()
             )
+            if captured:
+                proposal = propose_replacement(
+                    self.store,
+                    connection,
+                    row,
+                    context.inherited_limits,
+                    prepared,
+                )
+                if prepared is None:
+                    return proposal
+            plan = prepared.proposal.plan if prepared is not None else None
             job, session = row["job"], row["session"]
             now = timestamp(datetime.now(UTC))
             job.update(generation=job["generation"] + 1, updatedAt=now)
-            session.update(sessionId=str(uuid4()), generation=job["generation"], issuedAt=now)
+            session.update(
+                sessionId=plan.nextSessionId if plan is not None else str(uuid4()),
+                generation=job["generation"],
+                issuedAt=now,
+            )
             token = secrets.token_urlsafe(32)
             connection.execute(
                 text(
@@ -567,6 +611,8 @@ class WorkerStore:
                     "sha": hashlib.sha256(token.encode()).hexdigest(),
                 },
             )
+            if prepared is not None:
+                retain_replacement(self.store, connection, prepared, row, job, session)
             return WorkerSession(
                 previous.job_id, token, job["generation"], previous.coordinator_generation
             )
@@ -881,6 +927,7 @@ class WorkerStore:
     def poll(self) -> None:
         """Observe readiness and start in durable owner order without waiting for completion."""
         self.interrupted()
+        publish_pending_replacement(self.store)
         publish_pending_launch(self.store)
         self.executions = {future for future in self.executions if not future.done()}
         candidates = self.scheduler.candidates()

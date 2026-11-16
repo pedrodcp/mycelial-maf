@@ -405,7 +405,23 @@ sessions independently, retains unknown execution and held running/return capaci
 and can publish the original claim as historical evidence. It cannot infer that a
 missing process never ran or release capacity from absence. Schema52 excludes
 launch progress from restored authority. This initial family does not capture
-worker stop/outcome/revocation, other roles or later generations. Captured session
-replacement and checkpoint continuation remain unavailable until their owning
-capture is implemented. Complete evidence coverage, baseline and positive restored
-work remain pending.
+worker stop/outcome/revocation, other roles or later generations. Captured checkpoint continuation remains unavailable until its owning capture is
+implemented. Complete evidence coverage, baseline and positive restored work remain
+pending.
+
+
+Installed supervisor session replacement now extends a captured launch through an
+exact generation chain. Independent reservation pins the old source CAS and first
+next public identity; current channel/live authority checks repeat before the
+atomic verifier/generation/immutable-relay transaction. Signed terminal publication
+precedes returning the replacement token. The old token is fenced, while the
+original job identity, expiry and capacity holds stay fixed. Neither the token nor
+its verifier is recovery data.
+
+Custody and replay join each replacement to the original launch and last committed
+generation. Source use verifies the full bounded receipt history plus the current
+source and latest observed hashes. An older pending or malformed row cannot be
+hidden behind a later valid generation. Historical publication can follow actual
+source loss/session revocation without reissuing credentials or running a process.
+Schema53 excludes these progress rows from restored authority. Stop/outcome and
+other session transitions, complete evidence and restored fresh work remain pending.
