@@ -13,7 +13,7 @@ from uuid import uuid4
 from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
 
 _SOURCE = """
-import json,sys
+import json,os,sys
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID,uuid4
@@ -32,6 +32,14 @@ settings=settings.model_copy(update={'recovery_journal_profile':
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),'harness','fresh')
+if value.get('interruptBeforeTerminal'):
+    from mycelial.services.recovery_journal import JournalClient
+    def interrupted_commit(client,receipt,capsule):
+        # The owning SQL transaction has returned; kill the actual source before
+        # a custody commit request. No receipt or transaction result is invented.
+        print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
+        os._exit(8)
+    JournalClient.commit_intent=interrupted_commit
 try:
     if value['operation']=='setup':
         policies=PolicyStore(store)
@@ -40,6 +48,21 @@ try:
         policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
             'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
         result={'policyRef':definition_reference(body)}
+    elif value['operation']=='read':
+        data=OriginStore(store).read(identity,UUID(value['contentId'])).data
+        result={'readable':data==value['privateValue'].encode()}
+    elif value['operation']=='corruptPublicationMarker':
+        from sqlalchemy import text
+        # Corrupt disposable source-local progress through its actual runtime
+        # role. Independently signed custody and its keys remain untouched.
+        with pools.ordinary.begin() as connection:
+            connection.execute(text(
+                "UPDATE control.recovery_collection_outbox SET terminal_receipt="
+                "intent_receipt || jsonb_build_object('phase','commit',"
+                "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+                "WHERE content_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
+                {'id':value['contentId']})
+        result={'corrupted':True}
     elif value['operation'] in {'register','register_derived'}:
         if value.get('gated'):
             # Fixture-only real SQL fault gate; no transport or SDK substitution.
@@ -118,7 +141,8 @@ def collection_call(
 ) -> dict[str, Any]:
     """Call public policy/collection APIs as the genuinely registered source identity."""
     result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
-    if result.returncode not in {0, 7}:
+    allowed = {0, 7, 8} if request.get("interruptBeforeTerminal") else {0, 7}
+    if result.returncode not in allowed:
         raise AssertionError(result.stderr)
     if len(result.stdout.encode()) > 1048576:
         raise RuntimeError("collection_fixture_response_limit")

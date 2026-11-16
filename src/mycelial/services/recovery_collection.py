@@ -42,6 +42,7 @@ from mycelial.services.recovery_journal import (
     collection_capsule,
     collection_transaction_id,
     protected_json,
+    verify_append_receipt,
 )
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
@@ -108,17 +109,24 @@ def require_collection_publication(
     store: ControlStore, connection: Connection, content: UUID
 ) -> None:
     """Guard actual content consumers; expiry/removal never calls or waits on custody."""
-    pending = connection.execute(
-        text(
-            "SELECT terminal_receipt IS NULL FROM control.recovery_collection_outbox "
-            "WHERE content_id=:id"
-        ),
-        {"id": content},
-    ).scalar_one_or_none()
-    if pending is None:
+    relay = _relay(connection, content)
+    if relay is None:
         return  # Legacy content is not retrospectively claimed as captured.
-    _profile(store, connection)
-    if pending:
+    profile = _profile(store, connection).value
+    verify_append_receipt(profile, relay.intent)
+    if relay.terminal is None:
+        raise ServiceFault("journal_capture_pending")
+    verify_append_receipt(profile, relay.terminal)
+    if (
+        relay.intent.phase != "intent"
+        or relay.intent.transactionId
+        != collection_transaction_id(profile.authorityRef, str(content))
+        or relay.intent.bindingSha256 != relay.plan.obligation().transition_binding()
+        or relay.terminal.phase != "commit"
+        or relay.terminal.transactionId != relay.intent.transactionId
+        or relay.terminal.bindingSha256 != relay.intent.bindingSha256
+        or relay.terminal.sequence <= relay.intent.sequence
+    ):
         raise ServiceFault("journal_capture_pending")
 
 

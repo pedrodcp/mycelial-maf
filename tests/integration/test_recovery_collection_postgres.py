@@ -270,3 +270,84 @@ def test_first_collection_plan_survives_crash_before_sql_commit_and_retry() -> N
         if source is not None:
             source.close()
         journal.close()
+
+
+def test_unpublished_content_cannot_be_read_using_an_unsigned_local_marker() -> None:
+    """A real source death and malformed local progress cannot stand in for custody."""
+    journal = RecoveryJournalFixture.start()
+    source = None
+    operator = None
+    try:
+        registry = journal.read_registry()
+        registry["registryRevision"] = 2
+        for producer in registry["authorities"][0]["sources"]:
+            producer["scopes"] = ["deletion", "fencing"]
+        journal.replace_registry(registry)
+        journal.start_custodian()
+        source = RestoreDrillDatabase.start()
+        assert isinstance(source, RestoreDrillDatabase)
+        owner, principal, content = uuid4(), uuid4(), uuid4()
+        settings, migrator = source.provision(
+            "collection_receipt",
+            owner=owner.int,
+            agent=UUID(journal.authority_id).int,
+            network=uuid4().int,
+        )
+        operator = create_pool(migrator, 1, control=False)
+        with operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.principals SET principal_id=:id,"
+                    "scopes=array_append(array_append(scopes,'owner:artifact:manage'),"
+                    "'owner:policy:manage') WHERE principal_id=:old"
+                ),
+                {"id": principal, "old": UUID(int=301)},
+            )
+        policy = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
+        policy.update(ownerId=str(owner), agentId=settings.instance_id, name="receipt-collection")
+        with source_profile(journal, settings) as volume:
+            setup = collection_call(
+                journal,
+                volume,
+                {"operation": "setup", "principalId": str(principal), "policy": policy},
+            )
+            assert "error" not in setup, setup
+            request = {
+                "operation": "register",
+                "principalId": str(principal),
+                "contentId": str(content),
+                "privateValue": "private-" + uuid4().hex,
+                "classification": "restricted",
+                "contentClass": "input",
+                "allowControl": True,
+                "deleteBy": (datetime.now(UTC) + timedelta(minutes=3)).isoformat(),
+            }
+            assert collection_call(
+                journal, volume, {**request, "interruptBeforeTerminal": True}
+            ) == {"interruptedBeforeTerminal": True}
+            records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            intents = [r["record"] for r in records if r["record"]["phase"] == "intent"]
+            assert len(intents) == 1
+            transaction = intents[0]["transactionId"]
+            pending = journal.sdk("transaction", role="reader", transactionId=transaction)
+            assert pending["state"] == "pending" and pending["terminalReceipt"] is None
+            read = {**request, "operation": "read"}
+            assert collection_call(journal, volume, read) == {
+                "error": "journal_capture_pending",
+                "status": 503,
+            }
+            assert collection_call(
+                journal, volume, {**request, "operation": "corruptPublicationMarker"}
+            ) == {"corrupted": True}
+            assert collection_call(journal, volume, read) == {
+                "error": "journal_identity_mismatch",
+                "status": 403,
+            }, "unsigned local collection progress permitted payload access"
+            assert journal.sdk("transaction", role="reader", transactionId=transaction) == pending
+            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+    finally:
+        if operator is not None:
+            operator.dispose()
+        if source is not None:
+            source.close()
+        journal.close()
