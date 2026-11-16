@@ -1,0 +1,378 @@
+"""Retain first worker launch authority before execution; never recreate a spent session.
+
+The journal contains safe identities, hashes and queue observations. Neither the
+opaque session token nor its authentication verifier enters custody. Publication
+retries report the original launch reservation; they never run a process.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+import rfc8785
+from sqlalchemy import Connection, text
+
+from mycelial.services.goals import timestamp
+from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_journal import (
+    AppendReceipt,
+    JournalClient,
+    ObservationTaskRef,
+    ReservedWorkerLaunch,
+    TransactionState,
+    WorkerCapacity,
+    WorkerLaunchClaimedCapsule,
+    WorkerLaunchIntent,
+    WorkerLaunchPlan,
+    verify_append_receipt,
+    worker_launch_entities,
+    worker_launch_transaction_id,
+)
+from mycelial.services.recovery_work import (
+    WorkCaptureProfile,
+    require_work_profile,
+    work_capture_profile,
+)
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import ControlStore, charge
+
+MAX_LAUNCHES = 4096
+RELAY_BYTES = 32768
+
+
+def _hash(value: Any) -> str:
+    return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+@dataclass(frozen=True)
+class LaunchProposal:
+    """Carry checked first-launch facts across the external custody boundary."""
+
+    profile: WorkCaptureProfile
+    plan: WorkerLaunchPlan
+
+
+@dataclass(frozen=True)
+class PreparedLaunch:
+    """Carry independently reserved identities, never worker channel credentials."""
+
+    proposal: LaunchProposal
+    intent: AppendReceipt
+
+
+def propose_launch(
+    store: ControlStore,
+    connection: Connection,
+    task: dict[str, Any],
+    request: dict[str, Any],
+    registration: dict[str, Any],
+    references: tuple[dict[str, Any], ...],
+    limits: dict[str, Any],
+    deadline: datetime,
+    prepared: PreparedLaunch | None,
+) -> LaunchProposal | None:
+    """Pin first IDs after ordinary admission, then repeat exact source CAS after I/O."""
+    if not require_work_profile(store, connection):
+        if prepared is not None:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return None
+    profile = work_capture_profile(store, connection)
+    policy, _ = PolicyStore(store).current(connection, "policy")
+    handler = connection.execute(
+        text(
+            "SELECT record FROM control.definition_activations "
+            "WHERE record->>'kind'='custom_handler' "
+            "AND record->'definitionRef'=CAST(:ref AS jsonb) "
+            "ORDER BY (record->>'revision')::bigint DESC LIMIT 1"
+        ),
+        {"ref": rfc8785.dumps(registration["handlerRef"]).decode()},
+    ).scalar_one_or_none()
+    if handler is None or handler["state"] != "active" or not request["reserved"]:
+        raise ServiceFault("worker_launch_unavailable", 409)
+    view = task["record"]
+    plan = WorkerLaunchPlan(
+        providerAgentId=store.settings.instance_id,
+        taskRef=ObservationTaskRef.model_validate(view["taskRef"]),
+        jobId=str(uuid4()),
+        attemptId=str(uuid4()),
+        sessionId=str(uuid4()),
+        resultId=str(uuid4()),
+        beforeTaskRevision=view["revision"],
+        beforeTaskSha256=_hash(view),
+        acceptedTermsSha256=_hash(view["acceptedTerms"]),
+        inputSha256=_hash(task["input"]),
+        inputProvenanceSha256=_hash(task["provenance"]),
+        inputReferencesSha256=_hash(list(references)),
+        handlerSha256=_hash(registration),
+        handlerActivationId=handler["activationId"],
+        handlerActivationRevision=handler["revision"],
+        policyActivationId=policy["activationId"],
+        policyRevision=policy["revision"],
+        policySha256=policy["definitionRef"]["sha256"],
+        inheritedLimitsSha256=_hash({key: val for key, val in limits.items() if type(val) is int}),
+        acceptedAt=request["decision"]["decidedAt"],
+        taskCompleteBy=view["acceptedTerms"]["completeBy"],
+        inputCollectedAt=timestamp(task["input_collected_at"]),
+        inputDeleteBy=timestamp(task["input_delete_by"]),
+        completeBy=timestamp(deadline),
+    )
+    if prepared is not None:
+        if (
+            profile.sha256 != prepared.proposal.profile.sha256
+            or plan.stable_binding() != prepared.proposal.plan.stable_binding()
+        ):
+            raise ServiceFault("worker_launch_plan_stale", 409)
+        plan = prepared.proposal.plan
+    return LaunchProposal(profile, plan)
+
+
+def reserve_launch(proposal: LaunchProposal) -> PreparedLaunch:
+    """Recover first IDs after an ambiguous reply without replacing a launch identity."""
+    plan, profile = proposal.plan, proposal.profile
+    with JournalClient(profile.path) as client:
+        reserved = client.reserve_worker_launch(
+            WorkerLaunchIntent(
+                transactionId=worker_launch_transaction_id(profile.value.authorityRef, plan),
+                bindingSha256=plan.transition_binding(),
+                requestBindingSha256=plan.stable_binding(),
+                scopes=["accounting", "session"],
+                entities=worker_launch_entities(plan),
+                launch=plan,
+            )
+        )
+    return PreparedLaunch(LaunchProposal(profile, reserved.launch), reserved.intentReceipt)
+
+
+def _capacity(row: Any) -> WorkerCapacity:
+    return WorkerCapacity(
+        pending=row["pending"], running=row["running"], returnReserved=row["return_reserved"]
+    )
+
+
+def retain_launch(
+    store: ControlStore,
+    connection: Connection,
+    prepared: PreparedLaunch,
+    task: dict[str, Any],
+    job: dict[str, Any],
+    session: dict[str, Any],
+    supervisor: UUID,
+    generation: int,
+    before_capacity: Any,
+) -> None:
+    """Retain observed job/session/capacity with their owning SQL transaction."""
+    plan, profile = prepared.proposal.plan, prepared.proposal.profile
+    if work_capture_profile(store, connection).sha256 != profile.sha256 or (
+        job["jobId"] != plan.jobId
+        or job["attemptId"] != plan.attemptId
+        or session["sessionId"] != plan.sessionId
+        or session["jobId"] != plan.jobId
+        or job["context"]["taskRef"] != plan.taskRef.model_dump()
+        or job["completeBy"] != plan.completeBy
+        or session["expiresAt"] != plan.completeBy
+        or job["state"] != "starting"
+        or session["state"] != "active"
+    ):
+        raise ServiceFault("worker_launch_plan_stale", 409)
+    if (
+        connection.execute(
+            text("SELECT count(*) FROM control.recovery_worker_launches")
+        ).scalar_one()
+        >= MAX_LAUNCHES
+    ):
+        raise ServiceFault("journal_capacity_exceeded", 429)
+    after = (
+        connection.execute(text("SELECT * FROM control.work_capacity WHERE singleton"))
+        .mappings()
+        .one()
+    )
+    capsule = WorkerLaunchClaimedCapsule(
+        **plan.model_dump(),
+        kind="worker_launch_claimed",
+        intentHash=prepared.intent.recordHash,
+        supervisorId=str(supervisor),
+        coordinatorGeneration=generation,
+        createdAt=job["createdAt"],
+        initialJobSha256=_hash(job),
+        initialSessionSha256=_hash(session),
+        afterTaskRevision=task["record"]["revision"],
+        afterTaskSha256=_hash(task["record"]),
+        beforeCapacity=_capacity(before_capacity),
+        afterCapacity=_capacity(after),
+    )
+    if capsule.transition_binding() != prepared.intent.bindingSha256:
+        raise ServiceFault("worker_launch_plan_stale", 409)
+    charge(connection, RELAY_BYTES, 0)
+    connection.execute(
+        text(
+            "INSERT INTO control.recovery_worker_launches "
+            "(task_id,job_id,transaction_id,capsule,intent_receipt) "
+            "VALUES(:task,:job,:tx,CAST(:cap AS jsonb),CAST(:intent AS jsonb))"
+        ),
+        {
+            "task": UUID(plan.taskRef.taskId),
+            "job": UUID(plan.jobId),
+            "tx": UUID(prepared.intent.transactionId),
+            "cap": capsule.model_dump_json(),
+            "intent": prepared.intent.model_dump_json(),
+        },
+    )
+
+
+@dataclass(frozen=True)
+class _Relay:
+    capsule: WorkerLaunchClaimedCapsule
+    intent: AppendReceipt
+    terminal: AppendReceipt | None
+
+
+def _relay(connection: Connection, task: UUID) -> _Relay | None:
+    row = (
+        connection.execute(
+            text("SELECT * FROM control.recovery_worker_launches WHERE task_id=:id"), {"id": task}
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        return None
+    try:
+        cap = WorkerLaunchClaimedCapsule.model_validate(row["capsule"])
+        if (cap.taskRef.taskId, cap.jobId) != (str(task), str(row["job_id"])):
+            raise ValueError("invalid_worker_launch_key")
+        intent = AppendReceipt.model_validate(row["intent_receipt"])
+        if intent.transactionId != str(row["transaction_id"]):
+            raise ValueError("invalid_worker_launch_transaction")
+        return _Relay(
+            cap,
+            intent,
+            AppendReceipt.model_validate(row["terminal_receipt"])
+            if row["terminal_receipt"] is not None
+            else None,
+        )
+    except ValueError, TypeError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+
+
+def _verify(profile: WorkCaptureProfile, relay: _Relay, *, pending: bool = False) -> None:
+    try:
+        ReservedWorkerLaunch(intentReceipt=relay.intent, launch=relay.capsule.plan())
+        TransactionState(
+            state="committed" if relay.terminal else "pending",
+            intentReceipt=relay.intent,
+            terminalReceipt=relay.terminal,
+        )
+        if relay.capsule.intentHash != relay.intent.recordHash:
+            raise ValueError("invalid_worker_launch_intent")
+    except ValueError, TypeError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+    verify_append_receipt(profile.value, relay.intent)
+    if relay.terminal is not None:
+        verify_append_receipt(profile.value, relay.terminal)
+    elif not pending:
+        raise ServiceFault("journal_capture_pending")
+
+
+def _source(connection: Connection, relay: _Relay) -> None:
+    cap = relay.capsule
+    row = (
+        connection.execute(
+            text(
+                "SELECT j.*,t.record FROM control.worker_jobs j "
+                "JOIN control.work_tasks t USING(task_id) "
+                "WHERE j.task_id=:task"
+            ),
+            {"task": UUID(cap.taskRef.taskId)},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise ServiceFault("worker_launch_evidence_conflict", 409)
+    # Legitimate stopping/revocation changes lifecycle fields. Reconstruct only
+    # the initial safe records, never an active session token or execution grant.
+    job, session = dict(row["job"]), dict(row["session"])
+    job.update(state="starting", updatedAt=job["createdAt"])
+    job.pop("supervisorEvidenceRef", None)
+    session["state"] = "active"
+    session.pop("revokedAt", None)
+    if (
+        str(row["job_id"]) != cap.jobId
+        or str(row["result_id"]) != cap.resultId
+        or str(row["holder"]) != cap.supervisorId
+        or row["coordinator_generation"] != cap.coordinatorGeneration
+        or _hash(job) != cap.initialJobSha256
+        or _hash(session) != cap.initialSessionSha256
+        or row["record"]["taskRef"] != cap.taskRef.model_dump()
+        or _hash(row["record"]["acceptedTerms"]) != cap.acceptedTermsSha256
+        or row["record"]["revision"] < cap.afterTaskRevision
+        or (
+            row["record"]["revision"] == cap.afterTaskRevision
+            and _hash(row["record"]) != cap.afterTaskSha256
+        )
+    ):
+        raise ServiceFault("worker_launch_evidence_conflict", 409)
+
+
+def require_launch_publication(store: ControlStore, connection: Connection, task: UUID) -> None:
+    """Deny dependent session/task use until the exact first launch has signed custody."""
+    if not require_work_profile(store, connection):
+        return
+    if (
+        connection.execute(
+            text("SELECT 1 FROM control.worker_jobs WHERE task_id=:id"), {"id": task}
+        ).scalar_one_or_none()
+        is None
+    ):
+        return
+    relay = _relay(connection, task)
+    if relay is None:
+        raise ServiceFault("worker_launch_capture_required", 409)
+    _verify(work_capture_profile(store, connection), relay)
+    _source(connection, relay)
+
+
+def publish_launch(store: ControlStore, task: UUID) -> None:
+    """Retry only historical publication; do not recreate a token, job or process."""
+    with store.pools.ordinary.begin() as connection:
+        if not require_work_profile(store, connection):
+            return
+        relay = _relay(connection, task)
+        if relay is None:
+            return
+        profile = work_capture_profile(store, connection)
+        _verify(profile, relay, pending=True)
+        _source(connection, relay)
+    if relay.terminal is not None:
+        return
+    with JournalClient(profile.path) as client:
+        terminal = client.commit_intent(relay.intent, relay.capsule)
+    with store.pools.ordinary.begin() as connection:
+        if work_capture_profile(store, connection).sha256 != profile.sha256:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        connection.execute(
+            text(
+                "UPDATE control.recovery_worker_launches "
+                "SET terminal_receipt=CAST(:receipt AS jsonb) "
+                "WHERE task_id=:id AND terminal_receipt IS NULL"
+            ),
+            {"id": task, "receipt": terminal.model_dump_json()},
+        )
+        require_launch_publication(store, connection, task)
+
+
+def publish_pending_launch(store: ControlStore) -> None:
+    """Publish at most one retained launch after mandatory session revocation runs."""
+    with store.pools.ordinary.begin() as connection:
+        task = connection.execute(
+            text(
+                "SELECT task_id FROM control.recovery_worker_launches "
+                "WHERE terminal_receipt IS NULL ORDER BY task_id LIMIT 1"
+            )
+        ).scalar_one_or_none()
+    if task is not None:
+        publish_launch(store, task)

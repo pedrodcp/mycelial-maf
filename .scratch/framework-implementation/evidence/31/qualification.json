@@ -2011,5 +2011,302 @@
         "sourceDatabaseVolumeDestroyed": true
       }
     }
+  },
+  "firstWorkerLaunchCapture": {
+    "baseline": "038e96b",
+    "schemaRevision": "0052_recovery_worker_launch",
+    "tableSetVersion": "control-v52",
+    "scope": "Initial capability launch/session and pending-to-running capacity claim; no complete scope or restored fresh authority",
+    "image": "sha256:c31f01bb4e87940f2a26931439bfbe1d59bd85cc344c43663fdd83b74d5ddc58",
+    "acceptanceIds": [
+      "A01",
+      "A52",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "environment": {
+      "vm": "mycelial-qualification",
+      "vcpus": 4,
+      "memoryGiB": 6,
+      "diskGiB": 32,
+      "MYCELIAL_SERVICE_IMAGE": "mycelial-backup-compat:local",
+      "MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION": "1",
+      "newWorkAcceptanceSeconds": 60,
+      "newWorkInputSeconds": 60,
+      "newWorkCompletionSeconds": 150,
+      "producerScopes": [
+        "accounting",
+        "child",
+        "fencing",
+        "session"
+      ],
+      "profile": "Local trusted_process compatibility; existing service fixture768MiB/2CPU/64MiB tmpfs for runtime+supervisor+worker/schema helpers, not production separate cgroups",
+      "sourceUid": 10001,
+      "custodianUid": 10002,
+      "faults": "Closed real SDK entrypoints, 45s bounded pause or actualos._exit8; source receives no custodian storage/signing keys",
+      "workerMarker": "Actual worker first statement appends one started line in its own /tmp; no fabricated execution/receipt"
+    },
+    "installation": [
+      "COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/31-worker-launch-first-green.tar.gz --exclude='._*' src tests tools pyproject.toml uv.lock docs/contracts",
+      "limactl copy /tmp/31-worker-launch-first-green.tar.gz mycelial-qualification:/tmp/31-worker-launch-first-green.tar.gz",
+      "cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-worker-launch-first-green.tar.gz",
+      "source ~/mycelial-qualification/toolchain-env.sh",
+      ".venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/31-worker-launch-boundaries.tar.gz --exclude='._*' tests tools",
+      "limactl copy /tmp/31-worker-launch-boundaries.tar.gz mycelial-qualification:/tmp/31-worker-launch-boundaries.tar.gz",
+      "tar -xzf /tmp/31-worker-launch-boundaries.tar.gz"
+    ],
+    "reviews": {
+      "Standards": {
+        "initialP2": "Normal test inspected custody only after completion; publication-before-execution needed actual barrier validation",
+        "final": "Initial P2 withdrawn after installed live pending-publication marker/results/read denials and exactly-one execution after release pass twice; zero remaining actionable findings",
+        "method": "Fresh-context read-only source and revised harness/assertion review",
+        "actionable": 0
+      },
+      "Spec": {
+        "actionable": 0,
+        "method": "Fresh-context read-only source review"
+      }
+    },
+    "remaining": [
+      "Worker stop/revocation/outcome and other roles/generations require capture",
+      "Captured checkpoint continuation and session replacement explicitly deny until their owning generation/CAS capture exists",
+      "Broader child/delivery/inherited accounting, complete scopes, fenced baseline/latest-state replay and positive live restored work",
+      "Whole-ticket final review/qualification and PR to develop remain pending; do not merge/start32",
+      "Resolve and independently validate launch acceptance lineage/dependency closure before complete session coverage or recovered launch; current source authenticates acceptance on both preparation passes and restore grants no authority."
+    ],
+    "skippedChecks": [
+      "Native integration571 cases explicitly skipped; selected real installed Linux cohorts qualify only their component boundaries",
+      "No production OIDC, reference-host sandbox/workload/release or full-work recovery bound",
+      "No broad session completeness; stopping/effect absence cannot be inferred from a missing process/result or expired session"
+    ],
+    "setupFailure": {
+      "junit": "31-worker-launch-red.xml",
+      "rawGzip": "31-worker-launch-red.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_launch_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-launch-red.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 1,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 70.952,
+      "rawSha256": "31539c0ec933bf23d9c0869f614c943eeb0a4f22bacd3a533c66fd2e41f0e2ee",
+      "cases": [
+        {
+          "name": "test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0]",
+          "seconds": 69.79
+        }
+      ],
+      "log": "31-worker-launch-red.log",
+      "reason": "Fixture missing candidates required key, before behavior test; corrected to3."
+    },
+    "red": {
+      "junit": "31-worker-launch-behavior-red.xml",
+      "rawGzip": "31-worker-launch-behavior-red.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_launch_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-launch-behavior-red.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 102.752,
+      "rawSha256": "a5b4e06baf083b58cf7126896efd70bf1189d5d612d983ea84bf5b1334fd1256",
+      "cases": [
+        {
+          "name": "test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0]",
+          "seconds": 101.684
+        }
+      ],
+      "log": "31-worker-launch-behavior-red.log",
+      "reason": "Actual activated worker completed; independently retained launch count0 instead of1.",
+      "image": "sha256:125cb946369b7a767e6f203b33dabbb0f586b0e717c899672ecd3b70c383bd7b"
+    },
+    "firstGreen": {
+      "junit": "31-worker-launch-first-green.xml",
+      "rawGzip": "31-worker-launch-first-green.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_launch_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-launch-first-green.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 123.025,
+      "rawSha256": "04a9c02d6b40aa42f90c2af9033955d8548de4fdb7e6d325d52ce2da747d1f0f",
+      "cases": [
+        {
+          "name": "test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0]",
+          "seconds": 121.879
+        }
+      ],
+      "log": "31-worker-launch-first-green.log"
+    },
+    "native": {
+      "junit": "31-worker-launch-native.xml",
+      "rawGzip": "31-worker-launch-native.xml.raw.gz",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-worker-launch-native.xml",
+      "tests": 810,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 571,
+      "passed": 239,
+      "suiteSeconds": 222.69,
+      "rawSha256": "4d0795e9c50208f97cdbfd4b8bfabb9c0f34cc8da6d1faf06dfca120ab1541a1",
+      "log": "31-worker-launch-native.log"
+    },
+    "static": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 388,
+      "imports": "passed",
+      "contracts": "passed",
+      "frozenLock": "passed",
+      "commands": [
+        ".venv/bin/ruff check src tests tools",
+        ".venv/bin/ruff format --check src tests tools",
+        ".venv/bin/mypy",
+        ".venv/bin/python tools/check_imports.py",
+        ".venv/bin/python docs/contracts/v1/verify_spec.py",
+        "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+      ]
+    },
+    "boundaries": {
+      "junit": "31-worker-launch-boundaries.xml",
+      "rawGzip": "31-worker-launch-boundaries.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_launch_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-launch-boundaries.xml",
+      "tests": 4,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "suiteSeconds": 544.355,
+      "rawSha256": "4ba5887ff88770ecec8d2edf46534910aa0fa903266fb3a60fd7eab6a445fd3a",
+      "cases": [
+        {
+          "name": "test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0]",
+          "seconds": 161.539
+        },
+        {
+          "name": "test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_after_intent-work_environment0]",
+          "seconds": 131.026
+        },
+        {
+          "name": "test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_before_terminal-work_environment1]",
+          "seconds": 140.695
+        },
+        {
+          "name": "test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2]",
+          "seconds": 108.805
+        }
+      ],
+      "log": "31-worker-launch-boundaries.log"
+    },
+    "preliminaryBoundaries": {
+      "junit": "31-worker-launch-boundaries.xml",
+      "reason": "Normal/revocation/live publication barrier pass; before-terminal source-exit case instead meets existing temporary acceptance-publication503 before worker activation, because legacy decided helper did not retry it. Replaced only new tracer polling with existing bounded published_decision; original server work deadlines unchanged."
+    },
+    "finalBoundaries": {
+      "junit": "31-worker-launch-final-boundaries.xml",
+      "rawGzip": "31-worker-launch-final-boundaries.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_launch_postgres.py -k \"before_terminal or after_terminal\" -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-launch-final-boundaries.xml",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "suiteSeconds": 434.041,
+      "rawSha256": "7711f7a861078163f7f2e0fcb688e7f71c52268c5a756045629051672da10040",
+      "cases": [
+        {
+          "name": "test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_before_terminal-work_environment1]",
+          "seconds": 137.054
+        },
+        {
+          "name": "test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2]",
+          "seconds": 147.746
+        },
+        {
+          "name": "test_worker_launch_barrier_and_source_loss_never_replay_execution[after_terminal-work_environment3]",
+          "seconds": 147.804
+        }
+      ],
+      "log": "31-worker-launch-final-boundaries.log",
+      "deselected": 2
+    },
+    "scenarioEvidence": {
+      "normal": "31-worker-launch-first-green.xml",
+      "revocationAfterIntent": "31-worker-launch-boundaries.xml: pause_after_intent passed",
+      "livePublicationBarrier": "31-worker-launch-final-boundaries.xml: pause_before_terminal passed",
+      "sourceExitBeforeTerminal": "31-worker-launch-final-boundaries.xml: before_terminal passed",
+      "sourceExitAfterTerminal": "31-worker-launch-final-boundaries.xml: after_terminal passed"
+    },
+    "notes": [
+      "Final targeted run selected the live barrier and both source-exit cases; normal and real revocation already passed on the identical installed production image.",
+      "No production code changes between first green, expanded cohort and targeted rerun. Only the new tracer acceptance polling changed to the existing bounded publication-aware helper.",
+      "Default reproduction script runs all five cases; compatibility selector runs only affected compatibility and disk loss.",
+      "Trusted-development component profile only; token/verifier absent from journal, coverageScopes=[], baselineHash/stateRoot absent."
+    ],
+    "compatibility": {
+      "junit": "31-worker-launch-compatibility.xml",
+      "rawGzip": "31-worker-launch-compatibility.xml.raw.gz",
+      "command": "bash /tmp/run-worker-launch-linux.sh compatibility",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "suiteSeconds": 312.076,
+      "rawSha256": "7e4f4598098df7f3b68bc63a93587b75786ef0cb76b2b49b8c8c91720eacf47c",
+      "cases": [
+        {
+          "name": "test_activated_worker_completes_and_owner_result_survives_restart[echo-60]",
+          "seconds": 132.202
+        },
+        {
+          "name": "test_runtime_loss_retains_interrupted_work_without_relaunch[60]",
+          "seconds": 63.625
+        },
+        {
+          "name": "test_owner_approval_consumption_and_task_acceptance_share_independent_custody[work_environment0]",
+          "seconds": 114.839
+        }
+      ],
+      "log": "31-worker-launch-compatibility.log"
+    },
+    "diskLoss": {
+      "junit": "31-worker-launch-disk-loss.xml",
+      "rawGzip": "31-worker-launch-disk-loss.xml.raw.gz",
+      "command": "bash /tmp/run-worker-launch-linux.sh compatibility",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 18.479,
+      "rawSha256": "d2f3d6ff66a6b219288400aa7ef93f37df48044925c2bca8ecf0229b5e761e59",
+      "cases": [
+        {
+          "name": "test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage",
+          "seconds": 17.339
+        }
+      ],
+      "log": "31-worker-launch-disk-loss.log",
+      "measurements": {
+        "controlRpoSeconds": 1.819613,
+        "freshWorkEnabled": false,
+        "independentIntentSurvived": true,
+        "readOnlyRtoSeconds": 10.889691,
+        "referenceHostQualified": false,
+        "scope": "local-linux-component-only",
+        "sourceDatabaseVolumeDestroyed": true
+      }
+    },
+    "sourceImageMatch": {
+      "pythonModules": 243,
+      "matches": true,
+      "sha256OfSortedDigestMap": "30fa09959ca344810796d2e80d806deaf28aa47f5fd853d835e07b74a49fdc2f",
+      "command": "Network-disabled/read-only/drop-caps image Python enumerates installed mycelial *.py digests; compared against src/mycelial for exact names and bytes."
+    }
   }
 }

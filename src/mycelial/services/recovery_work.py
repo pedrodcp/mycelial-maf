@@ -56,7 +56,9 @@ def _hash(value: dict[str, Any]) -> str:
 
 
 @dataclass(frozen=True)
-class _Profile:
+class WorkCaptureProfile:
+    """Pin protected custody identity shared by provider-owned capture boundaries."""
+
     path: Path
     value: ClientProfile
     sha256: str
@@ -66,7 +68,7 @@ class _Profile:
 class AcceptanceProposal:
     """Carry one checked source plan to the external custody boundary."""
 
-    profile: _Profile
+    profile: WorkCaptureProfile
     plan: TaskAcceptancePlans
 
 
@@ -85,7 +87,8 @@ class _Relay:
     terminal: AppendReceipt | None
 
 
-def _profile(store: ControlStore, connection: Connection) -> _Profile:
+def work_capture_profile(store: ControlStore, connection: Connection) -> WorkCaptureProfile:
+    """Authenticate protected profile, actual database authority and durable enrollment."""
     path = store.settings.recovery_journal_profile
     if path is None:
         raise ServiceFault("journal_profile_required")
@@ -112,7 +115,7 @@ def _profile(store: ControlStore, connection: Connection) -> _Profile:
         or (enrolled is not None and enrolled != digest)
     ):
         raise ServiceFault("journal_identity_mismatch", 403)
-    return _Profile(Path(path), value, digest)
+    return WorkCaptureProfile(Path(path), value, digest)
 
 
 def require_work_profile(store: ControlStore, connection: Connection) -> bool:
@@ -124,7 +127,7 @@ def require_work_profile(store: ControlStore, connection: Connection) -> bool:
         is not None
     )
     if enrolled or store.settings.recovery_journal_profile is not None:
-        _profile(store, connection)
+        work_capture_profile(store, connection)
         return True
     return False
 
@@ -145,7 +148,7 @@ def propose_acceptance(
         if prepared is not None:
             raise ServiceFault("journal_identity_mismatch", 403)
         return None
-    profile = _profile(store, connection)
+    profile = work_capture_profile(store, connection)
     if snapshot.decision.effect not in {"allow", "require_approval"}:
         raise ServiceFault("work_acceptance_unavailable", 409)
     if not row["reserved"] or row["decision"]["decision"] != "pending":
@@ -254,7 +257,7 @@ def retain_acceptance(
 ) -> None:
     """Commit exact observed acceptance in the same transaction as its task and reservation."""
     profile, plan = prepared.proposal.profile, prepared.proposal.plan
-    if _profile(store, connection).sha256 != profile.sha256 or (
+    if work_capture_profile(store, connection).sha256 != profile.sha256 or (
         row["decision"]["decision"] != "accepted"
         or not row["reserved"]
         or row["decision"]["taskRef"] != plan.taskRef.model_dump()
@@ -360,7 +363,7 @@ def _relay(connection: Connection, sender: UUID, request: UUID) -> _Relay | None
         raise ServiceFault("journal_invalid_request", 400) from None
 
 
-def _verify(profile: _Profile, relay: _Relay, *, pending: bool = False) -> None:
+def _verify(profile: WorkCaptureProfile, relay: _Relay, *, pending: bool = False) -> None:
     try:
         ReservedTaskAcceptance(intentReceipt=relay.intent, acceptance=relay.capsule.plan())
         TransactionState(
@@ -445,7 +448,7 @@ def require_acceptance_publication(
     relay = _relay(connection, sender, request)
     if relay is None:
         raise ServiceFault("work_acceptance_capture_required", 409)
-    _verify(_profile(store, connection), relay)
+    _verify(work_capture_profile(store, connection), relay)
     _source(connection, relay)
 
 
@@ -457,7 +460,7 @@ def publish_acceptance(store: ControlStore, sender: UUID, request: UUID) -> None
         relay = _relay(connection, sender, request)
         if relay is None:
             return
-        profile = _profile(store, connection)
+        profile = work_capture_profile(store, connection)
         _verify(profile, relay, pending=True)
         _source(connection, relay)
     if relay.terminal is not None:
@@ -465,7 +468,7 @@ def publish_acceptance(store: ControlStore, sender: UUID, request: UUID) -> None
     with JournalClient(profile.path) as client:
         terminal = client.commit_intent(relay.intent, relay.capsule)
     with store.pools.ordinary.begin() as connection:
-        if _profile(store, connection).sha256 != profile.sha256:
+        if work_capture_profile(store, connection).sha256 != profile.sha256:
             raise ServiceFault("journal_identity_mismatch", 403)
         connection.execute(
             text(

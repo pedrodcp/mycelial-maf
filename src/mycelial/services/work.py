@@ -38,6 +38,7 @@ from mycelial.services.recovery_work import (
     reserve_acceptance,
     retain_acceptance,
 )
+from mycelial.services.recovery_worker_launch import require_launch_publication
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_publisher
@@ -126,6 +127,7 @@ class WorkStore:
         require_acceptance_publication(
             self.store, connection, task["requester_id"], task["request_id"]
         )
+        require_launch_publication(self.store, connection, task["task_id"])
         view = task["record"]
         if view["lifecycle"] != "open" or view["cancellation"]["state"] != "none":
             raise ServiceFault("parent_task_authority_unavailable", 403)
@@ -1328,6 +1330,7 @@ class WorkStore:
                 row = self._task_row(connection, actual, task)
                 self._advance_task(connection, row)
                 require_acceptance_publication(self.store, connection, actual, row["request_id"])
+                require_launch_publication(self.store, connection, task)
                 validate_record("TaskView", row["record"])
                 return self.cancellation.view(connection, row)
         except SQLAlchemyError:

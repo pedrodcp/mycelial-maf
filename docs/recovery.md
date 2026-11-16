@@ -389,3 +389,23 @@ Schema51 adds an immutable unique grant association and excludes that source
 progress from restored authority. Provider lifecycle/session, negative-decision,
 complete child capture and positive restored work remain pending. A retained acceptance is not a complete
 execution, stopping or external-effect ledger.
+
+
+First capability-worker launch now reserves its original job, attempt, session and
+result identities in independent custody before source mutation. The safe plan
+binds exact task/input/handler/policy/limit facts and original deadlines. The source
+repeats ordinary admission and atomically commits job/session issuance, task state,
+queue transfer and immutable relay. Signed terminal publication precedes channel
+authority or process execution. Task/owner reads and dependent channel/continuation
+guards authenticate that publication. Tokens and authentication verifiers are not
+journal data.
+
+Publication retry never creates a token, job or process. Restart revokes old
+sessions independently, retains unknown execution and held running/return capacity,
+and can publish the original claim as historical evidence. It cannot infer that a
+missing process never ran or release capacity from absence. Schema52 excludes
+launch progress from restored authority. This initial family does not capture
+worker stop/outcome/revocation, other roles or later generations. Captured session
+replacement and checkpoint continuation remain unavailable until their owning
+capture is implemented. Complete evidence coverage, baseline and positive restored
+work remain pending.

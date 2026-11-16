@@ -596,11 +596,12 @@ def work_environment(
         journal = capture_work_service(request, fixture, root_settings, ["accounting", "fencing"])
     provider_journal = None
     if isinstance(configuration, dict) and configuration.get("capture_provider"):
-        provider_scopes = (
-            ["action", "child", "fencing"]
-            if configuration.get("capture_provider_approval")
-            else ["child", "fencing"]
-        )
+        provider_scopes = ["child", "fencing"]
+        if configuration.get("capture_provider_approval"):
+            provider_scopes.append("action")
+        if configuration.get("capture_provider_worker"):
+            provider_scopes.extend(["accounting", "session"])
+        provider_scopes.sort()
         provider_journal = capture_work_service(request, fixture, settings, provider_scopes)
     fixture.docker("stop", "--time", "1", base.service_container)
     base.service_container = start_service(
