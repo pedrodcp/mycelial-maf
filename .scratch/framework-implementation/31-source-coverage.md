@@ -166,3 +166,13 @@ No broader scope is declared covered. Mandatory interruption/revocation capture,
 checkpoint state/continuation, baseline/latest replay and positive live restored
 work remain missing. See `reviews/31-worker-reconciliation.md` and
 `evidence/31/qualification.json`.
+
+
+The next checkpoint-creation boundary has a genuine acknowledgement-time RED
+(109.56s): a real installed worker result is validated/saved, checkpoint() returns,
+and independent custody still has no checkpoint commit while return_pending is
+held at an explicit gate. The first less-strict RED109.69s is preserved separately.
+No checkpoint capture implementation is added yet. See
+`reviews/31-worker-checkpoint.md` and `workerCheckpointCapture` in the evidence
+manifest. The corrected oracle is reviewed through both axes; this is failure
+reproduction, not coverage or passing qualification.

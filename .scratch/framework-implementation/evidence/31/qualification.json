@@ -3823,5 +3823,114 @@
       "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION=1 MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 .venv/bin/python -m pytest tests/integration/test_restore_disk_loss.py::test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage -v -s --tb=short --no-showlocals --junitxml=/tmp/31-worker-reconcile-disk-loss.xml"
     },
     "checkpointStatus": "Completed local component validation only. Broader source coverage, baseline/live restored work and ticket31 PR remain pending."
+  },
+  "workerCheckpointCapture": {
+    "baseline": "a8f3af1",
+    "status": "Stricter terminal-before-checkpoint-acknowledgement regression reaches genuine missing-capture red; checkpoint capture implementation not yet added",
+    "implementationComplete": false,
+    "scope": "First installed checkpoint creation acknowledgement; subsequent continuation remains separate pending owning capture",
+    "image": "sha256:7fba5cb8022023364f7b0e8c8cba0279c44d1c77d35df2c1826159af411bc286",
+    "acceptanceIds": [
+      "A01",
+      "A52",
+      "A55",
+      "A67",
+      "A77",
+      "A82"
+    ],
+    "environment": {
+      "vm": "mycelial-qualification",
+      "vcpus": 4,
+      "memoryGiB": 6,
+      "diskGiB": 32,
+      "MYCELIAL_SERVICE_IMAGE": "mycelial-backup-compat:local",
+      "MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION": "1",
+      "sourceUid": 10001,
+      "custodianUid": 10002,
+      "initialAcceptInputCompleteSeconds": [
+        60,
+        60,
+        180
+      ],
+      "seams": "Existing public WorkClient/WorkerClient/JournalClient plus protected installed ExecutionRecovery/CheckpointProfile supervisor compatibility seam",
+      "state": "Saved state wraps the actual completed worker output; only the safe public CheckpointRecord metadata is emitted. Genuine original supervisor handle supplies conservative stopping; no business completion/result is retained, and no handle/session/receipt/authority is fabricated."
+    },
+    "installation": [
+      "COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/31-worker-checkpoint-red.tar.gz --exclude='._*' tests/integration/test_recovery_worker_checkpoint_postgres.py tools/recovery_worker_session_fixture.py",
+      "limactl copy /tmp/31-worker-checkpoint-red.tar.gz mycelial-qualification:/tmp/31-worker-checkpoint-red.tar.gz",
+      "cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-worker-checkpoint-red.tar.gz",
+      "Unchanged qualified schema56 runtime image; new fixed checkpoint driver is passed through the existing protected installed compatibility entrypoint.",
+      "Same test-only archive/copy/extract sequence using31-worker-checkpoint-ack-red.tar.gz adds acknowledgement gate before return_pending; qualified runtime image unchanged."
+    ],
+    "remaining": [
+      "Implement typed independent checkpoint plan, owning SQL/retention and publication guards without state bytes entering custody",
+      "Qualify normal/fault/source-loss/deadline/current-authority behavior and affected compatibility",
+      "Captured continuation, complete source coverage/baseline/live restored work and full ticket31 PR remain pending"
+    ],
+    "skippedChecks": [
+      "No checkpoint capture implementation or passing checkpoint capture qualification yet",
+      "Existing schema56 qualification is a separate completed component, not evidence that this new checkpoint requirement passed"
+    ],
+    "initialRed": {
+      "junit": "31-worker-checkpoint-red.xml",
+      "rawGzip": "31-worker-checkpoint-red.xml.raw.gz",
+      "log": "31-worker-checkpoint-red.log",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-red.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 109.687,
+      "rawSha256": "7e95912559365df99105d3ed7cdd6e8c02b56398f4804e9777b69ee5350572bd",
+      "reason": "Actual installed checkpoint acknowledgement and genuine stopped return succeed; independently retained worker_checkpoint_created commit count remains0, expected1.",
+      "note": "Initial real missing-record red read custody after return_pending; proves missing capture, but does not alone prove terminal-before-checkpoint-ack ordering."
+    },
+    "reviews": {
+      "Standards": {
+        "hardViolations": 0,
+        "remainingActionable": 0,
+        "method": "Fresh-context read-only initial and corrected-gate review; optional fixture naming/repetition suggestions only; no tests/services/edits"
+      },
+      "Spec": {
+        "initialP2": "Custody read after return_pending could miss checkpoint publication delayed until that later call",
+        "correction": "Observe checkpoint_acknowledged boundary and gate supervisor before return_pending; require independent commit/metadata before release",
+        "remainingActionable": 0,
+        "method": "Fresh-context read-only initial and gate correction re-review; corrected oracle confirmed; actual strict red109.56s supplies runtime evidence."
+      }
+    },
+    "red": {
+      "junit": "31-worker-checkpoint-ack-red.xml",
+      "rawGzip": "31-worker-checkpoint-ack-red.xml.raw.gz",
+      "log": "31-worker-checkpoint-ack-red.log",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-ack-red.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 109.561,
+      "rawSha256": "29b4ec11f5b1e2b0777824a635ee75b4590678af372bd14682d7f3b3e0697403",
+      "reason": "Installed checkpoint API acknowledged and emitted checkpoint_acknowledged boundary; return_pending remained gated while public custody read found0 checkpoint commits, expected1."
+    },
+    "static": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 405,
+      "driverSyntax": "passed"
+    },
+    "nativeCollection": {
+      "junit": "31-worker-checkpoint-native-collection.xml",
+      "rawGzip": "31-worker-checkpoint-native-collection.xml.raw.gz",
+      "log": "31-worker-checkpoint-native-collection.log",
+      "command": ".venv/bin/python -m pytest tests/integration/test_recovery_worker_checkpoint_postgres.py -q --junitxml=/tmp/31-worker-checkpoint-native-collection.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 1,
+      "passed": 0,
+      "suiteSeconds": 1.545,
+      "rawSha256": "2e813ee1c25179f375c3e9b7508ccce2d16555e94737ba88c7abec83332cf544"
+    }
   }
 }

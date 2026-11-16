@@ -1,0 +1,4 @@
+s                                                                        [100%]
+=========================== short test summary info ============================
+SKIPPED [1] tests/integration/test_recovery_worker_checkpoint_postgres.py:43: requires genuine installed checkpoint observation and independent custody
+1 skipped in 1.54s
