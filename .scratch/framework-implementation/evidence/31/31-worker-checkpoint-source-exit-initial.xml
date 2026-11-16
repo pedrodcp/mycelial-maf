@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="232.966" timestamp="2026-11-16T20:13:24.475743+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_checkpoint_postgres" name="test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_before_terminal-work_environment0]" time="123.787" /><testcase classname="tests.integration.test_recovery_worker_checkpoint_postgres" name="test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold[checkpoint_after_terminal-work_environment0]" time="108.031"><failure message="RuntimeError: worker_session_fixture_result_missing">tests/integration/test_recovery_worker_checkpoint_postgres.py:181: in test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold
+    boundary = wait_session_driver(fixture, driver, boundary=True)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_worker_session_fixture.py:542: in wait_session_driver
+    raise RuntimeError("worker_session_fixture_result_missing")
+E   RuntimeError: worker_session_fixture_result_missing</failure></testcase></testsuite></testsuites>

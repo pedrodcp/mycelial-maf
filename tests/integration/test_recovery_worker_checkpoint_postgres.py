@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import os
 import platform
+import time
 from contextlib import closing
-from uuid import UUID
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
 import pytest
 
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
 from tests.integration.test_recovery_worker_reconcile_postgres import RECONCILE_WORKER_SOURCE
 from tests.integration.test_recovery_worker_session_postgres import (
     allocation_case as allocation_case,
@@ -25,7 +29,12 @@ from tests.integration.test_recovery_worker_session_postgres import prepared_ses
 from tests.integration.test_recovery_worker_session_postgres import (
     work_environment as work_environment,
 )
-from tests.integration.test_work_postgres import WorkEnvironment
+from tests.integration.test_work_postgres import (
+    WorkEnvironment,
+    input_with_disclosure,
+    request_with_disclosure,
+)
+from tests.integration.test_workers_postgres import install_worker
 from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
 from tools.recovery_worker_session_fixture import (
     WorkerSessionMode,
@@ -57,7 +66,9 @@ pytestmark = [
     ],
     indirect=True,
 )
-@pytest.mark.parametrize("mode", ["checkpoint_created", "checkpoint_concurrent"])
+@pytest.mark.parametrize(
+    "mode", ["checkpoint_created", "checkpoint_concurrent", "checkpoint_lost_reply"]
+)
 def test_checkpoint_acknowledgement_retains_control_after_real_stop_without_replay(
     work_environment: WorkEnvironment,
     mode: WorkerSessionMode,
@@ -91,6 +102,11 @@ def test_checkpoint_acknowledgement_retains_control_after_real_stop_without_repl
     assert cap["createdAt"] == checkpoint["createdAt"]
     assert cap["handlerRef"] == checkpoint["handlerRef"]
     assert cap["validatorRef"] == checkpoint["validatorRef"]
+    if mode == "checkpoint_lost_reply":
+        assert boundary["lostReply"] and boundary["samePlanOnRetry"]
+        assert cap["checkpointId"] == boundary["originalCheckpointId"]
+        assert cap["createdAt"] == boundary["originalCreatedAt"]
+        assert cap["deleteBy"] == boundary["originalDeleteBy"]
     assert "state" not in cap and "saved" not in cap
     # Custody must already have the terminal while the installed supervisor is
     # still blocked before return_pending or any later publication opportunity.
@@ -140,4 +156,245 @@ def test_checkpoint_acknowledgement_retains_control_after_real_stop_without_repl
             "from pathlib import Path; print(Path('/tmp/worker-reconcile-observed').exists())",
         ).strip()
         == "False"
+    )
+
+
+@pytest.mark.parametrize(
+    "work_environment",
+    [
+        {
+            "acceptance": 60,
+            "candidates": 3,
+            "capture_provider": True,
+            "capture_provider_worker": True,
+            "capture_provider_checkpoint": True,
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.parametrize(
+    "mode",
+    ["checkpoint_pause_before_terminal", "checkpoint_before_terminal", "checkpoint_after_terminal"],
+)
+def test_checkpoint_publication_failure_preserves_original_state_and_unknown_running_hold(
+    work_environment: WorkEnvironment,
+    mode: WorkerSessionMode,
+) -> None:
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, task_id = prepared_session_driver(e, mode, source=RECONCILE_WORKER_SOURCE)
+    driver = e.container
+    boundary = wait_session_driver(fixture, driver, boundary=True)
+    assert boundary["phase"] == (
+        "independent_commit" if mode == "checkpoint_after_terminal" else "source_commit"
+    )
+    original = journal.sdk("transaction", role="reader", transactionId=boundary["transactionId"])
+    assert original["state"] == ("committed" if mode == "checkpoint_after_terminal" else "pending")
+    if mode == "checkpoint_pause_before_terminal":
+        journal.stop_custodian()
+        release_session_boundary(fixture, driver)
+        failed = wait_session_driver(fixture, driver)
+        assert (failed["status"], failed["phase"], failed["code"], failed["httpStatus"]) == (
+            "denied",
+            "checkpoint",
+            "journal_unavailable",
+            503,
+        )
+        journal.start_custodian()
+    else:
+        deadline = time.monotonic() + 10
+        while True:
+            state = json.loads(fixture.docker("inspect", "--format", "{{json .State}}", driver))
+            if not state["Running"]:
+                break
+            assert time.monotonic() < deadline, "checkpoint_source_exit_not_observed"
+            time.sleep(0.05)
+        assert state["ExitCode"] == 8
+        journal.restart_custodian()
+    e.container = start_service(
+        fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
+    )
+    deadline = time.monotonic() + 20
+    while True:
+        current = journal.sdk("transaction", role="reader", transactionId=boundary["transactionId"])
+        view = e.client.task(task_id)
+        # An already committed terminal can be observed before the restarted
+        # worker poll notices the old holder. Wait for both independent facts.
+        if (
+            current["state"] == "committed"
+            and view.get("progress") == "recovering"
+            and view["executionObservation"]["state"] == "unknown"
+        ):
+            break
+        assert time.monotonic() < deadline, "checkpoint_historical_publication_missing"
+        time.sleep(0.1)
+    assert current["intentReceipt"] == original["intentReceipt"]
+    if mode == "checkpoint_after_terminal":
+        assert current == original
+    assert view["lifecycle"] == "open" and view["progress"] == "recovering"
+    assert view["executionObservation"]["state"] == "unknown" and "resultRef" not in view
+    assert view["acceptedTerms"]["completeBy"] == boundary["taskCompleteBy"]
+    with closing(
+        WorkerClient(
+            settings.control_origin, UUID(settings.instance_id), e.policies.session, tls=fixture.tls
+        )
+    ) as owner:
+        capacity = owner.capacity()
+        # Saving state never attests that the original worker stopped. Source
+        # loss must retain both physical/return holds until trusted reconciliation.
+        assert (
+            capacity["pendingUsed"],
+            capacity["runningUsed"],
+            capacity["returnReservations"],
+        ) == (0, 1, 1)
+        assert capacity["uncertainRunning"] == 1
+        with pytest.raises(ServiceFault) as missing_result:
+            owner.result(task_id)
+        assert missing_result.value.status == 404
+    replay = read_restore_prefix(journal)
+    commits = [
+        item["record"]["data"]
+        for item in replay["records"]
+        if item["record"]["phase"] == "commit"
+        and item["record"]["data"].get("jobId") == boundary["jobId"]
+    ]
+    assert [cap["kind"] for cap in commits] == [
+        "worker_launch_claimed",
+        "worker_checkpoint_created",
+    ]
+    cap = commits[-1]
+    assert cap["checkpointId"] == boundary["checkpointId"]
+    assert cap["createdAt"] == boundary["createdAt"] and cap["deleteBy"] == boundary["deleteBy"]
+    assert cap["stateSha256"] == boundary["stateSha256"]
+    assert replay["checkpoint"]["coverageScopes"] == []
+    assert (
+        fixture.docker(
+            "exec",
+            "--user",
+            "10001:10001",
+            e.container,
+            "python",
+            "-I",
+            "-c",
+            "from pathlib import Path; print(Path('/tmp/worker-reconcile-observed').exists())",
+        ).strip()
+        == "False"
+    )
+
+
+@pytest.mark.parametrize(
+    "work_environment",
+    [
+        {
+            "acceptance": 60,
+            "candidates": 3,
+            "capture_provider": True,
+            "capture_provider_worker": True,
+            "capture_provider_checkpoint": True,
+        }
+    ],
+    indirect=True,
+)
+@pytest.mark.parametrize("authority_change", ["owner_cancel", "original_expiry"])
+def test_checkpoint_source_recheck_denies_changed_authority_in_original_live_supervisor(
+    work_environment: WorkEnvironment,
+    authority_change: str,
+) -> None:
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, registration = install_worker(e, "echo", source=RECONCILE_WORKER_SOURCE)
+    fixture.docker("stop", "--time", "1", e.container)
+    e.container = start_service(
+        fixture,
+        settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=journal,
+        worker_checkpoint_fault="pause_after_intent",
+    )
+    expiring = authority_change == "original_expiry"
+    message, permission = request_with_disclosure(
+        e,
+        accept_seconds=30 if expiring else 60,
+        input_seconds=35 if expiring else 60,
+        complete_seconds=45 if expiring else 180,
+    )
+    e.client.deliver(message, disclosure_receipt=permission)
+    decision = published_decision(e, UUID(message["payload"]["requestId"]))
+    assert decision["decision"] == "accepted"
+    task_id = UUID(decision["taskRef"]["taskId"])
+    accepted_task = e.client.task(task_id)
+    original_complete_by = accepted_task["acceptedTerms"]["completeBy"]
+    assert accepted_task["executionObservation"]["state"] == "not_started"
+    input_message, input_permission = input_with_disclosure(e, accepted_task)
+    e.client.deliver(input_message, disclosure_receipt=input_permission)
+    e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert boundary["phase"] == "intent" and boundary["taskRef"] == decision["taskRef"]
+    assert boundary["taskCompleteBy"] == original_complete_by
+    original = journal.sdk("transaction", role="reader", transactionId=boundary["transactionId"])
+    assert original["state"] == "pending"
+    with closing(
+        WorkerClient(
+            settings.control_origin, UUID(settings.instance_id), e.policies.session, tls=fixture.tls
+        )
+    ) as owner:
+        before = owner.task(task_id)
+        assert before["executionObservation"]["state"] == "running"
+        assert before["cancellation"]["state"] == "none"
+        assert before["revision"] == boundary["taskRevision"]
+        if expiring:
+            assert boundary["expiresAt"] == original_complete_by
+            expires = datetime.fromisoformat(boundary["expiresAt"])
+            deadline = time.monotonic() + 45
+            # Wait against the accepted original bound; never move a clock,
+            # extend a session, or renew content/owner permission for the test.
+            while datetime.now(UTC) < expires:
+                assert time.monotonic() < deadline, "checkpoint_original_expiry_not_reached"
+                time.sleep(0.05)
+        else:
+            command = owner.cancel(task_id, before["revision"], command_id=uuid4())
+            assert command["cancellation"]["state"] == "requested"
+        release_session_boundary(fixture, e.container)
+        failed = wait_session_driver(fixture, e.container)
+        assert (failed["status"], failed["phase"], failed["code"], failed["httpStatus"]) == (
+            "denied",
+            "checkpoint",
+            "job_authority_unavailable" if expiring else "task_stop_requested",
+            403,
+        )
+        deadline = time.monotonic() + 20
+        while True:
+            view = owner.task(task_id)
+            if view["executionObservation"]["state"] == "unknown":
+                break
+            assert time.monotonic() < deadline, "checkpoint_failed_supervisor_not_interrupted"
+            time.sleep(0.1)
+        if expiring:
+            assert view["lifecycle"] == "expired" and view["outcomeReason"] == "deadline_elapsed"
+        else:
+            assert view["lifecycle"] == "open" and view["progress"] == "recovering"
+        assert view["cancellation"]["state"] in {"requested", "unconfirmed"}
+        assert view["acceptedTerms"]["completeBy"] == original_complete_by
+        capacity = owner.capacity()
+        assert (
+            capacity["pendingUsed"],
+            capacity["runningUsed"],
+            capacity["returnReservations"],
+        ) == (0, 1, 1)
+        assert capacity["uncertainRunning"] == 1
+        with pytest.raises(ServiceFault) as missing_result:
+            owner.result(task_id)
+        assert missing_result.value.status == 404
+    journal.restart_custodian()
+    current = journal.sdk("transaction", role="reader", transactionId=boundary["transactionId"])
+    assert current == original
+    replay = read_restore_prefix(journal)
+    assert replay["checkpoint"]["coverageScopes"] == []
+    assert replay["checkpoint"]["unresolvedCount"] >= 1
+    assert not any(
+        item["record"]["phase"] == "commit"
+        and item["record"]["data"].get("kind") == "worker_checkpoint_created"
+        for item in replay["records"]
     )

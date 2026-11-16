@@ -30,6 +30,51 @@ Both reviewers ran no tests/services and made no edits. Full fault/source-loss,
 expiry and compatibility qualification, captured continuation, complete source
 coverage and live restored work remain pending.
 
+## Fault characterization review
+
+Fixed point: `d16c4ba`. Fresh-context read-only Standards and Spec reviewers find
+zero actionable issues in the lost-reply, actual custody termination and source
+exit tests/installed fixture. Both real reserve/commit collaborators remain in
+use; no authority, receipt, channel or supervisor handle is fabricated.
+Lost-reply and outage cases pass118.40s and126.04s respectively. Source loss must
+retain unknown execution, no result, capacity(0,1,1) and uncertainRunning1;
+checkpoint state is never stopping evidence. Empty coverage remains explicit.
+
+The first before/after-terminal source cohort is partial: before-terminal passes,
+after-terminal reports a missing boundary. It is not counted as full fault
+qualification. The waiter now drains final logs for at most1second after an
+authoritatively observed exit, preserving marker uniqueness/size/JSON checks and
+safe exit diagnostics. Spec review clears that change; no source restart or
+synthesized success occurs. A logs/inspect race is a possible explanation, not
+a proven root cause. The drain permits the next run to observe the marker; it then reveals a separate
+public-read ordering failure (116.91s). The test now explicitly waits for both
+committed evidence and public recovering/unknown state; that revised oracle is
+separately reviewed and passes122.29s. Both source-exit cases therefore pass
+across preserved runs, without treating the initial partial cohort as green.
+
+Both reviewers made no edits and ran no tests/services. Retained-state
+expiry/cleanup, captured continuation and broader ticket requirements remain
+pending.
+
+The expanded live-authority observer keeps the original HTTPS runtime,
+coordinator and real supervisor running. A thread-local wrapper delegates the
+real run_prepared/process invocation before public checkpoint(); failure reaches
+the original supervisor's post-dispatch interruption path. Real reserve closes
+its custody connection before the owner-command gate. Both review axes clear
+this exclusive, fixed fixture seam and its cancellation oracle. Initial live
+cancellation passes114.84s; initial real original-deadline expiry passes128.92s.
+
+Spec review identifies one expiry-oracle gap: waiting on the plan's deadline
+alone could miss an erroneous joint task/plan extension. The test now pins the
+public accepted completeBy while execution is not_started, before input/handler
+enabling, and independently compares the plan, expiry target and final task.
+Spec re-review clears that correction. Both stronger live-authority cases pass238.22s. Their initial characterizations
+are preserved separately and are not substituted for this proof. Final review
+findings are Standards0/Spec0 after the original-bound oracle correction. Full
+native239 passes/603 explicit skips and static checks pass409 files. Retained
+state cleanup, affected compatibility and broader ticket requirements remain
+pending.
+
 ## Earlier RED tracer review
 
 Baseline: `a8f3af1`. This checkpoint adds only a genuine failing test and fixed

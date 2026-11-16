@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items / 3 deselected / 1 selected
+
+tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_publication_outage_denies_ack_and_preserves_unknown_running_hold[work_environment0] PASSED [100%]
+
+----------- generated xml file: /tmp/31-worker-checkpoint-outage.xml -----------
+================= 1 passed, 3 deselected in 126.04s (0:02:06) ==================
