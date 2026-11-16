@@ -17,6 +17,7 @@ from uuid import UUID
 import rfc8785
 from pydantic import Field, ValidationError
 from sqlalchemy import Connection, text
+from sqlalchemy.engine import Row
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import require_schema
@@ -191,6 +192,11 @@ def _load(connection: Connection, profile: _Profile, actor: UUID, command: UUID)
     ).one_or_none()
     if row is None:
         return None
+    return _saved(profile, row)
+
+
+def _saved(profile: _Profile, row: Row[Any]) -> _Saved:
+    """Authenticate one bounded relay selected by a fixed source-owned query."""
     try:
         cap = MembershipChangedCapsule.model_validate(row.capsule)
         intent = AppendReceipt.model_validate(row.intent_receipt)
@@ -239,6 +245,31 @@ def _load(connection: Connection, profile: _Profile, actor: UUID, command: UUID)
     return _Saved(profile, cap, intent, terminal)
 
 
+def _published_history(connection: Connection, profile: _Profile, agent: UUID) -> list[_Saved]:
+    """Validate this member's retained publication history, without claiming a baseline.
+
+    Later valid revisions cannot conceal older malformed or pending progress.
+    Query and cryptographic work stay within the existing finite relay budget.
+    """
+    rows = connection.execute(
+        text(
+            "SELECT agent_id,after_revision,actor_id,command_id,capsule,"
+            "intent_receipt,terminal_receipt FROM control.recovery_membership_changes "
+            "WHERE agent_id=:agent ORDER BY after_revision LIMIT :limit"
+        ),
+        {"agent": agent, "limit": MAX_CHANGES + 1},
+    ).all()
+    if len(rows) > MAX_CHANGES:
+        raise ServiceFault("journal_capacity_exceeded", 429)
+    history = []
+    for row in rows:
+        saved = _saved(profile, row)
+        if saved.terminal is None:
+            raise ServiceFault("journal_capture_pending")
+        history.append(saved)
+    return history
+
+
 def require_membership_publication(
     store: ControlStore, connection: Connection, agent: UUID
 ) -> None:
@@ -246,23 +277,13 @@ def require_membership_publication(
     if not require_membership_profile(store, connection):
         return
     member = _member(store, connection, agent)
-    row = connection.execute(
-        text(
-            "SELECT actor_id,command_id FROM control.recovery_membership_changes "
-            "WHERE agent_id=:agent AND after_revision=:revision"
-        ),
-        {"agent": agent, "revision": member.revision},
-    ).one_or_none()
-    if row is None:
+    history = _published_history(connection, _profile(store, connection), agent)
+    saved = next((s for s in history if s.capsule.afterRevision == member.revision), None)
+    if saved is None:
         raise ServiceFault("membership_capture_unavailable", 409)
-    saved = _load(connection, _profile(store, connection), row.actor_id, row.command_id)
     if (
-        saved is None
-        or saved.terminal is None
-        or (
-            saved.capsule.afterRecordSha256 != _hash(member.model_dump())
-            or saved.capsule.afterState != member.state
-        )
+        saved.capsule.afterRecordSha256 != _hash(member.model_dump())
+        or saved.capsule.afterState != member.state
     ):
         raise ServiceFault("journal_capture_pending")
 
@@ -318,19 +339,12 @@ class MembershipCapture:
         connection: Connection,
         identity: AuthenticatedIdentity,
         body: dict[str, Any],
+        profile: _Profile,
     ) -> MembershipChangePlan:
         member = _member(self.store, connection, UUID(body["agentId"]))
         if member.revision != body["expectedRevision"]:
             raise ServiceFault("conflict", 409)
-        pending = connection.execute(
-            text(
-                "SELECT 1 FROM control.recovery_membership_changes WHERE agent_id=:agent "
-                "AND after_revision=:revision AND terminal_receipt IS NULL"
-            ),
-            {"agent": UUID(member.agentId), "revision": member.revision},
-        ).scalar_one_or_none()
-        if pending is not None:
-            raise ServiceFault("journal_capture_pending")
+        _published_history(connection, profile, UUID(member.agentId))
         try:
             return MembershipChangePlan.model_validate(
                 {
@@ -387,7 +401,7 @@ class MembershipCapture:
                     raise ServiceFault("conflict", 409)
                 raise ServiceFault("membership_capture_unavailable", 409)
             else:
-                plan = self._plan(connection, identity, body)
+                plan = self._plan(connection, identity, body, profile)
                 if (
                     connection.execute(
                         text("SELECT count(*) FROM control.recovery_membership_changes")
@@ -441,8 +455,9 @@ class MembershipCapture:
             if enrolled or self.store.settings.recovery_journal_profile is not None:
                 raise ServiceFault("journal_capture_pending")
             return
-        if _profile(self.store, connection).sha256 != prepared.profile.sha256 or (
-            self._plan(connection, identity, body) != prepared.plan
+        profile = _profile(self.store, connection)
+        if profile.sha256 != prepared.profile.sha256 or (
+            self._plan(connection, identity, body, profile) != prepared.plan
         ):
             raise ServiceFault("membership_capture_stale", 409)
 

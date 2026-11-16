@@ -284,3 +284,10 @@ malformed local terminal. Verification is bounded to the existing 1,024-relay
 budget and checks signatures, transaction/capsule bindings and exact requested
 generation. Invalid evidence denies use after lease expiry; it does not become
 an abort, stopping proof or permission to discard the older independent intent.
+
+
+Membership approved-use and new management-plan guards verify the affected
+member's entire retained receipt history, bounded by the existing 4,096-relay
+budget. Newer authentic revisions cannot hide an older pending or malformed
+terminal. This verifies retained evidence integrity and does not establish a
+pre-enrollment baseline or complete revocation capture.
