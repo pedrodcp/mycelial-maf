@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="150.779" timestamp="2026-11-16T15:56:49.639307+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_stop_postgres" name="test_worker_completion_retains_stop_and_capacity_release_before_acknowledgement[work_environment0]" time="149.285"><failure message="AssertionError: completed worker released capacity without independently retained stopping evidence&#10;assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_worker_stop_postgres.py:97: in test_worker_completion_retains_stop_and_capacity_release_before_acknowledgement
+    assert len(stopped) == 1, (
+E   AssertionError: completed worker released capacity without independently retained stopping evidence
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

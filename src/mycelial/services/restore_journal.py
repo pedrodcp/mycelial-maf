@@ -51,6 +51,9 @@ from mycelial.services.recovery_journal import (
     WorkerSessionReplacedCapsule,
     WorkerSessionReplacementIntent,
     WorkerSessionReplacementPlan,
+    WorkerStopIntent,
+    WorkerStoppedCapsule,
+    WorkerStopPlan,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -71,6 +74,7 @@ from mycelial.services.recovery_journal import (
     validate_derived_parent_record,
     validate_file_completion,
     validate_worker_session_parent,
+    validate_worker_stop_parent,
     verify,
 )
 from mycelial.services.settings import ServiceFault
@@ -125,6 +129,11 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
+    if isinstance(planned, WorkerStopIntent):
+        if not isinstance(capsule, WorkerStoppedCapsule) or capsule.plan() != planned.stopping:
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, WorkerStoppedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, WorkerSessionReplacementIntent):
         if (
             not isinstance(capsule, WorkerSessionReplacedCapsule)
@@ -188,6 +197,43 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
             raise ServiceFault("restore_journal_unavailable")
     elif capsule.kind == "allocation_observed":
         raise ServiceFault("restore_journal_unavailable")
+
+
+def _stop_parent(
+    record: JournalRecord,
+    plan: WorkerStopPlan,
+    terminals: dict[str, SignedRecord],
+) -> None:
+    initials = [
+        r
+        for r in terminals.values()
+        if isinstance(r.record.data, WorkerLaunchClaimedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    previous = [
+        r
+        for r in terminals.values()
+        if isinstance(r.record.data, WorkerSessionReplacedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    if len(initials) != 1:
+        raise ServiceFault("restore_journal_unavailable")
+    initial = initials[0]
+    head = max(previous, key=lambda value: value.record.sequence) if previous else initial
+    if (initial.record.producerServiceId, initial.record.producerKeyId) != (
+        record.producerServiceId,
+        record.producerKeyId,
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    prior = head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+    try:
+        validate_worker_stop_parent(
+            plan, initial.record.data, prior, initial.recordHash, head.recordHash
+        )
+    except ValueError:
+        raise ServiceFault("restore_journal_unavailable") from None
 
 
 def _session_parent(
@@ -373,12 +419,21 @@ def _read(
                             AllocationObservationIntent,
                             AllocationTaskIntent,
                             WorkerSessionReplacementIntent,
+                            WorkerStopIntent,
                             WorkerLaunchIntent,
                             TaskAcceptanceIntent,
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, WorkerStopIntent):
+                        _stop_parent(record, record.data.stopping, terminals)
                     if isinstance(record.data, WorkerSessionReplacementIntent):
+                        if any(
+                            isinstance(prior.record.data, WorkerStopIntent)
+                            and prior.record.data.stopping.jobId == record.data.replacement.jobId
+                            for prior in intents.values()
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
                         _session_parent(record, record.data.replacement, terminals)
                         target = record.data.replacement.nextSessionId
                         for prior in intents.values():
@@ -533,6 +588,8 @@ def _read(
                     _terminal(intent, signed)
                     if isinstance(record.data, WorkerSessionReplacedCapsule):
                         _session_parent(record, record.data.plan(), terminals)
+                    if isinstance(record.data, WorkerStoppedCapsule):
+                        _stop_parent(record, record.data.plan(), terminals)
                     if isinstance(record.data, AllocationTaskReconciledCapsule):
                         _task_parent(record, record.data, terminals)
                     terminals[record.transactionId] = signed

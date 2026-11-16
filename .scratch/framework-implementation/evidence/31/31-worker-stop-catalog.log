@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /Users/pepinhei/Documents/ChatGPT/multi-agent-framework/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /Users/pepinhei/Documents/ChatGPT/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collecting ... collected 1 item
+
+tests/test_restore_catalog_compatibility.py::test_restore_reader_accepts_only_explicitly_paired_catalogues FAILED [100%]
+
+=================================== FAILURES ===================================
+________ test_restore_reader_accepts_only_explicitly_paired_catalogues _________
+tests/test_restore_catalog_compatibility.py:187: in test_restore_reader_accepts_only_explicitly_paired_catalogues
+    records = list(reader.iter_records([stream[:7], stream[7:]]))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/restore_records.py:475: in iter_records
+    self._header(row)
+.venv/lib/python3.14/site-packages/mycelial/services/restore_records.py:337: in _header
+    raise ServiceFault("restore_schema_incompatible", 400)
+E   mycelial.services.settings.ServiceFault: restore_schema_incompatible
+------------- generated xml file: /tmp/31-worker-stop-catalog.xml --------------
+=========================== short test summary info ============================
+FAILED tests/test_restore_catalog_compatibility.py::test_restore_reader_accepts_only_explicitly_paired_catalogues
+============================== 1 failed in 1.96s ===============================

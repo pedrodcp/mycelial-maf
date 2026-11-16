@@ -308,7 +308,9 @@ def launch_record_hashes(row: Any, initial: WorkerLaunchClaimedCapsule) -> tuple
     return _hash(job), _hash(session)
 
 
-def _source(connection: Connection, relay: _Relay, profile: WorkCaptureProfile) -> None:
+def _source(
+    store: ControlStore, connection: Connection, relay: _Relay, profile: WorkCaptureProfile
+) -> None:
     cap = relay.capsule
     row = (
         connection.execute(
@@ -333,6 +335,17 @@ def _source(connection: Connection, relay: _Relay, profile: WorkCaptureProfile) 
         relay.terminal.recordHash if relay.terminal is not None else None,
         row,
     )
+    if (
+        row["job"]["state"] == "stopped"
+        or connection.execute(
+            text("SELECT 1 FROM control.recovery_worker_stops WHERE job_id=:id"),
+            {"id": row["job_id"]},
+        ).scalar_one_or_none()
+        is not None
+    ):
+        from mycelial.services.recovery_worker_stop import require_stop_publication
+
+        require_stop_publication(store, connection, row["job_id"])
     initial_job_hash, initial_session_hash = launch_record_hashes(row, cap)
     if (
         str(row["job_id"]) != cap.jobId
@@ -368,7 +381,7 @@ def require_launch_publication(store: ControlStore, connection: Connection, task
         raise ServiceFault("worker_launch_capture_required", 409)
     profile = work_capture_profile(store, connection)
     _verify(profile, relay)
-    _source(connection, relay, profile)
+    _source(store, connection, relay, profile)
 
 
 def publish_launch(store: ControlStore, task: UUID) -> None:
@@ -381,7 +394,7 @@ def publish_launch(store: ControlStore, task: UUID) -> None:
             return
         profile = work_capture_profile(store, connection)
         _verify(profile, relay, pending=True)
-        _source(connection, relay, profile)
+        _source(store, connection, relay, profile)
     if relay.terminal is not None:
         return
     with JournalClient(profile.path) as client:
