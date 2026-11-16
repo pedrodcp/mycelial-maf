@@ -16,6 +16,7 @@ WorkerSessionMode = Literal[
     "pause_before_terminal",
     "before_terminal",
     "after_terminal",
+    "checkpoint_created",
     "reconcile_stopped",
     "reconcile_lost_reply",
     "reconcile_after_deadline",
@@ -46,7 +47,7 @@ from mycelial.services.delivery import DeliveryStore
 from mycelial.services.disclosure_offers import DisclosureInbox
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.peer_configuration import PeerAuthorityClients
-from mycelial.services.recovery import ExecutionRecovery
+from mycelial.services.recovery import CheckpointProfile,ExecutionRecovery
 from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.settings import ServiceFault,load_settings
 from mycelial.services.store import ControlStore
@@ -190,6 +191,35 @@ try:
     heartbeat.start()
     phase='prepare'
     old,handler,job,value=workers.prepare(UUID(sys.argv[1]))
+    if mode=='checkpoint_created':
+        phase='observe_exit'
+        observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
+        if observed.execution!='completed' or not observed.worker_instance:
+            raise RuntimeError('worker_checkpoint_fixture_exit_not_observed')
+        phase='checkpoint'
+        recovery=ExecutionRecovery(workers,compatibility_only=True)
+        profile=CheckpointProfile(handler.registration['handlerRef'],{
+            'type':'object','properties':{'saved':handler.registration['outputSchema']},
+            'required':['saved'],'additionalProperties':False,
+        })
+        checkpoint=recovery.checkpoint(old,{'saved':observed.output},profile)
+        print('WORKER_SESSION_BOUNDARY '+json.dumps({
+            'mode':mode,'phase':'checkpoint_acknowledged','jobId':str(old.job_id),
+            'generation':old.generation,'observedExecution':observed.execution,
+            'checkpoint':checkpoint,
+        }),flush=True)
+        deadline=time.monotonic()+45
+        while not Path('/tmp/worker-session-release').exists():
+            if time.monotonic()>=deadline:
+                raise RuntimeError('worker_checkpoint_fixture_gate_timeout')
+            time.sleep(.01)
+        phase='return_pending'
+        workers.return_pending(old,ProcessOutcome('stopped',worker_instance=observed.worker_instance))
+        print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
+            'status':'checkpointed','jobId':str(old.job_id),'generation':old.generation,
+            'observedExecution':observed.execution,'checkpoint':checkpoint,
+        }),flush=True)
+        raise SystemExit(0)
     if mode.startswith('reconcile_'):
         phase='observe_exit'
         observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
@@ -326,6 +356,7 @@ def session_driver_command(
         "pause_before_terminal",
         "before_terminal",
         "after_terminal",
+        "checkpoint_created",
         "reconcile_stopped",
         "reconcile_lost_reply",
         "reconcile_after_deadline",
