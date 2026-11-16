@@ -41,7 +41,11 @@ from mycelial.services.recovery_journal import (
     AllocationIssuedCapsule,
     AllocationObservationIntent,
     AllocationObservationTransactionState,
+    AllocationObservedCapsule,
     AllocationPlanIntent,
+    AllocationTaskIntent,
+    AllocationTaskReconciledCapsule,
+    AllocationTaskTransactionState,
     AllocationTransactionState,
     AppendReceipt,
     AuthorityRegistration,
@@ -73,6 +77,7 @@ from mycelial.services.recovery_journal import (
     ReservedAllocationClaim,
     ReservedAllocationObservation,
     ReservedAllocationPlan,
+    ReservedAllocationTask,
     ReservedCollectionPlan,
     ReservedDerivedCollectionPlan,
     ReserveDerivedCollectionPlanRpcRequest,
@@ -100,6 +105,7 @@ from mycelial.services.recovery_journal import (
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
     allocation_observation_transaction_id,
+    allocation_task_transaction_id,
     allocation_transaction_id,
     canonical,
     collection_capsule,
@@ -120,6 +126,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
     validate_allocation_observation_records,
+    validate_allocation_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
     verify,
@@ -474,6 +481,7 @@ class JournalCustodian:
                         AllocationClaimCloseIntent,
                         AllocationClaimIntent,
                         AllocationObservationIntent,
+                        AllocationTaskIntent,
                     ),
                 )
                 or record.data.transactionId != record.transactionId
@@ -539,6 +547,8 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_unavailable")
                 self._observation_parents(ledger, record)
+            if isinstance(record.data, AllocationTaskIntent):
+                self._task_parent(ledger, record.data.reconciliation, record)
             return
         if record.phase != "commit" or not isinstance(record.data, CAPSULE_TYPES):
             raise ServiceFault("journal_unavailable")
@@ -555,6 +565,14 @@ class JournalCustodian:
             or record.producerServiceId != intent.record.producerServiceId
             or record.producerKeyId != intent.record.producerKeyId
         ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, AllocationTaskIntent):
+            if record.data != intent.record.data.reconciliation.model_copy(
+                update={"intentHash": intent.recordHash}
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._task_parent(ledger, intent.record.data.reconciliation, record)
+        elif isinstance(record.data, AllocationTaskReconciledCapsule):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, CollectionPlanIntent):
             planned = intent.record.data
@@ -648,6 +666,38 @@ class JournalCustodian:
             validate_allocation_observation_records(
                 observation, issue.terminal.signed.record, claim.terminal.signed.record, record
             )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _task_parent(
+        ledger: _Ledger, capsule: AllocationTaskReconciledCapsule, record: JournalRecord
+    ) -> None:
+        """Require the current committed task-accounting head, not a historical fork."""
+        heads = [
+            transaction.terminal.signed
+            for transaction in ledger.transactions.values()
+            if transaction.terminal is not None
+            and isinstance(
+                transaction.terminal.signed.record.data,
+                (AllocationObservedCapsule, AllocationTaskReconciledCapsule),
+            )
+            and transaction.terminal.signed.record.data.allocationId == capsule.allocationId
+        ]
+        if not heads:
+            raise ServiceFault("journal_conflict", 409)
+        parent = max(heads, key=lambda item: item.record.sequence)
+        data = parent.record.data
+        if (
+            not isinstance(data, (AllocationObservedCapsule, AllocationTaskReconciledCapsule))
+            or parent.recordHash != capsule.previousRecordHash
+            or parent.record.transactionId != capsule.previousTransactionId
+            or parent.record.producerServiceId != record.producerServiceId
+            or parent.record.producerKeyId != record.producerKeyId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_allocation_task_parent(capsule, data)
         except ValueError:
             raise ServiceFault("journal_conflict", 409) from None
 
@@ -1045,6 +1095,7 @@ class JournalCustodian:
         | AllocationClaimCloseIntent
         | AllocationClaimIntent
         | AllocationObservationIntent
+        | AllocationTaskIntent
         | TransitionCapsule
         | FileCollectionCompletionCapsule,
     ) -> JournalRecord:
@@ -1064,6 +1115,7 @@ class JournalCustodian:
                     AllocationClaimCloseIntent,
                     AllocationClaimIntent,
                     AllocationObservationIntent,
+                    AllocationTaskIntent,
                 ),
             )
             else None
@@ -1088,6 +1140,7 @@ class JournalCustodian:
                     AllocationClaimCloseIntent,
                     AllocationClaimIntent,
                     AllocationObservationIntent,
+                    AllocationTaskIntent,
                 ),
             ):
                 raise ServiceFault("journal_unavailable")
@@ -1117,6 +1170,7 @@ class JournalCustodian:
                     AllocationClaimCloseIntent,
                     AllocationClaimIntent,
                     AllocationObservationIntent,
+                    AllocationTaskIntent,
                 ),
             )
             else "commit",
@@ -1165,7 +1219,9 @@ class JournalCustodian:
         | AllocationTransactionState
         | ReservedAllocationClaim
         | ReservedAllocationObservation
+        | ReservedAllocationTask
         | AllocationObservationTransactionState
+        | AllocationTaskTransactionState
         | AllocationClaimTransactionState
     ):
         if self._poisoned:
@@ -1268,6 +1324,13 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     observation=observed.observation,
                 )
+            if isinstance(transaction.intent.signed.record.data, AllocationTaskIntent):
+                return AllocationTaskTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    reconciliation=transaction.intent.signed.record.data.reconciliation,
+                )
             return TransactionState(
                 state="committed" if transaction.terminal else "pending",
                 intentReceipt=receipt,
@@ -1279,6 +1342,8 @@ class JournalCustodian:
             intent = request.intent
             if intent is None:
                 raise ServiceFault("journal_invalid_request", 400)
+            if isinstance(intent, AllocationTaskIntent):
+                return self._reserve_task(request, intent, source, ledger)
             for entity in intent.entities:
                 if entity.family == "memberships":
                     if request.authorityRef.kind != "network":
@@ -1324,6 +1389,16 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, AllocationTaskIntent):
+                if capsule != planned_commit.reconciliation.model_copy(
+                    update={"intentHash": transaction.intent.signed.recordHash}
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._task_parent(
+                    ledger, planned_commit.reconciliation, transaction.intent.signed.record
+                )
+            elif isinstance(capsule, AllocationTaskReconciledCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, CollectionPlanIntent) and capsule != collection_capsule(
                 planned_commit.inputs,
                 planned_commit.collectionPlan,
@@ -1378,6 +1453,47 @@ class JournalCustodian:
         if entry.receipt is None:
             raise ServiceFault("journal_unavailable")
         return entry.receipt
+
+    def _reserve_task(
+        self,
+        request: RpcRequest,
+        intent: AllocationTaskIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedAllocationTask:
+        """Pin the first complete proof for an exact source CAS and closure target."""
+        if (
+            source.role != "producer"
+            or "accounting" not in source.scopes
+            or request.authorityRef.kind != "agent"
+        ):
+            raise ServiceFault("journal_forbidden", 403)
+        if intent.transactionId != allocation_task_transaction_id(
+            request.authorityRef, intent.reconciliation
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, AllocationTaskIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedAllocationTask(
+                intentReceipt=existing.intent.receipt, reconciliation=prior.reconciliation
+            )
+        record = self._record(ledger, request, intent)
+        self._task_parent(ledger, intent.reconciliation, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedAllocationTask(
+            intentReceipt=entry.receipt, reconciliation=intent.reconciliation
+        )
 
     def _reserve_collection_plan(
         self,
@@ -2034,7 +2150,9 @@ class JournalCustodian:
             | AllocationTransactionState
             | ReservedAllocationClaim
             | ReservedAllocationObservation
+            | ReservedAllocationTask
             | AllocationObservationTransactionState
+            | AllocationTaskTransactionState
             | AllocationClaimTransactionState
             | None
         ) = None

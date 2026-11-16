@@ -354,7 +354,11 @@ def worker_destination(tmp_path: Path) -> Iterator[EffectLedger]:
         yield destination
 
 
-@pytest.mark.parametrize("work_environment", [60], indirect=True)
+@pytest.mark.parametrize(
+    "work_environment",
+    [60, {"acceptance": 60, "candidates": 3, "outstanding": 1, "capture_root": True}],
+    indirect=True,
+)
 def test_worker_action_uses_durable_broker_with_current_session(
     work_environment: WorkEnvironment,
     worker_destination: EffectLedger,
@@ -368,6 +372,10 @@ def test_worker_action_uses_durable_broker_with_current_session(
     from mycelial.policy import parse_policy_toml
     from mycelial.services.broker import ProtectedBroker
     from mycelial.services.origins import OriginStore
+    from tests.integration.test_recovery_accepted_reconciliation_postgres import (
+        assert_task_parent_conflicts_rejected,
+        reconcile_root_allocation,
+    )
     from tests.integration.test_scheduling_postgres import owner
 
     e = work_environment
@@ -429,6 +437,9 @@ def test_worker_action_uses_durable_broker_with_current_session(
     e.client.deliver(message, disclosure_receipt=permission)
     decision = decided(e, UUID(message["payload"]["requestId"]))
     task_id = UUID(decision["taskRef"]["taskId"])
+    allocation = UUID(message["payload"]["requestUnitRef"]["allocationId"])
+    if e.recovery_journal is not None:
+        assert "error" not in reconcile_root_allocation(e, allocation)
     input_message, input_permission = input_with_disclosure(e, e.client.task(task_id))
     e.client.deliver(input_message, disclosure_receipt=input_permission)
     fixture.docker("stop", "--time", "1", e.container)
@@ -503,6 +514,100 @@ def test_worker_action_uses_durable_broker_with_current_session(
         assert cancelled["externalEffectState"] == "unknown"
         assert worker_destination.effects == [parameters]
         assert "synthetic-secret" not in json.dumps(output)
+        if e.recovery_journal is not None:
+            from mycelial.services.recovery import ExecutionRecovery
+            from mycelial.services.work import timestamp
+            from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+
+            base, goals, root_owner, _, _, goal = e.disclosure.case
+            uncertain = reconcile_root_allocation(e, allocation)
+            assert "error" not in uncertain, uncertain
+            with base.operator.begin() as connection:
+                flags = connection.execute(
+                    text(
+                        "SELECT reservation_held,continuation_open "
+                        "FROM control.request_allocations WHERE allocation_id=:id"
+                    ),
+                    {"id": allocation},
+                ).one()
+            assert tuple(flags) == (True, False)
+            assert_task_parent_conflicts_rejected(e, uncertain["allocation"])
+            with pytest.raises(ServiceFault):
+                request_with_disclosure(e, accept_seconds=60, complete_seconds=150)
+            assert reconcile_root_allocation(e, allocation) == uncertain
+            # Only an independently queried, installed adapter observation can
+            # establish the effect; the original HTTP success remains unknown.
+            fixture.docker("stop", "--time", "1", e.container)
+            with worker_harness(e, settings) as workers:
+                workers.broker.http.close()
+                workers.broker = ProtectedBroker(
+                    workers.store,
+                    OperationRegistry((operation,)),
+                    BrokerHttp(tls=worker_destination.tls),
+                    secret_resolver=lambda handle: (
+                        "synthetic-secret" if handle == "ledger" else None
+                    ),
+                    authority=workers.work.authority,
+                    context_authority=workers.context,
+                    worker_sessions=True,
+                )
+                assert worker_destination.effects == [parameters]
+                receipt = {
+                    **output["receipt"],
+                    "receiptId": str(uuid4()),
+                    "effectState": "confirmed_applied",
+                    "observedAt": timestamp(datetime.now(UTC)),
+                    "evidenceRefs": [
+                        {"ownerAgentId": settings.instance_id, "artifactId": str(uuid4())}
+                    ],
+                }
+                ExecutionRecovery(workers, compatibility_only=True).reconcile_action(
+                    UUID(receipt["actionId"]),
+                    reference,
+                    output["intent"]["parametersSha256"],
+                    receipt,
+                )
+            e.container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+            known = client.task(task_id)
+            assert known["revision"] == finished["revision"]
+            assert known["externalEffectState"] == "confirmed_applied"
+            settled = reconcile_root_allocation(e, allocation)
+            assert "error" not in settled, settled
+            assert settled["allocation"]["revision"] == uncertain["allocation"]["revision"] + 1
+            with base.operator.begin() as connection:
+                flags = connection.execute(
+                    text(
+                        "SELECT reservation_held,continuation_open "
+                        "FROM control.request_allocations WHERE allocation_id=:id"
+                    ),
+                    {"id": allocation},
+                ).one()
+            assert tuple(flags) == (False, False)
+            assert worker_destination.effects == [parameters]
+            journal = e.recovery_journal
+            journal.restart_custodian()
+            assert reconcile_root_allocation(e, allocation) == settled
+            records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            transitions = [
+                item
+                for item in records
+                if item["record"]["phase"] == "commit"
+                and item["record"]["data"].get("kind") == "allocation_task_reconciled"
+            ]
+            assert len(transitions) == 2
+            assert (
+                transitions[1]["record"]["data"]["previousRecordHash"]
+                == transitions[0]["recordHash"]
+            )
+            assert read_restore_prefix(journal)["records"] == records
+            second, _ = request_with_disclosure(e, accept_seconds=60, complete_seconds=150)
+            assert second["payload"]["requestUnitRef"]["allocationId"] != str(allocation)
+            assert (
+                goals.read(root_owner, UUID(goal["goalRef"]["goalId"]))["workBudget"][
+                    "requestsUsed"
+                ]
+                == 2
+            )
     finally:
         client.close()
         fixture.docker("stop", "--time", "1", e.container)

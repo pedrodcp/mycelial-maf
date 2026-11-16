@@ -1191,6 +1191,159 @@ def validate_allocation_observation_parents(
         raise ValueError("journal_allocation_observation_parent_mismatch")
 
 
+class AllocationTaskState(JournalModel):
+    """Retain only closed live-task safety facts and a digest, never task content."""
+
+    revision: PositiveInt
+    viewSha256: Digest
+    coreSha256: Digest
+    lifecycle: Literal["open", "completed", "failed", "cancelled", "expired"]
+    cancellationState: Literal["none", "requested", "confirmed", "unconfirmed"]
+    executionState: Literal["not_started", "running", "completed", "failed", "stopped", "unknown"]
+    childrenStopState: Literal["none", "confirmed", "unconfirmed"]
+    externalEffectState: Literal["none", "unknown", "confirmed_applied"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Preserve the TaskView contract's terminal stopping invariants."""
+        if self.lifecycle == "cancelled" and (
+            self.cancellationState != "confirmed"
+            or self.childrenStopState not in {"none", "confirmed"}
+            or self.executionState not in {"not_started", "stopped"}
+        ):
+            raise ValueError("journal_invalid_cancelled_task")
+        if self.lifecycle == "completed" and self.executionState != "completed":
+            raise ValueError("journal_invalid_completed_task")
+        return self
+
+    def continuation_open(self) -> bool:
+        """Close continuation on known stop intent independently of physical stopping."""
+        return self.lifecycle == "open" and self.cancellationState == "none"
+
+    def require_successor(self, current: AllocationTaskState) -> None:
+        """Reject task rollback/conflicts while allowing dynamic child/effect observations."""
+        if current.revision < self.revision or (
+            current.revision == self.revision
+            and (
+                current.coreSha256 != self.coreSha256
+                or (current.lifecycle, current.cancellationState, current.executionState)
+                != (self.lifecycle, self.cancellationState, self.executionState)
+            )
+        ):
+            raise ValueError("journal_task_revision_conflict")
+
+    def settled(self) -> bool:
+        """Use the owning framework rule; stopping never implies effect settlement."""
+        from mycelial.services.delegation import task_settled
+
+        return task_settled(
+            {
+                "lifecycle": self.lifecycle,
+                "cancellation": {
+                    "state": self.cancellationState,
+                    "childrenStopState": self.childrenStopState,
+                },
+                "executionObservation": {"state": self.executionState},
+                "externalEffectState": self.externalEffectState,
+            }
+        )
+
+
+class AllocationTaskReconciledCapsule(JournalModel):
+    """Close continuation/held capacity monotonically from a live accepted task."""
+
+    kind: Literal["allocation_task_reconciled"]
+    intentHash: Digest
+    goalId: Uuid
+    allocationId: Uuid
+    bindingSha256: Digest
+    taskRef: ObservationTaskRef
+    previousTransactionId: TransactionId
+    previousRecordHash: Digest
+    beforeAllocationRevision: PositiveInt
+    afterAllocationRevision: PositiveInt
+    beforeRecordSha256: Digest
+    afterRecordSha256: Digest
+    beforeReservationHeld: bool
+    beforeContinuationOpen: bool
+    reservationHeld: bool
+    continuationOpen: bool
+    minimumRequestsUsed: PositiveInt
+    unitsCharged: Annotated[int, Field(ge=1, le=1)]
+    taskState: AllocationTaskState
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Allow only proven monotonic closure, never a refund or reopening."""
+        if (
+            self.afterAllocationRevision != self.beforeAllocationRevision + 1
+            or self.reservationHeld != (self.beforeReservationHeld and not self.taskState.settled())
+            or self.continuationOpen
+            != (self.beforeContinuationOpen and self.taskState.continuation_open())
+            or (self.reservationHeld, self.continuationOpen)
+            == (self.beforeReservationHeld, self.beforeContinuationOpen)
+        ):
+            raise ValueError("journal_invalid_allocation_task_transition")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the complete first proof and source transition, excluding its receipt link."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Pin one source CAS and closure target across newer equivalent live observations."""
+        return hashlib.sha256(
+            canonical(self.model_dump(exclude={"intentHash", "taskState"}))
+        ).hexdigest()
+
+
+def allocation_task_transaction_id(
+    authority: AuthorityRef, capsule: AllocationTaskReconciledCapsule
+) -> str:
+    """Keep task reconciliation distinct by source revision and monotonic closure target."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-allocation-task-v1",
+                    authority.model_dump(),
+                    capsule.allocationId,
+                    capsule.beforeAllocationRevision,
+                    capsule.reservationHeld,
+                    capsule.continuationOpen,
+                ]
+            ).decode(),
+        )
+    )
+
+
+def validate_allocation_task_parent(
+    capsule: AllocationTaskReconciledCapsule,
+    parent: AllocationObservedCapsule | AllocationTaskReconciledCapsule,
+) -> None:
+    """Join unchanged task/accounting identity and the exact prior source state."""
+    if isinstance(parent, AllocationObservedCapsule):
+        if not isinstance(parent.acceptanceObservation, ProviderAcceptedObservation):
+            raise ValueError("journal_task_parent_not_accepted")
+        task = parent.acceptanceObservation.taskRef
+    else:
+        task = parent.taskRef
+        parent.taskState.require_successor(capsule.taskState)
+    if (
+        capsule.goalId != parent.goalId
+        or capsule.allocationId != parent.allocationId
+        or capsule.bindingSha256 != parent.bindingSha256
+        or capsule.taskRef != task
+        or capsule.minimumRequestsUsed != parent.minimumRequestsUsed
+        or capsule.beforeAllocationRevision != parent.afterAllocationRevision
+        or capsule.beforeRecordSha256 != parent.afterRecordSha256
+        or capsule.beforeReservationHeld != parent.reservationHeld
+        or capsule.beforeContinuationOpen != parent.continuationOpen
+    ):
+        raise ValueError("journal_allocation_task_parent_mismatch")
+
+
 class AllocationObservationIntentRequest(JournalModel):
     """Reserve the exact first provider decision before its SQL mutation."""
 
@@ -1291,6 +1444,7 @@ TransitionCapsule = (
     | AllocationClaimClosedCapsule
     | AllocationClaimedCapsule
     | AllocationObservedCapsule
+    | AllocationTaskReconciledCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
@@ -1306,6 +1460,7 @@ CAPSULE_SCOPES = {
     "allocation_claim_closed": ("accounting", "request_allocations"),
     "allocation_claimed": ("accounting", "request_allocations"),
     "allocation_observed": ("accounting", "request_allocations"),
+    "allocation_task_reconciled": ("accounting", "request_allocations"),
     "file_collection_available": ("deletion", "registered_content"),
     "original_retention_floor": ("deletion", "retention_policy"),
 }
@@ -1900,6 +2055,7 @@ CAPSULE_TYPES = (
     AllocationClaimClosedCapsule,
     AllocationClaimedCapsule,
     AllocationObservedCapsule,
+    AllocationTaskReconciledCapsule,
     OriginalRetentionFloorCapsule,
     FileCollectionCompletionCapsule,
 )
@@ -1928,6 +2084,35 @@ class AllocationObservationIntent(JournalModel):
             ]
         ):
             raise ValueError("journal_invalid_allocation_observation_intent")
+        return self
+
+
+class AllocationTaskIntent(JournalModel):
+    """Pin a typed task safety transition without changing historical intent bytes."""
+
+    kind: Literal["allocation_task_planned"] = "allocation_task_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=2, max_length=2)
+    reconciliation: AllocationTaskReconciledCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the complete proposal, stable CAS and both accounting entities."""
+        value = self.reconciliation
+        if (
+            value.intentHash != "0" * 64
+            or self.bindingSha256 != value.transition_binding()
+            or self.requestBindingSha256 != value.stable_binding()
+            or self.entities
+            != [
+                EntityRef(family="goals", id=value.goalId),
+                EntityRef(family="request_allocations", id=value.allocationId),
+            ]
+        ):
+            raise ValueError("journal_invalid_allocation_task_intent")
         return self
 
 
@@ -1961,6 +2146,7 @@ class JournalRecord(JournalModel):
         | AllocationClaimCloseIntent
         | AllocationClaimIntent
         | AllocationObservationIntent
+        | AllocationTaskIntent
     )
 
     @model_validator(mode="after")
@@ -1997,6 +2183,7 @@ class JournalRecord(JournalModel):
                     AllocationClaimCloseIntent,
                     AllocationClaimIntent,
                     AllocationObservationIntent,
+                    AllocationTaskIntent,
                 ),
             )
             or self.data.transactionId != self.transactionId
@@ -2046,6 +2233,13 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.observation.allocationId
             ):
                 raise ValueError("journal_invalid_allocation_observation_transaction")
+        elif self.phase == "intent" and isinstance(self.data, AllocationTaskIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.transactionId
+                != allocation_task_transaction_id(self.authorityRef, self.data.reconciliation)
+            ):
+                raise ValueError("journal_invalid_allocation_task_transaction")
         elif self.phase == "commit":
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
@@ -2089,6 +2283,7 @@ class JournalRecord(JournalModel):
                     AllocationClaimClosedCapsule,
                     AllocationClaimedCapsule,
                     AllocationObservedCapsule,
+                    AllocationTaskReconciledCapsule,
                 ),
             ) and self.entities != [
                 EntityRef(family="goals", id=self.data.goalId),
@@ -2110,6 +2305,7 @@ class JournalRecord(JournalModel):
                             AllocationClaimClosedCapsule,
                             AllocationClaimedCapsule,
                             AllocationObservedCapsule,
+                            AllocationTaskReconciledCapsule,
                         ),
                     )
                     and any(entity.family != family for entity in self.entities)
@@ -2241,6 +2437,46 @@ class TransactionState(JournalModel):
             or terminal.sequence <= self.intentReceipt.sequence
         ):
             raise ValueError("journal_invalid_terminal_receipt")
+        return self
+
+
+class ReservedAllocationTask(JournalModel):
+    """Return the first complete task safety transition and its independent receipt."""
+
+    kind: Literal["allocation_task_reserved"] = "allocation_task_reserved"
+    intentReceipt: AppendReceipt
+    reconciliation: AllocationTaskReconciledCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the exact source CAS, target, transaction and full first proof."""
+        receipt, value = self.intentReceipt, self.reconciliation
+        if (
+            value.intentHash != "0" * 64
+            or receipt.phase != "intent"
+            or receipt.bindingSha256 != value.transition_binding()
+            or receipt.transactionId != allocation_task_transaction_id(receipt.authorityRef, value)
+        ):
+            raise ValueError("journal_invalid_allocation_task_receipt")
+        return self
+
+
+class AllocationTaskTransactionState(JournalModel):
+    """Expose exact task reconciliation state without changing older wire results."""
+
+    kind: Literal["allocation_task_transaction"] = "allocation_task_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    reconciliation: AllocationTaskReconciledCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require matching authenticated receipt shapes and the exact first plan."""
+        TransactionState(
+            state=self.state, intentReceipt=self.intentReceipt, terminalReceipt=self.terminalReceipt
+        )
+        ReservedAllocationTask(intentReceipt=self.intentReceipt, reconciliation=self.reconciliation)
         return self
 
 
@@ -2633,7 +2869,7 @@ class RpcRequest(JournalModel):
     serviceId: Uuid
     keyId: KeyId
     operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
-    intent: IntentRequest | None = None
+    intent: IntentRequest | AllocationTaskIntent | None = None
     receipt: AppendReceipt | None = None
     capsule: TransitionCapsule | None = None
     transactionId: TransactionId | None = None
@@ -2887,7 +3123,9 @@ class RpcResponse(JournalModel):
         | AllocationTransactionState
         | ReservedAllocationClaim
         | ReservedAllocationObservation
+        | ReservedAllocationTask
         | AllocationObservationTransactionState
+        | AllocationTaskTransactionState
         | AllocationClaimTransactionState
         | None
     ) = None
@@ -3170,7 +3408,9 @@ class JournalClient:
         | AllocationTransactionState
         | ReservedAllocationClaim
         | ReservedAllocationObservation
+        | ReservedAllocationTask
         | AllocationObservationTransactionState
+        | AllocationTaskTransactionState
         | AllocationClaimTransactionState
     ):
         if self._closed:
@@ -3313,6 +3553,7 @@ class JournalClient:
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
                     AllocationObservationTransactionState,
+                    AllocationTaskTransactionState,
                 ),
             ):
                 verify_append_receipt(profile, result.intentReceipt)
@@ -3327,6 +3568,7 @@ class JournalClient:
                     ReservedAllocationPlan,
                     ReservedAllocationClaim,
                     ReservedAllocationObservation,
+                    ReservedAllocationTask,
                 ),
             ):
                 verify_append_receipt(profile, result.intentReceipt)
@@ -3359,6 +3601,22 @@ class JournalClient:
                 result.transactionId != request.transactionId
                 or result.bindingSha256 != request.bindingSha256
             )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_task_reconciliation(self, request: AllocationTaskIntent) -> ReservedAllocationTask:
+        """Recover the exact first source CAS and proof before changing held task authority."""
+        request = AllocationTaskIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != allocation_task_transaction_id(
+            profile.authorityRef, request.reconciliation
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedAllocationTask) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.reconciliation.stable_binding() != request.requestBindingSha256
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
@@ -3569,6 +3827,7 @@ class JournalClient:
         | AllocationTransactionState
         | AllocationClaimTransactionState
         | AllocationObservationTransactionState
+        | AllocationTaskTransactionState
     ):
         """Recover an existing receipt without repeating a business mutation."""
         result = self._rpc("transaction", transactionId=transaction_id)
@@ -3583,6 +3842,7 @@ class JournalClient:
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
                     AllocationObservationTransactionState,
+                    AllocationTaskTransactionState,
                 ),
             )
             or result.intentReceipt.transactionId != transaction_id

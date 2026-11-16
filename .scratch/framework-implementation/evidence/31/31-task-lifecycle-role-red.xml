@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="93.920" timestamp="2026-11-16T12:03:28.022532+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accepted_reconciliation_postgres" name="test_live_acceptance_is_independently_retained_without_releasing_held_work[work_environment0]" time="92.577"><failure message="mycelial.services.settings.ServiceFault: temporarily_unavailable">tests/integration/test_recovery_accepted_reconciliation_postgres.py:61: in test_live_acceptance_is_independently_retained_without_releasing_held_work
+    message, permission = request_with_disclosure(
+tests/integration/test_work_postgres.py:836: in request_with_disclosure
+    unit = e.units.allocate(allocation_binding(message))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:70: in allocate
+    return self._request(binding, None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:49: in _request
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</failure></testcase></testsuite></testsuites>

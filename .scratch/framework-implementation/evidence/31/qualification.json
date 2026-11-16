@@ -1339,5 +1339,173 @@
       "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=.scratch/framework-implementation/evidence/31/31-accepted-reconciliation-native-full.xml",
       "permissions": "Local network access permitted for native HTTPS/browser callback fixtures"
     }
+  },
+  "firstCapturedTaskLifecycle": {
+    "status": "Final five installed cases pass; final native/static checks pass; no scope completeness or restored authority",
+    "base": "803c8e1",
+    "date": "2026-11-16",
+    "acceptanceIds": [
+      "A29",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "schemaRevision": "0049_recovery_allocation_task",
+    "tableSet": "control-v49",
+    "image": "sha256:91104487bab3b2b7a5f4341daba457d9372361d854aea49733eae723d795989b",
+    "red": {
+      "junit": "31-task-lifecycle-red.xml",
+      "seconds": 132.17,
+      "behavior": "Actual never-launched provider task has confirmed cancellation/no children/no external effects; captured root cannot reconcile settlement409"
+    },
+    "failedCandidates": [
+      {
+        "junit": "31-task-lifecycle-appledouble-setup.xml",
+        "reason": "macOS AppleDouble Python metadata entered tar and installed wheel; Alembic null-byte setup error; exact confirmed metadata removed, future transfers COPYFILE_DISABLE=1 --no-xattrs"
+      },
+      {
+        "junit": "31-task-lifecycle-role-red.xml",
+        "seconds": 93.92,
+        "reason": "Missing least-privilege operator grants for new table; actual HTTPS allocation unavailable"
+      },
+      {
+        "junit": "31-task-lifecycle-cancellation-poll-red.xml",
+        "seconds": 131.038,
+        "reason": "Test assumed immediate asynchronous cancellation completion; now bounded actual TaskView polling"
+      },
+      {
+        "junit": "31-task-lifecycle-binding-red.xml",
+        "seconds": 298.159,
+        "passed": 1,
+        "failures": 1,
+        "errors": 1,
+        "reason": "New parent incorrectly UUIDv4-only despite deterministic UUIDv5 journals; captured worker fixture omitted mandatory candidates; legacy genuine HTTPS worker action passes"
+      },
+      {
+        "junit": "31-task-lifecycle-fixture-isolation.xml",
+        "seconds": 158.08,
+        "passed": 1,
+        "errors": 1,
+        "reason": "Real terminal source-exit/retry/settlement/replay/slot reuse passes; following param shares authority whose captured container was removed; isolate authority fixtures per integrity case"
+      }
+    ],
+    "changes": [
+      "Typed parent-linked independently retained task closure with exact source CAS",
+      "Continuation may close while uncertain effects retain reservation; task_settled governs release",
+      "Original units/TaskRef/acceptance clock and cumulative usage preserved",
+      "Full bounded history validates signatures, typed pairs, parent hashes, actual source flags/hash before use",
+      "Shared rollback/equal-revision core consistency guards; dynamic child/effect facts can advance independently",
+      "Least-privilege runtime grants/readiness and explicit frozen49 source-only relay classification"
+    ],
+    "runner": "run-task-lifecycle-linux.sh",
+    "buildLog": "31-task-lifecycle-build.log",
+    "buildCommands": {
+      "nativeFrozenReinstall": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxFrozenReinstall": ".venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxImageCommand": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "linuxToolchain": "source \"$HOME/mycelial-qualification/toolchain-env.sh\"; cd \"$HOME/mycelial-qualification/src/retention\""
+    },
+    "native": {
+      "junit": "31-task-lifecycle-native-final.xml",
+      "passed": 239,
+      "skipped": 556,
+      "seconds": 205.3,
+      "strictMypyFiles": 375,
+      "ruff": "passed",
+      "format": "passed",
+      "imports": "passed",
+      "contracts": "passed",
+      "lock": "passed",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-task-native-final.xml",
+      "permissions": "Local network access for native localhost HTTPS/browser callback fixtures",
+      "additionalCommands": [
+        ".venv/bin/ruff check src tests tools",
+        ".venv/bin/ruff format --check src tests tools",
+        ".venv/bin/mypy",
+        ".venv/bin/python tools/check_imports.py",
+        ".venv/bin/python docs/contracts/v1/verify_spec.py",
+        "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+      ]
+    },
+    "review": "../../reviews/31-task-lifecycle.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "limits": [
+      "Root-side evidence after prior captured acceptance only; provider-owned acceptance/session/effect capture remains missing",
+      "No complete accounting/child scope or capture baseline",
+      "No positive restored fresh operation; all restored authority quarantined",
+      "Local Linux VM 4vCPU/6GiB/32GiB is component compatibility only; production OIDC/reference-host sandbox/workload/release gates not claimed",
+      "No hosted Actions dispatched"
+    ],
+    "preCorrectionNative": {
+      "junit": "31-task-lifecycle-native-full.xml",
+      "passed": 239,
+      "skipped": 555,
+      "seconds": 207.92,
+      "note": "Before UUID parent correction and extra integrity parameter; not final candidate evidence"
+    },
+    "nativeCatalog": {
+      "junit": "31-task-lifecycle-native-catalog.xml",
+      "passed": 1,
+      "seconds": 1.66,
+      "note": "Frozen49 catalogue-pair compatibility; later included in final native suite"
+    },
+    "linux": {
+      "junit": "31-task-lifecycle-final.xml",
+      "passed": 5,
+      "seconds": 609.24,
+      "runner": "run-task-lifecycle-linux.sh",
+      "cases": [
+        {
+          "name": "test_live_acceptance_is_independently_retained_without_releasing_held_work[retry-work_environment0]",
+          "seconds": 148.398
+        },
+        {
+          "name": "test_live_acceptance_is_independently_retained_without_releasing_held_work[unsigned-progress-work_environment0]",
+          "seconds": 139.713
+        },
+        {
+          "name": "test_worker_action_uses_durable_broker_with_current_session[work_environment1]",
+          "seconds": 182.424
+        },
+        {
+          "name": "test_live_withdrawal_reconciliation_captures_original_provider_decision_without_refund[work_environment0]",
+          "seconds": 121.044
+        },
+        {
+          "name": "test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage",
+          "seconds": 16.362
+        }
+      ],
+      "behaviors": [
+        "Actual cancellation with known stopping/no effects releases only after parent-linked independent terminal custody",
+        "Real source exit after task terminal leaves pending local publication; new HTTPS issuance denied until exact retry",
+        "Runtime-role unsigned local terminal progress denies actual new HTTPS issuance and reconciliation without changing custody",
+        "One genuine brokered HTTPS effect remains unknown and holds capacity after continuation closure",
+        "Public custody SDK denies task rollback and equal-revision core/fact conflicts without appending history",
+        "Installed authoritative effect observation permits same-task-revision settlement without redispatch; cumulative units preserved",
+        "Custodian restart/exact retries preserve IDs/prefix; full read-only replay retains empty coverage/no baseline/state root",
+        "Real negative withdrawal compatibility and current-schema disk-loss read-only/payload-exclusion regression"
+      ]
+    },
+    "diskLossMeasurements": {
+      "junit": "31-task-lifecycle-disk-loss-metrics.xml",
+      "log": "31-task-lifecycle-disk-loss-metrics.log",
+      "passed": 1,
+      "seconds": 18.66,
+      "measurements": {
+        "controlRpoSeconds": 1.767871,
+        "freshWorkEnabled": false,
+        "independentIntentSurvived": true,
+        "readOnlyRtoSeconds": 11.308559,
+        "referenceHostQualified": false,
+        "scope": "local-linux-component-only",
+        "sourceDatabaseVolumeDestroyed": true
+      },
+      "reasonForRepeat": "Five-case cohort captures passing stdout; repeat with -s retains exact measured control RPO/read-only RTO",
+      "command": ".venv/bin/python -m pytest tests/integration/test_restore_disk_loss.py::test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage -v -s --tb=short --no-showlocals --junitxml=/tmp/31-task-lifecycle-disk-loss-metrics.xml"
+    }
   }
 }

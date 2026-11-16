@@ -733,7 +733,9 @@ class AllocationStore:
             if view is not None and (
                 view["lifecycle"] != "open" or view["cancellation"]["state"] != "none"
             ):
-                raise ServiceFault("accounting_observation_reconciliation_required", 409)
+                from mycelial.services.recovery_allocation_task import AllocationTaskCapture
+
+                return AllocationTaskCapture(self, permits).reconcile(identity, allocation, view)
             observation = {
                 "state": decision["decision"],
                 "reportedByAgentId": binding["recipientAgentId"],

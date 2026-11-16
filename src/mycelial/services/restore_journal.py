@@ -24,7 +24,10 @@ from mycelial.services.recovery_journal import (
     AllocationClaimIntent,
     AllocationIssuedCapsule,
     AllocationObservationIntent,
+    AllocationObservedCapsule,
     AllocationPlanIntent,
+    AllocationTaskIntent,
+    AllocationTaskReconciledCapsule,
     AuthorityRef,
     ClientProfile,
     CollectionPlanIntent,
@@ -56,6 +59,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
     validate_allocation_observation_records,
+    validate_allocation_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
     verify,
@@ -112,6 +116,11 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
+    if isinstance(planned, AllocationTaskIntent):
+        if capsule != planned.reconciliation.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, AllocationTaskReconciledCapsule):
+        raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, CollectionPlanIntent) and capsule != collection_capsule(
         planned.inputs, planned.collectionPlan, intent.recordHash
     ):
@@ -152,6 +161,35 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
             raise ServiceFault("restore_journal_unavailable")
     elif capsule.kind == "allocation_observed":
         raise ServiceFault("restore_journal_unavailable")
+
+
+def _task_parent(
+    record: JournalRecord,
+    capsule: AllocationTaskReconciledCapsule,
+    terminals: dict[str, SignedRecord],
+) -> None:
+    """Reject missing task-accounting parents, substituted producers and committed forks."""
+    heads = [
+        value
+        for value in terminals.values()
+        if isinstance(
+            value.record.data, (AllocationObservedCapsule, AllocationTaskReconciledCapsule)
+        )
+        and value.record.data.allocationId == capsule.allocationId
+    ]
+    if not heads:
+        raise ServiceFault("restore_journal_unavailable")
+    parent = max(heads, key=lambda value: value.record.sequence)
+    data = parent.record.data
+    if (
+        not isinstance(data, (AllocationObservedCapsule, AllocationTaskReconciledCapsule))
+        or parent.recordHash != capsule.previousRecordHash
+        or parent.record.transactionId != capsule.previousTransactionId
+        or parent.record.producerServiceId != record.producerServiceId
+        or parent.record.producerKeyId != record.producerKeyId
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    validate_allocation_task_parent(capsule, data)
 
 
 def _derived_parents(
@@ -269,9 +307,12 @@ def _read(
                             AllocationClaimCloseIntent,
                             AllocationClaimIntent,
                             AllocationObservationIntent,
+                            AllocationTaskIntent,
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, AllocationTaskIntent):
+                        _task_parent(record, record.data.reconciliation, terminals)
                     if isinstance(record.data, AllocationClaimCloseIntent):
                         closure = record.data.closure
                         issue_id = allocation_transaction_id(
@@ -369,6 +410,8 @@ def _read(
                     if intent is None or record.transactionId in terminals:
                         raise ServiceFault("restore_journal_unavailable")
                     _terminal(intent, signed)
+                    if isinstance(record.data, AllocationTaskReconciledCapsule):
+                        _task_parent(record, record.data, terminals)
                     terminals[record.transactionId] = signed
                 previous = signed.recordHash
                 records.append(signed)
