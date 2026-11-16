@@ -1,0 +1,27 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+.scratch/framework-implementation/debug/31/test_worker_return_admission.py::test_actual_short_reference_and_warm_short_admission[work_environment0] [DEBUG-31-return-admission] {"label": "cold-short", "decision": "accepted", "decline": null, "elapsedSeconds": 15.324, "remainingAcceptSeconds": -0.253}
+[DEBUG-31-return-admission] {"label": "reference", "decision": "accepted", "decline": null, "elapsedSeconds": 15.026, "remainingAcceptSeconds": 45.102}
+[DEBUG-31-return-admission] {"label": "warm-short", "decision": "declined", "decline": {"code": "invalid_request"}, "elapsedSeconds": 15.48, "remainingAcceptSeconds": -0.458}
+FAILED
+
+=================================== FAILURES ===================================
+___ test_actual_short_reference_and_warm_short_admission[work_environment0] ____
+.scratch/framework-implementation/debug/31/test_worker_return_admission.py:48: in test_actual_short_reference_and_warm_short_admission
+    assert all(value['decision']=='accepted' for value in observed),observed
+E   AssertionError: [{'label': 'cold-short', 'decision': 'accepted', 'decline': None, 'elapsedSeconds': 15.324, 'remainingAcceptSeconds': -0.253}, {'label': 'reference', 'decision': 'accepted', 'decline': None, 'elapsedSeconds': 15.026, 'remainingAcceptSeconds': 45.102}, {'label': 'warm-short', 'decision': 'declined', 'decline': {'code': 'invalid_request'}, 'elapsedSeconds': 15.48, 'remainingAcceptSeconds': -0.458}]
+E   assert False
+E    +  where False = all(<generator object test_actual_short_reference_and_warm_short_admission.<locals>.<genexpr> at 0xee8bb7753030>)
+-------- generated xml file: /tmp/31-worker-return-admission-debug.xml ---------
+=========================== short test summary info ============================
+FAILED .scratch/framework-implementation/debug/31/test_worker_return_admission.py::test_actual_short_reference_and_warm_short_admission[work_environment0] - AssertionError: [{'label': 'cold-short', 'decision': 'accepted', 'decline': None, 'elapsedSeconds': 15.324, 'remainingAcceptSeconds': -0.253}, {'label': 'reference', 'decision': 'accepted', 'decline': None, 'elapsedSeconds': 15.026, 'remainingAcceptSeconds': 45.102}, {'label': 'warm-short', 'decision': 'declined', 'decline': {'code': 'invalid_request'}, 'elapsedSeconds': 15.48, 'remainingAcceptSeconds': -0.458}]
+assert False
+ +  where False = all(<generator object test_actual_short_reference_and_warm_short_admission.<locals>.<genexpr> at 0xee8bb7753030>)
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================== 1 failed in 138.83s (0:02:18) =========================

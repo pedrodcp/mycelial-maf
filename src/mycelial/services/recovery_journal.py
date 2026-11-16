@@ -2004,6 +2004,69 @@ class WorkerStoppedCapsule(WorkerStopPlan):
         return self.plan().transition_binding()
 
 
+class WorkerReturnPlan(WorkerStopPlan):
+    """Keep a stopped job's original accepted request and pending-place binding."""
+
+    requesterAgentId: Uuid
+    requestId: Uuid
+    taskCompleteBy: str = Field(min_length=20, max_length=40)
+    acceptedDecisionSha256: Digest
+    beforeRequestReservationHeld: Literal[False] = False
+    executionState: Literal["stopped"]
+    schemaState: Literal["absent"]
+    outputSha256: None
+
+    @model_validator(mode="after")
+    def valid_return_plan(self) -> Self:
+        """Forbid extending the original task while describing observed stopping."""
+        if _utc_instant(self.expiresAt) > _utc_instant(self.taskCompleteBy):
+            raise ValueError("journal_invalid_worker_return_plan")
+        return self
+
+
+class WorkerReturnedCapsule(WorkerReturnPlan):
+    """Transfer one genuine stopped invocation back to its reserved pending place."""
+
+    kind: Literal["worker_returned"]
+    intentHash: Digest
+    stopEvidenceSha256: Digest
+    stopRecordedAt: str = Field(min_length=20, max_length=40)
+    afterJobSha256: Digest
+    afterSessionSha256: Digest
+    afterTaskRevision: PositiveInt
+    afterTaskSha256: Digest
+    beforeCapacity: WorkerCapacity
+    afterCapacity: WorkerCapacity
+    returnPending: bool
+
+    @model_validator(mode="after")
+    def valid_return(self) -> Self:
+        """Retain the pending hold for open work; never repeat or refund a request."""
+        before, after = self.beforeCapacity, self.afterCapacity
+        if (
+            self.afterTaskRevision <= self.beforeTaskRevision
+            or _utc_instant(self.stopRecordedAt) < _utc_instant(self.observedAt)
+            or after.pending != before.pending + int(self.returnPending)
+            or after.running != before.running - 1
+            or after.returnReserved != before.returnReserved - 1
+        ):
+            raise ValueError("journal_invalid_worker_return")
+        return self
+
+    def plan(self) -> WorkerReturnPlan:
+        """Project only the independently retained stop/request facts."""
+        return WorkerReturnPlan.model_validate(
+            self.model_dump(include=set(WorkerReturnPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the exact return plan; the terminal signs actual source observations."""
+        return self.plan().transition_binding()
+
+
+WorkerStoppedCapsules = WorkerStoppedCapsule | WorkerReturnedCapsule
+
+
 def worker_stop_transaction_id(authority: AuthorityRef, job_id: str) -> str:
     """Retain at most one final outcome for one stable job, across producer restarts."""
     return str(
@@ -2056,6 +2119,7 @@ def validate_worker_stop_parent(
             initial.createdAt,
             initial.completeBy,
         )
+        or (isinstance(plan, WorkerReturnPlan) and plan.taskCompleteBy != initial.taskCompleteBy)
         or plan.initialLaunchRecordHash != initial_hash
         or plan.previousRecordHash != head_hash
         or plan.generation != (previous.afterGeneration if previous else 1)
@@ -2083,12 +2147,14 @@ TransitionCapsule = (
     | AllocationTaskReconciledCapsule
     | WorkerSessionReplacedCapsule
     | WorkerStoppedCapsule
+    | WorkerReturnedCapsule
     | WorkerLaunchClaimedCapsule
     | TaskAcceptedCapsule
     | ApprovedTaskAcceptedCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
+    "worker_returned": ("session", "worker_jobs"),
     "worker_stopped": ("session", "worker_jobs"),
     "worker_session_replaced": ("session", "worker_jobs"),
     "worker_launch_claimed": ("session", "worker_jobs"),
@@ -2704,6 +2770,7 @@ CAPSULE_TYPES = (
     AllocationTaskReconciledCapsule,
     WorkerSessionReplacedCapsule,
     WorkerStoppedCapsule,
+    WorkerReturnedCapsule,
     WorkerLaunchClaimedCapsule,
     TaskAcceptedCapsule,
     ApprovedTaskAcceptedCapsule,
@@ -2787,6 +2854,31 @@ class WorkerStopIntent(JournalModel):
         ):
             raise ValueError("journal_invalid_worker_stop_intent")
         return self
+
+
+class WorkerReturnIntent(JournalModel):
+    """Retain a closed supervisor stop plan before its task/capacity mutation."""
+
+    kind: Literal["worker_return_planned"] = "worker_return_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting", "child", "session"]] = Field(min_length=3, max_length=3)
+    entities: list[EntityRef] = Field(min_length=3, max_length=3)
+    stopping: WorkerReturnPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact stop and its three ordered scope/entity bindings."""
+        if (
+            self.bindingSha256 != self.stopping.transition_binding()
+            or self.scopes != ["accounting", "child", "session"]
+            or self.entities != worker_stop_entities(self.stopping)
+        ):
+            raise ValueError("journal_invalid_worker_return_intent")
+        return self
+
+
+WorkerStopIntents = WorkerStopIntent | WorkerReturnIntent
 
 
 class WorkerSessionReplacementIntent(JournalModel):
@@ -2894,6 +2986,7 @@ class JournalRecord(JournalModel):
         | AllocationTaskIntent
         | WorkerSessionReplacementIntent
         | WorkerStopIntent
+        | WorkerReturnIntent
         | WorkerLaunchIntent
         | TaskAcceptanceIntent
     )
@@ -2935,6 +3028,7 @@ class JournalRecord(JournalModel):
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
                     WorkerStopIntent,
+                    WorkerReturnIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -2993,7 +3087,7 @@ class JournalRecord(JournalModel):
                 != allocation_task_transaction_id(self.authorityRef, self.data.reconciliation)
             ):
                 raise ValueError("journal_invalid_allocation_task_transaction")
-        elif self.phase == "intent" and isinstance(self.data, WorkerStopIntent):
+        elif self.phase == "intent" and isinstance(self.data, WorkerStopIntents):
             if (
                 self.authorityRef.kind != "agent"
                 or self.authorityRef.id != self.data.stopping.providerAgentId
@@ -3029,7 +3123,7 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
-            if isinstance(self.data, WorkerStoppedCapsule) and (
+            if isinstance(self.data, WorkerStoppedCapsules) and (
                 self.authorityRef.kind != "agent"
                 or self.authorityRef.id != self.data.providerAgentId
                 or self.entities != worker_stop_entities(self.data.plan())
@@ -3119,7 +3213,7 @@ class JournalRecord(JournalModel):
                     else task_acceptance_scopes(self.data.plan())
                     if isinstance(self.data, TaskAcceptedCapsules)
                     else ["accounting", "child", "session"]
-                    if isinstance(self.data, WorkerStoppedCapsule)
+                    if isinstance(self.data, WorkerStoppedCapsules)
                     else [scope]
                 )
                 or not self.entities
@@ -3135,6 +3229,7 @@ class JournalRecord(JournalModel):
                             ApprovedTaskAcceptedCapsule,
                             WorkerLaunchClaimedCapsule,
                             WorkerStoppedCapsule,
+                            WorkerReturnedCapsule,
                         ),
                     )
                     and any(entity.family != family for entity in self.entities)
@@ -3859,6 +3954,7 @@ class RpcRequest(JournalModel):
         | WorkerLaunchIntent
         | WorkerSessionReplacementIntent
         | WorkerStopIntent
+        | WorkerReturnIntent
         | None
     ) = None
     receipt: AppendReceipt | None = None
@@ -4629,6 +4725,18 @@ class JournalClient:
     def reserve_worker_stop(self, request: WorkerStopIntent) -> AppendReceipt:
         """Retain the exact supervisor stop outside its source SQL transaction."""
         request = WorkerStopIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, AppendReceipt) or (
+            result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
+            or result.phase != "intent"
+        ):
+            raise ServiceFault("journal_invalid_response")
+        return result
+
+    def reserve_worker_return(self, request: WorkerReturnIntent) -> AppendReceipt:
+        """Retain the exact supervisor stop outside its source SQL transaction."""
+        request = WorkerReturnIntent.model_validate(request.model_dump())
         result = self._rpc("reserve", intent=request.model_dump())
         if not isinstance(result, AppendReceipt) or (
             result.transactionId != request.transactionId

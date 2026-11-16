@@ -443,7 +443,24 @@ runs the worker nor releases capacity again. A reservation/CAS failure retains
 uncertainty and the original hold; stopping evidence never proves an external
 business effect absent. Schema54 excludes stop progress from restored authority.
 
-Other stopping/revocation paths, return-to-pending, checkpoint continuation and
+Installed capability-worker return-to-pending now uses a separate typed return
+plan and observation while preserving the existing signed finish format. It binds
+the original accepted request, deadline, launch and latest channel to the actual
+supervisor stop. Independent reservation precedes SQL; the owning transaction
+rechecks source authority, revokes the channel, records stopping, advances expiry
+and transfers one running/return hold back to pending only while the task remains
+open. An elapsed original deadline releases those holds without creating a new
+pending reservation. Signed publication gates acknowledgement and capacity reuse.
+
+A concurrent owner cancellation invalidates the reserved source CAS. The channel
+is revoked conservatively and unknown running/return holds remain; no confirmed
+stopping or settlement is invented. Historical publication after source loss
+uses the same original return intent and neither replays code nor retains a
+business result from the discarded execution. Return and finish share a stable
+job transaction identity, so they cannot independently finalize the same job.
+Schema55 keeps the immutable source progress excluded from restored authority.
+
+Other stopping/revocation paths, checkpoint continuation and
 other roles/generations still need their own capture. Full source coverage,
 fenced baseline/latest-state replay and live reconciled restored work remain
 pending. These component records do not enable fresh work after restore.

@@ -20,8 +20,12 @@ from mycelial.services.recovery_journal import (
     JournalClient,
     TransactionState,
     WorkerCapacity,
+    WorkerReturnedCapsule,
+    WorkerReturnIntent,
+    WorkerReturnPlan,
     WorkerStopIntent,
     WorkerStoppedCapsule,
+    WorkerStoppedCapsules,
     WorkerStopPlan,
     validate_worker_stop_parent,
     verify_append_receipt,
@@ -134,19 +138,83 @@ def propose_stop(
     return StopProposal(profile, plan)
 
 
+def propose_return(
+    store: ControlStore,
+    connection: Connection,
+    row: Any,
+    task: dict[str, Any],
+    request: dict[str, Any],
+    outcome: ProcessOutcome,
+    prepared: PreparedStop | None = None,
+) -> StopProposal | None:
+    """Pin the same accepted request before returning its still-held pending place."""
+    if prepared is not None and not isinstance(prepared.proposal.plan, WorkerReturnPlan):
+        raise ServiceFault("worker_stop_plan_stale", 409)
+    proposal = propose_stop(store, connection, row, task, outcome, "absent", None)
+    if proposal is None:
+        return None
+    if (
+        request["reserved"]
+        or request["decision"].get("decision") != "accepted"
+        or request["decision"].get("taskRef") != task["record"]["taskRef"]
+        or str(request["request_id"]) != row["job"]["context"]["requestId"]
+        or request["requester_id"] != task["requester_id"]
+    ):
+        raise ServiceFault("worker_return_evidence_conflict", 409)
+    facts = proposal.plan.model_dump()
+    if prepared is not None:
+        # Reuse the first observed clock/identity only. Every source/request fact
+        # below must still equal the independently reserved original proposal.
+        facts.update(
+            observedAt=prepared.proposal.plan.observedAt,
+            stopEvidenceId=prepared.proposal.plan.stopEvidenceId,
+        )
+    plan = WorkerReturnPlan.model_validate(
+        dict(
+            **facts,
+            requesterAgentId=str(request["requester_id"]),
+            requestId=str(request["request_id"]),
+            taskCompleteBy=task["record"]["acceptedTerms"]["completeBy"],
+            acceptedDecisionSha256=_hash(request["decision"]),
+            beforeRequestReservationHeld=False,
+        )
+    )
+    if prepared is not None and (
+        proposal.profile.sha256 != prepared.proposal.profile.sha256
+        or plan != prepared.proposal.plan
+    ):
+        raise ServiceFault("worker_stop_plan_stale", 409)
+    return StopProposal(proposal.profile, plan)
+
+
 def reserve_stop(proposal: StopProposal) -> PreparedStop:
     """Obtain durable custody without holding the owning SQL transaction open."""
     plan, profile = proposal.plan, proposal.profile
     with JournalClient(profile.path) as client:
-        receipt = client.reserve_worker_stop(
-            WorkerStopIntent(
-                transactionId=worker_stop_transaction_id(profile.value.authorityRef, plan.jobId),
-                bindingSha256=plan.transition_binding(),
-                scopes=["accounting", "child", "session"],
-                entities=worker_stop_entities(plan),
-                stopping=plan,
+        if isinstance(plan, WorkerReturnPlan):
+            receipt = client.reserve_worker_return(
+                WorkerReturnIntent(
+                    transactionId=worker_stop_transaction_id(
+                        profile.value.authorityRef, plan.jobId
+                    ),
+                    bindingSha256=plan.transition_binding(),
+                    scopes=["accounting", "child", "session"],
+                    entities=worker_stop_entities(plan),
+                    stopping=plan,
+                )
             )
-        )
+        else:
+            receipt = client.reserve_worker_stop(
+                WorkerStopIntent(
+                    transactionId=worker_stop_transaction_id(
+                        profile.value.authorityRef, plan.jobId
+                    ),
+                    bindingSha256=plan.transition_binding(),
+                    scopes=["accounting", "child", "session"],
+                    entities=worker_stop_entities(plan),
+                    stopping=plan,
+                )
+            )
     verify_append_receipt(profile.value, receipt)
     return PreparedStop(proposal, receipt)
 
@@ -157,6 +225,7 @@ def retain_stop(
     prepared: PreparedStop,
     task: dict[str, Any],
     before_capacity: WorkerCapacity,
+    returned_pending: bool | None = None,
 ) -> None:
     """Retain immutable stop evidence atomically with task outcome and queue release."""
     plan = prepared.proposal.plan
@@ -178,9 +247,8 @@ def retain_stop(
         text("SELECT record FROM control.worker_evidence WHERE observation_id=:id"),
         {"id": UUID(plan.stopEvidenceId)},
     ).scalar_one()
-    cap = WorkerStoppedCapsule(
+    facts = dict(
         **plan.model_dump(),
-        kind="worker_stopped",
         intentHash=prepared.intent.recordHash,
         stopEvidenceSha256=_hash(evidence),
         afterJobSha256=_hash(row["job"]),
@@ -191,6 +259,18 @@ def retain_stop(
         afterCapacity=_capacity(connection),
         stopRecordedAt=evidence["observedAt"],
     )
+    if isinstance(plan, WorkerReturnPlan):
+        if returned_pending is None or returned_pending != (task["record"]["lifecycle"] == "open"):
+            raise ServiceFault("worker_return_evidence_conflict", 409)
+        returned_cap = WorkerReturnedCapsule.model_validate(
+            dict(**facts, kind="worker_returned", returnPending=returned_pending)
+        )
+        _return_source(connection, returned_cap, task["record"])
+        cap: WorkerStoppedCapsules = returned_cap
+    else:
+        if returned_pending is not None:
+            raise ServiceFault("worker_return_evidence_conflict", 409)
+        cap = WorkerStoppedCapsule.model_validate(dict(**facts, kind="worker_stopped"))
     charge(connection, RELAY_BYTES, 0)
     connection.execute(
         text(
@@ -210,7 +290,7 @@ def retain_stop(
 
 @dataclass(frozen=True)
 class _Relay:
-    cap: WorkerStoppedCapsule
+    cap: WorkerStoppedCapsules
     intent: AppendReceipt
     terminal: AppendReceipt | None
 
@@ -226,7 +306,12 @@ def _relay(connection: Connection, job: UUID) -> _Relay | None:
     if row is None:
         return None
     try:
-        cap = WorkerStoppedCapsule.model_validate(row["capsule"])
+        capsule_type = (
+            WorkerReturnedCapsule
+            if row["capsule"].get("kind") == "worker_returned"
+            else WorkerStoppedCapsule
+        )
+        cap = capsule_type.model_validate(row["capsule"])
         intent = AppendReceipt.model_validate(row["intent_receipt"])
         if (
             cap.jobId != str(job)
@@ -248,13 +333,23 @@ def _relay(connection: Connection, job: UUID) -> _Relay | None:
 def _verify(profile: WorkCaptureProfile, relay: _Relay, *, pending: bool = False) -> None:
     cap, intent = relay.cap, relay.intent
     try:
-        WorkerStopIntent(
-            transactionId=intent.transactionId,
-            bindingSha256=intent.bindingSha256,
-            scopes=["accounting", "child", "session"],
-            entities=worker_stop_entities(cap.plan()),
-            stopping=cap.plan(),
-        )
+        plan = cap.plan()
+        if isinstance(plan, WorkerReturnPlan):
+            WorkerReturnIntent(
+                transactionId=intent.transactionId,
+                bindingSha256=intent.bindingSha256,
+                scopes=["accounting", "child", "session"],
+                entities=worker_stop_entities(plan),
+                stopping=plan,
+            )
+        else:
+            WorkerStopIntent(
+                transactionId=intent.transactionId,
+                bindingSha256=intent.bindingSha256,
+                scopes=["accounting", "child", "session"],
+                entities=worker_stop_entities(plan),
+                stopping=plan,
+            )
         TransactionState(
             state="committed" if relay.terminal else "pending",
             intentReceipt=intent,
@@ -273,6 +368,36 @@ def _verify(profile: WorkCaptureProfile, relay: _Relay, *, pending: bool = False
         verify_append_receipt(profile.value, relay.terminal)
     elif not pending:
         raise ServiceFault("journal_capture_pending")
+
+
+def _return_source(
+    connection: Connection, cap: WorkerReturnedCapsule, task: dict[str, Any]
+) -> None:
+    """Verify the original request and one-way pending reservation through later expiry."""
+    request = (
+        connection.execute(
+            text(
+                "SELECT task_id,decision,reserved FROM control.work_requests "
+                "WHERE requester_id=:sender AND request_id=:request"
+            ),
+            {"sender": UUID(cap.requesterAgentId), "request": UUID(cap.requestId)},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if (
+        request is None
+        or str(request["task_id"]) != cap.taskRef.taskId
+        or _hash(request["decision"]) != cap.acceptedDecisionSha256
+        or task["acceptedTerms"]["completeBy"] != cap.taskCompleteBy
+        or (
+            task["revision"] == cap.afterTaskRevision
+            and request["reserved"] is not cap.returnPending
+        )
+        or (request["reserved"] and not cap.returnPending)
+        or (cap.returnPending and not request["reserved"] and task["lifecycle"] == "open")
+    ):
+        raise ServiceFault("worker_return_evidence_conflict", 409)
 
 
 def _source(
@@ -300,6 +425,8 @@ def _source(
         validate_worker_stop_parent(cap.plan(), initial, previous, initial_hash, head or "")
     except ValueError:
         raise ServiceFault("worker_stop_evidence_conflict", 409) from None
+    if isinstance(cap, WorkerReturnedCapsule):
+        _return_source(connection, cap, row["record"])
     evidence = connection.execute(
         text("SELECT record FROM control.worker_evidence WHERE observation_id=:id"),
         {"id": UUID(cap.stopEvidenceId)},

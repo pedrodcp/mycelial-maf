@@ -111,12 +111,14 @@ from mycelial.services.recovery_journal import (
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
     WorkerLaunchTransactionState,
+    WorkerReturnIntent,
     WorkerSessionReplacedCapsule,
     WorkerSessionReplacementIntent,
     WorkerSessionReplacementPlan,
     WorkerSessionReplacementTransactionState,
     WorkerStopIntent,
-    WorkerStoppedCapsule,
+    WorkerStopIntents,
+    WorkerStoppedCapsules,
     WorkerStopPlan,
     allocation_capsule,
     allocation_claim_transaction_id,
@@ -507,6 +509,7 @@ class JournalCustodian:
                         AllocationTaskIntent,
                         WorkerSessionReplacementIntent,
                         WorkerStopIntent,
+                        WorkerReturnIntent,
                         WorkerLaunchIntent,
                         TaskAcceptanceIntent,
                     ),
@@ -574,7 +577,7 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_unavailable")
                 self._observation_parents(ledger, record)
-            if isinstance(record.data, WorkerStopIntent):
+            if isinstance(record.data, WorkerStopIntents):
                 self._stop_parent(
                     ledger, record.data.stopping, record.producerServiceId, record.producerKeyId
                 )
@@ -606,16 +609,16 @@ class JournalCustodian:
             or record.producerKeyId != intent.record.producerKeyId
         ):
             raise ServiceFault("journal_unavailable")
-        if isinstance(intent.record.data, WorkerStopIntent):
+        if isinstance(intent.record.data, WorkerStopIntents):
             if (
-                not isinstance(record.data, WorkerStoppedCapsule)
+                not isinstance(record.data, WorkerStoppedCapsules)
                 or record.data.plan() != intent.record.data.stopping
             ):
                 raise ServiceFault("journal_unavailable")
             self._stop_parent(
                 ledger, record.data.plan(), record.producerServiceId, record.producerKeyId
             )
-        elif isinstance(record.data, WorkerStoppedCapsule):
+        elif isinstance(record.data, WorkerStoppedCapsules):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, WorkerSessionReplacementIntent):
             if not isinstance(record.data, WorkerSessionReplacedCapsule) or (
@@ -1173,6 +1176,7 @@ class JournalCustodian:
         | AllocationTaskIntent
         | WorkerSessionReplacementIntent
         | WorkerStopIntent
+        | WorkerReturnIntent
         | WorkerLaunchIntent
         | TaskAcceptanceIntent
         | TransitionCapsule
@@ -1197,6 +1201,7 @@ class JournalCustodian:
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
                     WorkerStopIntent,
+                    WorkerReturnIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1226,6 +1231,7 @@ class JournalCustodian:
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
                     WorkerStopIntent,
+                    WorkerReturnIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1260,6 +1266,7 @@ class JournalCustodian:
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
                     WorkerStopIntent,
+                    WorkerReturnIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1484,7 +1491,7 @@ class JournalCustodian:
             intent = request.intent
             if intent is None:
                 raise ServiceFault("journal_invalid_request", 400)
-            if isinstance(intent, WorkerStopIntent):
+            if isinstance(intent, WorkerStopIntents):
                 return self._reserve_stop(request, intent, source, ledger)
             if isinstance(intent, WorkerSessionReplacementIntent):
                 return self._reserve_session(request, intent, source, ledger)
@@ -1539,14 +1546,14 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
-            if isinstance(planned_commit, WorkerStopIntent):
+            if isinstance(planned_commit, WorkerStopIntents):
                 if (
-                    not isinstance(capsule, WorkerStoppedCapsule)
+                    not isinstance(capsule, WorkerStoppedCapsules)
                     or capsule.plan() != planned_commit.stopping
                 ):
                     raise ServiceFault("journal_conflict", 409)
                 self._stop_parent(ledger, capsule.plan(), source.serviceId, source.keyId)
-            elif isinstance(capsule, WorkerStoppedCapsule):
+            elif isinstance(capsule, WorkerStoppedCapsules):
                 raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, WorkerSessionReplacementIntent):
                 if not isinstance(capsule, WorkerSessionReplacedCapsule) or (
@@ -1707,7 +1714,7 @@ class JournalCustodian:
     ) -> None:
         """Join the last committed generation and the original supervisor/job claim."""
         if any(
-            isinstance(t.intent.signed.record.data, WorkerStopIntent)
+            isinstance(t.intent.signed.record.data, WorkerStopIntents)
             and t.intent.signed.record.data.stopping.jobId == plan.jobId
             for t in ledger.transactions.values()
         ):
@@ -1768,7 +1775,7 @@ class JournalCustodian:
     def _reserve_stop(
         self,
         request: RpcRequest,
-        intent: WorkerStopIntent,
+        intent: WorkerStopIntents,
         source: SourceRegistration,
         ledger: _Ledger,
     ) -> AppendReceipt:

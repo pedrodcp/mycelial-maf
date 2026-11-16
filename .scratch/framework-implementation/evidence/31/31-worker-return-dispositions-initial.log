@@ -1,0 +1,33 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_recovery_worker_return_postgres.py::test_returned_worker_retains_pending_capacity_and_cannot_replay[return_pending-work_environment0] PASSED [ 33%]
+tests/integration/test_recovery_worker_return_postgres.py::test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0] FAILED [ 66%]
+
+=================================== FAILURES ===================================
+_ test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0] _
+tests/integration/test_recovery_worker_return_postgres.py:78: in test_returned_worker_retains_pending_capacity_and_cannot_replay
+    settings, task_id = prepared_session_driver(
+tests/integration/test_recovery_worker_session_postgres.py:65: in prepared_session_driver
+    message, permission = request_with_disclosure(
+tests/integration/test_work_postgres.py:863: in request_with_disclosure
+    unit = e.units.allocate(allocation_binding(message))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:70: in allocate
+    return self._request(binding, None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:49: in _request
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: invalid_request
+---------- generated xml file: /tmp/31-worker-return-dispositions.xml ----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_worker_return_postgres.py::test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0] - mycelial.services.settings.ServiceFault: invalid_request
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 1 passed in 235.42s (0:03:55) ====================

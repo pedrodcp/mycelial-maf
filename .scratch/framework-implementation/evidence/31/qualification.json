@@ -3001,5 +3001,307 @@
         "sourceDatabaseVolumeDestroyed": true
       }
     }
+  },
+  "workerReturnCapture": {
+    "baseline": "5bf94da",
+    "schemaRevision": "0055_recovery_worker_return",
+    "tableSetVersion": "control-v55",
+    "status": "Bounded return-to-pending implementation; final Linux fault/compatibility/disk-loss validation running; no full-ticket or complete-scope readiness",
+    "scope": "First capability WorkerStore.return_pending from a genuine supervisor stop; original request/job/channel identity, expiry-aware pending transfer and publication before acknowledgement/reuse",
+    "acceptanceIds": [
+      "A01",
+      "A52",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "firstGreenImage": "sha256:fad2282643c2b9f117f7df0dad50464935f7f5e50d6c57ee4f7de01249bea117",
+    "finalImage": "sha256:544aa4a08f3ca45b797def591b0f28861de70214aed2d2290bfc1590e79622d1",
+    "environment": {
+      "vm": "mycelial-qualification",
+      "vcpus": 4,
+      "memoryGiB": 6,
+      "diskGiB": 32,
+      "python": "3.14.7",
+      "pytest": "9.2.0",
+      "MYCELIAL_SERVICE_IMAGE": "mycelial-backup-compat:local",
+      "MYCELIAL_RECOVERY_WORKER_RETURN_INTEGRATION": "1",
+      "sourceUid": 10001,
+      "custodianUid": 10002,
+      "returnScopes": [
+        "accounting",
+        "child",
+        "session"
+      ],
+      "defaultInitialAcceptInputCompleteSeconds": [
+        60,
+        60,
+        180
+      ],
+      "expiryInitialAcceptInputCompleteSeconds": [
+        30,
+        35,
+        45
+      ],
+      "expiryWait": "Real wall UTC waits original job.completeBy; no accepted deadline/content permission renewal",
+      "faultPauseSeconds": 45,
+      "coordinator": "Existing protected fixture coordinator acquire/renew every2s; no job/session/content extension",
+      "seams": "Public WorkClient/WorkerClient and real installed supervisor/JournalClient fault harness; real TLS/PostgreSQL; no fabricated authority, receipts or process handle",
+      "stopObservation": "Actual worker completes and supervisor retains its genuine handle; installed seam conservatively projects only stopping and discards business completion/output, matching existing compatibility tracers",
+      "profile": "Local trusted_process compatibility shared source/supervisor/worker fixture; not production separate sandbox/cgroups/OIDC qualification"
+    },
+    "installation": [
+      "COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/31-worker-return-first-green.tar.gz --exclude='._*' src tests tools pyproject.toml uv.lock docs/contracts",
+      "limactl copy /tmp/31-worker-return-first-green.tar.gz mycelial-qualification:/tmp/31-worker-return-first-green.tar.gz",
+      "cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-worker-return-first-green.tar.gz",
+      "source ~/mycelial-qualification/toolchain-env.sh",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "Same archive/install/build sequence with 31-worker-return-boundaries.tar.gz builds final runtime image; subsequent disposition-fix/admission-fix archives change only test helpers/assertions/initial fixture bounds.",
+      "limactl shell mycelial-qualification bash -lc 'cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-worker-return-admission-fix.tar.gz && bash /tmp/run-worker-return-linux.sh resume'",
+      "Test-only 31-worker-return-fault-fixture-fix.tar.gz removes live-SIGSTOP assertion after actual daemon termination; final runtime image unchanged."
+    ],
+    "runner": "run-worker-return-linux.sh",
+    "reviews": {
+      "Standards": {
+        "initialP2": "Expired return test unconditionally expected one pending slot",
+        "correction": "Use expiry-specific expected_capacity=(0,0,0) for capsule and public capacity; other modes=(1,0,0)",
+        "remainingActionable": 0,
+        "method": "Fresh-context read-only source review and focused corrected-source/test re-review; no tests/services/edits"
+      },
+      "Spec": {
+        "initialP2": "Same expired capacity expectation",
+        "correction": "Expiry-aware expectation; cancellation race additionally asserts unconfirmed stopping",
+        "remainingActionable": 0,
+        "method": "Fresh-context read-only source review and corrected-source/test re-review; genuine installed supervisor and custody seams support bounded claims; full ticket remains partial"
+      }
+    },
+    "remaining": [
+      "Other stopping/revocation paths, checkpoint continuation and other worker roles/generations",
+      "Broader owning capture, complete scopes, fenced baseline/latest-state replay and positive live reconciled restored work",
+      "Whole-ticket review/qualification and PR to develop; do not merge or start32"
+    ],
+    "skippedChecks": [
+      "588 integration cases explicitly skipped in native run; selected real installed Linux component cohorts qualify only their stated boundaries",
+      "No populated-v54 upgrade drill, complete session scope, production OIDC, reference-host sandbox/workload/release qualification or full-work recovery bound"
+    ],
+    "static": {
+      "ruff": "passed",
+      "formatFiles": 401,
+      "strictMypyFiles": 401,
+      "imports": "passed",
+      "contracts": "passed",
+      "frozenLock": "passed",
+      "commands": [
+        ".venv/bin/ruff check src tests tools",
+        ".venv/bin/ruff format --check src tests tools",
+        ".venv/bin/mypy",
+        ".venv/bin/python tools/check_imports.py",
+        ".venv/bin/python docs/contracts/v1/verify_spec.py",
+        "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+      ]
+    },
+    "red": {
+      "junit": "31-worker-return-red.xml",
+      "rawGzip": "31-worker-return-red.xml.raw.gz",
+      "log": "31-worker-return-red.log",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 131.513,
+      "rawSha256": "0b7232a708ad3dcbce23a01df3fad430c982af03bab9641e139f7d05ee001629",
+      "cases": [
+        {
+          "name": "test_returned_worker_retains_pending_capacity_and_cannot_replay[work_environment0]",
+          "seconds": 130.095
+        }
+      ],
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RETURN_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_return_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-return-red.xml",
+      "reason": "Actual supervisor acknowledged pending return with no independently retained worker_returned record"
+    },
+    "firstGreen": {
+      "junit": "31-worker-return-first-green.xml",
+      "rawGzip": "31-worker-return-first-green.xml.raw.gz",
+      "log": "31-worker-return-first-green.log",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 137.754,
+      "rawSha256": "b03d08c6a19a4d68694efb7ba482713f2ab738e6506d2cf36f785be205d2eabf",
+      "cases": [
+        {
+          "name": "test_returned_worker_retains_pending_capacity_and_cannot_replay[work_environment0]",
+          "seconds": 136.262
+        }
+      ],
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RETURN_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_return_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-return-first-green.xml"
+    },
+    "native": {
+      "junit": "31-worker-return-native.xml",
+      "rawGzip": "31-worker-return-native.xml.raw.gz",
+      "log": "31-worker-return-native.log",
+      "tests": 827,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 588,
+      "passed": 239,
+      "suiteSeconds": 204.137,
+      "rawSha256": "f0e3294d528bb9688992e9ccaac5fab51629dd4fd535e6db5e063f917ec43310",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-worker-return-native.xml"
+    },
+    "catalogue": {
+      "junit": "31-worker-return-catalog.xml",
+      "rawGzip": "31-worker-return-catalog.xml.raw.gz",
+      "log": "31-worker-return-catalog.log",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 1.72,
+      "rawSha256": "06838048669924e718515388f0bc871a57e99274422759f17db084de89ac3187",
+      "cases": [
+        {
+          "name": "test_restore_reader_accepts_only_explicitly_paired_catalogues",
+          "seconds": 0.019
+        }
+      ],
+      "command": ".venv/bin/python -m pytest tests/test_restore_catalog_compatibility.py -q --junitxml=/tmp/31-worker-return-catalog.xml"
+    },
+    "initialDispositionFixtureFailure": {
+      "junit": "31-worker-return-dispositions-initial.xml",
+      "rawGzip": "31-worker-return-dispositions-initial.xml.raw.gz",
+      "log": "31-worker-return-dispositions-initial.log",
+      "tests": 2,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 235.423,
+      "rawSha256": "dcb5889093e59b05287f852f2b058fcc12ca468447047f7b73df234038fe431c",
+      "cases": [
+        {
+          "name": "test_returned_worker_retains_pending_capacity_and_cannot_replay[return_pending-work_environment0]",
+          "seconds": 144.34
+        },
+        {
+          "name": "test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0]",
+          "seconds": 89.19
+        }
+      ],
+      "command": "bash /tmp/run-worker-return-linux.sh all",
+      "reason": "Final-runtime normal mode passed; expiry request initial15/60/30 violated deadline ordering before return. Remaining conflict deselected by -x.",
+      "notRunCases": 1
+    },
+    "shortAdmissionFixtureFailure": {
+      "junit": "31-worker-return-short-admission-failure.xml",
+      "rawGzip": "31-worker-return-short-admission-failure.xml.raw.gz",
+      "log": "31-worker-return-short-admission-failure.log",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 104.501,
+      "rawSha256": "88f168d121c751ed746a582949c662149731697668b4c742d1b0c1b799daffed",
+      "cases": [
+        {
+          "name": "test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0]",
+          "seconds": 103.027
+        }
+      ],
+      "command": "bash /tmp/run-worker-return-linux.sh resume",
+      "reason": "Expiry request initial15/20/30 declined before worker setup; no return boundary reached. Conflict not run because -x.",
+      "notRunCases": 1
+    },
+    "admissionTimingDiagnostic": {
+      "junit": "31-worker-return-admission-debug.xml",
+      "rawGzip": "31-worker-return-admission-debug.xml.raw.gz",
+      "log": "31-worker-return-admission-debug.log",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 138.833,
+      "rawSha256": "6041badf9babf35dc79b966ab05e433604ededb10677c05203fc1df3516b2d1d",
+      "cases": [
+        {
+          "name": "test_actual_short_reference_and_warm_short_admission[work_environment0]",
+          "seconds": 137.334
+        }
+      ],
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_RETURN_INTEGRATION=1 .venv/bin/python -m pytest .scratch/framework-implementation/debug/31/test_worker_return_admission.py -x -vv -s --tb=short --no-showlocals --junitxml=/tmp/31-worker-return-admission-debug.xml",
+      "qualification": false,
+      "prototype": "../../debug/31/test_worker_return_admission.py",
+      "observations": [
+        {
+          "label": "cold-short",
+          "decision": "accepted",
+          "elapsedSeconds": 15.324,
+          "remainingAcceptSeconds": -0.253
+        },
+        {
+          "label": "reference",
+          "decision": "accepted",
+          "elapsedSeconds": 15.026,
+          "remainingAcceptSeconds": 45.102
+        },
+        {
+          "label": "warm-short",
+          "decision": "declined",
+          "declineCode": "invalid_request",
+          "elapsedSeconds": 15.48,
+          "remainingAcceptSeconds": -0.458
+        }
+      ],
+      "conclusion": "Short bound borderline relative to actual admission/result latency; exact internal declining call not traced. One short accepted, so no universal static minimum-duration denial established. Initial new expiry window30/35/45 then passed without renewal."
+    },
+    "finalDispositions": {
+      "junit": "31-worker-return-dispositions-final.xml",
+      "rawGzip": "31-worker-return-dispositions-final.xml.raw.gz",
+      "log": "31-worker-return-dispositions-final.log",
+      "tests": 2,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 2,
+      "suiteSeconds": 281.554,
+      "rawSha256": "9da394319bfbe17652dfac59945f9695e8fef2674771e2db2a91fe59ea893fb6",
+      "cases": [
+        {
+          "name": "test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0]",
+          "seconds": 144.411
+        },
+        {
+          "name": "test_returned_worker_retains_pending_capacity_and_cannot_replay[return_conflicting_use-work_environment0]",
+          "seconds": 135.732
+        }
+      ],
+      "command": "bash /tmp/run-worker-return-linux.sh resume",
+      "deselected": 1,
+      "note": "Expiry and conflicting-use pass. Final-runtime normal mode passed in initialDispositionFixtureFailure artifact; no claim that initial cohort was wholly green."
+    },
+    "faultFixtureFailure": {
+      "junit": "31-worker-return-fault-fixture-failure.xml",
+      "rawGzip": "31-worker-return-fault-fixture-failure.xml.raw.gz",
+      "log": "31-worker-return-fault-fixture-failure.log",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 138.469,
+      "rawSha256": "638d638c4e3af24927810dbbe19deb0e62021dd0d0527bb46454233f1adeda41",
+      "command": "bash /tmp/run-worker-return-linux.sh resume",
+      "reason": "After genuine SIGTERM removal, test called live-SIGSTOP state observer; /proc absent produces journal_fixture_state_unavailable. Removed mismatched assertion; stop_custodian already verifies process disappearance. Production code/image unchanged.",
+      "notRunFaultCases": 3,
+      "compatibilityNotRun": 3,
+      "diskLossNotRun": 1
+    }
   }
 }

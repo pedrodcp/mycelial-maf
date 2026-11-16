@@ -50,18 +50,31 @@ pytestmark = [
 def prepared_session_driver(
     e: WorkEnvironment,
     mode: WorkerSessionMode = "normal",
+    *,
+    source: str | None = None,
+    accept_seconds: int = 60,
+    input_seconds: int = 60,
+    complete_seconds: int = 180,
 ) -> tuple[ServiceSettings, UUID]:
     """Use real HTTP admission/input, then the installed supervisor's public SDK."""
     fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
     assert journal is not None
-    settings, registration = install_worker(e, "echo")
+    settings, registration = install_worker(e, "echo", source=source)
     # The HTTP runtime has no installed worker catalog. Only the existing
     # supervisor compatibility driver will acquire and prepare the real job.
     e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
-    message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=180)
+    message, permission = request_with_disclosure(
+        e,
+        accept_seconds=accept_seconds,
+        input_seconds=input_seconds,
+        complete_seconds=complete_seconds,
+    )
     e.client.deliver(message, disclosure_receipt=permission)
     decision = published_decision(e, UUID(message["payload"]["requestId"]))
-    assert decision["decision"] == "accepted"
+    assert decision["decision"] == "accepted", {
+        "decision": decision["decision"],
+        "decline": decision.get("decline"),
+    }
     task = UUID(decision["taskRef"]["taskId"])
     input_message, input_permission = input_with_disclosure(e, e.client.task(task))
     e.client.deliver(input_message, disclosure_receipt=input_permission)

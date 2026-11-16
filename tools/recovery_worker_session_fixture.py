@@ -10,11 +10,24 @@ from uuid import UUID
 from tools.service_fixture import ServiceFixture
 
 WorkerSessionMode = Literal[
-    "normal", "twice", "concurrent", "pause_before_terminal", "before_terminal", "after_terminal"
+    "normal",
+    "twice",
+    "concurrent",
+    "pause_before_terminal",
+    "before_terminal",
+    "after_terminal",
+    "return_pending",
+    "return_after_deadline",
+    "return_conflicting_use",
+    "return_pause_after_intent",
+    "return_pause_before_terminal",
+    "return_before_terminal",
+    "return_after_terminal",
 ]
 
 _DRIVER = """
 import json,os,ssl,sys,threading,time
+from datetime import UTC,datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID
@@ -33,6 +46,7 @@ from mycelial.services.work import WorkStore
 from mycelial.services.work_contracts import WorkContracts
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.workers import WorkerStore
+from mycelial.trusted_process import ProcessOutcome
 settings=load_settings(Path('/service/service.toml'))
 print('WORKER_SESSION_DRIVER_READY',flush=True)
 pools=DatabasePools(settings.database,'agent')
@@ -57,6 +71,44 @@ mode=sys.argv[2]
 barrier=threading.Barrier(2,timeout=20)
 reserve=JournalClient.reserve_worker_session_replacement
 commit=JournalClient.commit_intent
+reserve_return=JournalClient.reserve_worker_return
+return_conflicts=0
+def return_boundary(receipt,plan,phase):
+    print('WORKER_SESSION_BOUNDARY '+json.dumps({
+        'mode':mode,'phase':phase,'transactionId':receipt.transactionId,
+        'taskRef':plan.taskRef.model_dump(),'jobId':plan.jobId,
+        'sessionId':plan.sessionId,'generation':plan.generation,
+        'expiresAt':plan.expiresAt,'taskCompleteBy':plan.taskCompleteBy,
+        'taskRevision':getattr(plan,'afterTaskRevision',plan.beforeTaskRevision),
+    }),flush=True)
+    if mode.startswith('return_pause_'):
+        deadline=time.monotonic()+45
+        while not Path('/tmp/worker-session-release').exists():
+            if time.monotonic()>=deadline:
+                raise RuntimeError('worker_return_fixture_gate_timeout')
+            time.sleep(.01)
+        return
+    os._exit(8)
+def observed_return_reserve(client,request):
+    global return_conflicts
+    result=reserve_return(client,request)
+    if mode=='return_pause_after_intent':
+        return_boundary(result,request.stopping,'intent')
+    if mode=='return_conflicting_use':
+        # Both real supervisor calls race the independently retained return,
+        # before its source SQL. Their original authority is otherwise valid.
+        for competing in (lambda:workers.replace_session(old),
+                          lambda:workers.finish(old,observed,'absent')):
+            try:
+                competing()
+            except ServiceFault as error:
+                if (error.code,error.status)!=('journal_conflict',409):
+                    raise
+                return_conflicts+=1
+            else:
+                raise RuntimeError('worker_return_fixture_competing_use_accepted')
+    return result
+JournalClient.reserve_worker_return=observed_return_reserve
 def observed_reserve(client,request):
     result=reserve(client,request)
     if mode=='concurrent':
@@ -83,10 +135,15 @@ def boundary(receipt,cap):
         return
     os._exit(8)
 def observed_commit(client,receipt,cap):
+    returning=cap.kind=='worker_returned'
+    if returning and mode in {'return_pause_before_terminal','return_before_terminal'}:
+        return_boundary(receipt,cap,'source_commit')
     replacement=cap.kind=='worker_session_replaced'
     if replacement and mode in {'pause_before_terminal','before_terminal'}:
         boundary(receipt,cap)
     result=commit(client,receipt,cap)
+    if returning and mode=='return_after_terminal':
+        return_boundary(result,cap,'independent_commit')
     if replacement and mode=='after_terminal':
         boundary(receipt,cap)
     return result
@@ -103,6 +160,31 @@ try:
     heartbeat.start()
     phase='prepare'
     old,handler,job,value=workers.prepare(UUID(sys.argv[1]))
+    if mode.startswith('return_'):
+        phase='observe_exit'
+        observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
+        if observed.execution!='completed' or not observed.worker_instance:
+            raise RuntimeError('worker_return_fixture_exit_not_observed')
+        if mode=='return_after_deadline':
+            # Wait against the unchanged original deadline; never synthesize a
+            # clock, extend a lease, or renew task/session/content permission.
+            while datetime.now(UTC)<=datetime.fromisoformat(job['completeBy']):
+                time.sleep(.05)
+        phase='return_pending'
+        # A completed invocation really exited. The installed supervisor keeps
+        # only that stopping fact here, discarding business completion/output.
+        workers.return_pending(old,ProcessOutcome('stopped',worker_instance=observed.worker_instance))
+        old_status=None
+        try:
+            workers.guard(old)
+        except ServiceFault as error:
+            old_status=error.status
+        print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
+            'status':'returned','jobId':str(old.job_id),'generation':old.generation,
+            'observedExecution':observed.execution,'oldChannelStatus':old_status,
+            'conflictingCallsRejected':return_conflicts
+        }),flush=True)
+        raise SystemExit(0)
     phase='replace'
     rejected=0
     if mode=='concurrent':
@@ -147,9 +229,15 @@ try:
         'rejectedAttempts':rejected
     }),flush=True)
 except ServiceFault as error:
-    print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
-        'status':'denied','phase':phase,'code':error.code,'httpStatus':error.status
-    }),flush=True)
+    failure={'status':'denied','phase':phase,'code':error.code,'httpStatus':error.status}
+    if mode.startswith('return_') and phase=='return_pending':
+        old_status=None
+        try:
+            workers.guard(old)
+        except ServiceFault as denied:
+            old_status=denied.status
+        failure['oldChannelStatus']=old_status
+    print('WORKER_SESSION_DRIVER_RESULT '+json.dumps(failure),flush=True)
 finally:
     stopped.set()
     workers.close()
@@ -172,6 +260,13 @@ def session_driver_command(
         "pause_before_terminal",
         "before_terminal",
         "after_terminal",
+        "return_pending",
+        "return_after_deadline",
+        "return_conflicting_use",
+        "return_pause_after_intent",
+        "return_pause_before_terminal",
+        "return_before_terminal",
+        "return_after_terminal",
     }:
         raise ValueError("invalid_session_driver_task")
     return ["--entrypoint", "python"], ["-I", "-c", _DRIVER, str(task), mode]

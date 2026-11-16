@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="138.469" timestamp="2026-11-16T17:58:29.721163+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_return_postgres" name="test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0]" time="137.157"><failure message="RuntimeError: journal_fixture_state_unavailable">tests/integration/test_recovery_worker_return_postgres.py:238: in test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold
+    assert journal.custodian_is_stopped()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_journal_fixture.py:445: in custodian_is_stopped
+    raise RuntimeError("journal_fixture_state_unavailable")
+E   RuntimeError: journal_fixture_state_unavailable</failure></testcase></testsuite></testsuites>
