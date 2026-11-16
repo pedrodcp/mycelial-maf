@@ -898,6 +898,11 @@ class WorkerStore:
             self.store.assert_identity_current(connection, identity)
             task, _ = self._task(connection, task_id)
             self.work._advance_task(connection, task)
+            from mycelial.services.recovery_work import require_acceptance_publication
+
+            require_acceptance_publication(
+                self.store, connection, task["requester_id"], task["request_id"]
+            )
             if not result:
                 return self.work.cancellation.view(connection, task)
             retained = (

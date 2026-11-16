@@ -82,6 +82,7 @@ from mycelial.services.recovery_journal import (
     ReservedDerivedCollectionPlan,
     ReserveDerivedCollectionPlanRpcRequest,
     ReservedFileCollectionPlan,
+    ReservedTaskAcceptance,
     ReserveFileCollectionPlanRpcRequest,
     ReserveRetentionFloorRpcRequest,
     RpcRequest,
@@ -99,6 +100,9 @@ from mycelial.services.recovery_journal import (
     SignedRequest,
     SignedRetentionFloorRequest,
     SourceRegistration,
+    TaskAcceptanceIntent,
+    TaskAcceptanceTransactionState,
+    TaskAcceptedCapsule,
     TransactionState,
     TransitionCapsule,
     allocation_capsule,
@@ -123,6 +127,7 @@ from mycelial.services.recovery_journal import (
     secure_directory,
     send_frame,
     sign,
+    task_acceptance_transaction_id,
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
     validate_allocation_observation_records,
@@ -482,6 +487,7 @@ class JournalCustodian:
                         AllocationClaimIntent,
                         AllocationObservationIntent,
                         AllocationTaskIntent,
+                        TaskAcceptanceIntent,
                     ),
                 )
                 or record.data.transactionId != record.transactionId
@@ -547,6 +553,8 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_unavailable")
                 self._observation_parents(ledger, record)
+            if isinstance(record.data, TaskAcceptanceIntent):
+                self._acceptance_target(ledger, record.data)
             if isinstance(record.data, AllocationTaskIntent):
                 self._task_parent(ledger, record.data.reconciliation, record)
             return
@@ -565,6 +573,13 @@ class JournalCustodian:
             or record.producerServiceId != intent.record.producerServiceId
             or record.producerKeyId != intent.record.producerKeyId
         ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, TaskAcceptanceIntent):
+            if not isinstance(record.data, TaskAcceptedCapsule) or (
+                record.data.plan() != intent.record.data.acceptance
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, TaskAcceptedCapsule):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, AllocationTaskIntent):
             if record.data != intent.record.data.reconciliation.model_copy(
@@ -1096,6 +1111,7 @@ class JournalCustodian:
         | AllocationClaimIntent
         | AllocationObservationIntent
         | AllocationTaskIntent
+        | TaskAcceptanceIntent
         | TransitionCapsule
         | FileCollectionCompletionCapsule,
     ) -> JournalRecord:
@@ -1116,6 +1132,7 @@ class JournalCustodian:
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    TaskAcceptanceIntent,
                 ),
             )
             else None
@@ -1141,6 +1158,7 @@ class JournalCustodian:
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    TaskAcceptanceIntent,
                 ),
             ):
                 raise ServiceFault("journal_unavailable")
@@ -1171,6 +1189,7 @@ class JournalCustodian:
                     AllocationClaimIntent,
                     AllocationObservationIntent,
                     AllocationTaskIntent,
+                    TaskAcceptanceIntent,
                 ),
             )
             else "commit",
@@ -1220,6 +1239,8 @@ class JournalCustodian:
         | ReservedAllocationClaim
         | ReservedAllocationObservation
         | ReservedAllocationTask
+        | ReservedTaskAcceptance
+        | TaskAcceptanceTransactionState
         | AllocationObservationTransactionState
         | AllocationTaskTransactionState
         | AllocationClaimTransactionState
@@ -1324,6 +1345,21 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     observation=observed.observation,
                 )
+            if isinstance(transaction.intent.signed.record.data, TaskAcceptanceIntent):
+                acceptance_observed = (
+                    transaction.terminal.signed.record.data if transaction.terminal else None
+                )
+                if acceptance_observed is not None and not isinstance(
+                    acceptance_observed, TaskAcceptedCapsule
+                ):
+                    raise ServiceFault("journal_unavailable")
+                return TaskAcceptanceTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    acceptance=transaction.intent.signed.record.data.acceptance,
+                    capsule=acceptance_observed,
+                )
             if isinstance(transaction.intent.signed.record.data, AllocationTaskIntent):
                 return AllocationTaskTransactionState(
                     state="committed" if transaction.terminal else "pending",
@@ -1342,6 +1378,8 @@ class JournalCustodian:
             intent = request.intent
             if intent is None:
                 raise ServiceFault("journal_invalid_request", 400)
+            if isinstance(intent, TaskAcceptanceIntent):
+                return self._reserve_acceptance(request, intent, source, ledger)
             if isinstance(intent, AllocationTaskIntent):
                 return self._reserve_task(request, intent, source, ledger)
             for entity in intent.entities:
@@ -1389,6 +1427,13 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, TaskAcceptanceIntent):
+                if not isinstance(capsule, TaskAcceptedCapsule) or (
+                    capsule.plan() != planned_commit.acceptance
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, TaskAcceptedCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, AllocationTaskIntent):
                 if capsule != planned_commit.reconciliation.model_copy(
                     update={"intentHash": transaction.intent.signed.recordHash}
@@ -1453,6 +1498,55 @@ class JournalCustodian:
         if entry.receipt is None:
             raise ServiceFault("journal_unavailable")
         return entry.receipt
+
+    @staticmethod
+    def _acceptance_target(ledger: _Ledger, intent: TaskAcceptanceIntent) -> None:
+        """Bind each task ID to only one original acceptance intent."""
+        for transaction in ledger.transactions.values():
+            prior = transaction.intent.signed.record.data
+            if (
+                isinstance(prior, TaskAcceptanceIntent)
+                and prior.transactionId != intent.transactionId
+                and prior.acceptance.taskRef == intent.acceptance.taskRef
+            ):
+                raise ServiceFault("journal_conflict", 409)
+
+    def _reserve_acceptance(
+        self,
+        request: RpcRequest,
+        intent: TaskAcceptanceIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedTaskAcceptance:
+        """Retain one first task identity across duplicate proposals and source loss."""
+        if source.role != "producer" or "child" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.acceptance.providerAgentId
+            or intent.transactionId
+            != task_acceptance_transaction_id(request.authorityRef, intent.acceptance)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, TaskAcceptanceIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedTaskAcceptance(
+                intentReceipt=existing.intent.receipt, acceptance=prior.acceptance
+            )
+        self._acceptance_target(ledger, intent)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedTaskAcceptance(intentReceipt=entry.receipt, acceptance=intent.acceptance)
 
     def _reserve_task(
         self,
@@ -2151,6 +2245,8 @@ class JournalCustodian:
             | ReservedAllocationClaim
             | ReservedAllocationObservation
             | ReservedAllocationTask
+            | ReservedTaskAcceptance
+            | TaskAcceptanceTransactionState
             | AllocationObservationTransactionState
             | AllocationTaskTransactionState
             | AllocationClaimTransactionState

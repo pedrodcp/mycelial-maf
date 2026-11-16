@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="1.637" timestamp="2026-11-16T12:45:42.102713+00:00" hostname="unknownea3567cc32ca.lan"><testcase classname="tests.test_restore_catalog_compatibility" name="test_restore_reader_accepts_only_explicitly_paired_catalogues" time="0.009"><failure message="mycelial.services.settings.ServiceFault: restore_schema_incompatible">tests/test_restore_catalog_compatibility.py:183: in test_restore_reader_accepts_only_explicitly_paired_catalogues
+    records = list(reader.iter_records([stream[:7], stream[7:]]))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/restore_records.py:471: in iter_records
+    self._header(row)
+.venv/lib/python3.14/site-packages/mycelial/services/restore_records.py:333: in _header
+    raise ServiceFault("restore_schema_incompatible", 400)
+E   mycelial.services.settings.ServiceFault: restore_schema_incompatible</failure></testcase></testsuite></testsuites>

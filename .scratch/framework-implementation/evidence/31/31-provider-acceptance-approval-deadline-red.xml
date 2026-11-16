@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="4" time="201.691" timestamp="2026-11-16T13:13:54.674119+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_work_postgres" name="test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input" time="85.646" /><testcase classname="tests.integration.test_work_postgres" name="test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work[False]" time="38.030" /><testcase classname="tests.integration.test_work_postgres" name="test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work[True]" time="40.091" /><testcase classname="tests.integration.test_work_postgres" name="test_receiving_owner_approval_reserves_pending_until_exact_single_grant" time="36.827"><failure message="AssertionError: assert 'expired' == 'accepted'&#10;  &#10;  - accepted&#10;  + expired">tests/integration/test_work_postgres.py:1126: in test_receiving_owner_approval_reserves_pending_until_exact_single_grant
+    assert decision["decision"] == "accepted"
+E   AssertionError: assert 'expired' == 'accepted'
+E
+E     - accepted
+E     + expired</failure></testcase></testsuite></testsuites>

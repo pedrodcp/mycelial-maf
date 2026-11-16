@@ -27,6 +27,17 @@ from mycelial.services.disclosure_offers import DisclosureAdmission, DisclosureI
 from mycelial.services.peer_access import require_peer
 from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_work import (
+    AcceptanceProposal,
+    PreparedAcceptance,
+    propose_acceptance,
+    publish_acceptance,
+    publish_pending_acceptance,
+    require_acceptance_publication,
+    require_work_profile,
+    reserve_acceptance,
+    retain_acceptance,
+)
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_publisher
@@ -112,6 +123,9 @@ class WorkStore:
 
     def continuation(self, connection: Connection, task: dict[str, Any]) -> dict[str, Any]:
         """Recheck accepted authority without requiring a locally executable handler."""
+        require_acceptance_publication(
+            self.store, connection, task["requester_id"], task["request_id"]
+        )
         view = task["record"]
         if view["lifecycle"] != "open" or view["cancellation"]["state"] != "none":
             raise ServiceFault("parent_task_authority_unavailable", 403)
@@ -578,6 +592,7 @@ class WorkStore:
             )
             row = self._task_row(connection, sender, task)
             self._advance_task(connection, row)
+            require_acceptance_publication(self.store, connection, sender, row["request_id"])
             expired = (
                 row["record"]["lifecycle"] != "open"
                 or row["record"]["cancellation"]["state"] != "none"
@@ -619,6 +634,7 @@ class WorkStore:
             self.disclosures.assert_current(connection, identity, permission)
             row = self._task_row(connection, sender, task)
             self._advance_task(connection, row)
+            require_acceptance_publication(self.store, connection, sender, row["request_id"])
             if (
                 row["record"]["lifecycle"] != "open"
                 or row["record"]["cancellation"]["state"] != "none"
@@ -898,36 +914,50 @@ class WorkStore:
             return None
 
     def process(self, sender: UUID, request: UUID) -> None:
-        """Claim the exact unit online, then atomically commit independent owner acceptance."""
+        """Accept only after custody pins a task, then publish before dependent use."""
+        proposal = self._process_acceptance(sender, request, None)
+        if proposal is not None:
+            prepared = reserve_acceptance(proposal)
+            # Requery claim/disclosure and repeat all final authorization checks;
+            # no SQL lock is held during custody or external peer I/O.
+            self._process_acceptance(sender, request, prepared)
+        publish_acceptance(self.store, sender, request)
+
+    def _process_acceptance(
+        self, sender: UUID, request: UUID, prepared: PreparedAcceptance | None
+    ) -> AcceptanceProposal | None:
+        """Claim the exact unit online and atomically commit checked provider acceptance."""
         try:
             with self.store.pools.ordinary.begin() as connection:
                 generation = self.fence(connection, None)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+                require_work_profile(self.store, connection)
                 row = self._load(connection, sender, request)
                 self._advance(connection, row)
                 if row["decision"]["decision"] != "pending":
-                    return
+                    return None
                 message = row["message"]
                 if message is None or digest(message["payload"]) != row["request_sha256"]:
                     self._close(connection, row, "declined", "invalid_request")
-                    return
+                    return None
                 identity = self._identity(row)
                 require_peer(
                     self.store, connection, identity, "peer:work:request", agent=str(sender)
                 )
                 if self._admission_contract(connection, row) is None:
-                    return
+                    return None
                 if row["approval_id"] is not None:
                     approval = self.approvals.inspect(connection, row["approval_id"])
                     if approval["state"] == "pending":
-                        return
+                        return None
                     if approval["state"] != "granted":
                         self._close(connection, row, "declined", "policy_denied")
-                        return
+                        return None
             try:
                 root = self.roots.get(UUID(message["payload"]["rootGoalRef"]["agentId"]))
                 if root is None:
                     raise ServiceFault("temporarily_unavailable")
+                self.peers.prepare_scope("peer:budget:claim")
                 with self.store.pools.ordinary.begin() as connection:
                     self.fence(connection, generation)
                     connection.execute(
@@ -962,7 +992,7 @@ class WorkStore:
                                 "declined",
                                 "policy_denied" if error.status == 403 else "invalid_request",
                             )
-                return
+                return None
             with self.store.pools.ordinary.begin() as connection:
                 self.fence(connection, generation)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
@@ -974,11 +1004,11 @@ class WorkStore:
                 row = self._load(connection, sender, request)
                 self._advance(connection, row)
                 if row["decision"]["decision"] != "pending":
-                    return
+                    return None
                 payload = message["payload"]
                 entry = self._admission_contract(connection, row)
                 if entry is None:
-                    return
+                    return None
                 snapshot = self.policy.decide(
                     connection,
                     "work.accept",
@@ -995,7 +1025,7 @@ class WorkStore:
                 )
                 if snapshot.decision.effect == "deny":
                     self._close(connection, row, "declined", "policy_denied")
-                    return
+                    return None
                 current_policy, _ = self.policy.current(connection, "policy")
                 approval_binding = {
                     "ownerId": self.store.settings.owner_id,
@@ -1015,15 +1045,15 @@ class WorkStore:
                         row["approval_id"] = proposed_id
                         self.approvals.propose(connection, proposed_id, approval_binding, snapshot)
                         self._save(connection, row)
-                        return
+                        return None
                     try:
                         if not self.approvals.ready(
                             connection, row["approval_id"], approval_binding
                         ):
-                            return
+                            return None
                     except ServiceFault:
                         self._close(connection, row, "declined", "policy_denied")
-                        return
+                        return None
                 else:
                     self.policy.assert_current(connection, snapshot)
                 limits = self.policy.limits(
@@ -1042,7 +1072,7 @@ class WorkStore:
                         raise ServiceFault("delegation_depth", 403)
                 except ServiceFault:
                     self._close(connection, row, "declined", "policy_denied")
-                    return
+                    return None
                 issued = datetime.fromisoformat(claimed["issuedAt"])
                 if any(
                     datetime.fromisoformat(payload[key]) > issued + timedelta(seconds=limits[limit])
@@ -1054,7 +1084,12 @@ class WorkStore:
                     if key in payload
                 ):
                     self._close(connection, row, "declined", "policy_denied")
-                    return
+                    return None
+                proposal = propose_acceptance(
+                    self.store, connection, row, claimed, snapshot, limits, prepared
+                )
+                if proposal is not None and prepared is None:
+                    return proposal
                 ref = payload["capabilityRef"]
                 previous = connection.execute(
                     text(
@@ -1065,7 +1100,7 @@ class WorkStore:
                 ).scalar_one_or_none()
                 if previous is not None and previous != ref["sha256"]:
                     self._close(connection, row, "declined", "contract_unavailable")
-                    return
+                    return None
                 if previous is None:
                     charge(connection, 1024, 0)
                     connection.execute(
@@ -1075,8 +1110,8 @@ class WorkStore:
                 now = datetime.now(UTC)
                 if now >= row["accept_ends_at"]:
                     self._close(connection, row, "expired", "deadline_elapsed")
-                    return
-                task = uuid4()
+                    return None
+                task = UUID(prepared.proposal.plan.taskRef.taskId) if prepared else uuid4()
                 terms = row["terms"]
                 missing = terms["inputMode"] == "deferred" and terms["inputRequired"]
                 view = {
@@ -1192,6 +1227,9 @@ class WorkStore:
                     acceptedTerms=terms,
                 )
                 self._save(connection, row)
+                if prepared is not None:
+                    retain_acceptance(self.store, connection, prepared, row, view, generation)
+            return None
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -1255,6 +1293,8 @@ class WorkStore:
                     raise ServiceFault("not_found", 404)
                 row = self._load(connection, actual, request)
                 self._advance(connection, row)
+                if row["decision"]["decision"] == "accepted":
+                    require_acceptance_publication(self.store, connection, actual, request)
                 return dict(row["decision"])
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -1280,6 +1320,7 @@ class WorkStore:
                     raise ServiceFault("not_found", 404)
                 row = self._task_row(connection, actual, task)
                 self._advance_task(connection, row)
+                require_acceptance_publication(self.store, connection, actual, row["request_id"])
                 validate_record("TaskView", row["record"])
                 return self.cancellation.view(connection, row)
         except SQLAlchemyError:
@@ -1344,6 +1385,7 @@ class WorkStore:
                     row = self._task_row(connection, item["requester_id"], item["task_id"])
                     self._advance_task(connection, row)
                     self.cancellation.settle_pending(connection, row)
+            publish_pending_acceptance(self.store)
             with self.store.pools.ordinary.begin() as connection:
                 self.fence(connection, None)
                 query = (
