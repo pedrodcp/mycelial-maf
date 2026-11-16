@@ -158,8 +158,10 @@ acknowledgement/reuse. Exact retries do not repeat mutation or execute code.
 The lost-reservation-reply P2 is genuinely reproduced and corrected by returning
 the authentic first plan and receipt. Current source/request/outcome facts must
 still match; first observation IDs/time/observer remain historical. Actual reds,
-initial green and corrected lost-reply green are preserved. Seven-case Linux
-fault/restart/expiry, affected compatibility and disk-loss qualification is running.
+initial green and corrected lost-reply green are preserved. All seven Linux
+fault/restart/expiry cases pass819.62s; three selected affected compatibility
+cases pass355.30s, followed by schema56 disk loss14.99s (control RPO1.381711s/
+read-only RTO8.803763s; fresh work disabled).
 No broader scope is declared covered. Mandatory interruption/revocation capture,
 checkpoint state/continuation, baseline/latest replay and positive live restored
 work remain missing. See `reviews/31-worker-reconciliation.md` and

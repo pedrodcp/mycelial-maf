@@ -57,7 +57,7 @@ closed intent-validation tuple omitted the new type. Adding only that registrati
 makes the original tracer pass114.70s. This failure is preserved separately.
 
 The fixed final runtime image is recorded in qualification.json. Its seven-case
-Linux cohort is running: normal, actual lost reserve reply, original deadline
+Linux cohort passes819.62s: normal, actual lost reserve reply, original deadline
 expiry with initial30/35/45 bounds, real custody termination/publication recovery,
 owner cancellation between intent/source CAS, and actual source exit before/after
 independent terminal. It uses the pre-agreed public SDKs and installed supervisor
@@ -68,9 +68,12 @@ process handle, receipt or deadline is fabricated or renewed.
 Native suite239 passes/590 explicit integration skips (JUnit176.944s). Five new
 Linux-only cases were added after native collection; separate final native
 collection explicitly skips all seven cases (1.44s). Catalogue pairing passes
-1.43s. Ruff/format, strict mypy404, import/contracts/frozen-lock checks pass. Three
-affected Linux compatibility cases and current-schema disk loss follow the live
-cohort. Their results are pending.
+1.43s. Ruff/format, strict mypy404, import/contracts/frozen-lock checks pass. All three selected return/restart/cancellation compatibility cases pass355.30s.
+Schema56 disk loss passes14.99s: actual primary volume destruction, independent
+intent preserved, control RPO1.381711s/read-only RTO8.803763s, fresh work disabled.
+These are local component measurements and establish no reference-host or complete
+recovery scope. Source implementation is committed as a8b81a0; this follow-up
+records final component evidence.
 
 Before another build, VM disk use reached79%. Only eight pinned unused, immutable,
 reclaimable, unshared framework pip-install build-cache records last used9–10hours
