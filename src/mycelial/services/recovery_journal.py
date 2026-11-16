@@ -2064,7 +2064,96 @@ class WorkerReturnedCapsule(WorkerReturnPlan):
         return self.plan().transition_binding()
 
 
-WorkerStoppedCapsules = WorkerStoppedCapsule | WorkerReturnedCapsule
+class WorkerReconcileStopPlan(WorkerStopPlan):
+    """Bind trusted stopping to an already lost job and its original revoked channel."""
+
+    requesterAgentId: Uuid
+    requestId: Uuid
+    taskCompleteBy: str = Field(min_length=20, max_length=40)
+    acceptedDecisionSha256: Digest
+    beforeRequestReservationHeld: Literal[False] = False
+    beforeJobState: Literal["lost"]
+    beforeSessionState: Literal["revoked"]
+    beforeSessionRevokedAt: str = Field(min_length=20, max_length=40)
+    activeSessionSha256: Digest
+    reconcilingSupervisorId: Uuid
+    reconcilingCoordinatorGeneration: PositiveInt
+    recoveryDecisionId: Uuid
+    executionState: Literal["stopped", "not_started"]
+    schemaState: Literal["absent"]
+    outputSha256: None
+
+    @model_validator(mode="after")
+    def valid_reconcile_plan(self) -> Self:
+        """Preserve the first revocation and original clocks without inferring stopping."""
+        if _utc_instant(self.expiresAt) > _utc_instant(self.taskCompleteBy) or not _utc_instant(
+            self.sessionIssuedAt
+        ) <= _utc_instant(self.beforeSessionRevokedAt) <= _utc_instant(self.observedAt):
+            raise ValueError("journal_invalid_worker_reconciliation_plan")
+        return self
+
+    def stable_binding(self) -> str:
+        """Match unchanged source/stop facts while recovering the first observer's IDs.
+
+        The retained observer and its clock remain historical facts. A current
+        caller must separately hold its own live coordinator fence before SQL.
+        """
+        value = self.model_dump(
+            mode="json",
+            exclude={
+                "observedAt",
+                "stopEvidenceId",
+                "recoveryDecisionId",
+                "reconcilingSupervisorId",
+                "reconcilingCoordinatorGeneration",
+            },
+        )
+        return hashlib.sha256(canonical(value)).hexdigest()
+
+
+class WorkerStopReconciledCapsule(WorkerReconcileStopPlan):
+    """Observe original lost-job stopping, capacity transfer and conservative decision."""
+
+    kind: Literal["worker_stop_reconciled"]
+    intentHash: Digest
+    stopEvidenceSha256: Digest
+    stopRecordedAt: str = Field(min_length=20, max_length=40)
+    afterJobSha256: Digest
+    afterSessionSha256: Digest
+    afterTaskRevision: PositiveInt
+    afterTaskSha256: Digest
+    beforeCapacity: WorkerCapacity
+    afterCapacity: WorkerCapacity
+    returnPending: bool
+    recoveryDecisionSha256: Digest
+
+    @model_validator(mode="after")
+    def valid_reconciliation(self) -> Self:
+        """Release one observed stopped hold, preserving any still-open pending place."""
+        before, after = self.beforeCapacity, self.afterCapacity
+        if (
+            self.afterTaskRevision <= self.beforeTaskRevision
+            or _utc_instant(self.stopRecordedAt) < _utc_instant(self.observedAt)
+            or after.pending != before.pending + int(self.returnPending)
+            or after.running != before.running - 1
+            or after.returnReserved != before.returnReserved - 1
+        ):
+            raise ValueError("journal_invalid_worker_reconciliation")
+        return self
+
+    def plan(self) -> WorkerReconcileStopPlan:
+        """Project the independently reserved original-job reconciliation facts."""
+        return WorkerReconcileStopPlan.model_validate(
+            self.model_dump(include=set(WorkerReconcileStopPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the reserved reconciliation while signing the actual after-state."""
+        return self.plan().transition_binding()
+
+
+WorkerStoppedCapsules = WorkerStoppedCapsule | WorkerReturnedCapsule | WorkerStopReconciledCapsule
+WorkerPendingReturnPlans = WorkerReturnPlan | WorkerReconcileStopPlan
 
 
 def worker_stop_transaction_id(authority: AuthorityRef, job_id: str) -> str:
@@ -2119,13 +2208,20 @@ def validate_worker_stop_parent(
             initial.createdAt,
             initial.completeBy,
         )
-        or (isinstance(plan, WorkerReturnPlan) and plan.taskCompleteBy != initial.taskCompleteBy)
+        or (
+            isinstance(plan, WorkerPendingReturnPlans)
+            and plan.taskCompleteBy != initial.taskCompleteBy
+        )
         or plan.initialLaunchRecordHash != initial_hash
         or plan.previousRecordHash != head_hash
         or plan.generation != (previous.afterGeneration if previous else 1)
         or plan.sessionId != (previous.nextSessionId if previous else initial.sessionId)
         or plan.sessionIssuedAt != (previous.replacedAt if previous else initial.createdAt)
-        or plan.beforeSessionSha256
+        or (
+            plan.activeSessionSha256
+            if isinstance(plan, WorkerReconcileStopPlan)
+            else plan.beforeSessionSha256
+        )
         != (previous.afterSessionSha256 if previous else initial.initialSessionSha256)
     ):
         raise ValueError("journal_invalid_worker_stop_parent")
@@ -2148,12 +2244,14 @@ TransitionCapsule = (
     | WorkerSessionReplacedCapsule
     | WorkerStoppedCapsule
     | WorkerReturnedCapsule
+    | WorkerStopReconciledCapsule
     | WorkerLaunchClaimedCapsule
     | TaskAcceptedCapsule
     | ApprovedTaskAcceptedCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
+    "worker_stop_reconciled": ("session", "worker_jobs"),
     "worker_returned": ("session", "worker_jobs"),
     "worker_stopped": ("session", "worker_jobs"),
     "worker_session_replaced": ("session", "worker_jobs"),
@@ -2771,6 +2869,7 @@ CAPSULE_TYPES = (
     WorkerSessionReplacedCapsule,
     WorkerStoppedCapsule,
     WorkerReturnedCapsule,
+    WorkerStopReconciledCapsule,
     WorkerLaunchClaimedCapsule,
     TaskAcceptedCapsule,
     ApprovedTaskAcceptedCapsule,
@@ -2878,7 +2977,29 @@ class WorkerReturnIntent(JournalModel):
         return self
 
 
-WorkerStopIntents = WorkerStopIntent | WorkerReturnIntent
+class WorkerReconcileStopIntent(JournalModel):
+    """Retain the exact trusted lost-job stop before releasing any reservation."""
+
+    kind: Literal["worker_reconcile_stop_planned"] = "worker_reconcile_stop_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting", "child", "session"]] = Field(min_length=3, max_length=3)
+    entities: list[EntityRef] = Field(min_length=3, max_length=3)
+    stopping: WorkerReconcileStopPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require exact original-job plan and ordered scope/entity bindings."""
+        if (
+            self.bindingSha256 != self.stopping.transition_binding()
+            or self.scopes != ["accounting", "child", "session"]
+            or self.entities != worker_stop_entities(self.stopping)
+        ):
+            raise ValueError("journal_invalid_worker_reconciliation_intent")
+        return self
+
+
+WorkerStopIntents = WorkerStopIntent | WorkerReturnIntent | WorkerReconcileStopIntent
 
 
 class WorkerSessionReplacementIntent(JournalModel):
@@ -2987,6 +3108,7 @@ class JournalRecord(JournalModel):
         | WorkerSessionReplacementIntent
         | WorkerStopIntent
         | WorkerReturnIntent
+        | WorkerReconcileStopIntent
         | WorkerLaunchIntent
         | TaskAcceptanceIntent
     )
@@ -3029,6 +3151,7 @@ class JournalRecord(JournalModel):
                     WorkerSessionReplacementIntent,
                     WorkerStopIntent,
                     WorkerReturnIntent,
+                    WorkerReconcileStopIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -3230,6 +3353,7 @@ class JournalRecord(JournalModel):
                             WorkerLaunchClaimedCapsule,
                             WorkerStoppedCapsule,
                             WorkerReturnedCapsule,
+                            WorkerStopReconciledCapsule,
                         ),
                     )
                     and any(entity.family != family for entity in self.entities)
@@ -3361,6 +3485,29 @@ class TransactionState(JournalModel):
             or terminal.sequence <= self.intentReceipt.sequence
         ):
             raise ValueError("journal_invalid_terminal_receipt")
+        return self
+
+
+class ReservedWorkerReconciledStop(JournalModel):
+    """Return the first immutable trusted stop plan after a lost reservation reply."""
+
+    kind: Literal["worker_reconciled_stop_reserved"] = "worker_reconciled_stop_reserved"
+    intentReceipt: AppendReceipt
+    reconciliation: WorkerReconcileStopPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the authentic receipt to the exact original plan and stable job."""
+        value, receipt = self.reconciliation, self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.authorityRef.kind != "agent"
+            or receipt.authorityRef.id != value.providerAgentId
+            or receipt.transactionId
+            != worker_stop_transaction_id(receipt.authorityRef, value.jobId)
+            or receipt.bindingSha256 != value.transition_binding()
+        ):
+            raise ValueError("journal_invalid_worker_reconciliation_receipt")
         return self
 
 
@@ -3955,6 +4102,7 @@ class RpcRequest(JournalModel):
         | WorkerSessionReplacementIntent
         | WorkerStopIntent
         | WorkerReturnIntent
+        | WorkerReconcileStopIntent
         | None
     ) = None
     receipt: AppendReceipt | None = None
@@ -4212,6 +4360,7 @@ class RpcResponse(JournalModel):
         | ReservedAllocationObservation
         | ReservedAllocationTask
         | ReservedWorkerSessionReplacement
+        | ReservedWorkerReconciledStop
         | ReservedWorkerLaunch
         | ReservedTaskAcceptance
         | AllocationObservationTransactionState
@@ -4512,6 +4661,7 @@ class JournalClient:
         | ReservedAllocationObservation
         | ReservedAllocationTask
         | ReservedWorkerSessionReplacement
+        | ReservedWorkerReconciledStop
         | ReservedWorkerLaunch
         | ReservedTaskAcceptance
         | AllocationObservationTransactionState
@@ -4681,6 +4831,7 @@ class JournalClient:
                     ReservedAllocationObservation,
                     ReservedAllocationTask,
                     ReservedWorkerSessionReplacement,
+                    ReservedWorkerReconciledStop,
                     ReservedWorkerLaunch,
                     ReservedTaskAcceptance,
                     WorkerSessionReplacementTransactionState,
@@ -4742,6 +4893,19 @@ class JournalClient:
             result.transactionId != request.transactionId
             or result.bindingSha256 != request.bindingSha256
             or result.phase != "intent"
+        ):
+            raise ServiceFault("journal_invalid_response")
+        return result
+
+    def reserve_worker_reconcile_stop(
+        self, request: WorkerReconcileStopIntent
+    ) -> ReservedWorkerReconciledStop:
+        """Recover the first exact lost-job observation without making replacement IDs."""
+        request = WorkerReconcileStopIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedWorkerReconciledStop) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.reconciliation.stable_binding() != request.stopping.stable_binding()
         ):
             raise ServiceFault("journal_invalid_response")
         return result

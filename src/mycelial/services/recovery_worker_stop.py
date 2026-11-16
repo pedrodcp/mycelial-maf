@@ -20,6 +20,8 @@ from mycelial.services.recovery_journal import (
     JournalClient,
     TransactionState,
     WorkerCapacity,
+    WorkerReconcileStopIntent,
+    WorkerReconcileStopPlan,
     WorkerReturnedCapsule,
     WorkerReturnIntent,
     WorkerReturnPlan,
@@ -27,6 +29,7 @@ from mycelial.services.recovery_journal import (
     WorkerStoppedCapsule,
     WorkerStoppedCapsules,
     WorkerStopPlan,
+    WorkerStopReconciledCapsule,
     validate_worker_stop_parent,
     verify_append_receipt,
     worker_stop_entities,
@@ -187,11 +190,123 @@ def propose_return(
     return StopProposal(proposal.profile, plan)
 
 
+def propose_reconciled_stop(
+    store: ControlStore,
+    connection: Connection,
+    row: Any,
+    task: dict[str, Any],
+    request: dict[str, Any],
+    outcome: ProcessOutcome,
+    supervisor: UUID,
+    coordinator_generation: int,
+    prepared: PreparedStop | None = None,
+) -> StopProposal | None:
+    """Pin an actual lost-job stop without pretending its revoked channel is active."""
+    if not require_work_profile(store, connection):
+        if prepared is not None:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return None
+    if prepared is not None and not isinstance(prepared.proposal.plan, WorkerReconcileStopPlan):
+        raise ServiceFault("worker_stop_plan_stale", 409)
+    profile = work_capture_profile(store, connection)
+    initial, initial_hash = launch_evidence(store, connection, row["task_id"])
+    head, previous = verify_session_history(profile, connection, initial, initial_hash, row)
+    if initial_hash is None or head is None:
+        raise ServiceFault("journal_capture_pending")
+    if (
+        outcome.execution not in {"stopped", "not_started"}
+        or not outcome.worker_instance
+        or row["job"]["state"] != "lost"
+        or row["session_active"]
+        or row["session"]["state"] != "revoked"
+        or request["reserved"]
+        or request["decision"].get("decision") != "accepted"
+        or request["decision"].get("taskRef") != task["record"]["taskRef"]
+        or str(request["request_id"]) != row["job"]["context"]["requestId"]
+        or request["requester_id"] != task["requester_id"]
+    ):
+        raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+    # The source really is revoked. Only this separate parent digest projects
+    # the original active session; beforeSessionSha256 retains the actual source CAS.
+    active = dict(row["session"])
+    active["state"] = "active"
+    active.pop("revokedAt", None)
+    old = prepared.proposal.plan if prepared else None
+    try:
+        plan = WorkerReconcileStopPlan(
+            providerAgentId=store.settings.instance_id,
+            taskRef=initial.taskRef,
+            jobId=initial.jobId,
+            attemptId=initial.attemptId,
+            resultId=initial.resultId,
+            sessionId=row["session"]["sessionId"],
+            generation=row["job"]["generation"],
+            supervisorId=str(row["holder"]),
+            coordinatorGeneration=row["coordinator_generation"],
+            initialLaunchRecordHash=initial_hash,
+            previousRecordHash=head,
+            beforeJobSha256=_hash(row["job"]),
+            beforeSessionSha256=_hash(row["session"]),
+            beforeTaskRevision=task["record"]["revision"],
+            beforeTaskSha256=_hash(task["record"]),
+            jobCreatedAt=row["job"]["createdAt"],
+            sessionIssuedAt=row["session"]["issuedAt"],
+            expiresAt=row["session"]["expiresAt"],
+            observedAt=old.observedAt if old else datetime.now(UTC).isoformat(),
+            stopEvidenceId=old.stopEvidenceId if old else str(uuid4()),
+            workerInstanceId=outcome.worker_instance,
+            executionState="not_started" if outcome.execution == "not_started" else "stopped",
+            schemaState="absent",
+            outputSha256=None,
+            requesterAgentId=str(request["requester_id"]),
+            requestId=str(request["request_id"]),
+            taskCompleteBy=task["record"]["acceptedTerms"]["completeBy"],
+            acceptedDecisionSha256=_hash(request["decision"]),
+            beforeJobState="lost",
+            beforeSessionState="revoked",
+            beforeSessionRevokedAt=row["session"]["revokedAt"],
+            activeSessionSha256=_hash(active),
+            reconcilingSupervisorId=old.reconcilingSupervisorId
+            if isinstance(old, WorkerReconcileStopPlan)
+            else str(supervisor),
+            reconcilingCoordinatorGeneration=old.reconcilingCoordinatorGeneration
+            if isinstance(old, WorkerReconcileStopPlan)
+            else coordinator_generation,
+            recoveryDecisionId=old.recoveryDecisionId
+            if isinstance(old, WorkerReconcileStopPlan)
+            else str(uuid4()),
+        )
+        validate_worker_stop_parent(plan, initial, previous, initial_hash, head)
+    except ValueError, KeyError:
+        raise ServiceFault("worker_reconciliation_evidence_conflict", 409) from None
+    if prepared is not None and (
+        profile.sha256 != prepared.proposal.profile.sha256 or plan != prepared.proposal.plan
+    ):
+        raise ServiceFault("worker_stop_plan_stale", 409)
+    return StopProposal(profile, plan)
+
+
 def reserve_stop(proposal: StopProposal) -> PreparedStop:
     """Obtain durable custody without holding the owning SQL transaction open."""
     plan, profile = proposal.plan, proposal.profile
     with JournalClient(profile.path) as client:
-        if isinstance(plan, WorkerReturnPlan):
+        if isinstance(plan, WorkerReconcileStopPlan):
+            retained = client.reserve_worker_reconcile_stop(
+                WorkerReconcileStopIntent(
+                    transactionId=worker_stop_transaction_id(
+                        profile.value.authorityRef, plan.jobId
+                    ),
+                    bindingSha256=plan.transition_binding(),
+                    scopes=["accounting", "child", "session"],
+                    entities=worker_stop_entities(plan),
+                    stopping=plan,
+                )
+            )
+            verify_append_receipt(profile.value, retained.intentReceipt)
+            return PreparedStop(
+                StopProposal(profile, retained.reconciliation), retained.intentReceipt
+            )
+        elif isinstance(plan, WorkerReturnPlan):
             receipt = client.reserve_worker_return(
                 WorkerReturnIntent(
                     transactionId=worker_stop_transaction_id(
@@ -226,6 +341,7 @@ def retain_stop(
     task: dict[str, Any],
     before_capacity: WorkerCapacity,
     returned_pending: bool | None = None,
+    recovery_decision: dict[str, Any] | None = None,
 ) -> None:
     """Retain immutable stop evidence atomically with task outcome and queue release."""
     plan = prepared.proposal.plan
@@ -259,14 +375,28 @@ def retain_stop(
         afterCapacity=_capacity(connection),
         stopRecordedAt=evidence["observedAt"],
     )
-    if isinstance(plan, WorkerReturnPlan):
+    if isinstance(plan, WorkerReconcileStopPlan):
+        if recovery_decision is None or returned_pending is None:
+            raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+        reconciled = WorkerStopReconciledCapsule.model_validate(
+            dict(
+                **facts,
+                kind="worker_stop_reconciled",
+                returnPending=returned_pending,
+                recoveryDecisionSha256=_hash(recovery_decision),
+            )
+        )
+        _return_source(connection, reconciled, task["record"])
+        _reconciliation_source(connection, reconciled, task["record"])
+        cap: WorkerStoppedCapsules = reconciled
+    elif isinstance(plan, WorkerReturnPlan):
         if returned_pending is None or returned_pending != (task["record"]["lifecycle"] == "open"):
             raise ServiceFault("worker_return_evidence_conflict", 409)
         returned_cap = WorkerReturnedCapsule.model_validate(
             dict(**facts, kind="worker_returned", returnPending=returned_pending)
         )
         _return_source(connection, returned_cap, task["record"])
-        cap: WorkerStoppedCapsules = returned_cap
+        cap = returned_cap
     else:
         if returned_pending is not None:
             raise ServiceFault("worker_return_evidence_conflict", 409)
@@ -307,7 +437,9 @@ def _relay(connection: Connection, job: UUID) -> _Relay | None:
         return None
     try:
         capsule_type = (
-            WorkerReturnedCapsule
+            WorkerStopReconciledCapsule
+            if row["capsule"].get("kind") == "worker_stop_reconciled"
+            else WorkerReturnedCapsule
             if row["capsule"].get("kind") == "worker_returned"
             else WorkerStoppedCapsule
         )
@@ -334,7 +466,15 @@ def _verify(profile: WorkCaptureProfile, relay: _Relay, *, pending: bool = False
     cap, intent = relay.cap, relay.intent
     try:
         plan = cap.plan()
-        if isinstance(plan, WorkerReturnPlan):
+        if isinstance(plan, WorkerReconcileStopPlan):
+            WorkerReconcileStopIntent(
+                transactionId=intent.transactionId,
+                bindingSha256=intent.bindingSha256,
+                scopes=["accounting", "child", "session"],
+                entities=worker_stop_entities(plan),
+                stopping=plan,
+            )
+        elif isinstance(plan, WorkerReturnPlan):
             WorkerReturnIntent(
                 transactionId=intent.transactionId,
                 bindingSha256=intent.bindingSha256,
@@ -371,7 +511,9 @@ def _verify(profile: WorkCaptureProfile, relay: _Relay, *, pending: bool = False
 
 
 def _return_source(
-    connection: Connection, cap: WorkerReturnedCapsule, task: dict[str, Any]
+    connection: Connection,
+    cap: WorkerReturnedCapsule | WorkerStopReconciledCapsule,
+    task: dict[str, Any],
 ) -> None:
     """Verify the original request and one-way pending reservation through later expiry."""
     request = (
@@ -400,6 +542,30 @@ def _return_source(
         raise ServiceFault("worker_return_evidence_conflict", 409)
 
 
+def _reconciliation_source(
+    connection: Connection, cap: WorkerStopReconciledCapsule, task: dict[str, Any]
+) -> None:
+    """Authenticate the original conservative decision and conditional pending transfer."""
+    decision = connection.execute(
+        text("SELECT record FROM control.recovery_decisions WHERE decision_id=:id"),
+        {"id": UUID(cap.recoveryDecisionId)},
+    ).scalar_one_or_none()
+    if (
+        not isinstance(decision, dict)
+        or _hash(decision) != cap.recoveryDecisionSha256
+        or decision["taskRef"] != cap.taskRef.model_dump()
+        or decision["originalCompleteBy"] != cap.taskCompleteBy
+        or (decision["mode"], decision["reason"], decision["safetyBasis"])
+        != ("wait_for_evidence", "checkpoint_required", "unknown")
+        or (
+            task["revision"] == cap.afterTaskRevision
+            and cap.returnPending
+            != (task["lifecycle"] == "open" and task["cancellation"]["state"] == "none")
+        )
+    ):
+        raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+
+
 def _source(
     store: ControlStore, profile: WorkCaptureProfile, connection: Connection, relay: _Relay
 ) -> None:
@@ -425,8 +591,12 @@ def _source(
         validate_worker_stop_parent(cap.plan(), initial, previous, initial_hash, head or "")
     except ValueError:
         raise ServiceFault("worker_stop_evidence_conflict", 409) from None
-    if isinstance(cap, WorkerReturnedCapsule):
+    if isinstance(cap, WorkerReturnedCapsule | WorkerStopReconciledCapsule):
         _return_source(connection, cap, row["record"])
+    if isinstance(cap, WorkerStopReconciledCapsule):
+        _reconciliation_source(connection, cap, row["record"])
+        if row["session"].get("revokedAt") != cap.beforeSessionRevokedAt:
+            raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
     evidence = connection.execute(
         text("SELECT record FROM control.worker_evidence WHERE observation_id=:id"),
         {"id": UUID(cap.stopEvidenceId)},
@@ -459,6 +629,23 @@ def _source(
         )
     ):
         raise ServiceFault("worker_stop_evidence_conflict", 409)
+
+
+def authenticate_reconciled_stop(
+    store: ControlStore, connection: Connection, job: UUID, outcome: ProcessOutcome
+) -> None:
+    """Authenticate an exact retry; the caller must publish before acknowledging it."""
+    relay = _relay(connection, job)
+    if (
+        relay is None
+        or not isinstance(relay.cap, WorkerStopReconciledCapsule)
+        or relay.cap.workerInstanceId != outcome.worker_instance
+        or relay.cap.executionState != outcome.execution
+    ):
+        raise ServiceFault("worker_reconciliation_evidence_conflict", 409)
+    profile = work_capture_profile(store, connection)
+    _verify(profile, relay, pending=True)
+    _source(store, profile, connection, relay)
 
 
 def require_stop_publication(store: ControlStore, connection: Connection, job: UUID) -> None:

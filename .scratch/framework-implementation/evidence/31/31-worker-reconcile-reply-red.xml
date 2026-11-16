@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="107.265" timestamp="2026-11-16T18:34:50.268862+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_reconcile_postgres" name="test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_lost_reply-work_environment0]" time="106.146"><failure message="AssertionError: {'status': 'denied', 'phase': 'reconcile_stopped', 'code': 'journal_conflict', 'httpStatus': 409}&#10;assert 'denied' == 'reconciled'&#10;  &#10;  - reconciled&#10;  + denied">tests/integration/test_recovery_worker_reconcile_postgres.py:70: in test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay
+    assert result["status"] == "reconciled", result
+E   AssertionError: {'status': 'denied', 'phase': 'reconcile_stopped', 'code': 'journal_conflict', 'httpStatus': 409}
+E   assert 'denied' == 'reconciled'
+E
+E     - reconciled
+E     + denied</failure></testcase></testsuite></testsuites>

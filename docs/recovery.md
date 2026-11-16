@@ -460,6 +460,21 @@ business result from the discarded execution. Return and finish share a stable
 job transaction identity, so they cannot independently finalize the same job.
 Schema55 keeps the immutable source progress excluded from restored authority.
 
+Trusted installed reconciliation of an original lost job now has its own typed
+plan and observation. It authenticates the historical launch/latest session while
+retaining the actual revoked source state and first revocation clock. Independent
+intent precedes the repeated source CAS. Stop evidence, conditional pending
+transfer, conservative recovery decision and immutable relay commit together;
+publication precedes acknowledgement and reuse. Unknown effects are not resolved
+by a local supervisor stop, and the decision still waits for further evidence.
+
+After a lost reservation reply, custody returns the original authenticated plan
+and receipt. The first observation identities/clock/observer stay historical;
+the SQL caller must separately pass its current coordinator fence and exact source
+checks. Changed source is denied. Neither retry nor historical publication runs
+code or repeats a capacity release. Schema56 keeps this progress excluded from
+restored execution authority.
+
 Other stopping/revocation paths, checkpoint continuation and
 other roles/generations still need their own capture. Full source coverage,
 fenced baseline/latest-state replay and live reconciled restored work remain

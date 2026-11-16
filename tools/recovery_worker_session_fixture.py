@@ -16,6 +16,13 @@ WorkerSessionMode = Literal[
     "pause_before_terminal",
     "before_terminal",
     "after_terminal",
+    "reconcile_stopped",
+    "reconcile_lost_reply",
+    "reconcile_after_deadline",
+    "reconcile_pause_after_intent",
+    "reconcile_pause_before_terminal",
+    "reconcile_before_terminal",
+    "reconcile_after_terminal",
     "return_pending",
     "return_after_deadline",
     "return_conflicting_use",
@@ -39,6 +46,7 @@ from mycelial.services.delivery import DeliveryStore
 from mycelial.services.disclosure_offers import DisclosureInbox
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.peer_configuration import PeerAuthorityClients
+from mycelial.services.recovery import ExecutionRecovery
 from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.settings import ServiceFault,load_settings
 from mycelial.services.store import ControlStore
@@ -72,6 +80,23 @@ barrier=threading.Barrier(2,timeout=20)
 reserve=JournalClient.reserve_worker_session_replacement
 commit=JournalClient.commit_intent
 reserve_return=JournalClient.reserve_worker_return
+reserve_reconcile=JournalClient.reserve_worker_reconcile_stop
+lost_reconcile_receipt=None
+recovered_reconcile_receipt=None
+def observed_reconcile_reserve(client,request):
+    global lost_reconcile_receipt,recovered_reconcile_receipt
+    result=reserve_reconcile(client,request)
+    receipt=getattr(result,'intentReceipt',result)
+    if mode=='reconcile_pause_after_intent':
+        return_boundary(receipt,getattr(result,'reconciliation',request.stopping),'intent')
+    if mode=='reconcile_lost_reply':
+        if lost_reconcile_receipt is None:
+            lost_reconcile_receipt=receipt
+            # Actual custody already succeeded; lose only this observer's reply.
+            raise ServiceFault('journal_unavailable',503)
+        recovered_reconcile_receipt=receipt
+    return result
+JournalClient.reserve_worker_reconcile_stop=observed_reconcile_reserve
 return_conflicts=0
 def return_boundary(receipt,plan,phase):
     print('WORKER_SESSION_BOUNDARY '+json.dumps({
@@ -81,7 +106,7 @@ def return_boundary(receipt,plan,phase):
         'expiresAt':plan.expiresAt,'taskCompleteBy':plan.taskCompleteBy,
         'taskRevision':getattr(plan,'afterTaskRevision',plan.beforeTaskRevision),
     }),flush=True)
-    if mode.startswith('return_pause_'):
+    if mode.startswith(('return_pause_','reconcile_pause_')):
         deadline=time.monotonic()+45
         while not Path('/tmp/worker-session-release').exists():
             if time.monotonic()>=deadline:
@@ -135,6 +160,9 @@ def boundary(receipt,cap):
         return
     os._exit(8)
 def observed_commit(client,receipt,cap):
+    reconciled=cap.kind=='worker_stop_reconciled'
+    if reconciled and mode in {'reconcile_pause_before_terminal','reconcile_before_terminal'}:
+        return_boundary(receipt,cap,'source_commit')
     returning=cap.kind=='worker_returned'
     if returning and mode in {'return_pause_before_terminal','return_before_terminal'}:
         return_boundary(receipt,cap,'source_commit')
@@ -142,6 +170,8 @@ def observed_commit(client,receipt,cap):
     if replacement and mode in {'pause_before_terminal','before_terminal'}:
         boundary(receipt,cap)
     result=commit(client,receipt,cap)
+    if reconciled and mode=='reconcile_after_terminal':
+        return_boundary(result,cap,'independent_commit')
     if returning and mode=='return_after_terminal':
         return_boundary(result,cap,'independent_commit')
     if replacement and mode=='after_terminal':
@@ -160,6 +190,41 @@ try:
     heartbeat.start()
     phase='prepare'
     old,handler,job,value=workers.prepare(UUID(sys.argv[1]))
+    if mode.startswith('reconcile_'):
+        phase='observe_exit'
+        observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
+        if observed.execution!='completed' or not observed.worker_instance:
+            raise RuntimeError('worker_reconcile_fixture_exit_not_observed')
+        workers.interrupted(old.job_id)
+        if mode=='reconcile_after_deadline':
+            while datetime.now(UTC)<=datetime.fromisoformat(job['completeBy']):
+                time.sleep(.05)
+        phase='reconcile_stopped'
+        recovery=ExecutionRecovery(workers,compatibility_only=True)
+        stopping=ProcessOutcome('stopped',worker_instance=observed.worker_instance)
+        if mode=='reconcile_lost_reply':
+            try:
+                recovery.reconcile_stopped(old.job_id,stopping)
+            except ServiceFault as error:
+                if (error.code,error.status)!=('journal_unavailable',503):
+                    raise
+            else:
+                raise RuntimeError('worker_reconcile_fixture_reply_not_lost')
+        recovery.reconcile_stopped(old.job_id,stopping)
+        recovery.reconcile_stopped(old.job_id,stopping)
+        old_status=None
+        try:
+            workers.guard(old)
+        except ServiceFault as error:
+            old_status=error.status
+        print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
+            'status':'reconciled','jobId':str(old.job_id),'generation':old.generation,
+            'observedExecution':observed.execution,'oldChannelStatus':old_status,
+            'lostReply':lost_reconcile_receipt is not None,
+            'sameIntentOnRetry':lost_reconcile_receipt is not None and
+                lost_reconcile_receipt==recovered_reconcile_receipt,
+        }),flush=True)
+        raise SystemExit(0)
     if mode.startswith('return_'):
         phase='observe_exit'
         observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
@@ -230,7 +295,8 @@ try:
     }),flush=True)
 except ServiceFault as error:
     failure={'status':'denied','phase':phase,'code':error.code,'httpStatus':error.status}
-    if mode.startswith('return_') and phase=='return_pending':
+    if ((mode.startswith('return_') and phase=='return_pending') or
+        (mode.startswith('reconcile_') and phase=='reconcile_stopped')):
         old_status=None
         try:
             workers.guard(old)
@@ -260,6 +326,13 @@ def session_driver_command(
         "pause_before_terminal",
         "before_terminal",
         "after_terminal",
+        "reconcile_stopped",
+        "reconcile_lost_reply",
+        "reconcile_after_deadline",
+        "reconcile_pause_after_intent",
+        "reconcile_pause_before_terminal",
+        "reconcile_before_terminal",
+        "reconcile_after_terminal",
         "return_pending",
         "return_after_deadline",
         "return_conflicting_use",
