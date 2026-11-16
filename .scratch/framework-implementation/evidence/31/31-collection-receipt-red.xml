@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="15.253" timestamp="2026-11-16T09:55:58.613058+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_collection_postgres" name="test_unpublished_content_cannot_be_read_using_an_unsigned_local_marker" time="14.281"><failure message="AssertionError: unsigned local collection progress permitted payload access&#10;assert {'readable': True} == {'error': 'jo...'status': 403}&#10;  &#10;  Left contains 1 more item:&#10;  {'readable': True}&#10;  Right contains 2 more items:&#10;  {'error': 'journal_identity_mismatch', 'status': 403}&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_collection_postgres.py:342: in test_unpublished_content_cannot_be_read_using_an_unsigned_local_marker
+    assert collection_call(journal, volume, read) == {
+E   AssertionError: unsigned local collection progress permitted payload access
+E   assert {'readable': True} == {'error': 'jo...'status': 403}
+E
+E     Left contains 1 more item:
+E     {'readable': True}
+E     Right contains 2 more items:
+E     {'error': 'journal_identity_mismatch', 'status': 403}
+E
+E     Full diff: (-: missing in left side, +: extra in left side)...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

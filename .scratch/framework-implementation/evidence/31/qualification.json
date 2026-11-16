@@ -918,5 +918,49 @@
       "No production OIDC/workload/release qualification",
       "Bounded per-member cryptographic work; reference-host performance unqualified"
     ]
+  },
+  "originalCollectionRetainedReceipts": {
+    "status": "Two collection cases and three affected expiry cases pass; no deletion-scope completeness",
+    "base": "bf781eb",
+    "date": "2026-11-16",
+    "red": {
+      "junit": "31-collection-receipt-red.xml",
+      "seconds": 15.25,
+      "behavior": "Actual owner read returns private payload after real pre-terminal source exit and malformed local marker while independent intent remains pending"
+    },
+    "green": {
+      "junit": "31-collection-receipt-green.xml",
+      "passed": 2,
+      "seconds": 34.04,
+      "runner": "run-collection-receipt-linux.sh"
+    },
+    "expiryCompatibility": {
+      "junit": "31-collection-receipt-expiry.xml",
+      "passed": 3,
+      "seconds": 69.14,
+      "cases": [
+        "online",
+        "custody outage",
+        "SIGSTOP cannot delay required local removal"
+      ]
+    },
+    "correction": "Authenticate both retained receipts and exact deterministic authority/content transaction, plan binding, phases and terminal sequence before content use; no RPC under SQL",
+    "review": "../../reviews/31-collection-receipts.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 369,
+      "imports": "passed",
+      "contracts": "passed"
+    },
+    "limits": [
+      "Original inline collection only; derived/file/other publication families require separate audit",
+      "No deletion completeness, source baseline, current reconciliation or restored fresh authority",
+      "Trusted protected owner SDK; no production OIDC/workload/release qualification"
+    ]
   }
 }

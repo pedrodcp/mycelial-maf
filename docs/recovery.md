@@ -291,3 +291,9 @@ member's entire retained receipt history, bounded by the existing 4,096-relay
 budget. Newer authentic revisions cannot hide an older pending or malformed
 terminal. This verifies retained evidence integrity and does not establish a
 pre-enrollment baseline or complete revocation capture.
+
+
+First original inline content-use guards authenticate retained collection receipt
+pairs and the exact independently pinned plan before selecting private bytes.
+Non-NULL local progress alone cannot release content after a source crash.
+Mandatory expiry/removal stays separate and remains usable during custody faults.
