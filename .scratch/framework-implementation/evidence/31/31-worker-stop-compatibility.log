@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_workers_postgres.py::test_activated_worker_completes_and_owner_result_survives_restart[echo-60] PASSED [ 33%]
+tests/integration/test_cancellation_postgres.py::test_owner_pending_cancel_is_revision_bound_and_never_reopens[60] PASSED [ 66%]
+tests/integration/test_cancellation_postgres.py::test_running_cancel_and_late_completion_cannot_override_stop[60] PASSED [100%]
+
+---------- generated xml file: /tmp/31-worker-stop-compatibility.xml -----------
+======================== 3 passed in 320.12s (0:05:20) =========================

@@ -835,6 +835,11 @@ class WorkStore:
                             decision="declined", decidedAt=timestamp(now), decline={"code": decline}
                         )
                     else:
+                        from mycelial.services.recovery_worker_stop import (
+                            require_capacity_publication,
+                        )
+
+                        require_capacity_publication(self.store, connection)
                         capacity = connection.execute(
                             text(
                                 "SELECT pending+return_reserved FROM control.work_capacity "

@@ -115,6 +115,9 @@ from mycelial.services.recovery_journal import (
     WorkerSessionReplacementIntent,
     WorkerSessionReplacementPlan,
     WorkerSessionReplacementTransactionState,
+    WorkerStopIntent,
+    WorkerStoppedCapsule,
+    WorkerStopPlan,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -145,9 +148,11 @@ from mycelial.services.recovery_journal import (
     validate_derived_parent_record,
     validate_file_completion,
     validate_worker_session_parent,
+    validate_worker_stop_parent,
     verify,
     worker_launch_transaction_id,
     worker_session_transaction_id,
+    worker_stop_transaction_id,
 )
 from mycelial.services.settings import ServiceFault
 
@@ -501,6 +506,7 @@ class JournalCustodian:
                         AllocationObservationIntent,
                         AllocationTaskIntent,
                         WorkerSessionReplacementIntent,
+                        WorkerStopIntent,
                         WorkerLaunchIntent,
                         TaskAcceptanceIntent,
                     ),
@@ -568,6 +574,10 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_unavailable")
                 self._observation_parents(ledger, record)
+            if isinstance(record.data, WorkerStopIntent):
+                self._stop_parent(
+                    ledger, record.data.stopping, record.producerServiceId, record.producerKeyId
+                )
             if isinstance(record.data, WorkerSessionReplacementIntent):
                 self._session_parent(
                     ledger, record.data.replacement, record.producerServiceId, record.producerKeyId
@@ -595,6 +605,17 @@ class JournalCustodian:
             or record.producerServiceId != intent.record.producerServiceId
             or record.producerKeyId != intent.record.producerKeyId
         ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, WorkerStopIntent):
+            if (
+                not isinstance(record.data, WorkerStoppedCapsule)
+                or record.data.plan() != intent.record.data.stopping
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._stop_parent(
+                ledger, record.data.plan(), record.producerServiceId, record.producerKeyId
+            )
+        elif isinstance(record.data, WorkerStoppedCapsule):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, WorkerSessionReplacementIntent):
             if not isinstance(record.data, WorkerSessionReplacedCapsule) or (
@@ -1151,6 +1172,7 @@ class JournalCustodian:
         | AllocationObservationIntent
         | AllocationTaskIntent
         | WorkerSessionReplacementIntent
+        | WorkerStopIntent
         | WorkerLaunchIntent
         | TaskAcceptanceIntent
         | TransitionCapsule
@@ -1174,6 +1196,7 @@ class JournalCustodian:
                     AllocationObservationIntent,
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
+                    WorkerStopIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1202,6 +1225,7 @@ class JournalCustodian:
                     AllocationObservationIntent,
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
+                    WorkerStopIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1235,6 +1259,7 @@ class JournalCustodian:
                     AllocationObservationIntent,
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
+                    WorkerStopIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -1459,6 +1484,8 @@ class JournalCustodian:
             intent = request.intent
             if intent is None:
                 raise ServiceFault("journal_invalid_request", 400)
+            if isinstance(intent, WorkerStopIntent):
+                return self._reserve_stop(request, intent, source, ledger)
             if isinstance(intent, WorkerSessionReplacementIntent):
                 return self._reserve_session(request, intent, source, ledger)
             if isinstance(intent, WorkerLaunchIntent):
@@ -1512,6 +1539,15 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, WorkerStopIntent):
+                if (
+                    not isinstance(capsule, WorkerStoppedCapsule)
+                    or capsule.plan() != planned_commit.stopping
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._stop_parent(ledger, capsule.plan(), source.serviceId, source.keyId)
+            elif isinstance(capsule, WorkerStoppedCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, WorkerSessionReplacementIntent):
                 if not isinstance(capsule, WorkerSessionReplacedCapsule) or (
                     capsule.plan() != planned_commit.replacement
@@ -1623,6 +1659,46 @@ class JournalCustodian:
                 raise ServiceFault("journal_conflict", 409)
 
     @staticmethod
+    def _stop_parent(
+        ledger: _Ledger,
+        plan: WorkerStopPlan,
+        service_id: str | None,
+        key_id: str | None,
+    ) -> None:
+        """Join the last committed generation and the original supervisor/job claim."""
+        initials = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerLaunchClaimedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        previous = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerSessionReplacedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        if len(initials) != 1:
+            raise ServiceFault("journal_conflict", 409)
+        initial = initials[0]
+        head = max(previous, key=lambda value: value.record.sequence) if previous else initial
+        if (initial.record.producerServiceId, initial.record.producerKeyId) != (service_id, key_id):
+            raise ServiceFault("journal_conflict", 409)
+        if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+            raise ServiceFault("journal_conflict", 409)
+        prior = (
+            head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+        )
+        try:
+            validate_worker_stop_parent(
+                plan, initial.record.data, prior, initial.recordHash, head.recordHash
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
     def _session_parent(
         ledger: _Ledger,
         plan: WorkerSessionReplacementPlan,
@@ -1630,6 +1706,13 @@ class JournalCustodian:
         key_id: str | None,
     ) -> None:
         """Join the last committed generation and the original supervisor/job claim."""
+        if any(
+            isinstance(t.intent.signed.record.data, WorkerStopIntent)
+            and t.intent.signed.record.data.stopping.jobId == plan.jobId
+            for t in ledger.transactions.values()
+        ):
+            raise ServiceFault("journal_conflict", 409)
+
         initials = [
             t.terminal.signed
             for t in ledger.transactions.values()
@@ -1681,6 +1764,38 @@ class JournalCustodian:
                 and prior.replacement.nextSessionId == target
             ):
                 raise ServiceFault("journal_conflict", 409)
+
+    def _reserve_stop(
+        self,
+        request: RpcRequest,
+        intent: WorkerStopIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> AppendReceipt:
+        """Reserve one exact genuine supervisor outcome before task/capacity release."""
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.stopping.providerAgentId
+            or intent.transactionId
+            != worker_stop_transaction_id(request.authorityRef, intent.stopping.jobId)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            if existing.intent.signed.record.data != intent:
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return existing.intent.receipt
+        self._stop_parent(ledger, intent.stopping, source.serviceId, source.keyId)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return entry.receipt
 
     def _reserve_session(
         self,

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="56.327" timestamp="2026-11-16T16:19:11.821984+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_stop_postgres" name="test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0]" time="54.859"><error message="failed on setup with &quot;RuntimeError: fixture_postgres_disk_pressure_80&quot;">tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:349: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</error></testcase></testsuite></testsuites>

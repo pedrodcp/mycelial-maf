@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="127.322" timestamp="2026-11-16T16:23:06.698077+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_stop_postgres" name="test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0]" time="125.949"><failure message="RuntimeError: worker_stop_fixture_marker_invalid">tests/integration/test_recovery_worker_stop_postgres.py:166: in test_pending_stop_publication_blocks_completion_and_capacity_reuse
+    boundary = wait_stop_boundary(fixture, e.container)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_worker_stop_fixture.py:78: in wait_stop_boundary
+    raise RuntimeError("worker_stop_fixture_marker_invalid")
+E   RuntimeError: worker_stop_fixture_marker_invalid</failure></testcase></testsuite></testsuites>

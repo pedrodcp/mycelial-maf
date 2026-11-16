@@ -1917,6 +1917,156 @@ class RetentionFloorIntentRequest(JournalModel):
         return self
 
 
+class WorkerStopPlan(JournalModel):
+    """Pin the supervisor's actual stopped invocation before releasing its reservation."""
+
+    providerAgentId: Uuid
+    taskRef: ObservationTaskRef
+    jobId: Uuid
+    attemptId: Uuid
+    resultId: Uuid
+    sessionId: Uuid
+    generation: PositiveInt
+    supervisorId: Uuid
+    coordinatorGeneration: PositiveInt
+    initialLaunchRecordHash: Digest
+    previousRecordHash: Digest
+    beforeJobSha256: Digest
+    beforeSessionSha256: Digest
+    beforeTaskRevision: PositiveInt
+    beforeTaskSha256: Digest
+    jobCreatedAt: str = Field(min_length=20, max_length=40)
+    sessionIssuedAt: str = Field(min_length=20, max_length=40)
+    expiresAt: str = Field(min_length=20, max_length=40)
+    observedAt: str = Field(min_length=20, max_length=40)
+    stopEvidenceId: Uuid
+    workerInstanceId: str = Field(min_length=1, max_length=256)
+    executionState: Literal["completed", "failed", "stopped", "not_started"]
+    schemaState: Literal["absent", "passed", "failed", "pending"]
+    outputSha256: Digest | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Preserve original deadlines; late stopping never extends authority."""
+        if (
+            self.taskRef.agentId != self.providerAgentId
+            or not _utc_instant(self.jobCreatedAt)
+            <= _utc_instant(self.sessionIssuedAt)
+            < _utc_instant(self.expiresAt)
+            or _utc_instant(self.observedAt) < _utc_instant(self.sessionIssuedAt)
+            or (self.outputSha256 is not None) != (self.executionState == "completed")
+            or (self.executionState != "completed" and self.schemaState != "absent")
+        ):
+            raise ValueError("journal_invalid_worker_stop_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind safe stop facts and exact source CAS, never output bytes or credentials."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+class WorkerStoppedCapsule(WorkerStopPlan):
+    """Observe one atomic stop, channel revocation, task outcome and capacity release."""
+
+    kind: Literal["worker_stopped"]
+    intentHash: Digest
+    stopEvidenceSha256: Digest
+    stopRecordedAt: str = Field(min_length=20, max_length=40)
+    afterJobSha256: Digest
+    afterSessionSha256: Digest
+    afterTaskRevision: PositiveInt
+    afterTaskSha256: Digest
+    beforeCapacity: WorkerCapacity
+    afterCapacity: WorkerCapacity
+
+    @model_validator(mode="after")
+    def valid_stop(self) -> Self:
+        """Release exactly one running/return reservation, with no pending refund."""
+        before, after = self.beforeCapacity, self.afterCapacity
+        if (
+            self.afterTaskRevision <= self.beforeTaskRevision
+            or _utc_instant(self.stopRecordedAt) < _utc_instant(self.observedAt)
+            or after.pending != before.pending
+            or after.running != before.running - 1
+            or after.returnReserved != before.returnReserved - 1
+        ):
+            raise ValueError("journal_invalid_worker_stop")
+        return self
+
+    def plan(self) -> WorkerStopPlan:
+        """Project the exact independently retained proposal."""
+        return WorkerStopPlan.model_validate(
+            self.model_dump(include=set(WorkerStopPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the reserved stop; terminal signatures retain actual after-state hashes."""
+        return self.plan().transition_binding()
+
+
+def worker_stop_transaction_id(authority: AuthorityRef, job_id: str) -> str:
+    """Retain at most one final outcome for one stable job, across producer restarts."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(["mycelial-worker-stop-v1", authority.model_dump(), job_id]).decode(
+                "utf-8"
+            ),
+        )
+    )
+
+
+def worker_stop_entities(plan: WorkerStopPlan) -> list[EntityRef]:
+    """Bind release of aggregate capacity to the exact task and original job."""
+    return [
+        EntityRef(family="work_capacity", id=plan.providerAgentId),
+        EntityRef(family="work_tasks", id=plan.taskRef.taskId),
+        EntityRef(family="worker_jobs", id=plan.jobId),
+    ]
+
+
+def validate_worker_stop_parent(
+    plan: WorkerStopPlan,
+    initial: WorkerLaunchClaimedCapsule,
+    previous: WorkerSessionReplacedCapsule | None,
+    initial_hash: str,
+    head_hash: str,
+) -> None:
+    """Require the original launch and the latest committed channel generation."""
+    if (
+        (
+            plan.providerAgentId,
+            plan.taskRef,
+            plan.jobId,
+            plan.attemptId,
+            plan.resultId,
+            plan.supervisorId,
+            plan.coordinatorGeneration,
+            plan.jobCreatedAt,
+            plan.expiresAt,
+        )
+        != (
+            initial.providerAgentId,
+            initial.taskRef,
+            initial.jobId,
+            initial.attemptId,
+            initial.resultId,
+            initial.supervisorId,
+            initial.coordinatorGeneration,
+            initial.createdAt,
+            initial.completeBy,
+        )
+        or plan.initialLaunchRecordHash != initial_hash
+        or plan.previousRecordHash != head_hash
+        or plan.generation != (previous.afterGeneration if previous else 1)
+        or plan.sessionId != (previous.nextSessionId if previous else initial.sessionId)
+        or plan.sessionIssuedAt != (previous.replacedAt if previous else initial.createdAt)
+        or plan.beforeSessionSha256
+        != (previous.afterSessionSha256 if previous else initial.initialSessionSha256)
+    ):
+        raise ValueError("journal_invalid_worker_stop_parent")
+
+
 TransitionCapsule = (
     FenceCapsule
     | IdentityRevokedCapsule
@@ -1932,12 +2082,14 @@ TransitionCapsule = (
     | AllocationObservedCapsule
     | AllocationTaskReconciledCapsule
     | WorkerSessionReplacedCapsule
+    | WorkerStoppedCapsule
     | WorkerLaunchClaimedCapsule
     | TaskAcceptedCapsule
     | ApprovedTaskAcceptedCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
+    "worker_stopped": ("session", "worker_jobs"),
     "worker_session_replaced": ("session", "worker_jobs"),
     "worker_launch_claimed": ("session", "worker_jobs"),
     "task_accepted": ("child", "work_tasks"),
@@ -2551,6 +2703,7 @@ CAPSULE_TYPES = (
     AllocationObservedCapsule,
     AllocationTaskReconciledCapsule,
     WorkerSessionReplacedCapsule,
+    WorkerStoppedCapsule,
     WorkerLaunchClaimedCapsule,
     TaskAcceptedCapsule,
     ApprovedTaskAcceptedCapsule,
@@ -2611,6 +2764,28 @@ class AllocationTaskIntent(JournalModel):
             ]
         ):
             raise ValueError("journal_invalid_allocation_task_intent")
+        return self
+
+
+class WorkerStopIntent(JournalModel):
+    """Retain a closed supervisor stop plan before its task/capacity mutation."""
+
+    kind: Literal["worker_stop_planned"] = "worker_stop_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting", "child", "session"]] = Field(min_length=3, max_length=3)
+    entities: list[EntityRef] = Field(min_length=3, max_length=3)
+    stopping: WorkerStopPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact stop and its three ordered scope/entity bindings."""
+        if (
+            self.bindingSha256 != self.stopping.transition_binding()
+            or self.scopes != ["accounting", "child", "session"]
+            or self.entities != worker_stop_entities(self.stopping)
+        ):
+            raise ValueError("journal_invalid_worker_stop_intent")
         return self
 
 
@@ -2718,6 +2893,7 @@ class JournalRecord(JournalModel):
         | AllocationObservationIntent
         | AllocationTaskIntent
         | WorkerSessionReplacementIntent
+        | WorkerStopIntent
         | WorkerLaunchIntent
         | TaskAcceptanceIntent
     )
@@ -2758,6 +2934,7 @@ class JournalRecord(JournalModel):
                     AllocationObservationIntent,
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
+                    WorkerStopIntent,
                     WorkerLaunchIntent,
                     TaskAcceptanceIntent,
                 ),
@@ -2816,6 +2993,14 @@ class JournalRecord(JournalModel):
                 != allocation_task_transaction_id(self.authorityRef, self.data.reconciliation)
             ):
                 raise ValueError("journal_invalid_allocation_task_transaction")
+        elif self.phase == "intent" and isinstance(self.data, WorkerStopIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.stopping.providerAgentId
+                or self.transactionId
+                != worker_stop_transaction_id(self.authorityRef, self.data.stopping.jobId)
+            ):
+                raise ValueError("journal_invalid_worker_stop_transaction")
         elif self.phase == "intent" and isinstance(self.data, WorkerSessionReplacementIntent):
             if (
                 self.authorityRef.kind != "agent"
@@ -2844,6 +3029,14 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
+            if isinstance(self.data, WorkerStoppedCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities != worker_stop_entities(self.data.plan())
+                or self.transactionId
+                != worker_stop_transaction_id(self.authorityRef, self.data.jobId)
+            ):
+                raise ValueError("journal_invalid_worker_stop_transaction")
             if isinstance(self.data, WorkerSessionReplacedCapsule) and (
                 self.authorityRef.kind != "agent"
                 or self.authorityRef.id != self.data.providerAgentId
@@ -2925,6 +3118,8 @@ class JournalRecord(JournalModel):
                     if isinstance(self.data, WorkerLaunchClaimedCapsule)
                     else task_acceptance_scopes(self.data.plan())
                     if isinstance(self.data, TaskAcceptedCapsules)
+                    else ["accounting", "child", "session"]
+                    if isinstance(self.data, WorkerStoppedCapsule)
                     else [scope]
                 )
                 or not self.entities
@@ -2939,6 +3134,7 @@ class JournalRecord(JournalModel):
                             AllocationTaskReconciledCapsule,
                             ApprovedTaskAcceptedCapsule,
                             WorkerLaunchClaimedCapsule,
+                            WorkerStoppedCapsule,
                         ),
                     )
                     and any(entity.family != family for entity in self.entities)
@@ -3662,6 +3858,7 @@ class RpcRequest(JournalModel):
         | TaskAcceptanceIntent
         | WorkerLaunchIntent
         | WorkerSessionReplacementIntent
+        | WorkerStopIntent
         | None
     ) = None
     receipt: AppendReceipt | None = None
@@ -4427,6 +4624,18 @@ class JournalClient:
             )
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_worker_stop(self, request: WorkerStopIntent) -> AppendReceipt:
+        """Retain the exact supervisor stop outside its source SQL transaction."""
+        request = WorkerStopIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, AppendReceipt) or (
+            result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
+            or result.phase != "intent"
+        ):
+            raise ServiceFault("journal_invalid_response")
         return result
 
     def reserve_worker_session_replacement(

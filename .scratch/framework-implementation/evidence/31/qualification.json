@@ -2599,5 +2599,407 @@
         "sourceDatabaseVolumeDestroyed": true
       }
     }
+  },
+  "workerStopCapture": {
+    "baseline": "fb881a8",
+    "schemaRevision": "0054_recovery_worker_stop",
+    "tableSetVersion": "control-v54",
+    "status": "Bounded first-finish capture, corrected owner-command response barrier, normal/source-exit cases, affected legacy compatibility and schema54 disk loss pass; no full-ticket or complete-scope readiness",
+    "scope": "First capability WorkerStore.finish observation, channel revocation, task outcome and one running/return capacity release; no whole recovery scope",
+    "acceptanceIds": [
+      "A01",
+      "A52",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "finalImage": "sha256:3132245e48896f6f840b099a4513fff46a3dbb197e7a5d6ff07b3c4914d2cc69",
+    "firstGreenImage": "sha256:ef4355662e140db04eeda086befa998262a1499ee49edbb9e4ddaf7c987f4c08",
+    "environment": {
+      "vm": "mycelial-qualification",
+      "vcpus": 4,
+      "memoryGiB": 6,
+      "diskGiB": 32,
+      "MYCELIAL_SERVICE_IMAGE": "mycelial-backup-compat:local",
+      "MYCELIAL_RECOVERY_WORKER_STOP_INTEGRATION": "1",
+      "sourceUid": 10001,
+      "custodianUid": 10002,
+      "registeredProducerScopes": [
+        "accounting",
+        "child",
+        "fencing",
+        "session"
+      ],
+      "stopScopes": [
+        "accounting",
+        "child",
+        "session"
+      ],
+      "requestAcceptSeconds": 60,
+      "requestCompleteSeconds": 150,
+      "faultPauseSeconds": 45,
+      "seams": "Existing public work/owner-worker SDKs plus real installed supervisor and JournalClient fault harness; actual TLS/PostgreSQL, no fabricated outcome/authority/session/receipt",
+      "profile": "Local trusted_process compatibility, 768MiB/2CPU/64MiB tmpfs shared source/supervisor/worker fixture; not production separate sandbox/cgroups or OIDC qualification"
+    },
+    "installation": [
+      "COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/31-worker-stop-first-green.tar.gz --exclude='._*' src tests tools pyproject.toml uv.lock docs/contracts",
+      "limactl copy /tmp/31-worker-stop-first-green.tar.gz mycelial-qualification:/tmp/31-worker-stop-first-green.tar.gz",
+      "cd ~/mycelial-qualification/src/retention && tar -xzf /tmp/31-worker-stop-first-green.tar.gz",
+      "source ~/mycelial-qualification/toolchain-env.sh",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "The same archive/install/build commands were repeated with 31-worker-stop-boundary.tar.gz and 31-worker-stop-command-green.tar.gz as their source stages.",
+      "Final source-loss tests and transparent fault marker reader were copied afterward; runtime image remained unchanged."
+    ],
+    "reviews": {
+      "Standards": {
+        "actionable": 0,
+        "method": "Fresh-context read-only source review, owner-command correction re-review and actual final source-loss tracer read; no actionable issue. Independent reviewers ran no tests/services.",
+        "note": "Nonblocking signed-after-state hardening suggestion is not a demonstrated source/restore bypass: source relays excluded from restored authority; immutable live progress and independent full signed prefix verification remain in place."
+      },
+      "Spec": {
+        "initialP2": "Owner cancellation command could return completed TaskView before stop terminal publication",
+        "reproduced": "Real HTTPS owner command under real terminal pause returned TaskView; expected denial absent",
+        "correction": "Commit safety CommandLedger mutation first; separately check launch/stop publication before returning, including cached exact command retries",
+        "remainingActionable": 0,
+        "method": "Fresh-context read-only initial review, owner-command correction re-review and actual final source-loss tracer read; no remaining actionable issue. Independent reviewers ran no tests/services."
+      }
+    },
+    "cacheRecovery": {
+      "failure": "Fixture setup hit enforced PostgreSQL disk pressure80, not a behavioral failure",
+      "script": "prune-worker-stop-cache.py",
+      "log": "31-worker-stop-cache-prune.log",
+      "command": "limactl shell mycelial-qualification bash -lc \"python3 /tmp/prune-worker-stop-cache.py > /tmp/31-worker-stop-cache-prune.log\"",
+      "action": "Removed only eight explicit reclaimable, unshared, unused framework pip build-cache layers created2026-11-13 and last used2\u20133days ago; no images, containers, volumes or fixture data removed",
+      "rootBeforePercent": 79,
+      "rootAfterPercent": 75
+    },
+    "remaining": [
+      "Other stopping/revocation/return-pending families, checkpoint continuation and other roles/generations",
+      "Broader source capture, complete scopes, fenced baseline/latest-state replay and positive live reconciled restored work",
+      "Whole-ticket review/qualification and PR to develop; do not merge or start32"
+    ],
+    "skippedChecks": [
+      "Native integration tests are explicitly skipped unless opted in and Linux; only selected installed Linux component cohorts run here",
+      "No separate stop-reservation outage, failed/not-started output variant or populated-v53 upgrade cohort in this slice",
+      "No complete source scope, production OIDC, reference-host sandbox/workload/release qualification or full-work recovery bound"
+    ],
+    "red": {
+      "junit": "31-worker-stop-red.xml",
+      "rawGzip": "31-worker-stop-red.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_STOP_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_stop_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-stop-red.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 150.779,
+      "rawSha256": "98c31110c12161aaf4f41e795d45fff601137b6180678c672d618de6e11dc8ca",
+      "cases": [
+        {
+          "name": "test_worker_completion_retains_stop_and_capacity_release_before_acknowledgement[work_environment0]",
+          "seconds": 149.285
+        }
+      ],
+      "log": "31-worker-stop-red.log"
+    },
+    "firstGreen": {
+      "junit": "31-worker-stop-first-green.xml",
+      "rawGzip": "31-worker-stop-first-green.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_STOP_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_stop_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-stop-first-green.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 157.251,
+      "rawSha256": "c8ddea65897ef2f70f8fd229824a0c9bdcc8706949dd4c53539d491cc00071ee",
+      "cases": [
+        {
+          "name": "test_worker_completion_retains_stop_and_capacity_release_before_acknowledgement[work_environment0]",
+          "seconds": 155.698
+        }
+      ],
+      "log": "31-worker-stop-first-green.log"
+    },
+    "initialBarrier": {
+      "junit": "31-worker-stop-boundary.xml",
+      "rawGzip": "31-worker-stop-boundary.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_STOP_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_stop_postgres.py::test_pending_stop_publication_blocks_completion_and_capacity_reuse -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-stop-boundary.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 163.827,
+      "rawSha256": "3d1873a10e573e617674d00b2b9073024e662c75c9fa8f4124a3756f72fcdb2d",
+      "cases": [
+        {
+          "name": "test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0]",
+          "seconds": 162.357
+        }
+      ],
+      "log": "31-worker-stop-boundary.log"
+    },
+    "ownerCommandRed": {
+      "junit": "31-worker-stop-command-red.xml",
+      "rawGzip": "31-worker-stop-command-red.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_STOP_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_stop_postgres.py::test_pending_stop_publication_blocks_completion_and_capacity_reuse -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-stop-command-red.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 131.173,
+      "rawSha256": "1c879045314f6d0c8367553f096adfe7381b676d4637082612737130b3f4ca7c",
+      "cases": [
+        {
+          "name": "test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0]",
+          "seconds": 129.83
+        }
+      ],
+      "log": "31-worker-stop-command-red.log"
+    },
+    "commandSetupFailure": {
+      "junit": "31-worker-stop-command-setup-failure.xml",
+      "rawGzip": "31-worker-stop-command-setup-failure.xml.raw.gz",
+      "command": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_STOP_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_worker_stop_postgres.py::test_pending_stop_publication_blocks_completion_and_capacity_reuse -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-stop-command-green.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 1,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 56.327,
+      "rawSha256": "68dfc5c660d80ff755b5f1007b6c03ae5688f9809fe97801756c7388001cc74b",
+      "cases": [
+        {
+          "name": "test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0]",
+          "seconds": 54.859
+        }
+      ],
+      "log": "31-worker-stop-command-setup-failure.log",
+      "reason": "Setup only: fixture_postgres_disk_pressure_80; test behavior not reached."
+    },
+    "commandMarkerFailure": {
+      "junit": "31-worker-stop-command-marker-failure.xml",
+      "rawGzip": "31-worker-stop-command-marker-failure.xml.raw.gz",
+      "command": "bash /tmp/run-worker-stop-linux.sh",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 127.322,
+      "rawSha256": "d66ecb26da4c232ac0a06be5c8190498fa46f3e142c0d9781a7cabfe50833db4",
+      "cases": [
+        {
+          "name": "test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0]",
+          "seconds": 125.949
+        }
+      ],
+      "log": "31-worker-stop-command-marker-failure.log",
+      "reason": "Fault harness required exactly one marker; legitimate concurrent publication callers can emit identical stop markers. Corrected reader permits bounded repeated identical evidence and still rejects conflicting markers. Later selected cases were not run because -x."
+    },
+    "native": {
+      "junit": "31-worker-stop-native.xml",
+      "rawGzip": "31-worker-stop-native.xml.raw.gz",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-worker-stop-native.xml",
+      "tests": 818,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 579,
+      "passed": 239,
+      "suiteSeconds": 198.125,
+      "rawSha256": "fbc9779603d75a6a453b464583231e28521fd16e569b9f545af332828e2247c6",
+      "log": "31-worker-stop-native.log",
+      "note": "Full native runtime-candidate suite; two Linux source-exit cases were added after collection. Final four-case native collection is separately retained (all explicit Linux opt-in skips); actual Linux execution supplies behavioral evidence."
+    },
+    "nativeFinalCaseCollection": {
+      "junit": "31-worker-stop-native-collection.xml",
+      "rawGzip": "31-worker-stop-native-collection.xml.raw.gz",
+      "command": ".venv/bin/python -m pytest tests/integration/test_recovery_worker_stop_postgres.py --tb=short --no-showlocals --junitxml=/tmp/31-worker-stop-native-collection.xml",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 4,
+      "passed": 0,
+      "suiteSeconds": 2.162,
+      "rawSha256": "fd4229295494d2c2a96e65e0558335bb2fa551d5c8f15e73486fcc210e550209",
+      "cases": [
+        {
+          "name": "test_worker_completion_retains_stop_and_capacity_release_before_acknowledgement[work_environment0]",
+          "seconds": 0.0
+        },
+        {
+          "name": "test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0]",
+          "seconds": 0.0
+        },
+        {
+          "name": "test_source_loss_republishes_original_stop_without_reexecution_or_double_release[work_environment0-before_terminal]",
+          "seconds": 0.0
+        },
+        {
+          "name": "test_source_loss_republishes_original_stop_without_reexecution_or_double_release[work_environment0-after_terminal]",
+          "seconds": 0.0
+        }
+      ],
+      "log": "31-worker-stop-native-collection.log"
+    },
+    "catalogInitialOldPackage": {
+      "junit": "31-worker-stop-catalog.xml",
+      "rawGzip": "31-worker-stop-catalog.xml.raw.gz",
+      "command": ".venv/bin/python -m pytest tests/test_restore_catalog_compatibility.py -v --tb=short --no-showlocals --junitxml=/tmp/31-worker-stop-catalog.xml",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 1.966,
+      "rawSha256": "51f8525c34a1c0b4befd8e807faa7a75247b32aa1106cdfeb6d24ae3fea325f7",
+      "cases": [
+        {
+          "name": "test_restore_reader_accepts_only_explicitly_paired_catalogues",
+          "seconds": 0.011
+        }
+      ],
+      "log": "31-worker-stop-catalog.log",
+      "reason": "Native invocation used stale installed schema53 package before required uv reinstall; current-package catalogue and later native suite pass."
+    },
+    "catalogGreen": {
+      "junit": "31-worker-stop-catalog-green.xml",
+      "rawGzip": "31-worker-stop-catalog-green.xml.raw.gz",
+      "command": ".venv/bin/python -m pytest tests/test_restore_catalog_compatibility.py -v --tb=short --no-showlocals --junitxml=/tmp/31-worker-stop-catalog-green.xml",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 2.542,
+      "rawSha256": "0b25f658cf0d7aeff0a03dbae272497999e335e6a4f4ac92484570f20c4272ed",
+      "cases": [
+        {
+          "name": "test_restore_reader_accepts_only_explicitly_paired_catalogues",
+          "seconds": 0.012
+        }
+      ],
+      "log": "31-worker-stop-catalog-green.log"
+    },
+    "staticChecks": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 398,
+      "imports": "passed",
+      "contracts": "passed",
+      "frozenLock": "passed",
+      "commands": [
+        ".venv/bin/ruff check src tests tools",
+        ".venv/bin/ruff format --check src tests tools",
+        ".venv/bin/mypy",
+        ".venv/bin/python tools/check_imports.py",
+        ".venv/bin/python docs/contracts/v1/verify_spec.py",
+        "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+      ]
+    },
+    "correctedBarrier": {
+      "junit": "31-worker-stop-command-green-retry.xml",
+      "rawGzip": "31-worker-stop-command-green-retry.xml.raw.gz",
+      "command": "bash /tmp/run-worker-stop-linux.sh",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 157.745,
+      "rawSha256": "ed0bcf0d9490e97ab28553dadcd25dc990e2ff3fa34d5f12d1ff3947ff1d7e07",
+      "cases": [
+        {
+          "name": "test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0]",
+          "seconds": 155.811
+        }
+      ],
+      "log": "31-worker-stop-command-green-retry.log"
+    },
+    "sourceLoss": {
+      "junit": "31-worker-stop-source-loss.xml",
+      "rawGzip": "31-worker-stop-source-loss.xml.raw.gz",
+      "command": "bash /tmp/run-worker-stop-linux.sh",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "suiteSeconds": 446.503,
+      "rawSha256": "76315cf6f76dbe9bdba29dc2cbc368e1140f190d4096376720d3ed41aef349e0",
+      "cases": [
+        {
+          "name": "test_worker_completion_retains_stop_and_capacity_release_before_acknowledgement[work_environment0]",
+          "seconds": 144.13
+        },
+        {
+          "name": "test_source_loss_republishes_original_stop_without_reexecution_or_double_release[work_environment0-before_terminal]",
+          "seconds": 155.082
+        },
+        {
+          "name": "test_source_loss_republishes_original_stop_without_reexecution_or_double_release[work_environment0-after_terminal]",
+          "seconds": 145.893
+        }
+      ],
+      "log": "31-worker-stop-source-loss.log"
+    },
+    "compatibility": {
+      "junit": "31-worker-stop-compatibility.xml",
+      "rawGzip": "31-worker-stop-compatibility.xml.raw.gz",
+      "command": "bash /tmp/run-worker-stop-linux.sh",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "suiteSeconds": 320.121,
+      "rawSha256": "9e8c4f4361f338b09092dcde863301ebb4be2f13303fc582faac2261bd6399d9",
+      "cases": [
+        {
+          "name": "test_activated_worker_completes_and_owner_result_survives_restart[echo-60]",
+          "seconds": 138.377
+        },
+        {
+          "name": "test_owner_pending_cancel_is_revision_bound_and_never_reopens[60]",
+          "seconds": 120.003
+        },
+        {
+          "name": "test_running_cancel_and_late_completion_cannot_override_stop[60]",
+          "seconds": 60.287
+        }
+      ],
+      "log": "31-worker-stop-compatibility.log"
+    },
+    "diskLoss": {
+      "junit": "31-worker-stop-disk-loss.xml",
+      "rawGzip": "31-worker-stop-disk-loss.xml.raw.gz",
+      "command": "bash /tmp/run-worker-stop-linux.sh",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 21.788,
+      "rawSha256": "f3458482d9dc21b06554ae91e52d7ec53e1798a308cd651f9aa740c609eb8ecb",
+      "cases": [
+        {
+          "name": "test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage",
+          "seconds": 20.586
+        }
+      ],
+      "log": "31-worker-stop-disk-loss.log",
+      "measurements": {
+        "controlRpoSeconds": 2.021958,
+        "freshWorkEnabled": false,
+        "independentIntentSurvived": true,
+        "readOnlyRtoSeconds": 12.631605,
+        "referenceHostQualified": false,
+        "scope": "local-linux-component-only",
+        "sourceDatabaseVolumeDestroyed": true
+      }
+    }
   }
 }

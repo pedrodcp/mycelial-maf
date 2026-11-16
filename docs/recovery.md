@@ -423,5 +423,27 @@ generation. Source use verifies the full bounded receipt history plus the curren
 source and latest observed hashes. An older pending or malformed row cannot be
 hidden behind a later valid generation. Historical publication can follow actual
 source loss/session revocation without reissuing credentials or running a process.
-Schema53 excludes these progress rows from restored authority. Stop/outcome and
-other session transitions, complete evidence and restored fresh work remain pending.
+Schema53 excludes these progress rows from restored authority. The separate
+bounded completion family below does not complete session coverage.
+
+Installed capability-worker completion now reserves its genuine supervisor stop
+observation independently before changing task outcome or releasing running and
+return capacity. The plan binds the original launch, latest committed channel,
+exact source job/session/task metadata and actual process outcome. The owning SQL
+transaction repeats that CAS and atomically revokes the channel, records the stop,
+saves permitted result content and retains an immutable publication relay with
+the capacity release. Custody receives safe identities and digests, never output
+bytes, channel credentials or private outcome reasons.
+
+Completion reads and aggregate capacity reuse require authenticated publication.
+Owner cancellation remains a safety operation: its command transaction commits
+before its returned TaskView passes the same publication barrier. Exact command
+retries also pass that barrier. Historical publication after source loss neither
+runs the worker nor releases capacity again. A reservation/CAS failure retains
+uncertainty and the original hold; stopping evidence never proves an external
+business effect absent. Schema54 excludes stop progress from restored authority.
+
+Other stopping/revocation paths, return-to-pending, checkpoint continuation and
+other roles/generations still need their own capture. Full source coverage,
+fenced baseline/latest-state replay and live reconciled restored work remain
+pending. These component records do not enable fresh work after restore.

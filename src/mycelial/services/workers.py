@@ -30,6 +30,7 @@ from mycelial.services.broker import BrokerContext, ProtectedBroker
 from mycelial.services.contracts import validate_record
 from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
+from mycelial.services.recovery_journal import WorkerCapacity
 from mycelial.services.recovery_work import require_work_profile
 from mycelial.services.recovery_worker_launch import (
     LaunchProposal,
@@ -49,6 +50,16 @@ from mycelial.services.recovery_worker_session import (
     publish_replacements,
     reserve_replacement,
     retain_replacement,
+)
+from mycelial.services.recovery_worker_stop import (
+    PreparedStop,
+    StopProposal,
+    propose_stop,
+    publish_pending_stop,
+    publish_stop,
+    require_capacity_publication,
+    reserve_stop,
+    retain_stop,
 )
 from mycelial.services.registered_bindings import require_journal
 from mycelial.services.retention_ledger import RetentionLedger
@@ -338,6 +349,7 @@ class WorkerStore:
                 is not None
             ):
                 raise ServiceFault("job_already_dispatched", 409)
+            require_capacity_publication(self.store, connection)
             capacity = (
                 connection.execute(text("SELECT * FROM control.work_capacity FOR UPDATE"))
                 .mappings()
@@ -735,6 +747,20 @@ class WorkerStore:
             self.interrupted(session.job_id)
 
     def finish(self, session: WorkerSession, outcome: ProcessOutcome, schema: str) -> None:
+        """Retain genuine stopping before acknowledging outcome or permitting capacity reuse."""
+        proposal = self._finish(session, outcome, schema, None)
+        if proposal is not None:
+            prepared = reserve_stop(proposal)
+            self._finish(session, outcome, schema, prepared)
+            publish_stop(self.store, session.job_id)
+
+    def _finish(
+        self,
+        session: WorkerSession,
+        outcome: ProcessOutcome,
+        schema: str,
+        prepared: PreparedStop | None,
+    ) -> StopProposal | None:
         """Persist content and provider/schema outcomes atomically, only after observed exit."""
         encoded = rfc8785.dumps(outcome.output) if outcome.execution == "completed" else None
         if encoded is not None and len(encoded) > OUTPUT_BYTES:
@@ -760,6 +786,16 @@ class WorkerStore:
             ):
                 raise ServiceFault("job_authority_unavailable", 403)
             task, _ = self._task(connection, row["task_id"])
+            proposal = propose_stop(
+                self.store, connection, row, task, outcome, schema, encoded, prepared
+            )
+            if proposal is not None and prepared is None:
+                return proposal
+            before_capacity = (
+                connection.execute(text("SELECT * FROM control.work_capacity WHERE singleton"))
+                .mappings()
+                .one()
+            )
             self.work._advance_task(connection, task)
             now = timestamp(datetime.now(UTC))
             created = datetime.now(UTC)
@@ -839,6 +875,7 @@ class WorkerStore:
                 now,
                 outcome.worker_instance,
                 never_started=outcome.execution == "not_started",
+                observation_id=UUID(prepared.proposal.plan.stopEvidenceId) if prepared else None,
             )
             connection.execute(
                 text(
@@ -846,6 +883,20 @@ class WorkerStore:
                     "return_reserved=return_reserved-1 WHERE singleton"
                 )
             )
+
+            if prepared is not None:
+                retain_stop(
+                    self.store,
+                    connection,
+                    prepared,
+                    task,
+                    WorkerCapacity(
+                        pending=before_capacity["pending"],
+                        running=before_capacity["running"],
+                        returnReserved=before_capacity["return_reserved"],
+                    ),
+                )
+        return None
 
     @staticmethod
     def _revoke(
@@ -856,11 +907,12 @@ class WorkerStore:
         worker_instance: str | None = None,
         *,
         never_started: bool = False,
+        observation_id: UUID | None = None,
     ) -> None:
         job, session = row["job"], row["session"]
         job.update(state=state, updatedAt=now)
         if state == "stopped":
-            observation = uuid4()
+            observation = observation_id or uuid4()
             evidence = dict(
                 observationId=str(observation),
                 agentId=job["agentId"],
@@ -927,6 +979,7 @@ class WorkerStore:
     def poll(self) -> None:
         """Observe readiness and start in durable owner order without waiting for completion."""
         self.interrupted()
+        publish_pending_stop(self.store)
         publish_pending_replacement(self.store)
         publish_pending_launch(self.store)
         self.executions = {future for future in self.executions if not future.done()}

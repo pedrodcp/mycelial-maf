@@ -172,7 +172,7 @@ class TaskCancellation:
             self.request(connection, retained, "owner_cancelled")
             return self.view(connection, retained)
 
-        return CommandLedger(self.store, safety=True).execute(
+        result = CommandLedger(self.store, safety=True).execute(
             identity,
             CommandTarget(
                 "POST",
@@ -185,3 +185,11 @@ class TaskCancellation:
             lock_revision=revision,
             mutate=mutate,
         )
+        # Safety cancellation commits even when historical launch/stop publication
+        # is pending. Its returned TaskView must not acknowledge an unpublished
+        # completion; exact command retries pass the same response barrier.
+        from mycelial.services.recovery_worker_launch import require_launch_publication
+
+        with self.store.pools.control.begin() as connection:
+            require_launch_publication(self.store, connection, task)
+        return result
