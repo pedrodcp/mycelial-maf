@@ -48,6 +48,7 @@ SUPPORTED_CATALOGS = {
     "0046_recovery_approved_action": "control-v46",
     "0047_recovery_action_observe": "control-v47",
     "0048_recovery_membership": "control-v48",
+    "0049_recovery_allocation_task": "control-v49",
 }
 _METADATA_COLUMNS = (
     "body_id",

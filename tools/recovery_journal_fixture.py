@@ -56,7 +56,8 @@ _CLIENT = """
 import json, sys
 from pathlib import Path
 from mycelial.services.recovery_journal import (
-    AppendReceipt, FenceCapsule, IntentRequest, JournalClient, verify_checkpoint,
+    AllocationTaskIntent, AppendReceipt, FenceCapsule, IntentRequest, JournalClient,
+    verify_checkpoint,
 )
 from mycelial.services.settings import ServiceFault
 value = json.loads(sys.stdin.read(1048577))
@@ -66,6 +67,9 @@ try:
         operation = value['operation']
         if operation == 'reserve':
             result = client.reserve_intent(IntentRequest.model_validate(value['request']))
+        elif operation == 'reserve_task':
+            result = client.reserve_task_reconciliation(
+                AllocationTaskIntent.model_validate(value['request']))
         elif operation == 'commit':
             result = client.commit_intent(
                 AppendReceipt.model_validate(value['receipt']),

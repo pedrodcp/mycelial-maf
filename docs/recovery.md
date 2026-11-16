@@ -173,7 +173,8 @@ of negative provider decisions instead queries the configured provider and reche
 the requesting peer and current membership under the source locks after external
 I/O. An absent provider record does not release capacity. Cumulative request usage
 is unchanged by a negative decision; restart retries the same observation.
-Accepted-task lifecycle reconciliation and inherited accounting are still pending.
+Root-side accepted-task lifecycle reconciliation is described below; inherited
+accounting and complete owning capture remain pending.
 
 ## Independently retained broker claims
 
@@ -347,7 +348,18 @@ task observation while that task is open and uncancelled. It verifies the real
 request/task identities and accepted terms through the configured authenticated
 peer, then uses the existing independent observation capture and publication
 barrier. The exact task reference and original acceptance clock survive retries.
-The request unit stays spent and reserved. Changed lifecycle or cancellation
-requires separate captured reconciliation; acceptance never establishes stopping,
-settled external effects or permission to release capacity. This is a root-side
-observation, not capture coverage of the provider's acceptance write.
+The request unit stays spent and reserved. After that acceptance is captured,
+separately typed task reconciliation can close continuation and later release the
+hold. Each transition binds the exact previous independently committed receipt,
+source revision/hash, task identity and authenticated provider safety facts. The
+existing stopping/settlement rule determines release: unknown child stopping or
+external effects retain the hold. Cumulative request usage never decreases.
+Task revisions cannot roll back or change core facts at the same revision; child
+and external-effect observations may advance independently at that revision.
+Independent intent precedes SQL, and authenticated terminal publication precedes
+acknowledgement or slot reuse. Pending or malformed local progress denies reuse.
+These are root-side observations, not capture coverage of provider acceptance,
+worker sessions or the authoritative effect adapter. Legacy/missing prerequisites
+remain unavailable. Schema49 classifies the bounded immutable source relays as
+excluded progress; it does not add them to control archives or declare a complete
+accounting scope.

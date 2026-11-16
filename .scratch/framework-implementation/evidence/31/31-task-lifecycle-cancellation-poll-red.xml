@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="131.038" timestamp="2026-11-16T12:06:12.327073+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accepted_reconciliation_postgres" name="test_live_acceptance_is_independently_retained_without_releasing_held_work[work_environment0]" time="129.631"><failure message="AssertionError: assert 'open' == 'cancelled'&#10;  &#10;  - cancelled&#10;  + open">tests/integration/test_recovery_accepted_reconciliation_postgres.py:230: in test_live_acceptance_is_independently_retained_without_releasing_held_work
+    assert stopping["lifecycle"] == "cancelled"
+E   AssertionError: assert 'open' == 'cancelled'
+E
+E     - cancelled
+E     + open</failure></testcase></testsuite></testsuites>

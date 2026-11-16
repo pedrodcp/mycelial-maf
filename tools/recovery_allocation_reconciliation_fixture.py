@@ -52,7 +52,7 @@ if value.get('interruptAfterTerminal'):
     commit=JournalClient.commit_intent
     def interrupted_commit(client,receipt,capsule):
         result=commit(client,receipt,capsule)
-        if capsule.kind=='allocation_observed':
+        if capsule.kind==value.get('interruptTerminalKind','allocation_observed'):
             print(json.dumps({'interruptedAfterTerminal':True,
                               'allocationId':capsule.allocationId}),flush=True)
             os._exit(8)
@@ -97,6 +97,18 @@ try:
         owner=identity(value['ownerIdentity'])
         goal=UUID(value['goalId'])
         result={'goal':goals.read(owner,goal),'outstanding':allocations.outstanding(owner,goal)}
+    elif value['operation']=='corrupt_task_publication':
+        from sqlalchemy import text
+        # Exercise only the real runtime role's local progress privilege.
+        # No custody segment or signing key is mounted in this source.
+        with pools.ordinary.begin() as connection:
+            changed=connection.execute(text(
+                "UPDATE control.recovery_allocation_tasks SET terminal_receipt="
+                "intent_receipt || jsonb_build_object('phase','commit',"
+                "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+                "WHERE allocation_id=:id AND terminal_receipt IS NULL"),
+                {'id':UUID(value['allocationId'])}).rowcount
+        result={'corrupted':changed==1}
     else:
         raise ValueError('reconciliation_fixture_operation_invalid')
     print(json.dumps(result))

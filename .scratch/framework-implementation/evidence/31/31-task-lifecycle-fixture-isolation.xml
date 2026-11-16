@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="2" time="158.084" timestamp="2026-11-16T12:17:07.027020+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accepted_reconciliation_postgres" name="test_live_acceptance_is_independently_retained_without_releasing_held_work[retry-work_environment0]" time="155.412" /><testcase classname="tests.integration.test_recovery_accepted_reconciliation_postgres" name="test_live_acceptance_is_independently_retained_without_releasing_held_work[unsigned-progress-work_environment0]" time="1.171"><error message="failed on setup with &quot;RuntimeError: fixture_container_command_failed&quot;">tests/integration/test_disclosure_postgres.py:260: in disclosure_environment
+    sessions = peer_runtime(e, allocation_case)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_disclosure_postgres.py:230: in peer_runtime
+    e.fixture.docker("stop", "--time", "1", e.service_container)
+tools/identity_fixture.py:206: in docker
+    raise RuntimeError("fixture_container_command_failed")
+E   RuntimeError: fixture_container_command_failed</error></testcase></testsuite></testsuites>

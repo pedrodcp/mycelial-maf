@@ -67,6 +67,9 @@ def require_observation_publication(
     captured = _observation(connection, allocation)
     if captured is not None:
         _verify_observation(_profile(store, connection).value, captured)
+    from mycelial.services.recovery_allocation_task import require_task_publication
+
+    require_task_publication(store, connection, allocation)
 
 
 def goal_observation_pending(store: ControlStore, connection: Connection, goal: UUID) -> bool:
@@ -102,6 +105,9 @@ def require_goal_observation_publication(
         profile = _profile(store, connection).value
         for row in rows:
             _verify_observation(profile, _parse_observation(row))
+    from mycelial.services.recovery_allocation_task import require_goal_task_publication
+
+    require_goal_task_publication(store, connection, goal)
 
 
 def _hash(record: dict[str, Any]) -> str:
