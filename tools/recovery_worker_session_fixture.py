@@ -17,6 +17,7 @@ WorkerSessionMode = Literal[
     "before_terminal",
     "after_terminal",
     "checkpoint_created",
+    "checkpoint_concurrent",
     "reconcile_stopped",
     "reconcile_lost_reply",
     "reconcile_after_deadline",
@@ -47,6 +48,7 @@ from mycelial.services.delivery import DeliveryStore
 from mycelial.services.disclosure_offers import DisclosureInbox
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.peer_configuration import PeerAuthorityClients
+from mycelial.services import recovery as recovery_module
 from mycelial.services.recovery import CheckpointProfile,ExecutionRecovery
 from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.settings import ServiceFault,load_settings
@@ -56,6 +58,7 @@ from mycelial.services.work_contracts import WorkContracts
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.workers import WorkerStore
 from mycelial.trusted_process import ProcessOutcome
+from sqlalchemy.exc import SQLAlchemyError
 settings=load_settings(Path('/service/service.toml'))
 print('WORKER_SESSION_DRIVER_READY',flush=True)
 pools=DatabasePools(settings.database,'agent')
@@ -80,6 +83,20 @@ mode=sys.argv[2]
 barrier=threading.Barrier(2,timeout=20)
 reserve=JournalClient.reserve_worker_session_replacement
 commit=JournalClient.commit_intent
+reserve_checkpoint=recovery_module.reserve_checkpoint
+checkpoint_reservations=0
+checkpoint_reserved=threading.Event()
+def observed_checkpoint_reserve(proposal):
+    global checkpoint_reservations
+    result=reserve_checkpoint(proposal)
+    checkpoint_reservations+=1
+    if mode=='checkpoint_concurrent':
+        checkpoint_reserved.set()
+        # Close each real custody connection before waiting: the custodian
+        # serves one connection at a time. Neither caller may commit SQL yet.
+        barrier.wait()
+    return result
+recovery_module.reserve_checkpoint=observed_checkpoint_reserve
 reserve_return=JournalClient.reserve_worker_return
 reserve_reconcile=JournalClient.reserve_worker_reconcile_stop
 lost_reconcile_receipt=None
@@ -191,7 +208,7 @@ try:
     heartbeat.start()
     phase='prepare'
     old,handler,job,value=workers.prepare(UUID(sys.argv[1]))
-    if mode=='checkpoint_created':
+    if mode.startswith('checkpoint_'):
         phase='observe_exit'
         observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
         if observed.execution!='completed' or not observed.worker_instance:
@@ -202,11 +219,48 @@ try:
             'type':'object','properties':{'saved':handler.registration['outputSchema']},
             'required':['saved'],'additionalProperties':False,
         })
-        checkpoint=recovery.checkpoint(old,{'saved':observed.output},profile)
+        state={'saved':observed.output}
+        if mode=='checkpoint_concurrent':
+            failures=[]
+            acknowledged=[]
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                pending=[executor.submit(recovery.checkpoint,old,state,profile)]
+                # Respect the single bounded schema-validation helper. Start the
+                # second live call only after the first has reserved custody;
+                # both still overlap before either saves the checkpoint.
+                if not checkpoint_reserved.wait(20):
+                    raise RuntimeError('worker_checkpoint_fixture_first_reservation_missing')
+                pending.append(executor.submit(recovery.checkpoint,old,state,profile))
+                for attempt in pending:
+                    try:
+                        acknowledged.append(attempt.result())
+                    except ServiceFault as error:
+                        failures.append({'errorClass':'ServiceFault','code':error.code,
+                            'httpStatus':error.status})
+                    except SQLAlchemyError as error:
+                        cause=getattr(error,'orig',None)
+                        failures.append({'errorClass':type(cause).__name__
+                            if cause is not None else type(error).__name__})
+                    except Exception as error:
+                        failures.append({'errorClass':type(error).__name__})
+            if failures:
+                print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
+                    'status':'concurrent_failed','phase':phase,'failures':failures,
+                    'checkpointReservations':checkpoint_reservations,
+                }),flush=True)
+                raise SystemExit(9)
+            if acknowledged[0]!=acknowledged[1]:
+                raise RuntimeError('worker_checkpoint_fixture_conflicting_records')
+            checkpoint=acknowledged[0]
+            if recovery.checkpoint(old,state,profile)!=checkpoint:
+                raise RuntimeError('worker_checkpoint_fixture_retry_changed_record')
+        else:
+            acknowledged=[recovery.checkpoint(old,state,profile)]
+            checkpoint=acknowledged[0]
         print('WORKER_SESSION_BOUNDARY '+json.dumps({
             'mode':mode,'phase':'checkpoint_acknowledged','jobId':str(old.job_id),
             'generation':old.generation,'observedExecution':observed.execution,
-            'checkpoint':checkpoint,
+            'checkpoint':checkpoint,'acknowledgements':len(acknowledged),
         }),flush=True)
         deadline=time.monotonic()+45
         while not Path('/tmp/worker-session-release').exists():
@@ -334,6 +388,21 @@ except ServiceFault as error:
             old_status=denied.status
         failure['oldChannelStatus']=old_status
     print('WORKER_SESSION_DRIVER_RESULT '+json.dumps(failure),flush=True)
+except SQLAlchemyError as error:
+    # Report only a bounded diagnostic category, never SQL parameters/state bytes.
+    cause=getattr(error,'orig',None)
+    print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
+        'status':'storage_error','phase':phase,
+        'errorClass':type(cause).__name__ if cause is not None else type(error).__name__,
+    }),flush=True)
+except Exception as error:
+    # The installed test driver exposes only a programming-error category.
+    # Never format the exception: it can contain private state or SQL parameters.
+    print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
+        'status':'driver_error','phase':phase,'errorClass':type(error).__name__,
+        'checkpointReservations':checkpoint_reservations,
+    }),flush=True)
+    raise SystemExit(9)
 finally:
     stopped.set()
     workers.close()
@@ -357,6 +426,7 @@ def session_driver_command(
         "before_terminal",
         "after_terminal",
         "checkpoint_created",
+        "checkpoint_concurrent",
         "reconcile_stopped",
         "reconcile_lost_reply",
         "reconcile_after_deadline",
@@ -389,11 +459,8 @@ def wait_session_driver(
         else "WORKER_SESSION_DRIVER_RESULT "
     )
     while True:
-        matches = [
-            line
-            for line in fixture.docker("logs", container).splitlines()
-            if line.startswith(prefix)
-        ]
+        lines = fixture.docker("logs", container).splitlines()
+        matches = [line for line in lines if line.startswith(prefix)]
         if matches:
             if len(matches) != 1 or len(matches[0].encode()) > 4096:
                 raise RuntimeError("worker_session_fixture_invalid_result")
@@ -403,6 +470,29 @@ def wait_session_driver(
             if not isinstance(value, dict):
                 raise RuntimeError("worker_session_fixture_invalid_result")
             return value
+        if boundary:
+            terminal = [line for line in lines if line.startswith("WORKER_SESSION_DRIVER_RESULT ")]
+            if terminal:
+                if len(terminal) != 1 or len(terminal[0].encode()) > 4096:
+                    raise RuntimeError("worker_session_fixture_invalid_result")
+                result = json.loads(terminal[0].split(" ", 1)[1])
+                if not isinstance(result, dict):
+                    raise RuntimeError("worker_session_fixture_invalid_result")
+                safe = {
+                    key: result.get(key)
+                    for key in (
+                        "status",
+                        "phase",
+                        "code",
+                        "httpStatus",
+                        "errorClass",
+                        "checkpointReservations",
+                        "failures",
+                    )
+                }
+                raise RuntimeError(
+                    "worker_session_fixture_ended:" + json.dumps(safe, sort_keys=True)
+                )
         state = json.loads(fixture.docker("inspect", "--format", "{{json .State}}", container))
         if not state["Running"] or time.monotonic() >= deadline:
             raise RuntimeError("worker_session_fixture_result_missing")

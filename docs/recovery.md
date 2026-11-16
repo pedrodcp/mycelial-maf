@@ -475,6 +475,16 @@ checks. Changed source is denied. Neither retry nor historical publication runs
 code or repeats a capacity release. Schema56 keeps this progress excluded from
 restored execution authority.
 
+Checkpoint creation now reserves a typed plan before saving validated state. The
+plan binds the original launch and current session, handler and validator, input
+and action ledger, current policy, original retention bounds and actual storage
+charge. State bytes stay in the source payload store; independent custody keeps
+only bounded metadata and hashes. The immutable source relay commits with the
+checkpoint, and independent publication must finish before acknowledgement.
+Schema57 excludes the relay from restored authority. This creation record is
+not supervisor stopping evidence and does not authorize checkpoint continuation.
+Fault, source-loss and expiry qualification for this capture remains pending.
+
 Other stopping/revocation paths, checkpoint continuation and
 other roles/generations still need their own capture. Full source coverage,
 fenced baseline/latest-state replay and live reconciled restored work remain

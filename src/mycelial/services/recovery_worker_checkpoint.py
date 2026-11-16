@@ -1,0 +1,483 @@
+"""Capture validated checkpoint control without retaining state bytes in custody.
+
+A checkpoint observation is historical evidence, never permission to resume code.
+Current input/retention, supervisor stopping and action reconciliation stay separate.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import rfc8785
+from sqlalchemy import Connection, text
+
+from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_journal import (
+    AppendReceipt,
+    CheckpointStorage,
+    JournalClient,
+    ReservedWorkerCheckpoint,
+    TransactionState,
+    WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointIntent,
+    WorkerCheckpointPlan,
+    WorkerSessionReplacedCapsule,
+    validate_worker_checkpoint_parent,
+    verify_append_receipt,
+    worker_checkpoint_entities,
+    worker_checkpoint_transaction_id,
+)
+from mycelial.services.recovery_work import (
+    WorkCaptureProfile,
+    require_work_profile,
+    work_capture_profile,
+)
+from mycelial.services.recovery_worker_launch import launch_evidence
+from mycelial.services.recovery_worker_session import verify_session_history
+from mycelial.services.settings import ServiceFault
+from mycelial.services.store import ControlStore, charge
+
+MAX_CHECKPOINTS = 4096
+RELAY_BYTES = 24576
+
+
+def _hash(value: Any) -> str:
+    return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
+
+
+def storage_snapshot(connection: Connection) -> CheckpointStorage:
+    """Read actual storage under the owning storage lock, before or after the charge."""
+    row = connection.execute(
+        text("SELECT control_bytes,payload_bytes FROM control.storage_usage WHERE singleton")
+    ).one()
+    return CheckpointStorage(controlBytes=row[0], payloadBytes=row[1])
+
+
+@dataclass(frozen=True)
+class CheckpointSnapshot:
+    """Carry the validated metadata and original inherited bounds, never state bytes."""
+
+    record: dict[str, Any]
+    input_sha256: str
+    ledger_sha256: str
+    handler_sha256: str
+    inherited_limits_sha256: str
+    delete_by: datetime
+    source_ids: tuple[UUID, ...]
+    state_bytes: int
+
+
+@dataclass(frozen=True)
+class CheckpointProposal:
+    """Keep exact source CAS and proposed original identity through custody I/O."""
+
+    profile: WorkCaptureProfile
+    plan: WorkerCheckpointPlan
+
+
+@dataclass(frozen=True)
+class PreparedCheckpoint:
+    """Retain the first authentic checkpoint plan and independent reservation."""
+
+    proposal: CheckpointProposal
+    intent: AppendReceipt
+
+
+def propose_checkpoint(
+    store: ControlStore,
+    connection: Connection,
+    row: Any,
+    task: dict[str, Any],
+    snapshot: CheckpointSnapshot,
+    prepared: PreparedCheckpoint | None,
+) -> CheckpointProposal | None:
+    """Repeat live-source facts while preserving the independently selected first clocks."""
+    if not require_work_profile(store, connection):
+        if prepared is not None:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return None
+    profile = work_capture_profile(store, connection)
+    initial, initial_hash = launch_evidence(store, connection, row["task_id"])
+    head, previous = verify_session_history(profile, connection, initial, initial_hash, row)
+    if head is None:
+        raise ServiceFault("journal_capture_pending")
+    policy, _ = PolicyStore(store).current(connection, "policy")
+    retention_revision = connection.execute(
+        text("SELECT revision FROM control.retention_policy WHERE singleton")
+    ).scalar_one()
+    record = snapshot.record
+    try:
+        plan = WorkerCheckpointPlan.model_validate(
+            dict(
+                providerAgentId=store.settings.instance_id,
+                taskRef=record["taskRef"],
+                operationId=record["operationId"],
+                jobId=record["jobId"],
+                attemptId=row["job"]["attemptId"],
+                resultId=str(row["result_id"]),
+                sessionId=row["session"]["sessionId"],
+                generation=row["job"]["generation"],
+                supervisorId=str(row["holder"]),
+                coordinatorGeneration=row["coordinator_generation"],
+                initialLaunchRecordHash=initial_hash,
+                previousRecordHash=head,
+                beforeJobSha256=_hash(row["job"]),
+                beforeSessionSha256=_hash(row["session"]),
+                beforeTaskRevision=task["record"]["revision"],
+                beforeTaskSha256=_hash(task["record"]),
+                jobCreatedAt=row["job"]["createdAt"],
+                sessionIssuedAt=row["session"]["issuedAt"],
+                expiresAt=row["session"]["expiresAt"],
+                taskCompleteBy=task["record"]["acceptedTerms"]["completeBy"],
+                checkpointId=record["checkpointId"],
+                handlerRef=record["handlerRef"],
+                handlerSha256=snapshot.handler_sha256,
+                validatorRef=record["validatorRef"],
+                stateSha256=record["stateSha256"],
+                stateBytes=snapshot.state_bytes,
+                inputSha256=snapshot.input_sha256,
+                ledgerSha256=snapshot.ledger_sha256,
+                actionReceiptRefs=record["actionReceiptRefs"],
+                sourceIds=[str(value) for value in snapshot.source_ids],
+                createdAt=record["createdAt"],
+                deleteBy=snapshot.delete_by.isoformat(),
+                inputDeleteBy=task["input_delete_by"].isoformat(),
+                policyActivationId=policy["activationId"],
+                policyRevision=policy["revision"],
+                policySha256=policy["definitionRef"]["sha256"],
+                retentionPolicyRevision=retention_revision,
+                inheritedLimitsSha256=snapshot.inherited_limits_sha256,
+            )
+        )
+        validate_worker_checkpoint_parent(plan, initial, previous, initial_hash, head)
+    except ValueError, TypeError, KeyError:
+        raise ServiceFault("checkpoint_evidence_conflict", 409) from None
+    if prepared is not None and (
+        profile.sha256 != prepared.proposal.profile.sha256 or plan != prepared.proposal.plan
+    ):
+        raise ServiceFault("checkpoint_plan_stale", 409)
+    return CheckpointProposal(profile, plan)
+
+
+def reserve_checkpoint(proposal: CheckpointProposal) -> PreparedCheckpoint:
+    """Recover first saved-state identity and bounds without holding SQL locks."""
+    profile, plan = proposal.profile, proposal.plan
+    with JournalClient(profile.path) as client:
+        retained = client.reserve_worker_checkpoint(
+            WorkerCheckpointIntent(
+                transactionId=worker_checkpoint_transaction_id(profile.value.authorityRef, plan),
+                bindingSha256=plan.transition_binding(),
+                requestBindingSha256=plan.stable_binding(),
+                scopes=["accounting", "deletion", "session"],
+                entities=worker_checkpoint_entities(plan),
+                checkpoint=plan,
+            )
+        )
+    verify_append_receipt(profile.value, retained.intentReceipt)
+    return PreparedCheckpoint(
+        CheckpointProposal(profile, retained.checkpoint), retained.intentReceipt
+    )
+
+
+@dataclass(frozen=True)
+class _Relay:
+    cap: WorkerCheckpointCreatedCapsule
+    intent: AppendReceipt
+    terminal: AppendReceipt | None
+
+
+def _relay(
+    connection: Connection, *, checkpoint: UUID | None = None, transaction: str | None = None
+) -> _Relay | None:
+    if (checkpoint is None) == (transaction is None):
+        raise ValueError("checkpoint_relay_selector_required")
+    query = (
+        text("SELECT * FROM control.recovery_worker_checkpoints WHERE checkpoint_id=:value")
+        if checkpoint is not None
+        else text("SELECT * FROM control.recovery_worker_checkpoints WHERE transaction_id=:value")
+    )
+    row = (
+        connection.execute(
+            query,
+            {"value": checkpoint if checkpoint is not None else UUID(transaction or "")},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        return None
+    try:
+        cap = WorkerCheckpointCreatedCapsule.model_validate(row["capsule"])
+        intent = AppendReceipt.model_validate(row["intent_receipt"])
+        if (cap.checkpointId, cap.jobId, cap.taskRef.taskId, intent.transactionId) != (
+            str(row["checkpoint_id"]),
+            str(row["job_id"]),
+            str(row["task_id"]),
+            str(row["transaction_id"]),
+        ):
+            raise ValueError("invalid_checkpoint_relay_key")
+        return _Relay(
+            cap,
+            intent,
+            AppendReceipt.model_validate(row["terminal_receipt"])
+            if row["terminal_receipt"]
+            else None,
+        )
+    except ValueError, TypeError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+
+
+def _verify(profile: WorkCaptureProfile, relay: _Relay, *, pending: bool = False) -> None:
+    try:
+        ReservedWorkerCheckpoint(intentReceipt=relay.intent, checkpoint=relay.cap.plan())
+        TransactionState(
+            state="committed" if relay.terminal else "pending",
+            intentReceipt=relay.intent,
+            terminalReceipt=relay.terminal,
+        )
+        if relay.cap.intentHash != relay.intent.recordHash:
+            raise ValueError("invalid_checkpoint_intent_hash")
+    except ValueError, TypeError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+    verify_append_receipt(profile.value, relay.intent)
+    if relay.terminal is not None:
+        verify_append_receipt(profile.value, relay.terminal)
+    elif not pending:
+        raise ServiceFault("journal_capture_pending")
+
+
+def _record(plan: WorkerCheckpointPlan) -> dict[str, Any]:
+    return dict(
+        checkpointId=plan.checkpointId,
+        agentId=plan.providerAgentId,
+        jobId=plan.jobId,
+        taskRef=plan.taskRef.model_dump(),
+        operationId=plan.operationId,
+        handlerRef=plan.handlerRef.model_dump(),
+        stateRef={"ownerAgentId": plan.providerAgentId, "artifactId": plan.checkpointId},
+        stateSha256=plan.stateSha256,
+        createdAt=plan.createdAt,
+        validation="validated",
+        validatorRef=plan.validatorRef.model_dump(),
+        actionReceiptRefs=[value.model_dump() for value in plan.actionReceiptRefs],
+    )
+
+
+def _source(
+    store: ControlStore,
+    profile: WorkCaptureProfile,
+    connection: Connection,
+    cap: WorkerCheckpointCreatedCapsule,
+    *,
+    require_payload: bool = False,
+) -> dict[str, Any]:
+    """Authenticate historical creation after required deletion or channel revocation."""
+    checkpoint = (
+        connection.execute(
+            text(
+                "SELECT c.*,p.content FROM control.worker_checkpoints c "
+                "LEFT JOIN payload.worker_checkpoints p USING(checkpoint_id) "
+                "WHERE c.checkpoint_id=:id"
+            ),
+            {"id": UUID(cap.checkpointId)},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    row = (
+        connection.execute(
+            text(
+                "SELECT j.*,t.record AS task_record FROM control.worker_jobs j "
+                "JOIN control.work_tasks t USING(task_id) WHERE j.job_id=:job"
+            ),
+            {"job": UUID(cap.jobId)},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if checkpoint is None or row is None:
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    initial, initial_hash = launch_evidence(store, connection, UUID(cap.taskRef.taskId))
+    verify_session_history(profile, connection, initial, initial_hash, row)
+    previous, head = None, initial_hash
+    if cap.generation > 1:
+        parent = (
+            connection.execute(
+                text(
+                    "SELECT capsule,terminal_receipt FROM control.recovery_worker_sessions "
+                    "WHERE job_id=:job AND before_generation=:generation"
+                ),
+                {"job": UUID(cap.jobId), "generation": cap.generation - 1},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if parent is None or parent["terminal_receipt"] is None:
+            raise ServiceFault("checkpoint_evidence_conflict", 409)
+        previous = WorkerSessionReplacedCapsule.model_validate(parent["capsule"])
+        head = AppendReceipt.model_validate(parent["terminal_receipt"]).recordHash
+    try:
+        validate_worker_checkpoint_parent(cap.plan(), initial, previous, initial_hash, head)
+    except ValueError:
+        raise ServiceFault("checkpoint_evidence_conflict", 409) from None
+    record = _record(cap.plan())
+    if (
+        checkpoint["record"] != record
+        or _hash(record) != cap.checkpointRecordSha256
+        or str(checkpoint["task_id"]) != cap.taskRef.taskId
+        or str(checkpoint["job_id"]) != cap.jobId
+        or checkpoint["input_sha256"] != cap.inputSha256
+        or checkpoint["ledger_sha256"] != cap.ledgerSha256
+        or checkpoint["profile_sha256"] != cap.validatorRef.sha256
+        or [str(value) for value in checkpoint["source_ids"]] != cap.sourceIds
+        or checkpoint["delete_by"] > datetime.fromisoformat(cap.deleteBy)
+        or row["task_record"]["revision"] < cap.beforeTaskRevision
+        or (
+            row["task_record"]["revision"] == cap.beforeTaskRevision
+            and _hash(row["task_record"]) != cap.beforeTaskSha256
+        )
+        or row["task_record"]["acceptedTerms"]["completeBy"] != cap.taskCompleteBy
+    ):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    content = checkpoint["content"]
+    if content is not None and (
+        len(content) != cap.stateBytes
+        or hashlib.sha256(bytes(content)).hexdigest() != cap.stateSha256
+    ):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    if require_payload and content is None:
+        raise ServiceFault("checkpoint_unavailable", 409)
+    return record
+
+
+def existing_checkpoint(
+    store: ControlStore,
+    connection: Connection,
+    proposal: CheckpointProposal,
+    snapshot: CheckpointSnapshot,
+) -> dict[str, Any] | None:
+    """Return an identical retained snapshot without recollection, recharging or clock renewal."""
+    tx = worker_checkpoint_transaction_id(proposal.profile.value.authorityRef, proposal.plan)
+    relay = _relay(connection, transaction=tx)
+    if relay is None:
+        return None
+    _verify(proposal.profile, relay, pending=True)
+    record = _source(store, proposal.profile, connection, relay.cap, require_payload=True)
+    until = connection.execute(
+        text("SELECT delete_by FROM control.worker_checkpoints WHERE checkpoint_id=:id"),
+        {"id": UUID(relay.cap.checkpointId)},
+    ).scalar_one()
+    seconds = connection.execute(
+        text("SELECT knowledge_seconds FROM control.retention_policy WHERE singleton")
+    ).scalar_one()
+    if datetime.now(UTC) >= min(
+        until,
+        snapshot.delete_by,
+        datetime.fromisoformat(relay.cap.createdAt) + timedelta(seconds=seconds),
+    ):
+        raise ServiceFault("checkpoint_unavailable", 409)
+    return record
+
+
+def retain_checkpoint(
+    store: ControlStore,
+    connection: Connection,
+    prepared: PreparedCheckpoint,
+    snapshot: CheckpointSnapshot,
+    before: CheckpointStorage,
+) -> None:
+    """Retain metadata and one storage charge atomically with the actual state bytes."""
+    if work_capture_profile(store, connection).sha256 != prepared.proposal.profile.sha256:
+        raise ServiceFault("journal_identity_mismatch", 403)
+    if (
+        connection.execute(
+            text("SELECT count(*) FROM control.recovery_worker_checkpoints")
+        ).scalar_one()
+        >= MAX_CHECKPOINTS
+    ):
+        raise ServiceFault("journal_capacity_exceeded", 429)
+    charge(connection, RELAY_BYTES, 0)
+    cap = WorkerCheckpointCreatedCapsule(
+        **prepared.proposal.plan.model_dump(),
+        kind="worker_checkpoint_created",
+        intentHash=prepared.intent.recordHash,
+        checkpointRecordSha256=_hash(snapshot.record),
+        beforeStorage=before,
+        afterStorage=storage_snapshot(connection),
+    )
+    _source(store, prepared.proposal.profile, connection, cap, require_payload=True)
+    connection.execute(
+        text(
+            "INSERT INTO control.recovery_worker_checkpoints "
+            "(checkpoint_id,job_id,task_id,transaction_id,capsule,intent_receipt) "
+            "VALUES(:id,:job,:task,:tx,CAST(:cap AS jsonb),CAST(:intent AS jsonb))"
+        ),
+        {
+            "id": UUID(cap.checkpointId),
+            "job": UUID(cap.jobId),
+            "task": UUID(cap.taskRef.taskId),
+            "tx": UUID(prepared.intent.transactionId),
+            "cap": cap.model_dump_json(),
+            "intent": prepared.intent.model_dump_json(),
+        },
+    )
+
+
+def require_checkpoint_publication(
+    store: ControlStore, connection: Connection, checkpoint: UUID
+) -> None:
+    """Deny use of unsigned, pending, missing or inconsistent checkpoint creation history."""
+    if not require_work_profile(store, connection):
+        return
+    relay = _relay(connection, checkpoint=checkpoint)
+    if relay is None:
+        raise ServiceFault("checkpoint_capture_required", 409)
+    profile = work_capture_profile(store, connection)
+    _verify(profile, relay)
+    _source(store, profile, connection, relay.cap)
+
+
+def publish_checkpoint(store: ControlStore, checkpoint: UUID) -> None:
+    """Publish only historical metadata; never recreate state bytes, authority or a job."""
+    with store.pools.ordinary.begin() as connection:
+        if not require_work_profile(store, connection):
+            return
+        profile = work_capture_profile(store, connection)
+        relay = _relay(connection, checkpoint=checkpoint)
+        if relay is None:
+            raise ServiceFault("checkpoint_capture_required", 409)
+        _verify(profile, relay, pending=True)
+        _source(store, profile, connection, relay.cap)
+    if relay.terminal is not None:
+        return
+    with JournalClient(profile.path) as client:
+        receipt = client.commit_intent(relay.intent, relay.cap)
+    with store.pools.ordinary.begin() as connection:
+        if work_capture_profile(store, connection).sha256 != profile.sha256:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        connection.execute(
+            text(
+                "UPDATE control.recovery_worker_checkpoints "
+                "SET terminal_receipt=CAST(:receipt AS jsonb) "
+                "WHERE checkpoint_id=:id AND terminal_receipt IS NULL"
+            ),
+            {"id": checkpoint, "receipt": receipt.model_dump_json()},
+        )
+        require_checkpoint_publication(store, connection, checkpoint)
+
+
+def publish_pending_checkpoint(store: ControlStore) -> None:
+    """Retry one bounded original checkpoint observation after mandatory interruption handling."""
+    with store.pools.ordinary.begin() as connection:
+        checkpoint = connection.execute(
+            text(
+                "SELECT checkpoint_id FROM control.recovery_worker_checkpoints "
+                "WHERE terminal_receipt IS NULL ORDER BY checkpoint_id LIMIT 1"
+            )
+        ).scalar_one_or_none()
+    if checkpoint is not None:
+        publish_checkpoint(store, checkpoint)

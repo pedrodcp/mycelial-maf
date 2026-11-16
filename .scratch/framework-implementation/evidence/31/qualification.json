@@ -3826,7 +3826,7 @@
   },
   "workerCheckpointCapture": {
     "baseline": "a8f3af1",
-    "status": "Stricter terminal-before-checkpoint-acknowledgement regression reaches genuine missing-capture red; checkpoint capture implementation not yet added",
+    "status": "Schema57 typed creation capture implemented; normal installed acknowledgement case passed; prepared-call reuse guard source-reviewed, concurrency and fault qualification in progress",
     "implementationComplete": false,
     "scope": "First installed checkpoint creation acknowledgement; subsequent continuation remains separate pending owning capture",
     "image": "sha256:7fba5cb8022023364f7b0e8c8cba0279c44d1c77d35df2c1826159af411bc286",
@@ -3863,13 +3863,13 @@
       "Same test-only archive/copy/extract sequence using31-worker-checkpoint-ack-red.tar.gz adds acknowledgement gate before return_pending; qualified runtime image unchanged."
     ],
     "remaining": [
-      "Implement typed independent checkpoint plan, owning SQL/retention and publication guards without state bytes entering custody",
-      "Qualify normal/fault/source-loss/deadline/current-authority behavior and affected compatibility",
+      "Complete genuine concurrent acknowledgement verification after prepared-call reuse fix",
+      "Qualify lost replies, custody outages, source loss, expiry/current-authority and affected compatibility",
       "Captured continuation, complete source coverage/baseline/live restored work and full ticket31 PR remain pending"
     ],
     "skippedChecks": [
-      "No checkpoint capture implementation or passing checkpoint capture qualification yet",
-      "Existing schema56 qualification is a separate completed component, not evidence that this new checkpoint requirement passed"
+      "No complete checkpoint fault or source-loss qualification yet",
+      "No captured continuation, complete coverage, restored live work, reference-host sandbox/workload or release qualification"
     ],
     "initialRed": {
       "junit": "31-worker-checkpoint-red.xml",
@@ -3931,6 +3931,160 @@
       "passed": 0,
       "suiteSeconds": 1.545,
       "rawSha256": "2e813ee1c25179f375c3e9b7508ccce2d16555e94737ba88c7abec83332cf544"
+    },
+    "sourceSchema": "0057_recovery_worker_checkpoint",
+    "candidateImage": "sha256:4d2ef3d39fe0e4629b37f8ead0908b8a91d63add3166ee7411af3de086b2ace1",
+    "candidateImageNote": "First passing normal-case image; does not yet include prepared-call reuse guard",
+    "fullyScopedRed": {
+      "junit": "31-worker-checkpoint-scopes-red.xml",
+      "rawGzip": "31-worker-checkpoint-scopes-red.xml.raw.gz",
+      "rawSha256": "a581d0466970e64a499db9ec0a8fb5d59986f69720383af2bf92763d109c5b44",
+      "reason": "Original schema56 image with producer/reader accounting/deletion/session scopes: missing independent checkpoint commit",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 108.681,
+      "log": "31-worker-checkpoint-scopes-red.log"
+    },
+    "initialRoleFailure": {
+      "junit": "31-worker-checkpoint-role-failure.xml",
+      "rawGzip": "31-worker-checkpoint-role-failure.xml.raw.gz",
+      "rawSha256": "b76da9ffb4b4f0b0ef7b446fc358b1ecf6ad40578cd4cf8ac16258018f191e2f",
+      "reason": "Initial schema57 candidate ends before acknowledgement; explicit runtime table/column privileges were missing and subsequently added",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 116.851,
+      "log": "31-worker-checkpoint-role-failure.log"
+    },
+    "readerFamilyFailure": {
+      "junit": "31-worker-checkpoint-reader-family-failure.xml",
+      "rawGzip": "31-worker-checkpoint-reader-family-failure.xml.raw.gz",
+      "rawSha256": "c62dc4a6ca1c2cff7bca0c12d1bc6a0dc7a92f6400584bd11996c77fc74c195c",
+      "reason": "After checkpoint acknowledgement, public record reader did not recognize worker_checkpoints entity family; registration subsequently added",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 110.353,
+      "log": "31-worker-checkpoint-reader-family-failure.log"
+    },
+    "firstGreen": {
+      "junit": "31-worker-checkpoint-first-green.xml",
+      "rawGzip": "31-worker-checkpoint-first-green.xml.raw.gz",
+      "rawSha256": "e4284c26da163c69725da6b0ce3c95ff59b12ab6ff27f2cbf43e68ac53eaaccc",
+      "reason": "Normal checkpoint acknowledgement has independent terminal before return_pending, then genuine stopping/restart/no replay",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 119.113,
+      "log": "31-worker-checkpoint-first-green.log"
+    },
+    "unclassifiedConcurrentFailure": {
+      "junit": "31-worker-checkpoint-concurrent-unclassified.xml",
+      "rawGzip": "31-worker-checkpoint-concurrent-unclassified.xml.raw.gz",
+      "rawSha256": "7855ef3631c6450f18ee820637915cfb6997e3e639fb6dd576c195ba33fdce0b",
+      "reason": "Initial generic missing-result failure; not evidence of a duplicate insert",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 128.467,
+      "log": "31-worker-checkpoint-concurrent-unclassified.log"
+    },
+    "barrierFailure": {
+      "junit": "31-worker-checkpoint-barrier-failure.xml",
+      "rawGzip": "31-worker-checkpoint-barrier-failure.xml.raw.gz",
+      "rawSha256": "1d0c5b2db501408e3ac72e2a59d17fa772c7c7e14876f17b41ba85848ded8b62",
+      "reason": "Bounded diagnostic: BrokenBarrierError, one successful reservation; no duplicate insert established",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 126.42
+    },
+    "closedBarrierFailure": {
+      "junit": "31-worker-checkpoint-closed-barrier-failure.xml",
+      "rawGzip": "31-worker-checkpoint-closed-barrier-failure.xml.raw.gz",
+      "rawSha256": "f900f17b041f3291c9e53b02e25722b58b615608ad97bd4d90e925bbd170695a",
+      "reason": "Closing the first custody connection did not resolve BrokenBarrierError; that diagnosis was insufficient",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 130.331
+    },
+    "rateLimitDiagnostic": {
+      "junit": "31-worker-checkpoint-rate-limit-failure.xml",
+      "rawGzip": "31-worker-checkpoint-rate-limit-failure.xml.raw.gz",
+      "rawSha256": "2080282761596e439d09a93cd8fc7200cb6a56a2ea2e80790a6ca05c5b21e7a5",
+      "reason": "Both outcomes captured: BrokenBarrierError and ServiceFault rate_limited429 before second reservation; schema_validation has one nonblocking helper slot",
+      "tests": 1,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 0,
+      "suiteSeconds": 135.338
+    },
+    "catalogue": {
+      "junit": "31-worker-checkpoint-catalog.xml",
+      "rawGzip": "31-worker-checkpoint-catalog.xml.raw.gz",
+      "rawSha256": "fb5faeeb5378b18c0fd38654a7ea7b7e5308730ecf205cee46900260fbd5ef45",
+      "reason": "Frozen historical restore catalogue compatibility passed with schema57 source",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 1.309,
+      "log": "31-worker-checkpoint-catalog.log"
+    },
+    "sourceReview": {
+      "baseline": "666e7ea",
+      "standards": "No hard documented breaches; prior missing explicit runtime privileges fixed",
+      "spec": "No new actionable findings; prior prepared duplicate insert corrected by lock-protected reuse recheck; runtime race verification pending",
+      "review": "../../reviews/31-worker-checkpoint.md"
+    },
+    "validationCommands": [
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      ".venv/bin/ruff check src tests tools",
+      ".venv/bin/ruff format --check src tests tools",
+      ".venv/bin/mypy",
+      ".venv/bin/python tools/check_imports.py",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline"
+    ],
+    "staticValidation": {
+      "ruff": "passed",
+      "format": "408 files already formatted",
+      "mypy": "passed408 source files",
+      "imports": "passed",
+      "contracts": "passed",
+      "lock": "passed"
+    },
+    "native": {
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-worker-checkpoint-native.xml",
+      "junit": "31-worker-checkpoint-native.xml",
+      "rawGzip": "31-worker-checkpoint-native.xml.raw.gz",
+      "rawSha256": "d6e662a09626ce34d4e5a131448ee6e2f4baf7346507515aa038133a5269dc7e",
+      "log": "31-worker-checkpoint-native.log",
+      "tests": 836,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 597,
+      "suiteSeconds": 177.269,
+      "note": "Full native suite: Linux/database/explicit opt-in cases skipped for their documented reasons; no component or release qualification inferred",
+      "passed": 239
     }
   }
 }

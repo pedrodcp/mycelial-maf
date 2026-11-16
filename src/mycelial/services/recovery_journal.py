@@ -262,6 +262,8 @@ class EntityRef(JournalModel):
         "approvals",
         "work_capacity",
         "worker_jobs",
+        "worker_checkpoints",
+        "storage_usage",
     ]
     id: Uuid
 
@@ -1917,6 +1919,214 @@ class RetentionFloorIntentRequest(JournalModel):
         return self
 
 
+class CheckpointDefinitionRef(JournalModel):
+    """Bound a public installed definition reference without retaining its schema."""
+
+    name: str = Field(min_length=1, max_length=128)
+    version: str = Field(min_length=1, max_length=64)
+    sha256: Digest
+
+
+class CheckpointArtifactRef(JournalModel):
+    """Name a prior action receipt, never its response bytes or external effect."""
+
+    ownerAgentId: Uuid
+    artifactId: Uuid
+
+
+class CheckpointStorage(JournalModel):
+    """Observe actual logical storage charges, without asserting complete accounting."""
+
+    controlBytes: SafeInt
+    payloadBytes: SafeInt
+
+
+class WorkerCheckpointPlan(JournalModel):
+    """Pin validated saved state, inherited bounds and an active original job CAS."""
+
+    providerAgentId: Uuid
+    taskRef: ObservationTaskRef
+    operationId: Uuid
+    jobId: Uuid
+    attemptId: Uuid
+    resultId: Uuid
+    sessionId: Uuid
+    generation: PositiveInt
+    supervisorId: Uuid
+    coordinatorGeneration: PositiveInt
+    initialLaunchRecordHash: Digest
+    previousRecordHash: Digest
+    beforeJobSha256: Digest
+    beforeSessionSha256: Digest
+    beforeTaskRevision: PositiveInt
+    beforeTaskSha256: Digest
+    jobCreatedAt: str = Field(min_length=20, max_length=40)
+    sessionIssuedAt: str = Field(min_length=20, max_length=40)
+    expiresAt: str = Field(min_length=20, max_length=40)
+    taskCompleteBy: str = Field(min_length=20, max_length=40)
+    checkpointId: Uuid
+    handlerRef: CheckpointDefinitionRef
+    handlerSha256: Digest
+    validatorRef: CheckpointDefinitionRef
+    stateSha256: Digest
+    stateBytes: PositiveInt
+    inputSha256: Digest
+    ledgerSha256: Digest
+    actionReceiptRefs: list[CheckpointArtifactRef] = Field(max_length=64)
+    sourceIds: list[Uuid] = Field(max_length=64)
+    createdAt: str = Field(min_length=20, max_length=40)
+    deleteBy: str = Field(min_length=20, max_length=40)
+    inputDeleteBy: str = Field(min_length=20, max_length=40)
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    retentionPolicyRevision: PositiveInt
+    inheritedLimitsSha256: Digest
+    validation: Literal["validated"] = "validated"
+    initialConsumed: Literal[False] = False
+    controlChargeBytes: Literal[32768] = 32768
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep original authority and content ceilings separate; no retry extends either."""
+        if (
+            self.taskRef.agentId != self.providerAgentId
+            or not _utc_instant(self.jobCreatedAt)
+            <= _utc_instant(self.sessionIssuedAt)
+            <= _utc_instant(self.createdAt)
+            < _utc_instant(self.expiresAt)
+            <= _utc_instant(self.taskCompleteBy)
+            or not _utc_instant(self.createdAt)
+            < _utc_instant(self.deleteBy)
+            <= _utc_instant(self.inputDeleteBy)
+            or (self.validatorRef.name, self.validatorRef.version)
+            != ("checkpoint-envelope-v1", "1")
+            or self.sourceIds != sorted(set(self.sourceIds))
+            or len({(ref.ownerAgentId, ref.artifactId) for ref in self.actionReceiptRefs})
+            != len(self.actionReceiptRefs)
+        ):
+            raise ValueError("journal_invalid_worker_checkpoint_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind exact source, identities and first clocks, never state bytes or schemas."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first identity/time for the same unchanged state and source CAS."""
+        return hashlib.sha256(
+            canonical(self.model_dump(exclude={"checkpointId", "createdAt", "deleteBy"}))
+        ).hexdigest()
+
+
+class WorkerCheckpointCreatedCapsule(WorkerCheckpointPlan):
+    """Observe atomic checkpoint state retention and its one-time storage charge."""
+
+    kind: Literal["worker_checkpoint_created"]
+    intentHash: Digest
+    checkpointRecordSha256: Digest
+    beforeStorage: CheckpointStorage
+    afterStorage: CheckpointStorage
+    stateRetained: Literal[True] = True
+
+    @model_validator(mode="after")
+    def valid_creation(self) -> Self:
+        """Charge exactly the new state and immutable control/relay, with no refund."""
+        if (
+            self.afterStorage.controlBytes
+            != self.beforeStorage.controlBytes + self.controlChargeBytes
+            or self.afterStorage.payloadBytes != self.beforeStorage.payloadBytes + self.stateBytes
+        ):
+            raise ValueError("journal_invalid_worker_checkpoint_creation")
+        return self
+
+    def plan(self) -> WorkerCheckpointPlan:
+        """Project the exact independently reserved checkpoint creation facts."""
+        return WorkerCheckpointPlan.model_validate(
+            self.model_dump(include=set(WorkerCheckpointPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Keep the intent join while the terminal signature seals storage observations."""
+        return self.plan().transition_binding()
+
+
+def worker_checkpoint_transaction_id(authority: AuthorityRef, plan: WorkerCheckpointPlan) -> str:
+    """Keep identical saved state in one channel generation on its first retention clock."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-worker-checkpoint-v1",
+                    authority.model_dump(),
+                    plan.jobId,
+                    plan.generation,
+                    plan.stateSha256,
+                    plan.inputSha256,
+                    plan.validatorRef.sha256,
+                    plan.ledgerSha256,
+                ]
+            ).decode(),
+        )
+    )
+
+
+def worker_checkpoint_entities(plan: WorkerCheckpointPlan) -> list[EntityRef]:
+    """Bind new retained checkpoint and its storage charge to the original job."""
+    return [
+        EntityRef(family="storage_usage", id=plan.providerAgentId),
+        EntityRef(family="worker_jobs", id=plan.jobId),
+        EntityRef(family="worker_checkpoints", id=plan.checkpointId),
+    ]
+
+
+def validate_worker_checkpoint_parent(
+    plan: WorkerCheckpointPlan,
+    initial: WorkerLaunchClaimedCapsule,
+    previous: WorkerSessionReplacedCapsule | None,
+    initial_hash: str,
+    head_hash: str,
+) -> None:
+    """Join the original job and the last committed active channel at intent time."""
+    if (
+        (
+            plan.providerAgentId,
+            plan.taskRef,
+            plan.jobId,
+            plan.attemptId,
+            plan.resultId,
+            plan.supervisorId,
+            plan.coordinatorGeneration,
+            plan.jobCreatedAt,
+            plan.expiresAt,
+            plan.taskCompleteBy,
+            plan.handlerSha256,
+        )
+        != (
+            initial.providerAgentId,
+            initial.taskRef,
+            initial.jobId,
+            initial.attemptId,
+            initial.resultId,
+            initial.supervisorId,
+            initial.coordinatorGeneration,
+            initial.createdAt,
+            initial.completeBy,
+            initial.taskCompleteBy,
+            initial.handlerSha256,
+        )
+        or plan.initialLaunchRecordHash != initial_hash
+        or plan.previousRecordHash != head_hash
+        or plan.generation != (previous.afterGeneration if previous else 1)
+        or plan.sessionId != (previous.nextSessionId if previous else initial.sessionId)
+        or plan.sessionIssuedAt != (previous.replacedAt if previous else initial.createdAt)
+        or plan.beforeSessionSha256
+        != (previous.afterSessionSha256 if previous else initial.initialSessionSha256)
+    ):
+        raise ValueError("journal_invalid_worker_checkpoint_parent")
+
+
 class WorkerStopPlan(JournalModel):
     """Pin the supervisor's actual stopped invocation before releasing its reservation."""
 
@@ -2242,6 +2452,7 @@ TransitionCapsule = (
     | AllocationObservedCapsule
     | AllocationTaskReconciledCapsule
     | WorkerSessionReplacedCapsule
+    | WorkerCheckpointCreatedCapsule
     | WorkerStoppedCapsule
     | WorkerReturnedCapsule
     | WorkerStopReconciledCapsule
@@ -2251,6 +2462,7 @@ TransitionCapsule = (
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
+    "worker_checkpoint_created": ("session", "worker_checkpoints"),
     "worker_stop_reconciled": ("session", "worker_jobs"),
     "worker_returned": ("session", "worker_jobs"),
     "worker_stopped": ("session", "worker_jobs"),
@@ -2867,6 +3079,7 @@ CAPSULE_TYPES = (
     AllocationObservedCapsule,
     AllocationTaskReconciledCapsule,
     WorkerSessionReplacedCapsule,
+    WorkerCheckpointCreatedCapsule,
     WorkerStoppedCapsule,
     WorkerReturnedCapsule,
     WorkerStopReconciledCapsule,
@@ -2930,6 +3143,30 @@ class AllocationTaskIntent(JournalModel):
             ]
         ):
             raise ValueError("journal_invalid_allocation_task_intent")
+        return self
+
+
+class WorkerCheckpointIntent(JournalModel):
+    """Reserve validated checkpoint metadata before payload/control retention."""
+
+    kind: Literal["worker_checkpoint_planned"] = "worker_checkpoint_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["accounting", "deletion", "session"]] = Field(min_length=3, max_length=3)
+    entities: list[EntityRef] = Field(min_length=3, max_length=3)
+    checkpoint: WorkerCheckpointPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact plan, immutable retry binding and ordered scopes/entities."""
+        if (
+            self.bindingSha256 != self.checkpoint.transition_binding()
+            or self.requestBindingSha256 != self.checkpoint.stable_binding()
+            or self.scopes != ["accounting", "deletion", "session"]
+            or self.entities != worker_checkpoint_entities(self.checkpoint)
+        ):
+            raise ValueError("journal_invalid_worker_checkpoint_intent")
         return self
 
 
@@ -3106,6 +3343,7 @@ class JournalRecord(JournalModel):
         | AllocationObservationIntent
         | AllocationTaskIntent
         | WorkerSessionReplacementIntent
+        | WorkerCheckpointIntent
         | WorkerStopIntent
         | WorkerReturnIntent
         | WorkerReconcileStopIntent
@@ -3149,6 +3387,7 @@ class JournalRecord(JournalModel):
                     AllocationObservationIntent,
                     AllocationTaskIntent,
                     WorkerSessionReplacementIntent,
+                    WorkerCheckpointIntent,
                     WorkerStopIntent,
                     WorkerReturnIntent,
                     WorkerReconcileStopIntent,
@@ -3210,6 +3449,14 @@ class JournalRecord(JournalModel):
                 != allocation_task_transaction_id(self.authorityRef, self.data.reconciliation)
             ):
                 raise ValueError("journal_invalid_allocation_task_transaction")
+        elif self.phase == "intent" and isinstance(self.data, WorkerCheckpointIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.checkpoint.providerAgentId
+                or self.transactionId
+                != worker_checkpoint_transaction_id(self.authorityRef, self.data.checkpoint)
+            ):
+                raise ValueError("journal_invalid_worker_checkpoint_intent")
         elif self.phase == "intent" and isinstance(self.data, WorkerStopIntents):
             if (
                 self.authorityRef.kind != "agent"
@@ -3246,6 +3493,14 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
+            if isinstance(self.data, WorkerCheckpointCreatedCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities != worker_checkpoint_entities(self.data.plan())
+                or self.transactionId
+                != worker_checkpoint_transaction_id(self.authorityRef, self.data.plan())
+            ):
+                raise ValueError("journal_invalid_worker_checkpoint_transaction")
             if isinstance(self.data, WorkerStoppedCapsules) and (
                 self.authorityRef.kind != "agent"
                 or self.authorityRef.id != self.data.providerAgentId
@@ -3335,6 +3590,8 @@ class JournalRecord(JournalModel):
                     if isinstance(self.data, WorkerLaunchClaimedCapsule)
                     else task_acceptance_scopes(self.data.plan())
                     if isinstance(self.data, TaskAcceptedCapsules)
+                    else ["accounting", "deletion", "session"]
+                    if isinstance(self.data, WorkerCheckpointCreatedCapsule)
                     else ["accounting", "child", "session"]
                     if isinstance(self.data, WorkerStoppedCapsules)
                     else [scope]
@@ -3351,6 +3608,7 @@ class JournalRecord(JournalModel):
                             AllocationTaskReconciledCapsule,
                             ApprovedTaskAcceptedCapsule,
                             WorkerLaunchClaimedCapsule,
+                            WorkerCheckpointCreatedCapsule,
                             WorkerStoppedCapsule,
                             WorkerReturnedCapsule,
                             WorkerStopReconciledCapsule,
@@ -3485,6 +3743,28 @@ class TransactionState(JournalModel):
             or terminal.sequence <= self.intentReceipt.sequence
         ):
             raise ValueError("journal_invalid_terminal_receipt")
+        return self
+
+
+class ReservedWorkerCheckpoint(JournalModel):
+    """Return the first immutable checkpoint identity and original retention clocks."""
+
+    kind: Literal["worker_checkpoint_reserved"] = "worker_checkpoint_reserved"
+    intentReceipt: AppendReceipt
+    checkpoint: WorkerCheckpointPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Authenticate exact authority, original plan and deterministic transaction."""
+        plan, receipt = self.checkpoint, self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.authorityRef.kind != "agent"
+            or receipt.authorityRef.id != plan.providerAgentId
+            or receipt.transactionId != worker_checkpoint_transaction_id(receipt.authorityRef, plan)
+            or receipt.bindingSha256 != plan.transition_binding()
+        ):
+            raise ValueError("journal_invalid_worker_checkpoint_receipt")
         return self
 
 
@@ -4100,6 +4380,7 @@ class RpcRequest(JournalModel):
         | TaskAcceptanceIntent
         | WorkerLaunchIntent
         | WorkerSessionReplacementIntent
+        | WorkerCheckpointIntent
         | WorkerStopIntent
         | WorkerReturnIntent
         | WorkerReconcileStopIntent
@@ -4361,6 +4642,7 @@ class RpcResponse(JournalModel):
         | ReservedAllocationTask
         | ReservedWorkerSessionReplacement
         | ReservedWorkerReconciledStop
+        | ReservedWorkerCheckpoint
         | ReservedWorkerLaunch
         | ReservedTaskAcceptance
         | AllocationObservationTransactionState
@@ -4580,6 +4862,7 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                         "approvals",
                         "work_capacity",
                         "worker_jobs",
+                        "worker_checkpoints",
                     }
                     and entity.id != profile.authorityRef.id
                 ):
@@ -4662,6 +4945,7 @@ class JournalClient:
         | ReservedAllocationTask
         | ReservedWorkerSessionReplacement
         | ReservedWorkerReconciledStop
+        | ReservedWorkerCheckpoint
         | ReservedWorkerLaunch
         | ReservedTaskAcceptance
         | AllocationObservationTransactionState
@@ -4832,6 +5116,7 @@ class JournalClient:
                     ReservedAllocationTask,
                     ReservedWorkerSessionReplacement,
                     ReservedWorkerReconciledStop,
+                    ReservedWorkerCheckpoint,
                     ReservedWorkerLaunch,
                     ReservedTaskAcceptance,
                     WorkerSessionReplacementTransactionState,
@@ -4871,6 +5156,19 @@ class JournalClient:
             )
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_worker_checkpoint(
+        self, request: WorkerCheckpointIntent
+    ) -> ReservedWorkerCheckpoint:
+        """Recover the same saved-state identity and first clocks across ambiguous replies."""
+        request = WorkerCheckpointIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedWorkerCheckpoint) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.checkpoint.stable_binding() != request.requestBindingSha256
+        ):
+            raise ServiceFault("journal_invalid_response")
         return result
 
     def reserve_worker_stop(self, request: WorkerStopIntent) -> AppendReceipt:
