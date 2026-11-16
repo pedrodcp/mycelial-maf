@@ -28,6 +28,7 @@ from mycelial.services.recovery_journal import (
     AllocationPlanIntent,
     AllocationTaskIntent,
     AllocationTaskReconciledCapsule,
+    ApprovedTaskAcceptancePlan,
     AuthorityRef,
     ClientProfile,
     CollectionPlanIntent,
@@ -44,7 +45,7 @@ from mycelial.services.recovery_journal import (
     OriginalRetentionFloorIntent,
     SignedRecord,
     TaskAcceptanceIntent,
-    TaskAcceptedCapsule,
+    TaskAcceptedCapsules,
     allocation_capsule,
     allocation_claim_transaction_id,
     allocation_close_transaction_id,
@@ -119,9 +120,9 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
     if isinstance(planned, TaskAcceptanceIntent):
-        if not isinstance(capsule, TaskAcceptedCapsule) or capsule.plan() != planned.acceptance:
+        if not isinstance(capsule, TaskAcceptedCapsules) or capsule.plan() != planned.acceptance:
             raise ServiceFault("restore_journal_unavailable")
-    elif isinstance(capsule, TaskAcceptedCapsule):
+    elif isinstance(capsule, TaskAcceptedCapsules):
         raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, AllocationTaskIntent):
         if capsule != planned.reconciliation.model_copy(update={"intentHash": intent.recordHash}):
@@ -322,8 +323,20 @@ def _read(
                     if isinstance(record.data, TaskAcceptanceIntent):
                         if any(
                             isinstance(prior.record.data, TaskAcceptanceIntent)
-                            and prior.record.data.acceptance.taskRef
-                            == record.data.acceptance.taskRef
+                            and (
+                                prior.record.data.acceptance.taskRef
+                                == record.data.acceptance.taskRef
+                                or (
+                                    isinstance(
+                                        prior.record.data.acceptance, ApprovedTaskAcceptancePlan
+                                    )
+                                    and isinstance(
+                                        record.data.acceptance, ApprovedTaskAcceptancePlan
+                                    )
+                                    and prior.record.data.acceptance.approval.approvalId
+                                    == record.data.acceptance.approval.approvalId
+                                )
+                            )
                             for prior in intents.values()
                         ):
                             raise ServiceFault("restore_journal_unavailable")

@@ -259,6 +259,7 @@ class EntityRef(JournalModel):
         "retention_policy",
         "broker_actions",
         "work_tasks",
+        "approvals",
     ]
     id: Uuid
 
@@ -1277,7 +1278,125 @@ class TaskAcceptedCapsule(TaskAcceptancePlan):
         return self.plan().transition_binding()
 
 
-def task_acceptance_transaction_id(authority: AuthorityRef, plan: TaskAcceptancePlan) -> str:
+class ApprovedTaskAcceptancePlan(JournalModel):
+    """Freeze exact approval/task before-facts without changing signed policy-allow bytes.
+
+    The shared business fields deliberately remain independent of the existing
+    signed plan. Adding approval defaults to that old model would rewrite history.
+    """
+
+    providerAgentId: Uuid
+    requesterAgentId: Uuid
+    requesterPrincipalId: Uuid
+    requestId: Uuid
+    taskRef: ObservationTaskRef
+    rootGoalAgentId: Uuid
+    rootGoalId: Uuid
+    allocationId: Uuid
+    operationId: Uuid
+    parentTaskRef: ObservationTaskRef | None
+    requestSha256: Digest
+    claimedAllocationSha256: Digest
+    acceptedTermsSha256: Digest
+    capabilitySha256: Digest
+    beforeDecisionRevision: PositiveInt
+    beforeDecisionSha256: Digest
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    inheritedLimitsSha256: Digest
+    receivedAt: str = Field(min_length=20, max_length=40)
+    acceptEndsAt: str = Field(min_length=20, max_length=40)
+    completeBy: str = Field(min_length=20, max_length=40)
+    authorization: Literal["owner_approval"] = "owner_approval"
+    pendingReservationHeld: Literal[True] = True
+    inputMode: Literal["inline", "deferred"]
+    inputRequired: bool
+    approval: ApprovalConsumptionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep task identity and both original authority windows unchanged."""
+        if (
+            self.taskRef.agentId != self.providerAgentId
+            or not (
+                _utc_instant(self.receivedAt)
+                < _utc_instant(self.acceptEndsAt)
+                <= _utc_instant(self.completeBy)
+            )
+            or _utc_instant(self.approval.expiresAt) > _utc_instant(self.acceptEndsAt)
+        ):
+            raise ValueError("journal_invalid_approved_task_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind every first task and granted approval before-fact."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first task ID without replacing its exact original grant."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"taskRef"}))).hexdigest()
+
+
+class ApprovedTaskAcceptedCapsule(ApprovedTaskAcceptancePlan):
+    """Retain one atomic approval consumption/task acceptance, never another grant."""
+
+    kind: Literal["approved_task_accepted"]
+    intentHash: Digest
+    acceptedAt: str = Field(min_length=20, max_length=40)
+    afterDecisionRevision: PositiveInt
+    afterDecisionSha256: Digest
+    initialTaskSha256: Digest
+    initialTaskRevision: Literal[1] = 1
+    initialExecutionState: Literal["not_started"] = "not_started"
+    coordinatorGeneration: PositiveInt
+    approval: ApprovalConsumption
+
+    @model_validator(mode="after")
+    def valid_acceptance(self) -> Self:
+        """Validate actual source clocks without inventing their intra-transaction order."""
+        accepted = _utc_instant(self.acceptedAt)
+        if (
+            self.afterDecisionRevision != self.beforeDecisionRevision + 1
+            or not _utc_instant(self.receivedAt) <= accepted < _utc_instant(self.acceptEndsAt)
+            or not _utc_instant(self.approval.grantedAt)
+            <= accepted
+            < _utc_instant(self.approval.expiresAt)
+        ):
+            raise ValueError("journal_invalid_approved_task_acceptance")
+        return self
+
+    def plan(self) -> ApprovedTaskAcceptancePlan:
+        """Join the complete first task/grant plan without observed consumption fields."""
+        value = self.model_dump(include=set(ApprovedTaskAcceptancePlan.model_fields))
+        value["approval"] = self.approval.model_dump(
+            include=set(ApprovalConsumptionPlan.model_fields)
+        )
+        return ApprovedTaskAcceptancePlan.model_validate(value)
+
+    def transition_binding(self) -> str:
+        """Join the exact reservation while the signed terminal retains both observations."""
+        return self.plan().transition_binding()
+
+
+TaskAcceptancePlans = TaskAcceptancePlan | ApprovedTaskAcceptancePlan
+TaskAcceptedCapsules = TaskAcceptedCapsule | ApprovedTaskAcceptedCapsule
+
+
+def task_acceptance_entities(plan: TaskAcceptancePlans) -> list[EntityRef]:
+    """Keep combined consumption/task identities explicit in both custody and replay."""
+    task = EntityRef(family="work_tasks", id=plan.taskRef.taskId)
+    if isinstance(plan, ApprovedTaskAcceptancePlan):
+        return [EntityRef(family="approvals", id=plan.approval.approvalId), task]
+    return [task]
+
+
+def task_acceptance_scopes(plan: TaskAcceptancePlans) -> list[Literal["action", "child"]]:
+    """Require both registered action and child authority for combined acceptance."""
+    return ["action", "child"] if isinstance(plan, ApprovedTaskAcceptancePlan) else ["child"]
+
+
+def task_acceptance_transaction_id(authority: AuthorityRef, plan: TaskAcceptancePlans) -> str:
     """Retain one acceptance identity per original addressed requester/request."""
     return str(
         uuid5(
@@ -1549,10 +1668,12 @@ TransitionCapsule = (
     | AllocationObservedCapsule
     | AllocationTaskReconciledCapsule
     | TaskAcceptedCapsule
+    | ApprovedTaskAcceptedCapsule
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
     "task_accepted": ("child", "work_tasks"),
+    "approved_task_accepted": ("child", "work_tasks"),
     "coordinator_fenced": ("fencing", "coordinator"),
     "identity_revoked": ("revocation", "identity_revocations"),
     "membership_changed": ("revocation", "memberships"),
@@ -2162,6 +2283,7 @@ CAPSULE_TYPES = (
     AllocationObservedCapsule,
     AllocationTaskReconciledCapsule,
     TaskAcceptedCapsule,
+    ApprovedTaskAcceptedCapsule,
     OriginalRetentionFloorCapsule,
     FileCollectionCompletionCapsule,
 )
@@ -2229,9 +2351,9 @@ class TaskAcceptanceIntent(JournalModel):
     transactionId: TransactionId
     bindingSha256: Digest
     requestBindingSha256: Digest
-    scopes: list[Literal["child"]] = Field(min_length=1, max_length=1)
-    entities: list[EntityRef] = Field(min_length=1, max_length=1)
-    acceptance: TaskAcceptancePlan
+    scopes: list[Literal["action", "child"]] = Field(min_length=1, max_length=2)
+    entities: list[EntityRef] = Field(min_length=1, max_length=2)
+    acceptance: TaskAcceptancePlans
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -2239,7 +2361,8 @@ class TaskAcceptanceIntent(JournalModel):
         if (
             self.bindingSha256 != self.acceptance.transition_binding()
             or self.requestBindingSha256 != self.acceptance.stable_binding()
-            or self.entities != [EntityRef(family="work_tasks", id=self.acceptance.taskRef.taskId)]
+            or self.scopes != task_acceptance_scopes(self.acceptance)
+            or self.entities != task_acceptance_entities(self.acceptance)
         ):
             raise ValueError("journal_invalid_task_acceptance_intent")
         return self
@@ -2383,10 +2506,10 @@ class JournalRecord(JournalModel):
             if not isinstance(self.data, CAPSULE_TYPES):
                 raise ValueError("journal_invalid_commit")
             scope, family = CAPSULE_SCOPES[self.data.kind]
-            if isinstance(self.data, TaskAcceptedCapsule) and (
+            if isinstance(self.data, TaskAcceptedCapsules) and (
                 self.authorityRef.kind != "agent"
                 or self.authorityRef.id != self.data.providerAgentId
-                or self.entities != [EntityRef(family="work_tasks", id=self.data.taskRef.taskId)]
+                or self.entities != task_acceptance_entities(self.data.plan())
                 or self.transactionId
                 != task_acceptance_transaction_id(self.authorityRef, self.data.plan())
             ):
@@ -2442,7 +2565,12 @@ class JournalRecord(JournalModel):
             ]:
                 raise ValueError("journal_retention_floor_entity_mismatch")
             if (
-                self.scopes != [scope]
+                self.scopes
+                != (
+                    task_acceptance_scopes(self.data.plan())
+                    if isinstance(self.data, TaskAcceptedCapsules)
+                    else [scope]
+                )
                 or not self.entities
                 or (
                     not isinstance(
@@ -2453,6 +2581,7 @@ class JournalRecord(JournalModel):
                             AllocationClaimedCapsule,
                             AllocationObservedCapsule,
                             AllocationTaskReconciledCapsule,
+                            ApprovedTaskAcceptedCapsule,
                         ),
                     )
                     and any(entity.family != family for entity in self.entities)
@@ -2592,7 +2721,7 @@ class ReservedTaskAcceptance(JournalModel):
 
     kind: Literal["task_acceptance_reserved"] = "task_acceptance_reserved"
     intentReceipt: AppendReceipt
-    acceptance: TaskAcceptancePlan
+    acceptance: TaskAcceptancePlans
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -2616,8 +2745,8 @@ class TaskAcceptanceTransactionState(JournalModel):
     state: Literal["pending", "committed"]
     intentReceipt: AppendReceipt
     terminalReceipt: AppendReceipt | None
-    acceptance: TaskAcceptancePlan
-    capsule: TaskAcceptedCapsule | None
+    acceptance: TaskAcceptancePlans
+    capsule: TaskAcceptedCapsules | None
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -3534,6 +3663,7 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                         "request_allocations",
                         "broker_actions",
                         "work_tasks",
+                        "approvals",
                     }
                     and entity.id != profile.authorityRef.id
                 ):

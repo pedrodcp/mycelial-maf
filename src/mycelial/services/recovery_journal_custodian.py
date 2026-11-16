@@ -48,6 +48,7 @@ from mycelial.services.recovery_journal import (
     AllocationTaskTransactionState,
     AllocationTransactionState,
     AppendReceipt,
+    ApprovedTaskAcceptancePlan,
     AuthorityRegistration,
     CollectionPlanIntent,
     CollectionTransactionState,
@@ -102,7 +103,7 @@ from mycelial.services.recovery_journal import (
     SourceRegistration,
     TaskAcceptanceIntent,
     TaskAcceptanceTransactionState,
-    TaskAcceptedCapsule,
+    TaskAcceptedCapsules,
     TransactionState,
     TransitionCapsule,
     allocation_capsule,
@@ -575,11 +576,11 @@ class JournalCustodian:
         ):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, TaskAcceptanceIntent):
-            if not isinstance(record.data, TaskAcceptedCapsule) or (
+            if not isinstance(record.data, TaskAcceptedCapsules) or (
                 record.data.plan() != intent.record.data.acceptance
             ):
                 raise ServiceFault("journal_unavailable")
-        elif isinstance(record.data, TaskAcceptedCapsule):
+        elif isinstance(record.data, TaskAcceptedCapsules):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, AllocationTaskIntent):
             if record.data != intent.record.data.reconciliation.model_copy(
@@ -1350,7 +1351,7 @@ class JournalCustodian:
                     transaction.terminal.signed.record.data if transaction.terminal else None
                 )
                 if acceptance_observed is not None and not isinstance(
-                    acceptance_observed, TaskAcceptedCapsule
+                    acceptance_observed, TaskAcceptedCapsules
                 ):
                     raise ServiceFault("journal_unavailable")
                 return TaskAcceptanceTransactionState(
@@ -1428,11 +1429,11 @@ class JournalCustodian:
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
             if isinstance(planned_commit, TaskAcceptanceIntent):
-                if not isinstance(capsule, TaskAcceptedCapsule) or (
+                if not isinstance(capsule, TaskAcceptedCapsules) or (
                     capsule.plan() != planned_commit.acceptance
                 ):
                     raise ServiceFault("journal_conflict", 409)
-            elif isinstance(capsule, TaskAcceptedCapsule):
+            elif isinstance(capsule, TaskAcceptedCapsules):
                 raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, AllocationTaskIntent):
                 if capsule != planned_commit.reconciliation.model_copy(
@@ -1507,7 +1508,15 @@ class JournalCustodian:
             if (
                 isinstance(prior, TaskAcceptanceIntent)
                 and prior.transactionId != intent.transactionId
-                and prior.acceptance.taskRef == intent.acceptance.taskRef
+                and (
+                    prior.acceptance.taskRef == intent.acceptance.taskRef
+                    or (
+                        isinstance(prior.acceptance, ApprovedTaskAcceptancePlan)
+                        and isinstance(intent.acceptance, ApprovedTaskAcceptancePlan)
+                        and prior.acceptance.approval.approvalId
+                        == intent.acceptance.approval.approvalId
+                    )
+                )
             ):
                 raise ServiceFault("journal_conflict", 409)
 
@@ -1519,7 +1528,7 @@ class JournalCustodian:
         ledger: _Ledger,
     ) -> ReservedTaskAcceptance:
         """Retain one first task identity across duplicate proposals and source loss."""
-        if source.role != "producer" or "child" not in source.scopes:
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
             raise ServiceFault("journal_forbidden", 403)
         if (
             request.authorityRef.kind != "agent"
