@@ -1141,5 +1141,88 @@
       "specActionable": 0
     },
     "nativeCatalogue": "31-catalog48-native.xml"
+  },
+  "allocationObservationRetainedReceipts": {
+    "status": "Two installed denial cases and two affected compatibility cases pass; no accounting completeness",
+    "base": "7315115",
+    "date": "2026-11-16",
+    "readRed": {
+      "junit": "31-accounting-observation-read-red.xml",
+      "seconds": 74.86,
+      "behavior": "Unsigned source-local progress after real postSQL source exit exposes zero outstanding reservations while independent release remains pending"
+    },
+    "admissionRed": {
+      "junit": "31-accounting-observation-admission-red.xml",
+      "seconds": 71.41,
+      "behavior": "Actual second allocation acknowledgement under rootOutstandingLimit1 while prior release remains independently pending"
+    },
+    "issuanceProbe": {
+      "junit": "31-accounting-issuance-custodian-denial-probe.xml",
+      "seconds": 71.77,
+      "note": "Existing independent journal_conflict denial; failed expectation is not evidence of an unauthorized claim"
+    },
+    "setupFailure": {
+      "junit": "31-accounting-receipts-timestamp-setup.xml",
+      "seconds": 59.42,
+      "note": "Fixture used noncanonical +00:00 timestamps; no product-failure claim"
+    },
+    "green": {
+      "junit": "31-accounting-receipts-green.xml",
+      "passed": 2,
+      "seconds": 147.72,
+      "runner": "run-accounting-receipts-linux.sh"
+    },
+    "correction": "Authenticate both retained observation signatures; shared existing typed deterministic transaction/pair/decision validation; bounded full per-goal history before admission/bookkeeping; planner retains uncertainty on verification faults without blocking required expiry",
+    "image": "sha256:5531d3eede0e203124bfda3e53260fc1122f3763730671fd70d6618e468dba45",
+    "review": "../../reviews/31-accounting-observation-receipts.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 371,
+      "imports": "passed",
+      "contracts": "passed",
+      "fullCollection": {
+        "junit": "31-accounting-receipts-native-full.xml",
+        "passed": 234,
+        "skipped": 552,
+        "failed": 5,
+        "seconds": 171.04,
+        "failureReason": "All five local HTTPS/browser fixture bind operations denied by sandbox PermissionError",
+        "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=.scratch/framework-implementation/evidence/31/31-accounting-receipts-native-full.xml"
+      },
+      "loopbackRerun": {
+        "junit": "31-accounting-receipts-native-loopback.xml",
+        "passed": 5,
+        "seconds": 13.55,
+        "command": ".venv/bin/python -m pytest --last-failed --last-failed-no-failures=none --tb=short --no-showlocals --junitxml=.scratch/framework-implementation/evidence/31/31-accounting-receipts-native-loopback.xml",
+        "permissions": "Local network access allowed outside filesystem/network sandbox"
+      }
+    },
+    "limits": [
+      "First provider observations only; issuance probe tests existing safe custody denial",
+      "No complete source scope, trusted baseline or positive restored fresh authority",
+      "No production OIDC/reference-host sandbox/workload/release qualification",
+      "Bounded per-goal cryptographic scan; reference-host performance unqualified"
+    ],
+    "compatibility": {
+      "junit": "31-observation-receipt-compatibility.xml",
+      "passed": 2,
+      "seconds": 192.88,
+      "runner": "run-observation-receipt-compatibility-linux.sh",
+      "behaviors": [
+        "precommit source crash, postcommit custody outage, restart and planner release barriers",
+        "live provider withdrawal reconciliation, owner-as-peer denial and absent-provider preservation"
+      ]
+    },
+    "build": {
+      "nativeFrozenReinstall": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxFrozenReinstall": ".venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxImageCommand": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "linuxToolchain": "source \"$HOME/mycelial-qualification/toolchain-env.sh\"; cd \"$HOME/mycelial-qualification/src/retention\""
+    }
   }
 }

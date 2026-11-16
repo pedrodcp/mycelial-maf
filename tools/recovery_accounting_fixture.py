@@ -26,7 +26,7 @@ os.chmod('/network',0o700)
 os.chown('/network',10001,10001)
 """
 _ALLOCATE = """
-import json,ssl,sys
+import json,os,ssl,sys
 from pathlib import Path
 from uuid import UUID
 import rfc8785
@@ -56,12 +56,40 @@ goals=GoalStore(store)
 authority=LiveAuthority(AuthorityStore(store),network,issuer=profile['issuer'],
                         principal=UUID(profile['principalId']))
 allocations=AllocationStore(goals,authority)
+if value.get('interruptBeforeTerminal'):
+    from mycelial.services.recovery_journal import JournalClient
+    real_commit=JournalClient.commit_intent
+    terminal_kind=value.get('terminalKind','allocation_issued')
+    if terminal_kind not in {'allocation_issued','allocation_observed'}:
+        raise ValueError('invalid_fixture_terminal_kind')
+    def interrupted_commit(client,receipt,capsule):
+        if capsule.kind==terminal_kind:
+            print(json.dumps({'interruptedBeforeTerminal':True,
+                              'allocationId':capsule.allocationId}),flush=True)
+            os._exit(8)
+        return real_commit(client,receipt,capsule)
+    JournalClient.commit_intent=interrupted_commit
 def identity(source):
     return AuthenticatedIdentity(UUID(source['principalId']),UUID(source['receiverId']),
                                  source['tokenId'],source['proofId'])
 peer=identity(value['peerIdentity'])
 owner=identity(value['ownerIdentity'])
 try:
+    if value.get('operation') in {'corruptIssuancePublication','corruptObservationPublication'}:
+        from sqlalchemy import text
+        # Use only the actual runtime role's mutable local progress field.
+        # The independently pending transaction and its keys stay untouched.
+        table=('recovery_accounting_outbox' if value['operation']=='corruptIssuancePublication'
+               else 'recovery_allocation_observations')
+        with pools.ordinary.begin() as connection:
+            changed=connection.execute(text(
+                "UPDATE control."+table+" SET terminal_receipt="
+                "intent_receipt || jsonb_build_object('phase','commit',"
+                "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+                "WHERE allocation_id=:id AND terminal_receipt IS NULL"),
+                {'id':UUID(value['allocationId'])}).rowcount
+        print(json.dumps({'corrupted':changed==1}))
+        raise SystemExit(0)
     if value.get('gated'):
         # Bound genuine fixture SQL gate waits, without mocking membership or custody.
         for pool in (pools.ordinary,pools.control):
@@ -226,7 +254,7 @@ def allocate_as_producer(
         content=json.dumps(request),
         check=False,
     )
-    if result.returncode not in {0, 7}:
+    if result.returncode not in {0, 7, 8}:
         raise AssertionError(result.stderr)
     if len(result.stdout.encode()) > 1048576:
         raise RuntimeError("accounting_fixture_response_limit")
