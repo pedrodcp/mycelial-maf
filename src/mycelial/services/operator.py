@@ -408,6 +408,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
             f"GRANT SELECT,INSERT ON control.network_configuration_commands TO {role}",
             "GRANT EXECUTE ON FUNCTION "
             f"control.cleanup_expired_network_configurations(integer) TO {role}",
+            "GRANT SELECT,INSERT ON control.recovery_membership_enrollment,"
+            f"control.recovery_membership_changes TO {role}",
+            f"GRANT UPDATE(terminal_receipt) ON control.recovery_membership_changes TO {role}",
+            f"GRANT EXECUTE ON FUNCTION control.membership_relay_record(jsonb) TO {role}",
             f"GRANT SELECT ON control.membership_receivers TO {role}",
             f"GRANT SELECT,INSERT,UPDATE ON control.membership_change_events TO {role}",
             "GRANT SELECT,INSERT ON payload.membership_change_events,"
@@ -420,6 +424,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         # Re-provisioned agent roles may retain the earlier common grants.
         # Column privileges are separate and require an explicit revocation.
         statements += (
+            "REVOKE ALL ON control.recovery_membership_enrollment,"
+            f"control.recovery_membership_changes FROM {role}",
+            f"REVOKE UPDATE(terminal_receipt) ON control.recovery_membership_changes FROM {role}",
+            f"REVOKE EXECUTE ON FUNCTION control.membership_relay_record(jsonb) FROM {role}",
             f"REVOKE SELECT,INSERT ON control.network_configuration_retention FROM {role}",
             f"REVOKE UPDATE(effective_delete_by) ON control.network_configuration_retention "
             f"FROM {role}",

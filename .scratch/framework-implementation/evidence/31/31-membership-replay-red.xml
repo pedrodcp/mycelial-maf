@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="24.504" timestamp="2026-11-16T09:06:59.063555+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_membership_postgres" name="test_pending_approval_denies_fresh_use_and_retries_exact_revision[lost-marker]" time="24.133"><failure message="AssertionError: runtime SQL reused historical approval as fresh authority&#10;assert {'rejected': False} == {'rejected': True}&#10;  &#10;  Differing items:&#10;  {'rejected': False} != {'rejected': True}&#10;  &#10;  Full diff: (-: missing in left side, +: extra in left side)&#10;    {&#10;  -     'rejected': True,...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_membership_postgres.py:288: in test_pending_approval_denies_fresh_use_and_retries_exact_revision
+    assert membership_call(
+E   AssertionError: runtime SQL reused historical approval as fresh authority
+E   assert {'rejected': False} == {'rejected': True}
+E
+E     Differing items:
+E     {'rejected': False} != {'rejected': True}
+E
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       {
+E     -     'rejected': True,...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

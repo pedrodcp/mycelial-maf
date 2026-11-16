@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="12.753" timestamp="2026-11-13T17:45:36.026659+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_membership_postgres" name="test_membership_suspension_has_independent_evidence_before_acknowledgement" time="12.179"><failure message="AssertionError: acknowledged membership change has no independent evidence&#10;assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_membership_postgres.py:105: in test_membership_suspension_has_independent_evidence_before_acknowledgement
+    assert len(changes) == 1, "acknowledged membership change has no independent evidence"
+E   AssertionError: acknowledged membership change has no independent evidence
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

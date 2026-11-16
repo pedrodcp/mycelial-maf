@@ -1277,12 +1277,16 @@ class JournalCustodian:
             raise ServiceFault("journal_forbidden", 403)
         if request.operation == "reserve":
             intent = request.intent
-            if intent is None or any(
-                entity.family not in {"registered_content", "broker_actions"}
-                and entity.id != request.authorityRef.id
-                for entity in intent.entities
-            ):
+            if intent is None:
                 raise ServiceFault("journal_invalid_request", 400)
+            for entity in intent.entities:
+                if entity.family == "memberships":
+                    if request.authorityRef.kind != "network":
+                        raise ServiceFault("journal_identity_mismatch", 403)
+                elif entity.family not in {"registered_content", "broker_actions"} and (
+                    entity.id != request.authorityRef.id
+                ):
+                    raise ServiceFault("journal_invalid_request", 400)
             if any(scope not in source.scopes for scope in intent.scopes):
                 raise ServiceFault("journal_forbidden", 403)
             existing = ledger.transactions.get(intent.transactionId)

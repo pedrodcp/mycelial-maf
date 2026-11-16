@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="10.672" timestamp="2026-11-16T08:54:08.725678+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_membership_postgres" name="test_membership_suspension_has_independent_evidence_before_acknowledgement" time="10.321"><failure message="KeyError: 'records'">tests/integration/test_recovery_membership_postgres.py:99: in test_membership_suspension_has_independent_evidence_before_acknowledgement
+    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'records'</failure></testcase></testsuite></testsuites>

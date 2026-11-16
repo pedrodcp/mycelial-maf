@@ -251,3 +251,28 @@ publication cannot invent pre-mutation intent. Cleanup accepts stricter committe
 DB periods under an older, longer runtime file. A shorter local file still needs
 privileged synchronization. Current floor evidence covers captured originals;
 task, file, derived, history and configuration coverage remain pending.
+
+
+## Independently retained network membership changes
+
+Network membership management can now retain exact revisioned changes through
+independent custody. A typed intent precedes source SQL; the membership revision,
+command and event commit with one immutable local relay. Independent terminal
+publication precedes successful acknowledgement and fresh approved status,
+directory or configuration-provider use. Private reasons remain in expiring
+source history; journals retain only closed identities, states, clocks and hashes.
+Source-local intent and terminal receipts undergo protected-key verification.
+A non-NULL or well-shaped local marker alone is insufficient evidence.
+
+Permanent enrollment binds the actual network database role, protected profile
+and OS UID. Uncaptured pre-enrollment approvals have no invented history and fail
+closed after enrollment. Runtime SQL cannot rewind a member to a historical
+published approval or reuse its command/event. Captured changes must move forward
+through the owning lifecycle with the relay bound to the prior revision/state.
+
+An exact command retry recovers publication without repeating management changes.
+Concurrent retries join the same terminal, including source death after independent
+commit. Historical command replay after suspension/removal does not reapprove the
+member. Covered event publication also waits for its terminal; notifications never
+replace authenticated live membership queries. This bounded capture family grants
+no revocation-scope completeness, capture baseline or restored fresh-work authority.

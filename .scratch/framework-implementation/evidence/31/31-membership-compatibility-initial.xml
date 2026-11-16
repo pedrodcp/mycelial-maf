@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="7" time="301.311" timestamp="2026-11-16T09:09:54.339368+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_network_directory" name="test_registered_agent_enrolls_without_acquiring_approval" time="48.161" /><testcase classname="tests.integration.test_network_directory" name="test_administrator_admission_and_exact_published_contracts" time="61.619" /><testcase classname="tests.integration.test_network_directory" name="test_unapproved_members_cannot_assign_bindings_or_inspect_other_members" time="47.641" /><testcase classname="tests.integration.test_network_directory" name="test_concurrent_enrollment_restart_and_uncertain_outage" time="5.182" /><testcase classname="tests.integration.test_network_directory" name="test_native_cli_admission_pagination_and_runtime_grants" time="53.207"><failure message="mycelial.identity.models.IdentityDenied: credential_storage_read_failed">tests/integration/test_network_directory.py:537: in test_native_cli_admission_pagination_and_runtime_grants
+    with fixture.admin_login(native=True):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tools/network_fixture.py:253: in admin_login
+    login.logout()
+.venv/lib/python3.14/site-packages/mycelial/identity/human.py:314: in logout
+    if self.credentials.read() is None:
+       ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/identity/storage.py:149: in read
+    raise IdentityDenied("credential_storage_read_failed") from None
+E   mycelial.identity.models.IdentityDenied: credential_storage_read_failed</failure></testcase><testcase classname="tests.integration.test_network_directory" name="test_publication_quota_is_per_authenticated_publisher" time="77.793" /><testcase classname="tests.integration.test_recovery_journal_records" name="test_reader_resumes_bounded_signed_record_pages_after_custodian_restart" time="7.232" /></testsuite></testsuites>
