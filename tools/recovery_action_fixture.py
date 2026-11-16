@@ -177,12 +177,14 @@ if (value.get('gateCommit') or value.get('interruptAfterTerminal')
         return result
     JournalClient.commit_intent=controlled_commit
 try:
-    if value.get('operation')=='corruptClaimPublication':
+    if value.get('operation') in {'corruptClaimPublication','corruptOutcomePublication'}:
         # Corrupt source-local progress under the actual runtime role. The
         # independent pending action intent and custody keys remain untouched.
+        table=('recovery_action_claims' if value['operation']=='corruptClaimPublication'
+               else 'recovery_action_observations')
         with pools.ordinary.begin() as connection:
             connection.execute(text(
-                "UPDATE control.recovery_action_claims SET terminal_receipt="
+                "UPDATE control."+table+" SET terminal_receipt="
                 "intent_receipt || jsonb_build_object('phase','commit',"
                 "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
                 "WHERE action_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),

@@ -316,3 +316,9 @@ the exact claim/action transaction before execution-call acknowledgement or
 dependent use. Outcome capture also authenticates its prerequisite claim before
 using that terminal's record hash. An unsigned local marker grants no new send,
 consumption or acknowledgement; uncertain read-only inspection remains separate.
+
+
+Outcome acknowledgement similarly verifies its retained receipt pair, exact
+observation transaction, authenticated prerequisite claim and original stored
+receipt/status/result digests. This authenticates an observation; HTTP success
+still grants no authoritative business-effect conclusion or repeat permission.

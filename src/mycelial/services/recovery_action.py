@@ -167,6 +167,74 @@ def _published_claim(
     return terminal
 
 
+def _published_observation(
+    store: ControlStore, connection: Connection, action: UUID, claim: AppendReceipt | None
+) -> AppendReceipt | None:
+    """Authenticate retained outcome evidence without inferring a business effect."""
+    row = connection.execute(
+        text(
+            "SELECT capsule,intent_receipt,terminal_receipt "
+            "FROM control.recovery_action_observations "
+            "WHERE action_id=:id"
+        ),
+        {"id": action},
+    ).one_or_none()
+    if row is None:
+        return None
+    if claim is None:
+        raise ServiceFault("action_capture_unavailable", 409)
+    profile = _profile(store, connection).value
+    try:
+        capsule = ActionObservedCapsule.model_validate(row.capsule)
+        intent = AppendReceipt.model_validate(row.intent_receipt)
+        terminal = (
+            AppendReceipt.model_validate(row.terminal_receipt)
+            if row.terminal_receipt is not None
+            else None
+        )
+    except ValueError, TypeError, ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+    verify_append_receipt(profile, intent)
+    if terminal is None:
+        raise ServiceFault("journal_capture_pending")
+    verify_append_receipt(profile, terminal)
+    actual = connection.execute(
+        text(
+            "SELECT claim_id,receipt,response_status,result_sha256 FROM control.broker_actions "
+            "WHERE action_id=:id"
+        ),
+        {"id": action},
+    ).one_or_none()
+    if (
+        capsule.actionId != str(action)
+        or capsule.intentHash != "0" * 64
+        or capsule.claimRecordHash != claim.recordHash
+        or intent.phase != "intent"
+        or intent.bindingSha256 != capsule.transition_binding()
+        or intent.transactionId
+        != action_observation_transaction_id(
+            profile.authorityRef,
+            profile.streamId,
+            profile.epoch,
+            profile.serviceId,
+            profile.keyId,
+            str(action),
+        )
+        or terminal.phase != "commit"
+        or terminal.transactionId != intent.transactionId
+        or terminal.bindingSha256 != intent.bindingSha256
+        or terminal.sequence <= intent.sequence
+        or actual is None
+        or str(actual.claim_id) != capsule.claimId
+        or actual.receipt is None
+        or hashlib.sha256(rfc8785.dumps(actual.receipt)).hexdigest() != capsule.receiptSha256
+        or actual.response_status != capsule.responseStatus
+        or actual.result_sha256 != capsule.resultSha256
+    ):
+        raise ServiceFault("journal_capture_pending")
+    return terminal
+
+
 def require_action_publication(store: ControlStore, connection: Connection, action: UUID) -> None:
     """Deny claim/receipt acknowledgement and sending with pending terminal custody."""
     enrolled = require_action_profile(store, connection)
@@ -183,15 +251,7 @@ def require_action_publication(store: ControlStore, connection: Connection, acti
         is not None
     ):
         raise ServiceFault("action_capture_unavailable", 409)
-    observation = connection.execute(
-        text(
-            "SELECT terminal_receipt IS NOT NULL FROM control.recovery_action_observations "
-            "WHERE action_id=:id"
-        ),
-        {"id": action},
-    ).scalar_one_or_none()
-    if observation is False:
-        raise ServiceFault("journal_capture_pending")
+    observation = _published_observation(store, connection, action, captured)
     if (
         observation is None
         and enrolled
