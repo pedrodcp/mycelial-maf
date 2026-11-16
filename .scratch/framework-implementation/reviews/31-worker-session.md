@@ -54,12 +54,15 @@ passes1.75s. All six installed normal, two-step generation chain, concurrent exa
 attempts, live publication pause and before/after terminal source-exit cases pass
 770.88s. Original job/generation identities and holds survive without token or
 process reissue.
-Affected compatibility stops in the first legacy case before session replacement:
-disclosure preflight returns temporarily_unavailable503 (103.69s). Its cause is
-unverified; the other two selected compatibility cases were not run because of
--x. The user requested committing the current checkpoint if progress gets stuck;
-this failure is preserved without claiming compatibility passed. The separate schema53 disk-loss check passes; its measurements and exact
-standalone command are recorded with the checkpoint evidence.
+The first affected compatibility run stopped before session replacement:
+disclosure preflight returned temporarily_unavailable503 (103.69s), leaving two
+selected cases unrun. The unchanged rerun at `134c0e1` passes all three selected
+legacy replacement/first-launch/source-loss cases in 426.61s. The same image and
+original deadlines were retained. No deterministic reproduction or cause was
+established, and no code fix is claimed. Both failed and passing evidence remain
+separate. The repeated schema53 disk-loss drill also passes (21.61s): control
+RPO2.030834s, read-only RTO11.574164s, independent intent preserved after source
+volume destruction and fresh work disabled. This is local component evidence.
 Exact commands/configuration/results and skipped checks are retained in
 `../evidence/31/qualification.json` and `../evidence/31/run-worker-session-linux.sh`.
 

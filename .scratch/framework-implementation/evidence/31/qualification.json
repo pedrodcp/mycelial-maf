@@ -2367,7 +2367,7 @@
       }
     },
     "remaining": [
-      "Diagnose disclosure-preflight503 and finish legacy/first-launch compatibility; this checkpoint does not establish compatibility qualification.",
+      "Earlier disclosure-preflight503 remains unexplained after the unchanged passing rerun; no code fix is claimed.",
       "Worker stop/revocation/outcome, other roles/job generations and captured checkpoint continuation",
       "Broader child/delivery/inherited accounting, complete scopes, fenced baseline/latest-state replay, independent acceptance closure and positive live reconciled restored work",
       "Whole-ticket final review/qualification and PR to develop; do not merge/start32"
@@ -2506,7 +2506,7 @@
       "reason": "Disclosure preflight.offer returned temporarily_unavailable503 before supervisor replacement; cause unverified. Remaining2 selected cases not run because -x.",
       "notRunCases": 2
     },
-    "checkpointStatus": "Committing current ticket checkpoint at user direction; full ticket and compatibility qualification remain incomplete",
+    "checkpointStatus": "Implementation and selected compatibility evidence committed on the current ticket branch; full ticket31 remains incomplete.",
     "diskLoss": {
       "junit": "31-worker-session-disk-loss.xml",
       "rawGzip": "31-worker-session-disk-loss.xml.raw.gz",
@@ -2530,6 +2530,70 @@
         "freshWorkEnabled": false,
         "independentIntentSurvived": true,
         "readOnlyRtoSeconds": 13.403895,
+        "referenceHostQualified": false,
+        "scope": "local-linux-component-only",
+        "sourceDatabaseVolumeDestroyed": true
+      }
+    },
+    "compatibilityRerun": {
+      "sourceCommit": "134c0e1",
+      "junit": "31-worker-session-compatibility-rerun.xml",
+      "rawGzip": "31-worker-session-compatibility-rerun.xml.raw.gz",
+      "log": "31-worker-session-compatibility-rerun.log",
+      "rawSha256": "b7fab8d91783e6433ee24364c8959e2f1f630b1df4de423b67ee6d0025f62b1d",
+      "command": "limactl shell mycelial-qualification bash /tmp/run-worker-session-linux.sh compatibility",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 3,
+      "suiteSeconds": 426.612,
+      "cases": [
+        {
+          "name": "test_session_replacement_and_duplicate_launch_are_fenced[60]",
+          "seconds": 130.982
+        },
+        {
+          "name": "test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0]",
+          "seconds": 143.148
+        },
+        {
+          "name": "test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2]",
+          "seconds": 151.135
+        }
+      ],
+      "imageVerified": "sha256:7e5ba63e99631cae3e598d64a04acb10820d4b516020b681b6b2e40bcda20497",
+      "codeChangedBeforeRerun": false,
+      "deadlinesChangedBeforeRerun": false,
+      "interpretation": "All three selected cases pass unchanged. Earlier preflight503 is preserved separately and was not reproduced; cause remains unverified. This rerun is not evidence of a fix or deterministic reliability."
+    },
+    "diskLossRerun": {
+      "sourceCommit": "134c0e1",
+      "junit": "31-worker-session-disk-loss-rerun.xml",
+      "rawGzip": "31-worker-session-disk-loss-rerun.xml.raw.gz",
+      "log": "31-worker-session-disk-loss-rerun.log",
+      "rawSha256": "a265d8790fbb3c6a78ef3d31f0a32c27c30d627725cc1e8c186853951032acbd",
+      "command": "limactl shell mycelial-qualification bash /tmp/run-worker-session-linux.sh compatibility",
+      "tests": 1,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0,
+      "passed": 1,
+      "suiteSeconds": 21.611,
+      "cases": [
+        {
+          "name": "test_disk_loss_restores_readonly_control_without_reusing_missing_latest_usage",
+          "seconds": 20.279
+        }
+      ],
+      "imageVerified": "sha256:7e5ba63e99631cae3e598d64a04acb10820d4b516020b681b6b2e40bcda20497",
+      "codeChangedBeforeRerun": false,
+      "deadlinesChangedBeforeRerun": false,
+      "measurements": {
+        "controlRpoSeconds": 2.030834,
+        "freshWorkEnabled": false,
+        "independentIntentSurvived": true,
+        "readOnlyRtoSeconds": 11.574164,
         "referenceHostQualified": false,
         "scope": "local-linux-component-only",
         "sourceDatabaseVolumeDestroyed": true
