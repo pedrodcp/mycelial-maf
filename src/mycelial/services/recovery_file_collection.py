@@ -33,6 +33,8 @@ from mycelial.services.recovery_journal import (
     JournalClient,
     file_collection_binding,
     file_collection_transaction_id,
+    validate_file_completion,
+    verify_append_receipt,
 )
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
@@ -81,17 +83,30 @@ def require_file_collection_publication(
     store: ControlStore, connection: Connection, artifact: UUID
 ) -> None:
     """Gate all content consumers without contacting custody or gating cleanup."""
-    pending = connection.execute(
-        text(
-            "SELECT terminal_receipt IS NULL FROM control.recovery_file_collection_outbox "
-            "WHERE content_id=:id"
-        ),
-        {"id": artifact},
-    ).scalar_one_or_none()
-    if pending is not None:
-        _file_profile(store, connection)
-        if pending:
-            raise ServiceFault("journal_capture_pending")
+    relay = _relay(connection, artifact)
+    if relay is None:
+        return
+    profile = _file_profile(store, connection).value
+    verify_append_receipt(profile, relay.intent)
+    if relay.terminal is None or relay.completion is None:
+        raise ServiceFault("journal_capture_pending")
+    verify_append_receipt(profile, relay.terminal)
+    if (
+        relay.intent.phase != "intent"
+        or relay.intent.transactionId
+        != file_collection_transaction_id(profile.authorityRef, str(artifact))
+        or relay.terminal.phase != "commit"
+        or relay.terminal.transactionId != relay.intent.transactionId
+        or relay.terminal.bindingSha256 != relay.intent.bindingSha256
+        or relay.terminal.sequence <= relay.intent.sequence
+    ):
+        raise ServiceFault("journal_capture_pending")
+    try:
+        validate_file_completion(
+            relay.inputs, relay.plan, relay.completion, relay.intent.recordHash
+        )
+    except ValueError:
+        raise ServiceFault("journal_capture_pending") from None
 
 
 def _relay(connection: Connection, artifact: UUID) -> _Relay | None:

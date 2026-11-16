@@ -303,3 +303,9 @@ The supported inline-derived family likewise authenticates retained receipt pair
 and its deterministic derived-content transaction. A readable parent does not
 replace the child's independent terminal; parent ancestry and inherited expiry
 checks remain required.
+
+
+First-file manifest and stream access also authenticate the saved receipt pair
+and validate retained availability completion against the pinned copy plan and
+intent. Invalid local progress cannot allocate a stream or expose the file, and
+required local expiry remains independent of custody availability.

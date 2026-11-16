@@ -347,9 +347,14 @@ def test_file_first_plan_survives_kill_before_staging_sql_commit_and_copy() -> N
         journal.close()
 
 
-@pytest.mark.parametrize("expire_before_retry", [False, True], ids=["live", "expired"])
+@pytest.mark.parametrize(
+    "expire_before_retry,corrupt_marker",
+    [(False, False), (True, False), (False, True)],
+    ids=["live", "expired", "invalid-marker"],
+)
 def test_available_file_survives_custody_outage_and_publishes_retained_completion(
     expire_before_retry: bool,
+    corrupt_marker: bool,
 ) -> None:
     """Custody failure preserves actual completion; expiry still removes actual bytes."""
     journal = RecoveryJournalFixture.start()
@@ -525,6 +530,37 @@ def test_available_file_survives_custody_outage_and_publishes_retained_completio
                 assert file_collection_call(
                     journal, source_volume, file_volume, {**request, "operation": operation}
                 ) == {"error": "journal_capture_pending", "status": 503}
+            if corrupt_marker:
+                assert file_collection_call(
+                    journal,
+                    source_volume,
+                    file_volume,
+                    {**request, "operation": "corruptPublicationMarker"},
+                ) == {"corrupted": True}
+                for operation in ("read", "manifest"):
+                    denied = file_collection_call(
+                        journal, source_volume, file_volume, {**request, "operation": operation}
+                    )
+                    assert denied == {"error": "journal_identity_mismatch", "status": 403}, (
+                        "unsigned local progress permitted file use",
+                        operation,
+                        denied,
+                    )
+                journal.start_custodian()
+                pending = journal.sdk(
+                    "transaction", role="reader", transactionId=intent["transactionId"]
+                )
+                assert pending["state"] == "pending" and pending["terminalReceipt"] is None
+                assert read_record_page(journal, after_sequence=0, limit=64)["records"] == records
+                assert file_collection_entries(journal, file_volume) == entries
+                with operator.begin() as connection:
+                    assert (
+                        connection.execute(
+                            text("SELECT count(*) FROM control.artifact_streams")
+                        ).scalar_one()
+                        == 0
+                    )
+                return
             if expire_before_retry:
                 deadline = time.monotonic() + 40
                 expired = False

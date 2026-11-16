@@ -996,5 +996,39 @@
       "No source completeness, baseline, live reconciliation or restored fresh authority",
       "No production OIDC/reference-host workload/release qualification"
     ]
+  },
+  "fileCollectionRetainedReceipts": {
+    "status": "Four installed file cases pass; no complete deletion scope",
+    "base": "93d56c7",
+    "date": "2026-11-16",
+    "red": {
+      "junit": "31-file-receipt-red.xml",
+      "seconds": 17.46,
+      "behavior": "Actual 60,416-byte fsynced available file read succeeds after unsigned local progress while independent completion custody pending"
+    },
+    "green": {
+      "junit": "31-file-receipt-green.xml",
+      "passed": 4,
+      "seconds": 103.02,
+      "runner": "run-file-receipt-linux.sh"
+    },
+    "correction": "Authenticate both saved receipts, deterministic file transaction, pair phases/binding/sequence and exact retained completion against inputs/plan/intent before manifest/open/stream allocation",
+    "review": "../../reviews/31-file-receipts.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "native": {
+      "ruff": "passed",
+      "format": "passed",
+      "strictMypyFiles": 369,
+      "imports": "passed",
+      "contracts": "passed"
+    },
+    "limits": [
+      "First owner-original file collection family only",
+      "No complete source scope/baseline/positive restored work/live reconciliation",
+      "No production OIDC/encrypted-volume/power-loss/reference-host workload/release qualification"
+    ]
   }
 }
