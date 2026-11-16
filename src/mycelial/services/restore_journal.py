@@ -48,11 +48,13 @@ from mycelial.services.recovery_journal import (
     TaskAcceptedCapsules,
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
+    WorkerReturnIntent,
     WorkerSessionReplacedCapsule,
     WorkerSessionReplacementIntent,
     WorkerSessionReplacementPlan,
     WorkerStopIntent,
-    WorkerStoppedCapsule,
+    WorkerStopIntents,
+    WorkerStoppedCapsules,
     WorkerStopPlan,
     allocation_capsule,
     allocation_claim_transaction_id,
@@ -129,10 +131,10 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
-    if isinstance(planned, WorkerStopIntent):
-        if not isinstance(capsule, WorkerStoppedCapsule) or capsule.plan() != planned.stopping:
+    if isinstance(planned, WorkerStopIntents):
+        if not isinstance(capsule, WorkerStoppedCapsules) or capsule.plan() != planned.stopping:
             raise ServiceFault("restore_journal_unavailable")
-    elif isinstance(capsule, WorkerStoppedCapsule):
+    elif isinstance(capsule, WorkerStoppedCapsules):
         raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, WorkerSessionReplacementIntent):
         if (
@@ -420,16 +422,17 @@ def _read(
                             AllocationTaskIntent,
                             WorkerSessionReplacementIntent,
                             WorkerStopIntent,
+                            WorkerReturnIntent,
                             WorkerLaunchIntent,
                             TaskAcceptanceIntent,
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
-                    if isinstance(record.data, WorkerStopIntent):
+                    if isinstance(record.data, WorkerStopIntents):
                         _stop_parent(record, record.data.stopping, terminals)
                     if isinstance(record.data, WorkerSessionReplacementIntent):
                         if any(
-                            isinstance(prior.record.data, WorkerStopIntent)
+                            isinstance(prior.record.data, WorkerStopIntents)
                             and prior.record.data.stopping.jobId == record.data.replacement.jobId
                             for prior in intents.values()
                         ):
@@ -588,7 +591,7 @@ def _read(
                     _terminal(intent, signed)
                     if isinstance(record.data, WorkerSessionReplacedCapsule):
                         _session_parent(record, record.data.plan(), terminals)
-                    if isinstance(record.data, WorkerStoppedCapsule):
+                    if isinstance(record.data, WorkerStoppedCapsules):
                         _stop_parent(record, record.data.plan(), terminals)
                     if isinstance(record.data, AllocationTaskReconciledCapsule):
                         _task_parent(record, record.data, terminals)

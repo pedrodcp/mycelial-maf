@@ -54,6 +54,7 @@ from mycelial.services.recovery_worker_session import (
 from mycelial.services.recovery_worker_stop import (
     PreparedStop,
     StopProposal,
+    propose_return,
     propose_stop,
     publish_pending_stop,
     publish_stop,
@@ -1001,6 +1002,27 @@ class WorkerStore:
                 self.interrupted(prepared[0].job_id)
 
     def return_pending(self, session: WorkerSession, outcome: ProcessOutcome) -> None:
+        """Publish the original supervisor's stop before acknowledging a returned hold."""
+        if outcome.execution != "stopped" or not outcome.worker_instance:
+            raise ServiceFault("supervisor_stop_unknown")
+        proposal = self._return_pending(session, outcome, None)
+        if proposal is not None:
+            try:
+                prepared = reserve_stop(proposal)
+                self._return_pending(session, outcome, prepared)
+                publish_stop(self.store, session.job_id)
+            except ServiceFault, SQLAlchemyError, OSError:
+                # The genuine observer already proved its active original channel.
+                # Custody/CAS failure cannot keep that stopped job's channel alive.
+                self.interrupted(session.job_id)
+                raise
+
+    def _return_pending(
+        self,
+        session: WorkerSession,
+        outcome: ProcessOutcome,
+        prepared: PreparedStop | None,
+    ) -> StopProposal | None:
         """Return a stopped task to its reserved place without authorizing code replay.
 
         Installed supervisor compatibility seam only; never accepts worker/peer
@@ -1030,8 +1052,23 @@ class WorkerStore:
             ):
                 raise ServiceFault("job_authority_unavailable", 403)
             task, request = self._task(connection, row["task_id"])
+            proposal = propose_return(self.store, connection, row, task, request, outcome, prepared)
+            if proposal is not None and prepared is None:
+                return proposal
+            before_capacity = (
+                connection.execute(text("SELECT * FROM control.work_capacity WHERE singleton"))
+                .mappings()
+                .one()
+            )
             now = timestamp(datetime.now(UTC))
-            self._revoke(connection, dict(row), "stopped", now, outcome.worker_instance)
+            self._revoke(
+                connection,
+                dict(row),
+                "stopped",
+                now,
+                outcome.worker_instance,
+                observation_id=UUID(prepared.proposal.plan.stopEvidenceId) if prepared else None,
+            )
             self.work._advance_task(connection, task)
             pending = task["record"]["lifecycle"] == "open"
             connection.execute(
@@ -1050,6 +1087,20 @@ class WorkerStore:
             view["executionObservation"].update(state="stopped", observedAt=now)
             view.update(updatedAt=now, revision=view["revision"] + 1)
             self.work._save_task(connection, task)
+            if prepared is not None:
+                retain_stop(
+                    self.store,
+                    connection,
+                    prepared,
+                    task,
+                    WorkerCapacity(
+                        pending=before_capacity["pending"],
+                        running=before_capacity["running"],
+                        returnReserved=before_capacity["return_reserved"],
+                    ),
+                    returned_pending=pending,
+                )
+        return None
 
     def owner_read(
         self, identity: AuthenticatedIdentity, task_id: UUID, *, result: bool = False
