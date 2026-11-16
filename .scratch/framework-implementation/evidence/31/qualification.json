@@ -1275,5 +1275,69 @@
         "legitimate elapsed closure and slot reuse without refund"
       ]
     }
+  },
+  "firstLiveAcceptedObservation": {
+    "status": "First normal accepted observation and expanded source-loss/cancellation/withdrawal cases pass; no complete capture or restored work",
+    "base": "5074070",
+    "date": "2026-11-16",
+    "red": {
+      "junit": "31-accepted-reconciliation-red.xml",
+      "seconds": 111.49,
+      "behavior": "Actual captured HTTPS root issuance/claim and real disclosed provider task acceptance reach live reconciliation, which rejects accepted tasks409"
+    },
+    "setupFailure": {
+      "junit": "31-accepted-reconciliation-candidate-setup.xml",
+      "seconds": 87.23,
+      "reason": "New test omitted existing mandatory candidates fixture parameter"
+    },
+    "firstGreen": {
+      "junit": "31-accepted-reconciliation-first-green.xml",
+      "passed": 1,
+      "seconds": 118.69
+    },
+    "correction": "Feed real live open/uncancelled provider TaskRef into existing preSQL/terminal-beforeACK observation capture; preserve original clock/spent unit/full hold; changed lifecycle remains denied awaiting typed transitions",
+    "runner": "run-accepted-reconciliation-linux.sh",
+    "image": "sha256:ad51c9dad206e3ef07c30cc6e4210c7f1cb989808ffa7b1bcc89b15cb7afb7f1",
+    "review": "../../reviews/31-live-accepted-observation.md",
+    "reviewResult": {
+      "standardsActionable": 0,
+      "specActionable": 0
+    },
+    "buildCommands": {
+      "nativeFrozenReinstall": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxFrozenReinstall": ".venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "linuxImageCommand": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "linuxToolchain": "source \"$HOME/mycelial-qualification/toolchain-env.sh\"; cd \"$HOME/mycelial-qualification/src/retention\""
+    },
+    "limits": [
+      "Root-side observation only; no owning provider task-acceptance capture",
+      "Settlement, continuation changes and complete accounting/child scopes remain pending",
+      "No trusted baseline, positive restored authority, production OIDC or reference-host sandbox/workload/release qualification"
+    ],
+    "characterization": {
+      "junit": "31-accepted-reconciliation-characterization.xml",
+      "passed": 2,
+      "seconds": 265.93,
+      "runner": "run-accepted-reconciliation-linux.sh",
+      "behaviors": [
+        "real source exit after terminal but before local marker",
+        "pending publication denial, custodian restart, same receipt and unchanged prefix/counter/hold on retry",
+        "owner-as-peer denial and actual task cancellation denial without releasing holds",
+        "existing real withdrawal reconciliation and absent-provider preservation"
+      ]
+    },
+    "native": {
+      "junit": "31-accepted-reconciliation-native-full.xml",
+      "passed": 239,
+      "skipped": 554,
+      "seconds": 205.32,
+      "strictMypyFiles": 372,
+      "ruff": "passed",
+      "format": "passed",
+      "imports": "passed",
+      "contracts": "passed",
+      "command": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=.scratch/framework-implementation/evidence/31/31-accepted-reconciliation-native-full.xml",
+      "permissions": "Local network access permitted for native HTTPS/browser callback fixtures"
+    }
   }
 }

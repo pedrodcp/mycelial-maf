@@ -45,6 +45,7 @@ from tests.integration.test_live_authority import environment as _authority_envi
 from tools.authority_fixture import PEER_AUDIENCE
 from tools.human_fixture import HUMAN_AUDIENCE
 from tools.identity_fixture import client_config, write_private
+from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.service_fixture import start_service
 
 allocation_case = _allocation_case
@@ -375,6 +376,7 @@ class WorkEnvironment:
     root_settings: ServiceSettings
     acceptance_seconds: int = 15
     candidate_limit: int = 3
+    recovery_journal: RecoveryJournalFixture | None = None
 
 
 @pytest.fixture
@@ -384,6 +386,8 @@ def work_environment(
     e = disclosure_environment
     base = e.case[0]
     fixture = base.fixture
+    configuration = getattr(request, "param", 15)
+    journal = None
     requester, requester_subject = session(e, PEER_AUDIENCE, PEER_SCOPES)
     provider, provider_subject = session(e, PEER_AUDIENCE, PEER_SCOPES)
     owner, owner_subject = session(
@@ -556,9 +560,34 @@ def work_environment(
             "work_contract_profile": str(manifest),
         }
     )
+    if isinstance(configuration, dict) and configuration.get("capture_root"):
+        journal = RecoveryJournalFixture.start(authority_id=root_settings.instance_id)
+
+        def close_capture() -> None:
+            # This fixture's root service is the only service mounting this
+            # producer volume. Remove it before releasing named custody volumes,
+            # including after an interrupted optional service setup.
+            try:
+                for container in tuple(fixture.containers):
+                    mounts = json.loads(
+                        fixture.docker("inspect", "--format", "{{json .Mounts}}", container)
+                    )
+                    if any(mount.get("Name") == journal.volumes[3] for mount in mounts):
+                        fixture.docker("rm", "--force", "--volumes", container)
+                        fixture.containers.remove(container)
+            finally:
+                journal.close()
+
+        request.addfinalizer(close_capture)
+        registry = journal.read_registry()
+        registry["registryRevision"] = 2
+        for producer in registry["authorities"][0]["sources"]:
+            producer["scopes"] = ["accounting", "fencing"]
+        journal.replace_registry(registry)
+        journal.start_custodian()
     fixture.docker("stop", "--time", "1", base.service_container)
     base.service_container = start_service(
-        fixture, root_settings, os.environ["MYCELIAL_SERVICE_IMAGE"]
+        fixture, root_settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
     )
     container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
     policies = PolicyClient(
@@ -635,7 +664,6 @@ def work_environment(
     long_goal: dict[str, Any] | None = None
     restore_limits: dict[str, str] | None = None
     long_limit_revision: int | None = None
-    configuration = getattr(request, "param", 15)
     acceptance_seconds: int = (
         configuration["acceptance"] if isinstance(configuration, dict) else configuration
     )
@@ -721,6 +749,7 @@ def work_environment(
             root_settings,
             acceptance_seconds,
             candidate_limit,
+            journal,
         )
     finally:
         if long_goal is not None:
