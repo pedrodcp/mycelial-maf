@@ -1,0 +1,33 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 7 items
+
+tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_stopped-work_environment0] PASSED [ 14%]
+tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_lost_reply-work_environment0] PASSED [ 28%]
+tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_after_deadline-work_environment0] FAILED [ 42%]
+tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciliation_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0] PASSED [ 57%]
+tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciliation_source_cas_rechecks_owner_cancellation_before_reservation_transfer[work_environment0] PASSED [ 71%]
+tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciliation_source_loss_keeps_one_pending_place_without_replay[reconcile_before_terminal-work_environment0] PASSED [ 85%]
+tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciliation_source_loss_keeps_one_pending_place_without_replay[reconcile_after_terminal-work_environment0] PASSED [100%]
+
+=================================== FAILURES ===================================
+_ test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_after_deadline-work_environment0] _
+tests/integration/test_recovery_worker_reconcile_postgres.py:86: in test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay
+    assert result["status"] == "reconciled", result
+E   AssertionError: {'status': 'denied', 'phase': 'prepare', 'code': 'task_stop_requested', 'httpStatus': 403}
+E   assert 'denied' == 'reconciled'
+E
+E     - reconciled
+E     + denied
+- generated xml file: /tmp/31-closeout-final-linux-recovery_worker_reconcile_postgres.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_after_deadline-work_environment0] - AssertionError: {'status': 'denied', 'phase': 'prepare', 'code': 'task_stop_requested', 'httpStatus': 403}
+assert 'denied' == 'reconciled'
+
+  - reconciled
+  + denied
+=================== 1 failed, 6 passed in 1337.25s (0:22:17) ===================

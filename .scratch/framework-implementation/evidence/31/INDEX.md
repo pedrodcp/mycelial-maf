@@ -13,6 +13,8 @@ No evidence was deleted. This index routes current conservative closeout and the
 
 Native sandbox failures, permission-enabled rerun, pre-guard interrupted Linux logs and source/cache manifests are preserved in `conservativeCloseout.resultsSoFar` and its artifact inventory. Active final-run logs are retained only after their module exits; the finished full-run summary will be added here.
 
+Current publication checkpoint: all9 conservative restore modules pass14/14. There are13 terminal modules/41distinct case identities overall;8identities have failures or errors (JUnit phase counts include a call/teardown duplicate). Broader capture regressions and PostgreSQL recovery-mode errors remain unresolved. The130-case run continues; separate serial diagnostics are queued. This is a draft checkpoint, never a whole-suite green or merge-readiness claim.
+
 ## Historical component sections
 
 These are component statuses, never whole-scope or A55/A77/A82 acceptance claims. All original filenames, raw gzip records and hashes remain in qualification.json.

@@ -1,0 +1,34 @@
+{
+  "recordedAt": "2026-11-17T16:52:17.308167+00:00",
+  "command": [
+    "docker",
+    "image",
+    "inspect",
+    "mycelial-allocation-legacy-36dc19d:local",
+    "mycelial-claim-legacy-5a64abf:local",
+    "mycelial-receipt-baseline-b9ac054:local"
+  ],
+  "images": [
+    {
+      "Id": "sha256:2234e2074904361dfe2abb03e6bfb27724ecc1bf3b28d8869d951e3bc419cbe9",
+      "RepoTags": [
+        "mycelial-allocation-legacy-36dc19d:local"
+      ],
+      "Created": "2026-11-17T11:39:11.351328603Z"
+    },
+    {
+      "Id": "sha256:cdd538609f05dc7562007e6b5ab7f86a61d1303a0a6dd47392c2dd7120325c99",
+      "RepoTags": [
+        "mycelial-claim-legacy-5a64abf:local"
+      ],
+      "Created": "2026-11-17T12:50:41.633803579Z"
+    },
+    {
+      "Id": "sha256:73316d3f2b2aaa7b11e6bf5e8c3f56353a4a1ee614813568620b611f30fd4e1a",
+      "RepoTags": [
+        "mycelial-receipt-baseline-b9ac054:local"
+      ],
+      "Created": "2026-11-16T09:35:37.375112841Z"
+    }
+  ]
+}

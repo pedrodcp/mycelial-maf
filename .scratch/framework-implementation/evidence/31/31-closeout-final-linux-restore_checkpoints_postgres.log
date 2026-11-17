@@ -1,0 +1,13 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_restore_checkpoints_postgres.py::test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation] PASSED [ 50%]
+tests/integration/test_restore_checkpoints_postgres.py::test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-after_sql] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-restore_checkpoints_postgres.xml -
+======================== 2 passed in 422.86s (0:07:02) =========================

@@ -1,0 +1,9 @@
+{
+  "argv": [
+    ".venv/bin/python",
+    "docs/contracts/v1/verify_spec.py"
+  ],
+  "seconds": 5.475,
+  "exitCode": 0,
+  "reason": "Explicit criterion status table added to31-design; verify documentation links/contracts."
+}

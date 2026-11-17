@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_recovery_capture_postgres.py::test_coordinator_acquire_requires_independent_intent_and_terminal_custody PASSED [ 16%]
+tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure[False-False] PASSED [ 33%]
+tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure[True-False] PASSED [ 50%]
+tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure[True-True] FAILED [ 66%]
+tests/integration/test_recovery_capture_postgres.py::test_first_fence_intent_prevents_profile_omission_before_sql PASSED [ 83%]
+tests/integration/test_recovery_capture_postgres.py::test_fencing_rejects_settings_that_relabel_another_actual_database PASSED [100%]
+
+=================================== FAILURES ===================================
+_ test_committed_source_replays_exact_terminal_after_custody_failure[True-True] _
+tests/integration/test_recovery_capture_postgres.py:267: in test_committed_source_replays_exact_terminal_after_custody_failure
+    assert previous["acquired"] is True and previous["generation"] == 2
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'acquired'
+- generated xml file: /tmp/31-closeout-final-linux-recovery_capture_postgres.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure[True-True] - KeyError: 'acquired'
+=================== 1 failed, 5 passed in 130.68s (0:02:10) ====================
