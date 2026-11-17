@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_restore_accounting_postgres.py::test_allocation_replay_preserves_spent_units_and_pending_reservations FAILED [100%]
+
+=================================== FAILURES ===================================
+____ test_allocation_replay_preserves_spent_units_and_pending_reservations _____
+tests/integration/test_restore_accounting_postgres.py:163: in test_allocation_replay_preserves_spent_units_and_pending_reservations
+    goal = goals.submit(
+.venv/lib/python3.14/site-packages/mycelial/services/goals.py:241: in submit
+    validate_record("GoalSubmission", body)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request
+---------- generated xml file: /tmp/31-allocation-projection-red.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_accounting_postgres.py::test_allocation_replay_preserves_spent_units_and_pending_reservations - mycelial.services.settings.ServiceFault: invalid_request
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed in 67.75s (0:01:07) =========================

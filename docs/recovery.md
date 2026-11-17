@@ -652,3 +652,29 @@ Upgrade custody/readers before enabling new producers: an older parser rejects
 the new variant before the source may mutate allocation/accounting SQL. The
 variant supplies replay inputs; allocation projection, complete source coverage
 and live reconciliation are still required before restored work can resume.
+
+Allocation projection joins complete retained recoverable first-issuance facts to
+confirmed claim/closure/observation/task-settlement deltas and a matching baseline
+revision. First bindings, issue/expiry clocks and charged units remain fixed.
+Goal usage advances through exact counter/revision CAS steps and never refunds a
+spent unit. An observed expiry closure or authenticated negative provider
+observation may close its reservation; absence, elapsed time alone and unknown
+stopping/effects cannot. Claims whose full inherited-limit hash is unchanged can
+reuse the first numeric controls. Changed-limit claims still need independently
+retained numeric facts; legacy creation facts and unjoinable goal histories also
+remain incomplete. Such input rejects the entire replacement before target SQL
+with `restore_allocation_replay_incomplete`, preserving any earlier known usage,
+held records and root. Accepted evidence can still advance independently;
+`matchesAcceptedJournalHead: false` exposes the older view.
+
+Projected counters describe confirmed history. They are not an admission permit
+or a complete remaining balance when intents or other accounting are missing.
+`inspect_restore_uncertainty(settings, limit=25, cursor=None)` reads retained
+pending-intent tombstones using only target reader credentials. It returns the
+proposed IDs/deltas inside their original signed intent with `sourceOutcome:
+unknown`; neither commit nor rollback is inferred. A single PostgreSQL statement
+binds each page to the accepted head, anti-joins known terminal transactions and
+limits response size. Cursors bind to that accepted head and reject a later
+prefix. Pending evidence survives failed projection replacement and remains
+inspectable without custody, source, writer or archive-decryption credentials.
+Full capture coverage and live reconciliation remain required before work resumes.

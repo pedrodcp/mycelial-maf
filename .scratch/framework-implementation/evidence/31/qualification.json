@@ -5737,5 +5737,156 @@
       "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
     ],
     "qualificationLimit": "Source-capture prerequisite only. No source-loss reconstruction or fresh restored-work proof in this cohort, no whole-ticket/reference-host/sandbox/workload/release claim. Full native suite remains deferred until final integrated qualification."
+  },
+  "allocationProjection": {
+    "updated": "2026-11-17",
+    "sourceBase": "1bff5bb",
+    "status": "Confirmed root allocation replay and reader-only pending-intent inspection implemented; incomplete replacement preserves prior accounting. Full ticket remains in progress.",
+    "testedImage": "sha256:cdd538609f05dc7562007e6b5ab7f86a61d1303a0a6dd47392c2dd7120325c99",
+    "initialCandidateImage": "sha256:1128ed8e38b0f73d68050b0762d78526dd75647943a84414c7b9afb0f67bb3cf",
+    "imageManifest": "31-allocation-projection-final-service-image-manifest.json",
+    "acceptanceIds": [
+      "A29",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "linux": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_ACCOUNTING_REPLAY_INTEGRATION=1 MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_accounting_postgres.py tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-allocation-projection-final.xml > /tmp/31-allocation-projection-final.log 2>&1",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "build": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": "Existing Lima mycelial-qualification VM, source ~/mycelial-qualification/src/retention, toolchain-env.sh. Actual TLS PostgreSQL, Keycloak/HTTPS membership, source producer signing identity and independent custody. Existing trusted owner/peer/provider SDK compatibility identities; no new production inbound OIDC qualification. New accounting cohort fences source agent DB connections and removes local baseline, not source volumes. Existing third baseline compatibility case destroys its actual isolated source volume on the same image.",
+    "results": {
+      "behavior-red": {
+        "junit": "31-allocation-projection-behavior-red.xml",
+        "rawGzip": "31-allocation-projection-behavior-red.xml.raw.gz",
+        "rawSha256": "ac337149c2b01591d645ceb4f757818cd4d1b5b292c7fec9b6fee08f976056f5",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 88.06,
+        "cases": [
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations",
+            "seconds": 86.594,
+            "passed": false
+          }
+        ]
+      },
+      "final": {
+        "junit": "31-allocation-projection-final.xml",
+        "rawGzip": "31-allocation-projection-final.xml.raw.gz",
+        "rawSha256": "c4dde63b3c0a920335a874538132857319f204fbd7c68128b52248585d827996",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 352.655,
+        "cases": [
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations[known]",
+            "seconds": 139.294,
+            "passed": true
+          },
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits]",
+            "seconds": 112.079,
+            "passed": true
+          },
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 99.837,
+            "passed": true
+          }
+        ]
+      },
+      "green": {
+        "junit": "31-allocation-projection-green.xml",
+        "rawGzip": "31-allocation-projection-green.xml.raw.gz",
+        "rawSha256": "678e5ff761db14dd561f88bb38ee283e0c59af1d27a8a631b060a12fafad5ade",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 118.694,
+        "cases": [
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations",
+            "seconds": 117.144,
+            "passed": false
+          }
+        ]
+      },
+      "red": {
+        "junit": "31-allocation-projection-red.xml",
+        "rawGzip": "31-allocation-projection-red.xml.raw.gz",
+        "rawSha256": "363122e098f9dddcd100f9bb72fefe49d21f570b5bbcc7c2b399cce0ffa9212c",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 67.753,
+        "cases": [
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations",
+            "seconds": 66.248,
+            "passed": false
+          }
+        ]
+      },
+      "regression-red": {
+        "junit": "31-allocation-projection-regression-red.xml",
+        "rawGzip": "31-allocation-projection-regression-red.xml.raw.gz",
+        "rawSha256": "ef3e8424d8cf63eb4cc6b2072473a9eca3bad1f275a24462e744dd26666f20c7",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 114.999,
+        "cases": [
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits]",
+            "seconds": 113.543,
+            "passed": false
+          }
+        ]
+      }
+    },
+    "interpretation": {
+      "red": "Setup rejected noncanonical +00:00 wire timestamps; corrected to Z. No implementation conclusion.",
+      "behavior-red": "Genuine missing delayed-terminal allocation projection: deferred1 instead of0.",
+      "green": "Initial projection/uncertainty checks pass, then fixture incorrectly expects expiry closure on exact retry. Actual source closes expired slots on new admission; corrected fixture uses a real new admission.",
+      "regression-red": "Real successive publication reproduces review P2: changed-limit claim falls back to original baseline and decreases known goal usage3 to1.",
+      "final": "All3 pass: known cumulative accounting with expiry/negative observation and unresolved post-SQL issuance; changed-limit refusal preserves prior root/pages/usage3; existing baseline source-loss/retention/identity/coordinator/rollback/offline compatibility tracer."
+    },
+    "behavior": "First facts and contiguous full source-record hash chains join exact baseline revisions; delayed terminals apply once. Goal cumulative units never refund. Confirmed closure/negative observation can close holds. Unknown proposed issuance remains a separately retained signed pending intent. Failed target COMMIT preserves prior pages; stale cursors fail; repeated projection stable; offline inspection needs only reader credentials.",
+    "incompleteBehavior": "Changed-limit claim numeric facts, legacy creation facts and unjoinable histories reject the entire replacement before target SQL with restore_allocation_replay_incomplete. Accepted evidence can advance; prior root/charges/holds remain visible with matchesAcceptedJournalHead false. No baseline fallback.",
+    "limits": "Task-state reconciliation projection branch source-inspected only, not runtime-qualified here. Counters are known committed lower bounds; unresolved C could add another unit. Storage usage retains baseline held minimum, not latest complete quota reconciliation. All8 scopes remain missing, projectionComplete/ready/dispatch/egress false.",
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed422 files",
+      ".venv/bin/mypy": "passed422 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed documentary checks; raw output retained"
+    },
+    "review": "../../reviews/31-allocation-projection.md; Standards0 material, Spec1 real P2 corrected and regression reproduced, focused re-reviews0 remaining actionable. Component review only.",
+    "archivesSha256": {
+      "31-allocation-projection-clock-corrected.tar.gz": "6cf37843bc1e5bc6f24e18359f28dcbe1ab7dea781c217451bf42e4c029f6d1e",
+      "31-allocation-projection-final-source.tar.gz": "eae731098d461068b821ea4268c1992c53a576606254586008b1917d9148c7fc",
+      "31-allocation-projection-implementation.tar.gz": "c62f5036aa30c8de67b266ba191ec7220f1137eaf4f8d606b521937c806a9c4f",
+      "31-allocation-projection-regression-test.tar.gz": "d015f99bbfa11fe321db8a001ea0380a1b39508b76ccb223fe200bf46af3a1e2",
+      "31-allocation-projection-test.tar.gz": "97fc18603eb9a5ea58691e9bf4edc73a1a96d5b2d796c9a4a203669a29119ac0"
+    },
+    "artifactEncoding": "Readable trailing whitespace normalized; exact deterministic gzip/raw hashes and testcase identity checked. Historical collision guard and PEM/JWT scan applied. One failed fixture log includes synthetic public limits-profile metadata; no private credentials, actual user payload or archive copied.",
+    "remaining": [
+      "Other typed replay and complete latest accounting",
+      "Complete owning capture and qualified capture epochs/baseline rollover",
+      "Live current authority/dependency/effect reconciliation and proven-safe restored operation",
+      "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
+    ],
+    "qualificationLimit": "Local component qualification only. Full native suite deferred until final integrated ticket validation. No full-ticket, reference-host sandbox/workload or release claim."
   }
 }

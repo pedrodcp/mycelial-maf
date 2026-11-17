@@ -310,3 +310,33 @@ replay, other owning source coverage/qualified epochs, live dependency
 reconciliation, proven-safe restored work and final integrated qualification/PR
 remain pending. See recoverableAllocationCapture in qualification.json and
 reviews/31-reconstructible-allocation.md.
+
+## Confirmed root allocation projection and unresolved intents
+
+Recoverable root issuances now reconstruct safe allocation rows and cumulative
+goal charges through exact retained source hash/revision chains. Baseline SQL
+with a delayed terminal applies once. Confirmed expiry closures and negative
+provider observations retain their original clocks and can close reservations;
+unchanged-limit claims reuse the pinned numeric controls. Changed-limit claims,
+legacy missing facts and unjoinable histories refuse replacement before target
+SQL, preserving the previous root, known charges and holds. Accepted-head status
+exposes the older projection. The task-settlement reducer branch is inspected,
+but not runtime-qualified by this cohort.
+
+Reader-only uncertainty inspection exposes original signed pending intents with
+unknown source outcome, bounded accepted-head pagination and one SQL snapshot.
+Missing projected rows supply no proof of rollback or nonexecution. Real failed
+target COMMIT, source DB fencing, custody restart, stable replay and offline
+inspection pass, alongside the changed-limit preservation regression and the
+existing actual source-volume-loss baseline compatibility tracer:3/3 in352.655s
+on imagecdd53860. The new accounting cases fence source connections rather than
+destroying volumes. Trusted SDK compatibility identities and actual HTTPS/OIDC
+membership remain the agreed seam; no new inbound authentication qualification.
+
+Initial timestamp/setup and expiry-trigger fixture failures, genuine missing
+projection red88.060s and accounting-regression red114.999s are retained in
+allocationProjection in qualification.json. Static422/imports/frozen lock and
+documentary contract checks pass; both focused review axes are clear. Storage
+usage remains a baseline held minimum. All8 scopes remain missing and fresh work
+disabled. Other typed replay, complete capture/epochs, current dependency/effect
+reconciliation and final integrated qualification/review/PR remain pending.

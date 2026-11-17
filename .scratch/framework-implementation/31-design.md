@@ -421,3 +421,20 @@ without inventing a later recovery clock or claiming a commit time. Legacy
 retries preserve their original type and source clock behavior. This closes an
 input gap for allocation projection; it is not completed accounting replay,
 complete source capture, epoch qualification or live authority reconciliation.
+
+Allocation projection now reconstructs confirmed recoverable root creations and
+joins their signed source-record hash chain to exact baseline revisions. Known
+goal counter/revision deltas preserve cumulative charges; reservation changes
+require committed source observations. Claims with unchanged inherited-profile
+hashes reuse the original numeric controls. Changed-limit/legacy/unjoinable
+histories reject replacement before SQL rather than falling back to an older
+baseline and erasing already projected usage or holds. The earlier valid root
+remains visible with stale accepted-head status. Missing proposed mutations stay
+in the separately durable accepted journal.
+
+A reader-only uncertainty SDK now exposes those pending signed intents as
+possible mutations, explicitly marking their source outcome unknown. One SQL
+snapshot anti-joins terminals within the accepted prefix; bounded pages and
+accepted-head cursors support offline inspection and reject stale pagination.
+This preserves uncertain reservation evidence rather than treating omitted
+allocation rows as nonexecution. It supplies no current admission authority.

@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_restore_accounting_postgres.py::test_allocation_replay_preserves_spent_units_and_pending_reservations[known] PASSED [ 33%]
+tests/integration/test_restore_accounting_postgres.py::test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits] PASSED [ 66%]
+tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections PASSED [100%]
+
+--------- generated xml file: /tmp/31-allocation-projection-final.xml ----------
+======================== 3 passed in 352.66s (0:05:52) =========================

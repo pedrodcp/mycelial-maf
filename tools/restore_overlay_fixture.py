@@ -40,6 +40,15 @@ except ImportError:
     raise SystemExit(7)
 try:
     result={}
+    if sys.argv[2]=='uncertainty-inspect':
+        assert not Path(settings.writer_database.password_file).exists()
+        try:
+            from mycelial.services.restore_uncertainty import inspect_restore_uncertainty
+        except ImportError:
+            print(json.dumps({'error':'restore_uncertainty_sdk_unavailable'}))
+            raise SystemExit(7)
+        print(json.dumps(inspect_restore_uncertainty(settings,limit=1,cursor=sys.argv[3] or None)))
+        raise SystemExit(0)
     if sys.argv[2] in {'snapshot','snapshot-inspect'}:
         import tempfile
         from mycelial.services.restore_projection import (
@@ -70,6 +79,9 @@ try:
             'projectedOrigins':inspect_restore_projection(settings,'origin_contents'),
             'projectedMemberships':inspect_restore_projection(settings,'memberships'),
             'rawMemberships':inspect_restore(settings,'memberships'),
+            'projectedAllocations':inspect_restore_projection(settings,'request_allocations'),
+            'projectedGoals':inspect_restore_projection(settings,'goals'),
+            'rawAllocations':inspect_restore(settings,'request_allocations'),
             'projectedRemovals':inspect_restore_projection(settings,'retention_removals'),
             'projectedStorage':inspect_restore_projection(settings,'storage_usage'),
             'rawRetention':inspect_restore(settings,'retained_contents'),
@@ -123,6 +135,10 @@ class RestoreOverlayClient:
     def inspect_snapshot(self) -> dict[str, Any]:
         """Inspect a persisted projection using only the target's reader identity."""
         return self._call("snapshot-inspect")
+
+    def inspect_uncertainty(self, *, cursor: str | None = None) -> dict[str, Any]:
+        """Read retained pending-intent tombstones using physically reader-only credentials."""
+        return self._call("uncertainty-inspect", stale_cursor=cursor)
 
     def _call(self, operation: str, *, stale_cursor: str | None = None) -> dict[str, Any]:
         """Run one bounded public SDK operation in the isolated reader process."""

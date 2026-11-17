@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="114.999" timestamp="2026-11-17T12:44:15.985145+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_accounting_postgres" name="test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits]" time="113.543"><failure message="AssertionError: unsupported later limits must not reset confirmed cumulative usage&#10;assert 1 == 3">tests/integration/test_restore_accounting_postgres.py:353: in test_allocation_replay_preserves_spent_units_and_pending_reservations
+    assert kept_goal["workBudget"]["requestsUsed"] == 3, (
+E   AssertionError: unsupported later limits must not reset confirmed cumulative usage
+E   assert 1 == 3</failure></testcase></testsuite></testsuites>

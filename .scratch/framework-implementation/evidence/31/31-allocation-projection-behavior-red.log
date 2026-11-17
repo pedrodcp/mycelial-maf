@@ -1,0 +1,20 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_restore_accounting_postgres.py::test_allocation_replay_preserves_spent_units_and_pending_reservations FAILED [100%]
+
+=================================== FAILURES ===================================
+____ test_allocation_replay_preserves_spent_units_and_pending_reservations _____
+tests/integration/test_restore_accounting_postgres.py:269: in test_allocation_replay_preserves_spent_units_and_pending_reservations
+    assert before["projectionStatus"]["deferredTransitions"] == 0
+E   assert 1 == 0
+------ generated xml file: /tmp/31-allocation-projection-behavior-red.xml ------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_accounting_postgres.py::test_allocation_replay_preserves_spent_units_and_pending_reservations - assert 1 == 0
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed in 88.06s (0:01:28) =========================
