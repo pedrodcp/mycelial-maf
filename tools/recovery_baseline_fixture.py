@@ -108,7 +108,10 @@ def install_captured_baseline(journal: RecoveryJournalFixture, captured: FencedB
 
 
 def fetch_baseline_as(
-    journal: RecoveryJournalFixture, role: Literal["producer", "reader"] = "reader"
+    journal: RecoveryJournalFixture,
+    role: Literal["producer", "reader"] = "reader",
+    *,
+    replay: bool = False,
 ) -> dict[str, object]:
     """Run the real download SDK under an actual independently registered Unix UID."""
     script = """
@@ -118,8 +121,35 @@ from mycelial.services.settings import ServiceFault
 try:
     from mycelial.services.restore_baseline import fetch_current_baseline
     with tempfile.TemporaryDirectory() as directory:
-        evidence=fetch_current_baseline(
-            Path('/'+sys.argv[1]+'/profile.json'),Path(directory),chunk_bytes=1024)
+        profile=Path('/'+sys.argv[1]+'/profile.json')
+        extra={}
+        if sys.argv[2]=='replay':
+            from mycelial.services.restore_replay import read_recovery_snapshot
+            snapshot=read_recovery_snapshot(profile,Path(directory),chunk_bytes=1024)
+            checkpoint=snapshot.journal.checkpoint
+            pinned=read_recovery_snapshot(profile,Path(directory),chunk_bytes=1024,
+                minimum_head_sequence=checkpoint.headSequence,
+                minimum_head_hash=checkpoint.headHash,
+                minimum_checkpoint_revision=checkpoint.checkpointRevision)
+            denials=[]
+            for changed in ({'minimum_head_sequence':checkpoint.headSequence,
+                             'minimum_head_hash':'0'*64},
+                            {'minimum_checkpoint_revision':9007199254740991}):
+                try:
+                    read_recovery_snapshot(profile,Path(directory),chunk_bytes=1024,**changed)
+                except ServiceFault as error:
+                    denials.append(error.code)
+                else:
+                    denials.append('incorrectly_accepted')
+            evidence=snapshot.baseline
+            extra={'suffix':[item.model_dump(mode='json') for item in snapshot.suffix],
+                'pendingAtBaseline':[
+                    item.record.transactionId for item in snapshot.pending_at_baseline],
+                'pendingNow':[item.record.transactionId for item in snapshot.pending_now],
+                'acceptedHeadHash':checkpoint.headHash,'floorDenials':denials,
+                'pinnedHeadHash':pinned.journal.checkpoint.headHash}
+        else:
+            evidence=fetch_current_baseline(profile,Path(directory),chunk_bytes=1024)
         instances=[]
         rows=0
         for family,record in evidence.baseline.iter_records():
@@ -129,7 +159,7 @@ try:
         print(json.dumps({'baselineHash':evidence.checkpoint.baselineHash,
             'coverageScopes':evidence.checkpoint.coverageScopes,
             'unresolvedCount':evidence.checkpoint.unresolvedCount,
-            'fileSha256':evidence.baseline.file_sha256,'rows':rows,'instances':instances}))
+            'fileSha256':evidence.baseline.file_sha256,'rows':rows,'instances':instances,**extra}))
 except ImportError:
     print(json.dumps({'error':'baseline_reader_not_installed'}))
 except ServiceFault as error:
@@ -146,6 +176,7 @@ except ServiceFault as error:
         "-c",
         script,
         role,
+        "replay" if replay else "baseline",
     )
     if len(result.stdout.encode()) > 65536:
         raise RuntimeError("baseline_fixture_response_limit")

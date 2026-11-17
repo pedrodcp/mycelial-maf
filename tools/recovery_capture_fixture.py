@@ -51,6 +51,16 @@ if options['interruptAfterIntent']:
         print(json.dumps({'interruptedAfterIntent':True}),flush=True)
         os._exit(8)
     JournalClient.reserve_intent=interrupted_reserve
+if options.get('interruptBeforeTerminal'):
+    # The owning SQL transaction has committed, but the actual independent
+    # terminal is not yet sent. A subsequent real acquisition must publish
+    # this same source relay rather than inventing an outcome from the backup.
+    def interrupted_commit(self,receipt,capsule):
+        print(json.dumps({'interruptedBeforeTerminal':True,
+            'transactionId':receipt.transactionId,'holder':capsule.holderId,
+            'generation':capsule.afterGeneration}),flush=True)
+        os._exit(8)
+    JournalClient.commit_intent=interrupted_commit
 pools = DatabasePools(settings.database,settings.kind)
 if options['corruptTerminalReceipt']:
     from sqlalchemy import text
@@ -149,6 +159,7 @@ def acquire_as_producer(
     gated: bool = False,
     omit_profile: bool = False,
     interrupt_after_intent: bool = False,
+    interrupt_before_terminal: bool = False,
     corrupt_terminal_receipt: bool = False,
     image: str | None = None,
     fence: tuple[str, int] | None = None,
@@ -198,6 +209,7 @@ def acquire_as_producer(
             {
                 "omitProfile": omit_profile,
                 "interruptAfterIntent": interrupt_after_intent,
+                "interruptBeforeTerminal": interrupt_before_terminal,
                 "corruptTerminalReceipt": corrupt_terminal_receipt,
                 "fence": fence,
             }

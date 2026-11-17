@@ -58,10 +58,12 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         with source_profile(journal, settings) as volume:
             interrupted = acquire_as_producer(journal, volume, interrupt_after_intent=True)
             assert interrupted["interruptedAfterIntent"] is True
+            straddled = acquire_as_producer(journal, volume, interrupt_before_terminal=True)
+            assert straddled.get("interruptedBeforeTerminal") is True, straddled
         checkpoint = JournalCheckpoint.model_validate(
             journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         )
-        assert checkpoint.unresolvedCount == 1
+        assert checkpoint.unresolvedCount == 2
         journal.stop_custodian()
         runtime_pool = create_pool(settings.database, 1, control=False)
         with runtime_pool.connect() as original_writer:
@@ -117,12 +119,30 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert enrolled["baselineHash"] == captured.file_sha256
         assert enrolled["coverageScopes"] == [] and enrolled["stateRoot"] is None
         assert enrolled["unresolvedCount"] == checkpoint.unresolvedCount
+        # Only the trusted source operator resumes this disposable source for a
+        # real later owning mutation. This grants no restored execution or
+        # capture-completeness claim; the baseline remains historical.
+        operator_pool = create_pool(source.operator_settings(), 1, control=False)
+        try:
+            with operator_pool.connect().execution_options(isolation_level="AUTOCOMMIT") as admin:
+                database_name = admin.dialect.identifier_preparer.quote(settings.database.name)
+                admin.exec_driver_sql(  # noqa: S608 -- independently provisioned identifier, quoted.
+                    f"ALTER DATABASE {database_name} ALLOW_CONNECTIONS true"
+                )
+        finally:
+            operator_pool.dispose()
+        with source_profile(journal, settings) as volume:
+            later = acquire_as_producer(journal, volume)
+            assert "error" not in later, later
+        latest = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+        assert latest["headSequence"] > enrolled["headSequence"]
+        assert latest["unresolvedCount"] == 1
         source.destroy_database_volume()
         journal.restart_custodian()
         after_loss = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert after_loss["baselineHash"] == captured.file_sha256
-        assert after_loss["headHash"] == enrolled["headHash"]
-        assert after_loss["unresolvedCount"] == checkpoint.unresolvedCount
+        assert after_loss["headHash"] == latest["headHash"]
+        assert after_loss["unresolvedCount"] == 1
         assert captured.path.stat().st_size > 1024
         captured.path.unlink()
         # Neither the source DB nor its operator staging copy is available.
@@ -158,6 +178,25 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert fetched["rows"] == captured.manifest.rows
         assert fetched["instances"] == instances
         assert fetched["coverageScopes"] == [] and fetched["unresolvedCount"] == 1
+        joined = fetch_baseline_as(journal, replay=True)
+        assert joined.get("baselineHash") == captured.file_sha256, joined
+        assert joined["acceptedHeadHash"] == latest["headHash"]
+        pending = joined["pendingNow"]
+        assert isinstance(pending, list) and len(pending) == 1
+        at_baseline = joined["pendingAtBaseline"]
+        assert isinstance(at_baseline, list) and len(at_baseline) == 2
+        assert straddled["transactionId"] in at_baseline
+        assert straddled["transactionId"] not in pending
+        assert pending[0] in at_baseline
+        suffix = joined["suffix"]
+        assert isinstance(suffix, list)
+        assert suffix[0]["record"]["phase"] == "commit"
+        assert suffix[0]["record"]["transactionId"] == straddled["transactionId"]
+        assert suffix[0]["record"]["previousHash"] == captured.manifest.headHash
+        assert suffix[0]["record"]["data"]["holderId"] == straddled["holder"]
+        assert suffix[0]["record"]["data"]["afterGeneration"] == straddled["generation"]
+        assert joined["pinnedHeadHash"] == latest["headHash"]
+        assert joined["floorDenials"] == ["restore_journal_unavailable"] * 2
         # A warm cache cannot excuse mismatched current operator metadata.
         # This changes no source state and supplies no new execution authority.
         registry = journal.read_registry()

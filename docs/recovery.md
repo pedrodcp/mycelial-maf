@@ -523,3 +523,21 @@ independent registration.
 Baseline capture and post-loss retrieval are implemented. Qualified source epoch
 activation, complete mutation coverage, baseline-plus-suffix replay, a current
 state root and live reconciliation still gate fresh restored work.
+
+
+The operator SDK `restore_replay.read_recovery_snapshot(profile, directory)`
+joins this registered baseline to a later freshly challenged journal checkpoint.
+It accepts optional previously accepted head sequence/hash and checkpoint-revision
+floors. The verified history must contain both the baseline's exact cut and the
+checkpoint used to fetch its bytes; a later checkpoint cannot replace either
+with a shorter prefix, fork, different stream/epoch or different baseline.
+
+The returned `RecoverySnapshot` retains the full verified journal, its suffix
+after the baseline, intents pending at the baseline and intents still pending at
+the later head. Keeping both pending sets matters: a real source transaction may
+commit before baseline capture but publish its independent terminal afterward.
+An unrelated unresolved intent must remain unknown. A suffix alone cannot
+recover that context. Acquisition uses bounded SDK reads and holds no database
+transaction. These are authenticated replay inputs; quarantine state projection,
+complete owning capture and current live reconciliation are still required
+before any restored operation can run.

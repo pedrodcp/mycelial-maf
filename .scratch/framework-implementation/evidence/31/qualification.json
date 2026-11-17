@@ -4743,5 +4743,139 @@
       "git diff --check": "passed before staging",
       "sandboxNote": "Default UV cache was outside writable roots; unchanged lock check succeeded with workspace-local cache"
     }
+  },
+  "baselineJournalJoin": {
+    "updated": "2026-11-17",
+    "status": "Authenticated baseline/full-prefix/suffix join implemented; latest quarantine state projection and whole31 remain incomplete",
+    "sourceBase": "4c3929ca9a87b844f332f9aaf6565c7edcf43913",
+    "image": "sha256:39bd0b75f96037a4e3d618654e269ea6f6f0a459173baef2ee2091b620aa23f1",
+    "previousRedImage": "sha256:67f48c1fba8627faed3ccca4545f5eac1100e9e4002c1ad354c5182859f74b70",
+    "imageManifest": "31-replay-join-service-image-manifest.json",
+    "commands": {
+      "finalLinux": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-replay-join-final.xml",
+      "earlierLinux": "Same command with --junitxml=/tmp/31-replay-join-red.xml or /tmp/31-replay-join-green.xml; genuine preimplementation red and initial green retained separately",
+      "native": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-replay-join-native.xml",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "buildLinux": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "nativeLoopbackRetry": ".venv/bin/python -m pytest tests/test_broker.py::test_https_transport_checks_authority_before_sending_and_never_follows_redirects tests/test_broker.py::test_transport_clamps_trickling_response_to_fresh_authority_deadline tests/test_broker.py::test_timed_out_guards_keep_bounded_capacity_and_can_never_send_late tests/test_human_login.py::test_browser_listener_rejects_wrong_host_and_does_not_echo_callback_secrets tests/test_service_identity.py::test_token_exchange_cancels_slow_headers_within_total_deadline --tb=short --no-showlocals --junitxml=/tmp/31-replay-join-native-loopback.xml"
+    },
+    "configuration": {
+      "platform": "Existing local Linux4vCPU/6GiB compatibility VM; actual TLS PostgreSQL and distinct-UID independent custody",
+      "seam": "Existing public operator/custody SDK and installed fixed source interruption harness; no fabricated identity, holder, receipt or source outcome",
+      "baselineLimits": "100000rows/128MiB, <=256KiB chunks; test uses1024bytes",
+      "journalLimits": "100000records/128MiB/120seconds; full history required for pre-cut intent context",
+      "coverageScopes": [],
+      "latestStateRoot": null
+    },
+    "results": {
+      "final": {
+        "junit": "31-replay-join-final.xml",
+        "rawGzip": "31-replay-join-final.xml.raw.gz",
+        "rawSha256": "3759b0f93565ffac6631ba75c676767093e4c664797a50363dfd75baea39ae15",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 30.485,
+        "passed": 1,
+        "log": "31-replay-join-final.log",
+        "rawLogSha256": "1d31790fc8d4f4bacc1876683aa9b3b20f61cc6a8a0fcdc9195954d474c9132a"
+      },
+      "green": {
+        "junit": "31-replay-join-green.xml",
+        "rawGzip": "31-replay-join-green.xml.raw.gz",
+        "rawSha256": "37fcaad3eb0f397477e91b10b509cd8bf1f910278539bcb524f22450c4bcea74",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 27.696,
+        "passed": 1,
+        "log": "31-replay-join-green.log",
+        "rawLogSha256": "1b3db93caf159a407a1a0c59e03902d16359b3494a6e058ceca652a07cb6e6cf"
+      },
+      "native-loopback": {
+        "junit": "31-replay-join-native-loopback.xml",
+        "rawGzip": "31-replay-join-native-loopback.xml.raw.gz",
+        "rawSha256": "bab1f7d67709596f90390c6ba47b83f3871148856e8c891aac621b019312ed83",
+        "tests": 5,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 12.914,
+        "passed": 5,
+        "log": "31-replay-join-native-loopback.log",
+        "rawLogSha256": "960aef19c095f5141283f2a2cc794851706c534df9508fa1f3b21020e82d704b"
+      },
+      "native": {
+        "junit": "31-replay-join-native.xml",
+        "rawGzip": "31-replay-join-native.xml.raw.gz",
+        "rawSha256": "09af54828f0ef55f274220e2765f61f2403176e5cc52629caae678b4e94cf354",
+        "tests": 843,
+        "failures": 5,
+        "errors": 0,
+        "skipped": 604,
+        "suiteSeconds": 158.381,
+        "passed": 234,
+        "log": "31-replay-join-native.log",
+        "rawLogSha256": "d1ad7d50a6f66d0595dd3347e52797a454cb6d02449f033b1b2c1b0dc6806ade"
+      },
+      "red": {
+        "junit": "31-replay-join-red.xml",
+        "rawGzip": "31-replay-join-red.xml.raw.gz",
+        "rawSha256": "cc09d1d4309ed3d123a0975b1d57f71ca60f538c2a1dc66a724494e3bb49ab39",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 24.368,
+        "passed": 0,
+        "log": "31-replay-join-red.log",
+        "rawLogSha256": "72c087c4c7299c420a2d3f859c2860901572ff5769ce28d26a91bea64df67b86"
+      }
+    },
+    "interpretation": {
+      "red": "Actual baseline download and later source mutation/source volume destruction succeed before missing restore_replay import",
+      "green": "First successful join retains the earlier unknown intent and authenticates later source coordinator suffix",
+      "final": "Stronger source SQL-before-baseline/terminal-after-baseline test:2pending at cut become1pending now. Exact original terminal/holder/generation/hash link verified. Independent source volume and local artifact destroyed; custody restarted. Correct caller floor accepted; wrong hash and excessive revision denied.",
+      "native": "Full native run:234passed/5failed/604skipped. Every failure is PermissionError at binding an actual127.0.0.1 fixture socket under sandbox restrictions. No source correction. Only those five exact testcase identities rerun with loopback permission:5passed. Combined239 unique passing native cases across preserved runs; not an invented all-green full run."
+    },
+    "review": {
+      "standards": "0 actionable findings; correction separately reviewed",
+      "spec": "Initial P2 missing cross-cut/denial oracle fixed by actual source SQL/terminal boundary and accepted-floor checks; final correction cleared and Linux test passed"
+    },
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed414 files",
+      ".venv/bin/mypy": "passed414 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed2157 files; contract/document checks only; log31-replay-join-contracts.log"
+    },
+    "archivesSha256": {
+      "31-replay-join-candidate.tar.gz": "eb9ddb2617bd420862e6ff7d0dc90b2c468786ffe7bbe270a1c2a33155642efc",
+      "31-replay-join-final-oracle.tar.gz": "b02100f5aee4ee4c97226e9e2d19fa95158b3ea1b9f08fc4b864e5b799f23b3a",
+      "31-replay-join-red.tar.gz": "fcb6be4bc76d8eed2b1aa0ef04ab0c9c804aec05724780bcec3d41b8de0ff2b8"
+    },
+    "artifactEncoding": "Trailing whitespace normalized in readable logs/XML; exact originals in deterministic raw gzip, with raw digests and matching testcase identities checked; no baseline/control payload file or credential committed",
+    "remaining": [
+      "Quarantine baseline/suffix state projection",
+      "Qualified epoch activation and complete owning capture",
+      "Current live identity/accounting/supervisor/child/effect reconciliation and proven-safe work",
+      "First-fetch-versus-current checkpoint fault interleavings; full integrated qualification/review/PR to develop"
+    ],
+    "limits": "No fresh work, completeness, reference-host sandbox/workload or release qualification claim",
+    "acceptanceIds": [
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "nativeReconciliation": {
+      "exactFailedTestcaseIdentitiesMatchRetry": true,
+      "uniquePassedAcrossRuns": 239,
+      "explicitSkipped": 604,
+      "remainingFailed": 0,
+      "environmentCorrection": "Allow local loopback fixture socket binding; no code changes"
+    }
   }
 }

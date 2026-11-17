@@ -198,3 +198,15 @@ compatibility, captured continuation, complete source
 coverage/baseline/latest replay and positive live restored work remain pending.
 See `reviews/31-worker-checkpoint.md` and `workerCheckpointCapture` in the evidence
 manifest. These creation records grant no whole-scope coverage.
+
+
+## Joined baseline and suffix inputs
+
+`restore_replay.read_recovery_snapshot` now ties the registered baseline cut and
+the baseline-fetch checkpoint to a later fully verified journal. It preserves
+full history, the post-baseline suffix and both pending-intent sets. The actual
+source SQL/terminal boundary crosses the baseline in the installed tracer; an
+unrelated unknown intent survives. This supplies authenticated inputs for state
+projection. It grants no owning-scope coverage and does not materialize latest
+quarantine state or authorize work. Full capture/activation, projection and live
+reconciliation remain pending.

@@ -307,10 +307,18 @@ This is a registered historical baseline, not completed capture-epoch activation
 or latest-state replay. Checkpoints can now advertise baselineHash, while
 coverageScopes stays empty and their latest stateRoot remains absent. Existing
 unresolved transactions are not settled or discarded. The baseline's own row
-root does not assert that all later owning mutations were captured. The remaining
-implementation chain is qualified capture/epoch closure, baseline-plus-suffix
-state replay, live dependency reconciliation and a proven-safe operation leaving
-quarantine, followed by integrated qualification and the ticket31 PR.
+root does not assert that all later owning mutations were captured. The recovery SDK now joins those exact baseline bytes to a later challenged
+full journal, preserving both the pending-at-baseline and still-pending sets.
+Optional accepted head/hash/revision floors and both independently read heads
+must match the same history. The installed tracer spans actual source SQL before
+the baseline and its delayed independent terminal after it; unrelated uncertain
+intent remains pending. This assembles authenticated replay inputs without
+pretending the suffix alone supplies earlier intent context.
+
+The remaining implementation chain is qualified capture/epoch closure,
+baseline-plus-suffix state projection into quarantine, live dependency
+reconciliation and a proven-safe operation leaving quarantine, followed by
+integrated qualification and the ticket31 PR.
 
 1. Quarantine import/authentication and protected read-only inspection; all scopes
    without trustworthy current evidence remain blocked.
