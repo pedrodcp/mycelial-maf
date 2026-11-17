@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 8 items / 4 deselected / 4 selected
+
+tests/integration/test_restore_workers_postgres.py::test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0] PASSED [ 25%]
+tests/integration/test_restore_checkpoints_postgres.py::test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation] PASSED [ 50%]
+tests/integration/test_restore_checkpoints_postgres.py::test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-after_sql] PASSED [ 75%]
+tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2] PASSED [100%]
+
+------------- generated xml file: /tmp/31-worker-replay-final.xml --------------
+================= 4 passed, 4 deselected in 644.63s (0:10:44) ==================

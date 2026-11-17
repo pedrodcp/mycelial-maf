@@ -452,3 +452,25 @@ qualified here. See checkpointControlProjection in qualification.json and
 reviews/31-checkpoint-replay.md. Worker launch remains deferred. All8 capture
 scopes, complete latest accounting/live safe work and final integrated native/
 Linux qualification, whole-ticket review and PR remain incomplete.
+
+
+## Finished recoverable first-launch slice at scope redirect
+
+The pending first-launch slice completed its four selected Linux cases and both
+review axes before closeout: worker/task/request/capacity replay, both checkpoint
+cuts with combined storage holds, and actual post-SQL/pre-terminal launch exit
+and restart pass4/4 in644.623s on image5e362773. The exact safe before-task facts
+repeat under source CAS, distinct delivery/input digests remain separate, and
+atomic capacity revisions order replay. Sessions stay revoked and unknown
+running/return reservations remain held. Shared storage sums unique charges
+before aggregate floors. No source-volume-loss claim is made for this cohort.
+
+All source-model, fixture and availability failures remain recorded separately
+in workerLaunchProjection in qualification.json. Bounded six-ID immutable unused
+build-cache cleanup reduces78%->75%, images unchanged; the unchanged image passes.
+Source pressure telemetry for the preceding availability failure was not retained,
+so its exact cause remains unproven. Static432/imports/frozen111/contracts and
+frozen catalogue checks pass. Both reviews0 actionable. No unfinished capture
+slice is being carried into the conservative-closeout scope; unqualified legacy,
+delayed-launch, multi-launch and denial variants are explicit follow-up coverage.
+No scope coverage or fresh authority is granted.

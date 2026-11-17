@@ -500,3 +500,31 @@ holds, not a complete latest-storage ledger or remaining-balance proof. No state
 bytes, worker stopping outcome, capacity release or continuation authority is
 reconstructed. Worker launch and other unsupported transitions remain explicitly
 deferred, and all capture scopes remain uncovered.
+
+Recoverable first-launch intents now bind a frozen safe task before-state in
+addition to the existing full source hashes. A new terminal retains the safe
+after-task/job/session records and actual atomic capacity revisions/counters.
+Private validation state, inputs, configuration bodies and session authenticators
+remain excluded. Deferred delivery-envelope and worker-input digests seal
+different objects and are retained separately. Recorded waiting/ready progress
+does not replace the ordinary source launch authority checks.
+
+Capacity revision is observed under the owning SQL lock, rather than pinned
+before external custody: unrelated concurrent work must not strand the first
+launch intent. The existing trigger increments it exactly once for launch SQL.
+The first task snapshot repeats under source CAS; exact legacy first plans keep
+their original bytes/IDs and cannot gain omitted facts. Upgrade strict custody
+and readers before enabling new source facts. New relay charge is96KiB for at
+most64KiB canonical terminal plus bounded receipts/row metadata; job/control and
+output reservations remain32KiB/16MiB.
+
+Passive first-launch replay requires exact baseline task/request/capacity joins,
+orders by source capacity revision, and creates omitted jobs only from first
+intents after the cut. Existing exact after-state avoids duplicate charges.
+Unjoinable state preserves the previous projection. New jobs have no channel
+authenticator and the common publisher revokes their sessions without claiming
+execution stopped. Shared storage holds sum unique launch/checkpoint charges
+before taking source aggregate floors, so independent charges compose without
+double-adding an aggregate. Legacy missing-fact launches and later worker
+transitions remain deferred; complete accounting and fresh authority remain
+unproven.

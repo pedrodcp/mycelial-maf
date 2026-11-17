@@ -10,6 +10,7 @@ from uuid import UUID
 from tools.service_fixture import ServiceFixture
 
 WorkerSessionMode = Literal[
+    "launch_only",
     "normal",
     "twice",
     "concurrent",
@@ -44,6 +45,7 @@ from datetime import UTC,datetime
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID
+from pydantic import ValidationError
 from mycelial.services.agent_configuration import load_agent_profile
 from mycelial.services.authority import AuthorityStore,LiveAuthority
 from mycelial.services.coordinator import DeliveryCoordinator
@@ -230,6 +232,16 @@ try:
     heartbeat.start()
     phase='prepare'
     old,handler,job,value=workers.prepare(UUID(sys.argv[1]))
+    if mode=='launch_only':
+        print('WORKER_SESSION_BOUNDARY '+json.dumps({
+            'phase':'launch_acknowledged','job':job,
+        }),flush=True)
+        deadline=time.monotonic()+45
+        while not Path('/tmp/worker-session-release').exists():
+            if time.monotonic()>=deadline:
+                raise RuntimeError('worker_launch_fixture_gate_timeout')
+            time.sleep(.01)
+        raise SystemExit(0)
     if mode.startswith('checkpoint_'):
         phase='observe_exit'
         observed=workers.runner.run(handler.process,job,value,guard=lambda:workers.guard(old))
@@ -435,6 +447,20 @@ except SQLAlchemyError as error:
         'status':'storage_error','phase':phase,
         'errorClass':type(cause).__name__ if cause is not None else type(error).__name__,
     }),flush=True)
+except ValidationError as error:
+    # Only fixed validator codes are exposed, never arbitrary messages/inputs.
+    allowed={'invalid_control_value','invalid_launch_task_controls',
+        'journal_invalid_launch_recovery_facts','journal_invalid_launch_controls',
+        'invalid_launch_storage_controls','invalid_launch_controls',
+        'journal_invalid_worker_launch_plan','journal_invalid_worker_launch_claim'}
+    codes=[]
+    for item in error.errors(include_input=False,include_context=False,include_url=False)[:8]:
+        message=item.get('msg','').removeprefix('Value error, ')
+        codes.append(message if message in allowed else item['type'])
+    print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
+        'status':'driver_error','phase':phase,'errorClass':'ValidationError','validationCodes':codes,
+    }),flush=True)
+    raise SystemExit(9)
 except Exception as error:
     # The installed test driver exposes only a programming-error category.
     # Never format the exception: it can contain private state or SQL parameters.
@@ -459,6 +485,7 @@ def session_driver_command(
 ) -> tuple[list[str], list[str]]:
     """Select only the fixed installed supervisor driver and a validated UUIDv4 task."""
     if task.version != 4 or mode not in {
+        "launch_only",
         "normal",
         "twice",
         "concurrent",
@@ -531,6 +558,7 @@ def wait_session_driver(
                         "code",
                         "httpStatus",
                         "errorClass",
+                        "validationCodes",
                         "checkpointReservations",
                         "failures",
                     )

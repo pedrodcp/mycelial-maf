@@ -8,6 +8,7 @@ checkpoints deliberately attest no captured source coverage or reconciled state.
 from __future__ import annotations
 
 import base64
+import copy
 import hashlib
 import os
 import socket
@@ -29,6 +30,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.control_backup_v29 import LIMITS
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.wire import decode_body
+from mycelial.services.worker_launch_controls import LaunchControlObservation, LaunchRecoveryFacts
 
 MAX_SAFE = 2**53 - 1
 MAX_FRAME = 1048576
@@ -1438,6 +1440,9 @@ class WorkerLaunchPlan(JournalModel):
     inputDeleteBy: str = Field(min_length=20, max_length=40)
     completeBy: str = Field(min_length=20, max_length=40)
     pendingReservationHeld: Literal[True] = True
+    recovery: LaunchRecoveryFacts | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -1452,6 +1457,24 @@ class WorkerLaunchPlan(JournalModel):
             <= _utc_instant(self.inputDeleteBy)
         ):
             raise ValueError("journal_invalid_worker_launch_plan")
+        if self.recovery is not None:
+            row = self.recovery.beforeTask
+            view = row["record"]
+            # Deferred input_sha256 hashes the delivery envelope; inputSha256
+            # hashes the worker value. Both are sealed, but they are distinct.
+            if (
+                row["task_id"] != self.taskRef.taskId
+                or view["taskRef"] != self.taskRef.model_dump()
+                or view["requesterAgentId"] != row["requester_id"]
+                or view["revision"] != self.beforeTaskRevision
+                or view["acceptedTerms"].get("requestId") != row["request_id"]
+                or view["acceptedTerms"].get("completeBy") != self.taskCompleteBy
+                or row["input_collected_at"] != self.inputCollectedAt
+                or row["input_delete_by"] != self.inputDeleteBy
+                or view["lifecycle"] != "open"
+                or view["progress"] not in {"waiting", "ready"}
+            ):
+                raise ValueError("journal_invalid_launch_recovery_facts")
         return self
 
     def transition_binding(self) -> str:
@@ -1461,7 +1484,9 @@ class WorkerLaunchPlan(JournalModel):
     def stable_binding(self) -> str:
         """Recover original generated IDs across an ambiguous reservation reply."""
         return hashlib.sha256(
-            canonical(self.model_dump(exclude={"jobId", "attemptId", "sessionId", "resultId"}))
+            canonical(
+                self.model_dump(exclude={"jobId", "attemptId", "sessionId", "resultId", "recovery"})
+            )
         ).hexdigest()
 
 
@@ -1490,6 +1515,9 @@ class WorkerLaunchClaimedCapsule(WorkerLaunchPlan):
     afterTaskSha256: Digest
     beforeCapacity: WorkerCapacity
     afterCapacity: WorkerCapacity
+    controls: LaunchControlObservation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid_claim(self) -> Self:
@@ -1505,6 +1533,69 @@ class WorkerLaunchClaimedCapsule(WorkerLaunchPlan):
             or after.returnReserved != before.returnReserved + 1
         ):
             raise ValueError("journal_invalid_worker_launch_claim")
+        if (self.controls is None) != (self.recovery is None):
+            raise ValueError("journal_invalid_launch_controls")
+        if self.controls is not None and self.recovery is not None:
+            controls = self.controls
+            expected = copy.deepcopy(self.recovery.beforeTask)
+            expected["record"].update(
+                progress="running",
+                waitReasons=[],
+                updatedAt=self.createdAt,
+                revision=self.afterTaskRevision,
+            )
+            expected["record"]["executionObservation"].update(
+                state="unknown", observedAt=self.createdAt
+            )
+            job, session = controls.job, controls.session
+            terms = expected["record"]["acceptedTerms"]
+            context = {
+                "kind": "task",
+                "taskRef": self.taskRef.model_dump(),
+                **{
+                    key: terms.get(key)
+                    for key in ("rootGoalRef", "requestId", "operationId", "completeBy")
+                },
+            }
+            expected_session = {
+                "sessionId": self.sessionId,
+                "agentId": self.providerAgentId,
+                "jobId": self.jobId,
+                "generation": 1,
+                "context": context,
+                "role": "capability",
+                "scopes": ["job:input:read", "job:result:write", "job:action:request"],
+                "issuedAt": self.createdAt,
+                "expiresAt": self.completeBy,
+                "state": "active",
+            }
+            if (
+                controls.afterTask != expected
+                or controls.afterCapacityRevision != controls.beforeCapacityRevision + 1
+                or hashlib.sha256(canonical(job)).hexdigest() != self.initialJobSha256
+                or hashlib.sha256(canonical(session)).hexdigest() != self.initialSessionSha256
+                or session != expected_session
+                or any(
+                    job.get(key) != value
+                    for key, value in {
+                        "jobId": self.jobId,
+                        "agentId": self.providerAgentId,
+                        "attemptId": self.attemptId,
+                        "generation": 1,
+                        "context": context,
+                        "role": "capability",
+                        "state": "starting",
+                        "createdAt": self.createdAt,
+                        "updatedAt": self.createdAt,
+                        "completeBy": self.completeBy,
+                        "contractRef": terms.get("capabilityRef"),
+                    }.items()
+                )
+                or hashlib.sha256(canonical(job["inputRefs"])).hexdigest()
+                != self.inputReferencesSha256
+                or len(canonical(self)) > 65536
+            ):
+                raise ValueError("journal_invalid_launch_controls")
         return self
 
     def plan(self) -> WorkerLaunchPlan:

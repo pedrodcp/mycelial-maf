@@ -70,6 +70,7 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import WorkStore, timestamp
 from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
+from mycelial.services.worker_launch_controls import LaunchStorage
 from mycelial.trusted_process import ProcessOutcome, TrustedProcess, WorkerNotStarted
 from mycelial.worker_channel import OUTPUT_BYTES
 
@@ -434,6 +435,21 @@ class WorkerStore:
             validate_record("WorkerJob", job)
             validate_record("JobSessionRecord", session)
             token = secrets.token_urlsafe(32)
+            before_storage = None
+            if plan is not None and plan.recovery is not None:
+                usage = (
+                    connection.execute(
+                        text(
+                            "SELECT control_bytes,payload_bytes FROM control.storage_usage "
+                            "WHERE singleton FOR UPDATE"
+                        )
+                    )
+                    .mappings()
+                    .one()
+                )
+                before_storage = LaunchStorage(
+                    controlBytes=usage["control_bytes"], payloadBytes=usage["payload_bytes"]
+                )
             charge(connection, 32768, OUTPUT_BYTES)
             if recovery is not None and previous is not None:
                 recovery.commit(connection, task, previous)
@@ -489,6 +505,7 @@ class WorkerStore:
                     self.holder,
                     generation,
                     capacity,
+                    before_storage,
                 )
             return (
                 WorkerSession(UUID(job["jobId"]), token, job["generation"], generation),

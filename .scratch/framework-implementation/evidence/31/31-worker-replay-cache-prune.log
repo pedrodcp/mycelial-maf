@@ -1,0 +1,12 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   24G  6.8G  78% /
+
+{"ID": "v0txdci6u8s09nsfa110zanip", "CreatedAt": "2026-11-16 19:59:45.972974648 +0000 UTC", "LastUsedAt": "19 hours ago", "Size": "161MB"}
+{"ID": "w599edv2gfkfh9po7lhz80kto", "CreatedAt": "2026-11-17 09:07:53.593372328 +0000 UTC", "LastUsedAt": "6 hours ago", "Size": "161.1MB"}
+{"ID": "8ikbg3zpk5lbqxwbgva1iw8ct", "CreatedAt": "2026-11-17 09:00:10.984116936 +0000 UTC", "LastUsedAt": "6 hours ago", "Size": "161.1MB"}
+{"ID": "z7m9ma9i4xhfbvpweycau3rng", "CreatedAt": "2026-11-17 09:15:16.77625796 +0000 UTC", "LastUsedAt": "6 hours ago", "Size": "161.1MB"}
+{"ID": "pprw5nhdch36nasxb4jsmnw88", "CreatedAt": "2026-11-17 09:44:32.077765777 +0000 UTC", "LastUsedAt": "6 hours ago", "Size": "161.1MB"}
+{"ID": "8v80xjustlonwv4j7r87hzk1v", "CreatedAt": "2026-11-17 10:01:30.825176625 +0000 UTC", "LastUsedAt": "5 hours ago", "Size": "161.2MB"}
+Image IDs unchanged; only six exact unused/unshared/immutable build-cache IDs pruned. No container or volume removal commands used.
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   23G  7.7G  75% /

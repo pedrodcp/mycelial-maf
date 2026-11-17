@@ -39,9 +39,16 @@ from mycelial.services.recovery_work import (
 )
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
+from mycelial.services.worker_launch_controls import (
+    LaunchControlObservation,
+    LaunchRecoveryFacts,
+    LaunchStorage,
+    task_control_row,
+)
 
 MAX_LAUNCHES = 4096
 RELAY_BYTES = 32768
+RECOVERABLE_RELAY_BYTES = 98304
 
 
 def _hash(value: Any) -> str:
@@ -119,11 +126,16 @@ def propose_launch(
         inputCollectedAt=timestamp(task["input_collected_at"]),
         inputDeleteBy=timestamp(task["input_delete_by"]),
         completeBy=timestamp(deadline),
+        recovery=LaunchRecoveryFacts(beforeTask=task_control_row(task)),
     )
     if prepared is not None:
         if (
             profile.sha256 != prepared.proposal.profile.sha256
             or plan.stable_binding() != prepared.proposal.plan.stable_binding()
+            or (
+                prepared.proposal.plan.recovery is not None
+                and plan.recovery != prepared.proposal.plan.recovery
+            )
         ):
             raise ServiceFault("worker_launch_plan_stale", 409)
         plan = prepared.proposal.plan
@@ -163,6 +175,7 @@ def retain_launch(
     supervisor: UUID,
     generation: int,
     before_capacity: Any,
+    before_storage: LaunchStorage | None,
 ) -> None:
     """Retain observed job/session/capacity with their owning SQL transaction."""
     plan, profile = prepared.proposal.plan, prepared.proposal.profile
@@ -190,6 +203,35 @@ def retain_launch(
         .mappings()
         .one()
     )
+    controls = None
+    if plan.recovery is not None:
+        if before_storage is None:
+            raise ServiceFault("worker_launch_plan_stale", 409)
+        charge(connection, RECOVERABLE_RELAY_BYTES, 0)
+        usage = (
+            connection.execute(
+                text(
+                    "SELECT control_bytes,payload_bytes FROM control.storage_usage WHERE singleton"
+                )
+            )
+            .mappings()
+            .one()
+        )
+        controls = LaunchControlObservation(
+            afterTask=task_control_row(task),
+            job=job,
+            session=session,
+            beforeCapacityRevision=before_capacity["revision"],
+            afterCapacityRevision=after["revision"],
+            beforeStorage=before_storage,
+            afterStorage=LaunchStorage(
+                controlBytes=usage["control_bytes"], payloadBytes=usage["payload_bytes"]
+            ),
+        )
+    else:
+        # Exact historical retry of a first plan created before safe snapshots
+        # existed. Never replace its signed bytes or manufacture omitted facts.
+        charge(connection, RELAY_BYTES, 0)
     capsule = WorkerLaunchClaimedCapsule(
         **plan.model_dump(),
         kind="worker_launch_claimed",
@@ -203,10 +245,10 @@ def retain_launch(
         afterTaskSha256=_hash(task["record"]),
         beforeCapacity=_capacity(before_capacity),
         afterCapacity=_capacity(after),
+        controls=controls,
     )
     if capsule.transition_binding() != prepared.intent.bindingSha256:
         raise ServiceFault("worker_launch_plan_stale", 409)
-    charge(connection, RELAY_BYTES, 0)
     connection.execute(
         text(
             "INSERT INTO control.recovery_worker_launches "

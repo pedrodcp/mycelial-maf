@@ -26,6 +26,7 @@ from mycelial.services.recovery_journal import (
     IdentityRevokedCapsule,
     MembershipChangedCapsule,
     WorkerCheckpointCreatedCapsule,
+    WorkerLaunchClaimedCapsule,
 )
 from mycelial.services.restore_action_projection import ACTION_CAPSULE_TYPES, ActionReplay
 from mycelial.services.restore_allocation_projection import (
@@ -47,6 +48,8 @@ from mycelial.services.restore_quarantine import (
 from mycelial.services.restore_records import SUPPORTED_FAMILIES, validate_control_record
 from mycelial.services.restore_replay import RecoverySnapshot, read_recovery_snapshot
 from mycelial.services.restore_retention_projection import RETENTION_CAPSULE_TYPES, RetentionReplay
+from mycelial.services.restore_storage_projection import StorageHolds
+from mycelial.services.restore_worker_projection import WorkerLaunchReplay
 from mycelial.services.settings import ServiceFault
 
 _DIGEST = r"^[0-9a-f]{64}$"
@@ -130,6 +133,8 @@ def _store_projection(
     allocations: AllocationReplay,
     actions: ActionReplay,
     checkpoints: CheckpointReplay,
+    workers: WorkerLaunchReplay,
+    storage: StorageHolds,
 ) -> None:
     """Publish rows, their root and the accepted prefix in the caller's one transaction."""
     started = time.monotonic()
@@ -172,6 +177,8 @@ def _store_projection(
                 # source SQL clock. A local observation time is not its history.
                 "recorded_at": None,
             }
+        elif isinstance(capsule, WorkerLaunchClaimedCapsule) and capsule.controls is not None:
+            continue
         elif isinstance(
             capsule,
             (
@@ -191,6 +198,7 @@ def _store_projection(
     def emit(family: str, record: dict[str, Any]) -> None:
         """Bound every sanitized row and the full materialized replacement before SQL."""
         nonlocal count, output_bytes
+        record = storage.project(family, record)
         if time.monotonic() - started >= 300 or count >= MAX_PROJECTION_ROWS:
             raise ServiceFault("restore_projection_limit")
         revoke_restored_credentials(family, record, revoked)
@@ -231,7 +239,9 @@ def _store_projection(
             # Preserve the original known clock rather than replacing a denial
             # already present at the baseline with a later or invented clock.
             revocations.pop((record["issuer"], record["kind"], record["reference"]), None)
-        record = checkpoints.project(family, actions.project(family, record))
+        record = checkpoints.project(
+            family, workers.project(family, actions.project(family, record))
+        )
         emit(
             family,
             retention.project(
@@ -247,6 +257,8 @@ def _store_projection(
     for family, record in actions.additions():
         emit(family, record)
     for family, record in checkpoints.additions():
+        emit(family, record)
+    for family, record in workers.additions():
         emit(family, record)
     deferred += retention.deferred_count + memberships.deferred_count
     if fences and coordinators != 1:
@@ -328,7 +340,10 @@ def apply_restore_snapshot(
         memberships = MembershipReplay(snapshot)
         allocations = AllocationReplay(snapshot)
         actions = ActionReplay(snapshot)
-        checkpoints = CheckpointReplay(snapshot)
+        storage = StorageHolds(snapshot)
+        checkpoints = CheckpointReplay(snapshot, storage)
+        workers = WorkerLaunchReplay(snapshot, storage)
+        storage.finish()
         with open_restore_target(settings, write=True) as (connection, metadata):
             # Reuse the owning durable prefix/floor guard; a projection must not
             # create an independent or weaker path for accepting journal state.
@@ -343,6 +358,8 @@ def apply_restore_snapshot(
                 allocations,
                 actions,
                 checkpoints,
+                workers,
+                storage,
             )
         return restore_projection_status(settings)
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError, ValidationError:

@@ -17,8 +17,9 @@ from typing import Any
 
 import rfc8785
 
-from mycelial.services.recovery_journal import MAX_SAFE, WorkerCheckpointCreatedCapsule
+from mycelial.services.recovery_journal import WorkerCheckpointCreatedCapsule
 from mycelial.services.restore_replay import RecoverySnapshot
+from mycelial.services.restore_storage_projection import StorageHolds
 from mycelial.services.settings import ServiceFault
 
 
@@ -80,11 +81,10 @@ def _joined(expected: dict[str, Any], baseline: dict[str, Any]) -> dict[str, Any
 class CheckpointReplay:
     """Join confirmed creations once and retain conservative storage reservations."""
 
-    def __init__(self, snapshot: RecoverySnapshot) -> None:
+    def __init__(self, snapshot: RecoverySnapshot, storage_holds: StorageHolds) -> None:
         """Prepare verified creations against the registered baseline outside target SQL."""
         self._checkpoints: dict[str, dict[str, Any]] = {}
         self._new: set[str] = set()
-        self._storage: dict[str, Any] | None = None
         affected = {
             signed.record.data.checkpointId
             for signed in snapshot.suffix
@@ -104,27 +104,16 @@ class CheckpointReplay:
             raise _conflict()
         baseline = snapshot.baseline.baseline
         checkpoints: dict[str, dict[str, Any]] = {}
-        storage = None
         for family, row in baseline.iter_records():
             guard()
             if family == "worker_checkpoints":
                 if row["checkpoint_id"] in checkpoints:
                     raise _conflict()
                 checkpoints[row["checkpoint_id"]] = row
-            elif family == "storage_usage":
-                if storage is not None or row["singleton"] is not True:
-                    raise _conflict()
-                storage = copy.deepcopy(row)
             elif family == "instance" and row["instance_id"] != authority.id:
                 raise _conflict()
-        if storage is None or any(
-            type(storage[field]) is not int or not 0 <= storage[field] <= MAX_SAFE
-            for field in ("control_bytes", "payload_bytes")
-        ):
-            raise _conflict()
         intents: dict[str, int] = {}
         seen: set[str] = set()
-        control_delta = payload_delta = control_floor = payload_floor = 0
         for signed in snapshot.journal.records:
             guard()
             record, capsule = signed.record, signed.record.data
@@ -145,27 +134,19 @@ class CheckpointReplay:
                     raise ServiceFault("restore_checkpoint_replay_incomplete", 409)
                 self._checkpoints[identifier] = row
                 self._new.add(identifier)
-                control_delta += capsule.controlChargeBytes
-                payload_delta += capsule.stateBytes
-                control_floor = max(control_floor, capsule.afterStorage.controlBytes)
-                payload_floor = max(payload_floor, capsule.afterStorage.payloadBytes)
-        if self._new:
-            # Sum unique new charges once, then apply the observed aggregate
-            # floor. Applying a floor per receipt could double count later SQL
-            # already included in an earlier-published aggregate. No history
-            # before the baseline cut is used to re-inflate its current usage.
-            storage["control_bytes"] = max(storage["control_bytes"] + control_delta, control_floor)
-            storage["payload_bytes"] = max(storage["payload_bytes"] + payload_delta, payload_floor)
-            if max(storage["control_bytes"], storage["payload_bytes"]) > MAX_SAFE:
-                raise ServiceFault("restore_projection_limit")
-            self._storage = storage
+                storage_holds.retain(
+                    "worker_checkpoints",
+                    identifier,
+                    control=capsule.controlChargeBytes,
+                    payload=capsule.stateBytes,
+                    observed_control=capsule.afterStorage.controlBytes,
+                    observed_payload=capsule.afterStorage.payloadBytes,
+                )
 
     def project(self, family: str, row: dict[str, Any]) -> dict[str, Any]:
         """Preserve historical controls and holds without releasing worker capacity."""
         if family == "worker_checkpoints":
             return self._checkpoints.get(row["checkpoint_id"], row)
-        if family == "storage_usage" and self._storage is not None:
-            return self._storage
         return row
 
     def additions(self) -> Iterator[tuple[str, dict[str, Any]]]:

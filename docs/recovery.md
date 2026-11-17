@@ -742,3 +742,21 @@ establish a complete latest ledger or available capacity. Checkpoint validation
 does not prove worker stopping, release running reservations, or permit
 continuation. Unsupported worker transitions remain deferred and restored work
 remains disabled.
+
+New first-launch journal plans also retain the frozen safe task before-state.
+Their terminals bind the corresponding safe task/job/session records and actual
+capacity revision transfer. Private inputs/validation records/configuration
+bodies and the session token/verifier are excluded. Strict custody and readers
+must be upgraded before producers emit these fields. Existing first plans and
+signed historical bytes remain unchanged on retry; missing legacy facts are
+never fabricated. Deferred delivery-envelope hashes remain distinct from worker
+input-value hashes.
+
+Passive replay can join these confirmed launches to exact baseline task,
+request-reservation and capacity state. It keeps running/return reservations and
+the original job identity, while revoking every restored session. Incompatible
+or missing before-state refuses replacement and preserves the previous view.
+Worker and checkpoint storage holds compose unique new charges before applying
+aggregate floors. These controls are historical evidence, not permission to
+execute or proof of remaining capacity. Later worker transitions, complete
+capture/ledgers and current live reconciliation remain required.

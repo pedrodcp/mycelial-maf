@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="1" skipped="0" tests="2" time="112.707" timestamp="2026-11-17T15:21:19.846858+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_workers_postgres" name="test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]" time="109.150"><failure message="mycelial.services.settings.ServiceFault: temporarily_unavailable">tests/integration/test_restore_workers_postgres.py:120: in test_confirmed_launch_restores_task_job_and_holds_without_starting_worker
+    settings, task = prepared_session_driver(
+tests/integration/test_recovery_worker_session_postgres.py:74: in prepared_session_driver
+    e.client.deliver(message, disclosure_receipt=permission)
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:67: in deliver
+    receipt = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</failure></testcase><testcase classname="tests.integration.test_restore_workers_postgres" name="test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]" time="1.797"><error message="failed on teardown with &quot;mycelial.services.settings.ServiceFault: temporarily_unavailable&quot;">tests/integration/test_work_postgres.py:828: in work_environment
+    e.policies.change("limits", restore_limits, long_limit_revision, command_id=uuid4())
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:128: in change
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:62: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</error></testcase></testsuite></testsuites>

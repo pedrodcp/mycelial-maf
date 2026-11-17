@@ -6442,5 +6442,241 @@
       "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
     ],
     "qualificationLimit": "Local component evidence only; no new RPO/RTO bound, reference-host sandbox/workload/release qualification or whole-ticket completion."
+  },
+  "workerLaunchProjection": {
+    "updated": "2026-11-17",
+    "sourceBase": "5442db6",
+    "status": "Recoverable first worker launch capture and passive task/job/request/capacity replay implemented. Full ticket remains incomplete.",
+    "testedImage": "sha256:5e362773348c00199351be6912b5c4fc167d956b89dc5ac3e37e6499242c5191",
+    "imageManifest": "31-worker-replay-manifest.json",
+    "acceptanceIds": [
+      "A01",
+      "A52",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "environment": "Existing Lima mycelial-qualification VM; source ~/mycelial-qualification/toolchain-env.sh; cd ~/mycelial-qualification/src/retention",
+      "red": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_REPLAY_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_workers_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-replay-red.xml > /tmp/31-worker-replay-red.log 2>&1",
+      "firstCandidates": "Same single-test invocation with /tmp/31-worker-replay-green.xml/.log. Preserved under capacity-trigger and waiting-state prefixes; these names do not establish the specific failed predicate.",
+      "final": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_WORKER_REPLAY_INTEGRATION=1 MYCELIAL_RECOVERY_CHECKPOINT_REPLAY_INTEGRATION=1 MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_workers_postgres.py tests/integration/test_restore_checkpoints_postgres.py tests/integration/test_recovery_worker_launch_postgres.py -k \"confirmed_launch_restores or checkpoint_replay or (barrier_and_source_loss and before_terminal and not pause_before_terminal)\" -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-worker-replay-final.xml > /tmp/31-worker-replay-final.log 2>&1",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "build": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "catalog": ".venv/bin/python -m pytest tests/test_restore_catalog_compatibility.py -q --junitxml=/tmp/31-worker-replay-final-catalog.xml > /tmp/31-worker-replay-final-catalog.log 2>&1"
+    },
+    "cacheCleanup": {
+      "script": "31-worker-replay-cache-prune.py",
+      "log": "31-worker-replay-cache-prune.log",
+      "scope": "Six exact preflighted unused/unshared/immutable regular pip build caches, all older than5h. Only build-cache ID prune commands; all image IDs unchanged. No container or volume removal commands.",
+      "disk": "78%6.8GiB available ->75%7.7GiB available; active rerun later observed77%7.2GiB. Original admission80/dispatch90 guards unchanged."
+    },
+    "results": {
+      "admission": {
+        "junit": "31-worker-replay-admission.xml",
+        "rawGzip": "31-worker-replay-admission.xml.raw.gz",
+        "rawSha256": "88502f5506de280e5dd93152ee589c58f6b022eb2384ac556418401e4e698453",
+        "tests": 2,
+        "failures": 1,
+        "errors": 1,
+        "skipped": 0,
+        "suiteSeconds": 112.707,
+        "cases": [
+          {
+            "name": "test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]",
+            "seconds": 109.15,
+            "passed": false
+          },
+          {
+            "name": "test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]",
+            "seconds": 1.797,
+            "passed": false
+          }
+        ]
+      },
+      "capacity-trigger": {
+        "junit": "31-worker-replay-capacity-trigger.xml",
+        "rawGzip": "31-worker-replay-capacity-trigger.xml.raw.gz",
+        "rawSha256": "69bab52e3319aae65af70c6347c8baf930fe26f98b4b7152519a704d8149c531",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 136.877,
+        "cases": [
+          {
+            "name": "test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]",
+            "seconds": 135.056,
+            "passed": false
+          }
+        ]
+      },
+      "catalog": {
+        "junit": "31-worker-replay-catalog.xml",
+        "rawGzip": "31-worker-replay-catalog.xml.raw.gz",
+        "rawSha256": "72349444cb6854a65ba9c21bfcde69944ebb3a00f1c08ddf2c8803d893dae385",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 1.71,
+        "cases": [
+          {
+            "name": "test_restore_reader_accepts_only_explicitly_paired_catalogues",
+            "seconds": 0.013,
+            "passed": true
+          }
+        ]
+      },
+      "envelope-model": {
+        "junit": "31-worker-replay-envelope-model.xml",
+        "rawGzip": "31-worker-replay-envelope-model.xml.raw.gz",
+        "rawSha256": "18bb076fe006c872654988c0844d4a86bbf52932535ab071c00f0d6e0d95ef5c",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 131.516,
+        "cases": [
+          {
+            "name": "test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]",
+            "seconds": 129.784,
+            "passed": false
+          }
+        ]
+      },
+      "final-catalog": {
+        "junit": "31-worker-replay-final-catalog.xml",
+        "rawGzip": "31-worker-replay-final-catalog.xml.raw.gz",
+        "rawSha256": "001de358783355982aad241f76d86ea77ae86163f626a12741dfe144a1218b85",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 1.705,
+        "cases": [
+          {
+            "name": "test_restore_reader_accepts_only_explicitly_paired_catalogues",
+            "seconds": 0.013,
+            "passed": true
+          }
+        ]
+      },
+      "final": {
+        "junit": "31-worker-replay-final.xml",
+        "rawGzip": "31-worker-replay-final.xml.raw.gz",
+        "rawSha256": "b61983baa84a2e1fc22d66fe1f8902d66ba7b6cae6ad907ff06ae469de18201a",
+        "tests": 4,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 644.623,
+        "cases": [
+          {
+            "name": "test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]",
+            "seconds": 165.933,
+            "passed": true
+          },
+          {
+            "name": "test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation]",
+            "seconds": 171.179,
+            "passed": true
+          },
+          {
+            "name": "test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-after_sql]",
+            "seconds": 169.1,
+            "passed": true
+          },
+          {
+            "name": "test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2]",
+            "seconds": 136.969,
+            "passed": true
+          }
+        ]
+      },
+      "fixture": {
+        "junit": "31-worker-replay-fixture.xml",
+        "rawGzip": "31-worker-replay-fixture.xml.raw.gz",
+        "rawSha256": "4cad653b7166af6e5821031476e5df7647de55050f36ab7f340615a55fcb6164",
+        "tests": 1,
+        "failures": 0,
+        "errors": 1,
+        "skipped": 0,
+        "suiteSeconds": 93.134,
+        "cases": [
+          {
+            "name": "test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]",
+            "seconds": 91.574,
+            "passed": false
+          }
+        ]
+      },
+      "red": {
+        "junit": "31-worker-replay-red.xml",
+        "rawGzip": "31-worker-replay-red.xml.raw.gz",
+        "rawSha256": "80d157440e9c8b93edf465b62bd6b794e259e0493498de3031b48fd3434fb4a7",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 151.748,
+        "cases": [
+          {
+            "name": "test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]",
+            "seconds": 150.21,
+            "passed": false
+          }
+        ]
+      },
+      "waiting-state": {
+        "junit": "31-worker-replay-waiting-state.xml",
+        "rawGzip": "31-worker-replay-waiting-state.xml.raw.gz",
+        "rawSha256": "cdc88032f65b0655f1c85e2ef07f66c668bd18d34164b84aff243944cb8c3625",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 135.976,
+        "cases": [
+          {
+            "name": "test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]",
+            "seconds": 134.225,
+            "passed": false
+          }
+        ]
+      }
+    },
+    "interpretation": {
+      "fixture": "Initial fixture lacked required candidates key; fixed to established3. Setup failure93.13s is not behavior-red evidence.",
+      "red": "Genuine source launch acknowledged through installed SDK; independent fenced export contains actual worker job and source holds. Replay omits worker job (151.75s).",
+      "capacity-trigger": "First candidate ValidationError before source launch completion136.88s; only class/phase observed. Source inspection found overly strict waiting/ready and distinct-input-digest comparisons, plus latent wrong unchanged capacity revision assumption. Do not attribute this failure to a single unobserved predicate.",
+      "waiting-state": "Second candidate generic ValidationError135.98s; only class/phase observed. Preserved rather than reclassified as a fixture error.",
+      "envelope-model": "Third candidate fixed-code diagnostic identifies journal_invalid_launch_recovery_facts131.51s. Source WorkStore shows deferred input_sha256 hashes delivery envelope and launch inputSha256 hashes value; inappropriate equality removed. Both hashes remain separately sealed. No secret exception inputs/messages exposed.",
+      "admission": "Same final-source image failed during HTTP admission before launch plus fixture teardown (temporarily_unavailable,112.71s). VM df78 after teardown; ordinary admission guard80. Six bounded unused immutable cache removals reduced use75 before unchanged-image rerun. No direct source pressure telemetry was retained, so disk pressure is consistent with observations, not independently proven as the precise cause.",
+      "final": "Worker restore, both checkpoint cuts including combined launch/checkpoint storage holds, and existing actual source post-SQL/pre-terminal worker launch exit/restart compatibility pass on final image. New worker tracer uses real source-only after-SQL fenced export oracle, never registers that oracle as baseline, removes local snapshots, and exercises target rollback/stable retry/offline readers. Source unknown running/return reservations remain held and old channel is revoked."
+    },
+    "configuration": "Real local Linux TLS PostgreSQL, Keycloak/HTTPS admission/live membership, independent custody and protected UID/key separation. Existing installed supervisor SDK compatibility driver acquires actual coordinator and prepares job; launch_only gate never invokes worker execution. Genuine narrow exporter/archive precedes definitions; actual first fenced baseline follows acceptance/input before any worker lease. Original disposable source explicitly resumes before launch; second actual fenced export is source oracle only and never replaces registered baseline. Source DB remains fenced, not destroyed, in new worker tracer. This cohort makes no new source-volume-loss claim.",
+    "sourceBehavior": "Optional recovery facts are absent/excluded for exact old canonical shapes. New first intent seals frozen beforeTask safe DTO. Original full task/input/provenance/handler/limits hashes and source checks repeat around custody; new safe facts also repeat under owning SQL. Stable retry excludes added snapshot field; authentic old first plan remains unchanged and does not gain invented controls. Terminal retains safe afterTask, full safe job/session hashes, actual capacity before/after revisions/counters and historical storage observations. Capacity revision belongs to actual atomic SQL, not first intent, so unrelated concurrent capacity changes cannot permanently stale first reservation. Trigger requires +1 revision. Before progress waiting/ready is observational; normal fresh authority/input/deadline/cancellation/capacity checks still own permission. Deferred delivery digest and input-value digest stay distinct.",
+    "bounds": "New terminal canonical bytes<=65536;96KiB immutable relay charge plus32KiB job and16MiB output reservation. No token/authentication verifier, input/provenance/configuration bodies, schema/result validation payload or arbitrary private metadata enters custody. Frozen named-field validator is shared with restore; known values must validate and private siblings are excluded. Old signed shapes/parser behavior unchanged when optional fields absent; upgrade custody/readers before new producers, since old strict parsers reject new facts before launch SQL.",
+    "projection": "New launch requires exact baseline beforeTask/request/capacity revision and counters; first intent after cut for omitted job. Before-to-after transfer preserves running/return holds and exact task clock/revision. Already-baseline exact after-state avoids duplicate charge. Missing/incompatible joins reject before target SQL and preserve prior projection. Capacity revision orders source mutations despite publication order. New session authenticator stays null and every session is revoked by common publisher; no execution/stopping/remaining balance or current authority inferred. Legacy missing-fact capsules remain deferred.",
+    "storage": "StorageHolds combines unique new launch/checkpoint deltas before max against new source aggregate floors. Does not double add aggregate totals or lose independent family charges. No old pre-cut aggregate re-inflation and no lost-payload refund. This is a conservative hold, not a complete latest storage ledger.",
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed432files",
+      ".venv/bin/mypy": "passed432files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed documentary checks only"
+    },
+    "review": "../../reviews/31-worker-replay.md; fresh Standards0 actionable and Spec0 actionable, source semantics/capacity/digest followups clear. No tests run by reviewers. Bounded review only.",
+    "evidenceLimits": "True legacy-plan old-image/new-image retry, delayed launch terminal already in baseline, multi-launch/concurrent capacity mutation, malformed/missing before joins and pre-cut omitted-job denial remain source-reviewed rather than directly runtime-qualified here. Checkpoint after-SQL cut is not a delayed launch terminal test. Full native suite remains deferred to final integrated ticket qualification.",
+    "remaining": [
+      "Broader task/session/replacement/finish/return/stop replay",
+      "Complete owning capture, capture epochs and latest ledgers",
+      "Live current identity/membership/supervisor/child/effect/current owner reconciliation and proven-safe restored operation",
+      "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
+    ],
+    "qualificationLimit": "Local component evidence only; all8 capture scopes remain missing, projectionComplete/ready/dispatch/egress false. No new RPO/RTO, source-volume-loss, reference-host sandbox/workload/release or full-ticket completion claim.",
+    "artifactEncoding": "Readable whitespace normalized; deterministic exact raw gzip plus rawSHA and testcase identity checked; historical collision guard and PEM/JWT scan. Synthetic fixture control evidence only, no private archive/state/key/token copied."
   }
 }

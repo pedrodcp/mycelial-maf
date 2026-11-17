@@ -9,19 +9,18 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 import time
 from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
 
 import rfc8785
 
 from mycelial.services.backup_decryption import QuarantineArchiveMetadata
 from mycelial.services.control_backup_v29 import SCALAR_ENUMS, TIME_COLUMNS
 from mycelial.services.control_backup_v33 import TABLES
+from mycelial.services.control_values import validate_control_value
 from mycelial.services.settings import ServiceFault
 
 MAX_ROW_BYTES = 1048576
@@ -144,58 +143,11 @@ def _date(value: Any, *, sentinel: bool = False) -> datetime | None:
 
 
 def _profile(value: Any, profile: Any, depth: int = 0) -> None:
-    """Reapply the frozen projection's named fields and nullable typed values."""
-    if depth > MAX_DEPTH:
-        raise _invalid()
-    if value is None:
-        return
-    if isinstance(profile, dict):
-        if not isinstance(value, dict) or set(value) - set(profile):
-            raise _invalid()
-        for key, child in value.items():
-            _profile(child, profile[key], depth + 1)
-    elif isinstance(profile, list):
-        if not isinstance(value, list) or len(value) > MAX_ARRAY:
-            raise _invalid()
-        for child in value:
-            _profile(child, profile[0], depth + 1)
-    elif isinstance(profile, tuple):
-        if not isinstance(value, str) or value not in profile:
-            raise _invalid()
-    elif profile == "uuid":
-        try:
-            if not isinstance(value, str) or str(UUID(value)) != value:
-                raise ValueError
-        except ValueError:
-            raise _invalid() from None
-    elif profile == "digest":
-        if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
-            raise _invalid()
-    elif profile == "identity":
-        if not isinstance(value, str) or not 1 <= len(value.encode()) <= 2048 or "\x00" in value:
-            raise _invalid()
-    elif profile == "cursor":
-        if not isinstance(value, str) or len(value.encode()) > 2048 or "\x00" in value:
-            raise _invalid()
-    elif profile == "time":
-        _date(value)
-    elif profile == "bool":
-        if type(value) is not bool:
-            raise _invalid()
-    elif profile == "int":
-        if type(value) is not int or not -(2**63) <= value < 2**63:
-            raise _invalid()
-    elif profile == "number":
-        if type(value) not in {int, float} or not math.isfinite(value):
-            raise _invalid()
-    elif profile == "digest_map":
-        if not isinstance(value, dict) or len(value) > MAX_ARRAY:
-            raise _invalid()
-        for key, child in value.items():
-            _profile(key, "digest", depth + 1)
-            _profile(child, "digest", depth + 1)
-    else:
-        raise _invalid()
+    """Apply the same frozen control boundary as signed source snapshots."""
+    try:
+        validate_control_value(value, profile, depth)
+    except ValueError:
+        raise _invalid() from None
 
 
 def _scalar_profile(family: str, column: str) -> Any:
