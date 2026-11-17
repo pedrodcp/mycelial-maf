@@ -552,8 +552,9 @@ projection root and provenance publish in one target transaction. A failure
 preserves the previous projection. The root uses a projection-specific hash
 domain and is not the custodian's missing latest-state root.
 
-The current projector replays coordinator fencing and irreversible identity
-denials. An exact coordinator generation/holder already present at the baseline
+The current projector replays coordinator fencing, irreversible identity
+denials, retained-content obligations, revision-scoped original retention floors
+and observed local removal proofs. An exact coordinator generation/holder already present at the baseline
 means its source SQL preceded capture and only its independent terminal followed;
 that delta is not applied twice. Identity revocations form an additive union of
 exact `(issuer, kind, reference)` keys. An existing baseline row keeps its original
@@ -589,3 +590,23 @@ retains the old projection and reports `matchesAcceptedJournalHead: false` once
 newer evidence is accepted. Successful retry publishes the new root; an old valid
 cursor is then rejected. This local head match still grants no source coverage
 or execution authority.
+
+
+Retention replay preserves `collected_at`, metadata digests and frozen ancestry;
+`retained_contents.delete_by` may only become earlier. A post-baseline original
+floor is applied only when its coverage includes the matching committed original
+collection revision. Later policy increases cannot renew that ceiling. Every
+known ancestor's local ceiling also constrains descendants. Unknown collection
+revisions and missing post-baseline ledgers remain deferred; conflicting metadata
+or missing required ancestry rejects publication and preserves the previous view.
+Preparation validates the bounded baseline/history before target SQL locks and
+has its own300-second guard.
+
+A `retention_removals` addition requires an independently committed observation
+whose content, obligation-binding hash and deadline agree with a committed
+obligation. Missing restored bytes and expiry alone create no completion row.
+These rows describe observed source-local removal, not remote erasure or freed
+target capacity. `storage_usage` remains conservatively held pending current
+accounting reconciliation. The real fixture verifies shorter bounds before any
+completion proof, observed proof after source cleanup, no renewal on policy
+increase, and no partial proof or quota change escaping a failed replacement.

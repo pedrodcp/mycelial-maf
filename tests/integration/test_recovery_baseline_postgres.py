@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import platform
 import secrets
 from contextlib import ExitStack
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -13,13 +15,18 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
+from mycelial.policy import parse_policy_toml
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.database import create_pool
 from mycelial.services.recovery_journal import AuthorityRef, JournalCheckpoint
-from tools.human_fixture import HUMAN_CLIENT
+from tools.human_fixture import HUMAN_CLIENT, HUMAN_SUBJECT
 from tools.identity_fixture import write_private
 from tools.recovery_capture_fixture import acquire_as_producer, source_profile
+from tools.recovery_collection_fixture import collection_call
+from tools.recovery_deletion_fixture import owner_content_call
+from tools.recovery_floor_fixture import reconfigure_as_operator, retention_operator_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.recovery_journal_records_fixture import read_record_page
 from tools.recovery_revocation_fixture import revocation_producers
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.restore_overlay_fixture import overlay_client
@@ -59,6 +66,32 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         revocations = clients.enter_context(
             revocation_producers(journal, migrator, settings.database)
         )
+        floor_volume, _ = clients.enter_context(
+            retention_operator_profile(journal, settings, migrator)
+        )
+        registry = journal.read_registry()
+        registry["registryRevision"] += 1
+        for registration in registry["authorities"][0]["sources"]:
+            if registration["serviceId"] == journal.producer_service_id:
+                registration["scopes"] = ["deletion", "fencing"]
+            elif registration["role"] == "reader":
+                registration["scopes"] = ["deletion", "fencing", "revocation"]
+        journal.replace_registry(registry)
+        owner_pool = create_pool(migrator, 1, control=False)
+        try:
+            with owner_pool.begin() as connection:
+                # Configure the existing trusted owner-SDK compatibility seam.
+                # This does not claim OIDC verification or restored authority.
+                connection.execute(
+                    text(
+                        "UPDATE control.principals SET principal_id=:principal,"
+                        "scopes=array_append(array_append(scopes,'owner:artifact:manage'),"
+                        "'owner:policy:manage') WHERE principal_id=:previous"
+                    ),
+                    {"principal": UUID(HUMAN_SUBJECT), "previous": UUID(int=301)},
+                )
+        finally:
+            owner_pool.dispose()
         exporter_password = source.directory / "baseline-exporter.password"
         write_private(exporter_password, secrets.token_urlsafe(32))
         exporter = settings.database.model_copy(
@@ -73,6 +106,33 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert isinstance(target, RestoreDrillDatabase)
         target_root = tmp_path / "target"
         restore = restore_snapshot_target(target, archive, target_root)
+        content = uuid4()
+        private_value = "retention-replay-private-" + uuid4().hex
+        policy = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
+        policy.update(
+            ownerId=settings.owner_id, agentId=settings.instance_id, name="recovery-retention"
+        )
+        with source_profile(journal, settings) as volume:
+            assert "error" not in collection_call(
+                journal,
+                volume,
+                {"operation": "setup", "principalId": HUMAN_SUBJECT, "policy": policy},
+            )
+            original_content = collection_call(
+                journal,
+                volume,
+                {
+                    "operation": "register",
+                    "principalId": HUMAN_SUBJECT,
+                    "contentId": str(content),
+                    "privateValue": private_value,
+                    "classification": "internal",
+                    "contentClass": "input",
+                    "allowControl": True,
+                    "deleteBy": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                },
+            )
+            assert original_content.get("readable") is True, original_content
         straddled_revocation = revocations.revoke(
             source.issuer, "client", HUMAN_CLIENT, "compromised", interrupt_before_terminal=True
         )
@@ -124,6 +184,10 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert baseline.manifest.fence.otherConnections == 0
         assert baseline.manifest.fence.preparedTransactions == 0
         records = list(baseline.iter_records())
+        assert private_value not in json.dumps(records)
+        original_ledger = [row for family, row in records if family == "retained_contents"]
+        original_storage = [row for family, row in records if family == "storage_usage"]
+        assert len(original_ledger) == 1 and original_storage[0]["payload_bytes"] > 0
         original_revocations = [row for family, row in records if family == "identity_revocations"]
         assert len(original_revocations) == 1
         assert original_revocations[0]["recorded_at"] is not None
@@ -162,6 +226,13 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert revocations.revoke(source.issuer, "client", HUMAN_CLIENT, "compromised") == {
             "revoked": True
         }
+        shortened = reconfigure_as_operator(
+            journal, floor_volume, operation_id=str(uuid4()), input_seconds=1
+        )
+        assert shortened.get("publicationState") == "published", shortened
+        expected_expiry = datetime.fromisoformat(
+            original_content["retention"]["collectedAt"]
+        ) + timedelta(seconds=1)
         # Publish the older root before the second real denial exists. Grant
         # only temporary reader disclosure; this enables no source/restored work.
         registry = journal.read_registry()
@@ -186,8 +257,36 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
             if registration["role"] == "reader":
-                registration["scopes"] = ["fencing", "revocation"]
+                registration["scopes"] = ["deletion", "fencing", "revocation"]
         journal.replace_registry(registry)
+        effective_ledger = before_revocation["projectedRetention"]["items"]
+        assert len(effective_ledger) == 1
+        assert datetime.fromisoformat(effective_ledger[0]["delete_by"]) == expected_expiry
+        assert effective_ledger[0]["collected_at"] == original_ledger[0]["collected_at"]
+        assert effective_ledger[0]["metadata_sha256"] == original_ledger[0]["metadata_sha256"]
+        assert before_revocation["projectedRemovals"]["items"] == []
+        assert before_revocation["application"]["payloadsUnavailable"] is True
+        assert before_revocation["projectedStorage"]["items"] == original_storage
+        increased = reconfigure_as_operator(
+            journal,
+            floor_volume,
+            operation_id=str(uuid4()),
+            input_seconds=settings.input_retention_seconds,
+        )
+        assert increased.get("publicationState") == "published", increased
+        with source_profile(journal, settings) as volume:
+            request = {"principalId": HUMAN_SUBJECT, "contentId": str(content)}
+            owner_content_call(journal, volume, {**request, "operation": "poll"})
+            assert owner_content_call(journal, volume, {**request, "operation": "publish"}) == {
+                "pending": False
+            }
+        observed = [
+            item["record"]["data"]
+            for item in read_record_page(journal, after_sequence=0, limit=64)["records"]
+            if item["record"]["phase"] == "commit"
+            and item["record"]["data"]["kind"] == "content_local_removed"
+        ]
+        assert len(observed) == 1
         assert revocations.revoke(source.issuer, "issuer", source.issuer, "compromised") == {
             "revoked": True
         }
@@ -297,6 +396,8 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
                     after_failure["projectedCoordinator"]
                     == before_revocation["projectedCoordinator"]
                 )
+                for name in ("projectedRetention", "projectedRemovals", "projectedStorage"):
+                    assert after_failure[name] == before_revocation[name]
             projected = client.snapshot(
                 stale_cursor=before_revocation["principalsPages"][0]["nextCursor"]
             )
@@ -310,7 +411,24 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
             assert report["missingEvidenceScopes"]
             assert report["deferredTransitions"] == 0
-            assert report["projectedRecords"] == captured.manifest.rows + 1
+            assert report["projectedRecords"] == captured.manifest.rows + 2
+            assert (
+                projected["projectedRetention"]["items"]
+                == before_revocation["projectedRetention"]["items"]
+            )
+            assert projected["rawRetention"]["items"] == []
+            removals = projected["projectedRemovals"]["items"]
+            assert len(removals) == 1
+            assert removals[0]["kind"] == "registered_content"
+            assert removals[0]["record_key"] == str(content)
+            assert datetime.fromisoformat(removals[0]["delete_by"]) == expected_expiry
+            assert datetime.fromisoformat(removals[0]["removed_at"]) == datetime.fromisoformat(
+                observed[0]["removedAt"]
+            )
+            assert (
+                removals[0]["payload_bytes_reclaimed"] == observed[0]["payloadBytesReclaimed"] > 0
+            )
+            assert projected["projectedStorage"]["items"] == original_storage
             assert projected["rawRevocations"]["items"] == []
             current_revocations = projected["projectedRevocations"]["items"]
             assert len(current_revocations) == 2
@@ -348,6 +466,9 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             assert offline["projectedCoordinator"] == repeated["projectedCoordinator"]
             assert offline["projectedCapacity"] == repeated["projectedCapacity"]
             assert offline["projectedRevocations"] == repeated["projectedRevocations"]
+            assert offline["projectedRetention"] == repeated["projectedRetention"]
+            assert offline["projectedRemovals"] == repeated["projectedRemovals"]
+            assert offline["projectedStorage"] == repeated["projectedStorage"]
             assert offline["rawCoordinator"] == projected["rawCoordinator"]
     finally:
         if runtime_pool is not None:

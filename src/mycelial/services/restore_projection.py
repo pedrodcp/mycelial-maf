@@ -34,6 +34,7 @@ from mycelial.services.restore_quarantine import (
 )
 from mycelial.services.restore_records import SUPPORTED_FAMILIES, validate_control_record
 from mycelial.services.restore_replay import RecoverySnapshot, read_recovery_snapshot
+from mycelial.services.restore_retention_projection import RETENTION_CAPSULE_TYPES, RetentionReplay
 from mycelial.services.settings import ServiceFault
 
 _DIGEST = r"^[0-9a-f]{64}$"
@@ -108,7 +109,11 @@ def _create_projection(connection: Connection, reader: str) -> None:
 
 
 def _store_projection(
-    connection: Connection, restore: str, snapshot: RecoverySnapshot, reader: str
+    connection: Connection,
+    restore: str,
+    snapshot: RecoverySnapshot,
+    reader: str,
+    retention: RetentionReplay,
 ) -> None:
     """Publish rows, their root and the accepted prefix in the caller's one transaction."""
     started = time.monotonic()
@@ -151,6 +156,8 @@ def _store_projection(
                 # source SQL clock. A local observation time is not its history.
                 "recorded_at": None,
             }
+        elif isinstance(capsule, RETENTION_CAPSULE_TYPES):
+            continue  # The separate reducer joins full history, clocks and lineage.
         else:
             deferred += 1
     root = hashlib.sha256(_ROOT_DOMAIN)
@@ -199,9 +206,12 @@ def _store_projection(
             # Preserve the original known clock rather than replacing a denial
             # already present at the baseline with a later or invented clock.
             revocations.pop((record["issuer"], record["kind"], record["reference"]), None)
-        emit(family, record)
+        emit(family, retention.project(family, record))
     for identity in sorted(revocations):
         emit("identity_revocations", revocations[identity])
+    for family, record in retention.additions():
+        emit(family, record)
+    deferred += retention.deferred_count
     if fences and coordinators != 1:
         raise ServiceFault("restore_projection_conflict", 409)
     checkpoint = snapshot.journal.checkpoint
@@ -277,12 +287,13 @@ def apply_restore_snapshot(
         minimum_checkpoint_revision=prior["checkpointRevision"],
     )
     try:
+        retention = RetentionReplay(snapshot)
         with open_restore_target(settings, write=True) as (connection, metadata):
             # Reuse the owning durable prefix/floor guard; a projection must not
             # create an independent or weaker path for accepting journal state.
             _persist(connection, metadata.restore_id, snapshot.journal)
             _store_projection(
-                connection, metadata.restore_id, snapshot, settings.reader_database.role
+                connection, metadata.restore_id, snapshot, settings.reader_database.role, retention
             )
         return restore_projection_status(settings)
     except SQLAlchemyError, OSError, ValueError, TypeError, ValidationError:

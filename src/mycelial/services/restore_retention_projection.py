@@ -1,0 +1,264 @@
+"""Reduce verified retention evidence without reconstructing or granting payload use.
+
+First collection clocks/digests stay fixed. Existing local deadlines may only
+shorten; revision-scoped original floors require the matching committed plan.
+Removal rows require an exact independently committed obligation and observed
+completion. Neither absent bytes nor that source observation refunds target
+quota, proves remote erasure or enables restored authority.
+"""
+
+from __future__ import annotations
+
+import time
+from bisect import bisect_left
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from mycelial.services.recovery_journal import (
+    CollectionPlanIntent,
+    DeletionObligationCapsule,
+    DeletionRemovalCapsule,
+    OriginalCollectionPlan,
+    OriginalRetentionFloorCapsule,
+)
+from mycelial.services.restore_replay import RecoverySnapshot
+from mycelial.services.settings import ServiceFault
+
+RETENTION_CAPSULE_TYPES = (
+    DeletionObligationCapsule,
+    DeletionRemovalCapsule,
+    OriginalRetentionFloorCapsule,
+)
+
+
+def _conflict() -> ServiceFault:
+    return ServiceFault("restore_projection_conflict", 409)
+
+
+def _instant(value: Any) -> datetime:
+    """Compare authenticated clocks as UTC instants, preserving untouched source spelling."""
+    if not isinstance(value, str):
+        raise _conflict()
+    try:
+        instant = datetime.fromisoformat(value)
+    except ValueError:
+        raise _conflict() from None
+    if instant.utcoffset() != timedelta(0):
+        raise _conflict()
+    return instant
+
+
+def _same_removal(first: dict[str, Any], second: dict[str, Any]) -> bool:
+    return all(
+        _instant(first[key]) == _instant(second[key])
+        if key in {"delete_by", "removed_at"}
+        else first[key] == second[key]
+        for key in second
+    )
+
+
+@dataclass(frozen=True)
+class _FloorSeries:
+    """Index suffix minima for floors covering a collection's original revision."""
+
+    revisions: tuple[int, ...]
+    seconds: tuple[int, ...]
+    intent_hashes: frozenset[str]
+
+    def minimum_seconds(self, collection_revision: int) -> int | None:
+        """Find the strictest floor whose coverage includes this collection."""
+        position = bisect_left(self.revisions, collection_revision)
+        return self.seconds[position] if position < len(self.revisions) else None
+
+
+def _floor_index(floors: list[OriginalRetentionFloorCapsule]) -> dict[str, _FloorSeries]:
+    """Build once so valid bounded history does not require a floor scan per row."""
+    periods: dict[str, dict[int, int]] = {}
+    hashes: dict[str, set[str]] = {}
+    for floor in floors:
+        for rule in floor.floors:
+            values = periods.setdefault(rule.contentClass, {})
+            revision = floor.coveredThroughRetentionRevision
+            values[revision] = min(values.get(revision, rule.maximumSeconds), rule.maximumSeconds)
+            hashes.setdefault(rule.contentClass, set()).add(floor.intentHash)
+    result = {}
+    for content_class, values in periods.items():
+        revisions = tuple(sorted(values))
+        seconds = [values[revision] for revision in revisions]
+        for position in range(len(seconds) - 2, -1, -1):
+            seconds[position] = min(seconds[position], seconds[position + 1])
+        result[content_class] = _FloorSeries(
+            revisions, tuple(seconds), frozenset(hashes[content_class])
+        )
+    return result
+
+
+class RetentionReplay:
+    """Prepare bounded lineage-aware reductions before acquiring target SQL locks."""
+
+    def __init__(self, snapshot: RecoverySnapshot) -> None:
+        """Join full-prefix plans/proofs and prepare post-baseline restrictive changes."""
+        deadline = time.monotonic() + 300
+
+        def guard() -> None:
+            """Bound preparation before opening any target SQL transaction."""
+            if time.monotonic() >= deadline:
+                raise ServiceFault("restore_projection_limit")
+
+        self._bounds: dict[str, datetime] = {}
+        self._removals: dict[str, dict[str, Any]] = {}
+        self.deferred_count = 0
+        records = snapshot.journal.records
+        committed = {
+            signed.record.transactionId for signed in records if signed.record.phase == "commit"
+        }
+        plans: dict[str, OriginalCollectionPlan] = {}
+        obligations: dict[str, list[DeletionObligationCapsule]] = {}
+        bindings: dict[str, DeletionObligationCapsule] = {}
+        floors = [
+            signed.record.data
+            for signed in snapshot.suffix
+            if signed.record.phase == "commit"
+            and isinstance(signed.record.data, OriginalRetentionFloorCapsule)
+        ]
+        removals: list[DeletionRemovalCapsule] = []
+        for signed in records:
+            guard()
+            record, data = signed.record, signed.record.data
+            if (
+                record.phase == "intent"
+                and isinstance(data, CollectionPlanIntent)
+                and record.transactionId in committed
+            ):
+                plans[data.collectionPlan.contentId] = data.collectionPlan
+            elif record.phase == "commit":
+                if isinstance(data, DeletionObligationCapsule):
+                    obligations.setdefault(data.contentId, []).append(data)
+                    bindings[data.transition_binding()] = data
+                elif isinstance(data, DeletionRemovalCapsule):
+                    removals.append(data)
+        if not obligations and not floors and not removals:
+            return
+
+        ledgers: dict[str, dict[str, Any]] = {}
+        origins: dict[str, dict[str, Any]] = {}
+        # The independently bounded file is fully consumed outside SQL. A
+        # second validated pass during publication detects any file replacement.
+        for family, row in snapshot.baseline.baseline.iter_records():
+            guard()
+            if family == "retained_contents":
+                ledgers[row["content_id"]] = row
+            elif family == "origin_contents":
+                origins[row["artifact_id"]] = row
+
+        floor_index = _floor_index(floors)
+        deferred_classes: set[str] = set()
+        for content, row in ledgers.items():
+            guard()
+            own = _instant(row["delete_by"])
+            collected = _instant(row["collected_at"])
+            for obligation in obligations.get(content, []):
+                guard()
+                self._match(row, origins.get(content), obligation)
+                own = min(
+                    own,
+                    _instant(obligation.originalDeleteBy),
+                    _instant(obligation.effectiveDeleteBy),
+                )
+            plan = plans.get(content)
+            if plan is not None:
+                self._match(row, origins.get(content), plan.obligation())
+            series = floor_index.get(row["content_class"])
+            if series is not None:
+                if plan is None:
+                    # A legacy timestamp or absent local revision cannot
+                    # classify a collection as predating these floors.
+                    deferred_classes.add(row["content_class"])
+                else:
+                    seconds = series.minimum_seconds(plan.retentionPolicyRevision)
+                    if seconds is not None:
+                        period = timedelta(seconds=seconds)
+                        # Add only when it shortens a representable bound; an
+                        # extreme input clock cannot overflow before min().
+                        if own - collected > period:
+                            own = collected + period
+            self._bounds[content] = own
+
+        own_bounds = dict(self._bounds)
+        for content, row in ledgers.items():
+            guard()
+            # Source IDs are the frozen flat ancestry. Every known ancestor's
+            # local bound constrains a descendant even after its bytes disappear.
+            for source in row["source_ids"]:
+                if source not in own_bounds:
+                    raise _conflict()
+                self._bounds[content] = min(self._bounds[content], own_bounds[source])
+
+        for removal in removals:
+            guard()
+            parent_obligation = bindings.get(removal.obligationBindingSha256)
+            if (
+                parent_obligation is None
+                or parent_obligation.contentId != removal.contentId
+                or _instant(parent_obligation.effectiveDeleteBy) != _instant(removal.deleteBy)
+            ):
+                raise _conflict()
+            row = {
+                "kind": "registered_content",
+                "record_key": removal.contentId,
+                "delete_by": removal.deleteBy,
+                "removed_at": removal.removedAt,
+                "payload_bytes_reclaimed": removal.payloadBytesReclaimed,
+            }
+            previous = self._removals.get(removal.contentId)
+            if previous is not None and not _same_removal(previous, row):
+                raise _conflict()
+            self._removals[removal.contentId] = row
+        deferred_floors: set[str] = set()
+        for content_class in deferred_classes:
+            deferred_floors.update(floor_index[content_class].intent_hashes)
+        self.deferred_count = len(deferred_floors) + sum(
+            signed.record.phase == "commit"
+            and isinstance(signed.record.data, DeletionObligationCapsule)
+            and signed.record.data.contentId not in ledgers
+            for signed in snapshot.suffix
+        )
+
+    @staticmethod
+    def _match(
+        ledger: dict[str, Any], origin: dict[str, Any] | None, capsule: DeletionObligationCapsule
+    ) -> None:
+        """Join immutable identity/clock/ancestry before applying any restrictive delta."""
+        if (
+            ledger["metadata_sha256"] != capsule.metadataSha256
+            or ledger["content_class"] != capsule.contentClass
+            or _instant(ledger["collected_at"]) != _instant(capsule.collectedAt)
+            or sorted(ledger["source_ids"]) != capsule.sourceIds
+            or (
+                origin is not None
+                and (
+                    origin["content_sha256"] != capsule.contentSha256
+                    or origin["metadata_sha256"] != capsule.metadataSha256
+                )
+            )
+        ):
+            raise _conflict()
+
+    def project(self, family: str, row: dict[str, Any]) -> dict[str, Any]:
+        """Transform a caller-owned safe row; retain known unchanged source clock text."""
+        if family == "retained_contents" and row["content_id"] in self._bounds:
+            until = self._bounds[row["content_id"]]
+            if until < _instant(row["delete_by"]):
+                row["delete_by"] = until.isoformat()
+        elif family == "retention_removals" and row["kind"] == "registered_content":
+            expected = self._removals.pop(row["record_key"], None)
+            if expected is not None and not _same_removal(row, expected):
+                raise _conflict()
+        return row
+
+    def additions(self) -> Iterator[tuple[str, dict[str, Any]]]:
+        """Yield only observed source proofs; absence and obligations create no completion."""
+        for content in sorted(self._removals):
+            yield "retention_removals", self._removals[content]

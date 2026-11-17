@@ -66,6 +66,10 @@ try:
             'projectedCapacity':inspect_restore_projection(settings,'work_capacity'),
             'projectedRevocations':inspect_restore_projection(settings,'identity_revocations'),
             'rawRevocations':inspect_restore(settings,'identity_revocations'),
+            'projectedRetention':inspect_restore_projection(settings,'retained_contents'),
+            'projectedRemovals':inspect_restore_projection(settings,'retention_removals'),
+            'projectedStorage':inspect_restore_projection(settings,'storage_usage'),
+            'rawRetention':inspect_restore(settings,'retained_contents'),
             'principalsPages':[first,following],'wrongCursor':wrong_cursor,
             'rawCoordinator':inspect_restore(settings,'coordinator')}))
         raise SystemExit(0)

@@ -333,6 +333,14 @@ input budgets. Actual later source revocation and a deferred PostgreSQL commit
 fault qualify preservation of an older root, explicit stale-head status,
 successful changed-root replacement and rejection of the old valid cursor.
 
+Retained-content replay now joins full-prefix committed original plans and
+obligation/removal bindings to post-baseline floors. It preserves collection
+clocks/digests, only shortens local deadlines and propagates the frozen flat
+ancestry. Unknown revision coverage and missing new collection ledgers stay
+deferred. Observed source-local removal requires exact parent binding/deadline;
+it neither follows from absent payloads nor releases restored quota. Preparation
+is bounded before SQL; class/revision floor indexing avoids repeated floor scans.
+
 The remaining implementation chain is complete typed state projection,
 qualified capture/epoch closure and owning coverage, live dependency
 reconciliation and a proven-safe operation leaving quarantine, followed by

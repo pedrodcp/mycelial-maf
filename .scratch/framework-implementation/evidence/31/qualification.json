@@ -5174,5 +5174,160 @@
       "Final integrated native/Linux qualification, two-axis review and PR to develop"
     ],
     "qualificationLimit": "Component evidence only; no whole-ticket completion, reference-host sandbox/workload or release claim"
+  },
+  "retentionReplay": {
+    "updated": "2026-11-17",
+    "status": "Existing retained-ledger obligations/floors/observed removal replay implemented; complete typed state/capture/live safe work still pending",
+    "sourceBase": "649b1e8fa9877b7832c6c98e592931fc96135019",
+    "image": "sha256:52124afb53c9c59102ff76fbc5b3ce57b649b24c78834c99878b1e63707a8cef",
+    "intermediatePassedImage": "sha256:b502b7f1891fa79c0d83589f7d62981cd5cde108fa471624172e45c9d89e12b1",
+    "preimplementationImage": "sha256:b53671a828879ae9080999fcbbc57ab30790317089fff2782f2d33649dc902b2",
+    "initialImplementationImageNote": "Exact first-candidate image ID was not captured; source archive hash retained, no later tag inference",
+    "imageManifest": "31-retention-replay-service-image-manifest.json",
+    "acceptanceIds": [
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "indexedLinux": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-retention-replay-indexed-green.xml",
+      "earlierLinux": "Same command with red.xml,green.xml,final.xml,indexed.xml paths; backup-setup preserved before corrected older-archive setup. All runs separate artifacts.",
+      "installLinux": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "buildLinux": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": {
+      "platform": "Existing4vCPU/6GiB local Linux compatibility VM; actual TLS PostgreSQL source/target and separately protected custody",
+      "ownerSeam": "Existing explicit trusted owner/retention SDK compatibility harness with provisioned source owner principal/scopes. No OIDC/token/JWKS or live restored-authority qualification claimed.",
+      "operatorSeam": "Actual separately registered deletion-only retention operator key/UID and privileged source DB role; real policy decrease then later increase",
+      "disaster": "Actual source anonymous PG data volume destroyed and source baseline artifact unlinked; later projection fetched independently",
+      "bounds": "Input100krows/128MiB plus separately bounded journal; preparation300s outsideSQL; indexed class/revision floors; output100krows/128MiB/1MiBframe and materialization300s",
+      "coverageScopes": [],
+      "projectionComplete": false,
+      "readiness": false,
+      "custodianLatestStateRoot": null
+    },
+    "results": {
+      "backup-setup": {
+        "junit": "31-retention-replay-backup-setup.xml",
+        "rawGzip": "31-retention-replay-backup-setup.xml.raw.gz",
+        "rawSha256": "c30ae1d8e0568d1d76436211b9d6a30ecee143abce62eace401cef0c65d02794",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 15.095,
+        "passed": 0,
+        "log": "31-retention-replay-backup-setup.log",
+        "rawLogSha256": "1b60d1d4eacf8d02275d69b9e4bfa4e745fa4101a630b4530c6ffe670e992eb8"
+      },
+      "final": {
+        "junit": "31-retention-replay-final.xml",
+        "rawGzip": "31-retention-replay-final.xml.raw.gz",
+        "rawSha256": "0eedb143f7185982cb9ded5f07f26d46e854f076feafdd1b72e483e4878704f3",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 90.486,
+        "passed": 1,
+        "log": "31-retention-replay-final.log",
+        "rawLogSha256": "3cd002102795da8dd58540a3e6a0d57a0d9e9bfd482d120cb05824ae655e272c"
+      },
+      "green": {
+        "junit": "31-retention-replay-green.xml",
+        "rawGzip": "31-retention-replay-green.xml.raw.gz",
+        "rawSha256": "35d8a8231064ad9661f7385fbccae3a864c7a8905c6ee8c93afc614974835752",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 76.529,
+        "passed": 0,
+        "log": "31-retention-replay-green.log",
+        "rawLogSha256": "492727eb94457355f2da5d137d6275e8d88106bed9a983a763ed3af02113e26d"
+      },
+      "indexed-green": {
+        "junit": "31-retention-replay-indexed-green.xml",
+        "rawGzip": "31-retention-replay-indexed-green.xml.raw.gz",
+        "rawSha256": "ba402354875db30636981f913598659a8e10d7b5d2809b50d646e7754adba5a9",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 77.475,
+        "passed": 1,
+        "log": "31-retention-replay-indexed-green.log",
+        "rawLogSha256": "c8bda76c098d25967f8e046cbc3385da44102f3d1a6ed1f72ea2cadf3864a7b4"
+      },
+      "indexed": {
+        "junit": "31-retention-replay-indexed.xml",
+        "rawGzip": "31-retention-replay-indexed.xml.raw.gz",
+        "rawSha256": "cc6ebc5bb2d4170bab1a79469b86feeaf6cf7ce06a83a2f9db49757b1104c9f9",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 6.774,
+        "passed": 0,
+        "log": "31-retention-replay-indexed.log",
+        "rawLogSha256": "db33e00e1c7887063235d209ac1cd72662bb013f97979ee2b71db48d5329c531"
+      },
+      "red": {
+        "junit": "31-retention-replay-red.xml",
+        "rawGzip": "31-retention-replay-red.xml.raw.gz",
+        "rawSha256": "70e2ec91a82cfdb7b3a2bc5660829ba7fe8b5ac732e269c346717d5e4affc8e6",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 38.787,
+        "passed": 0,
+        "log": "31-retention-replay-red.log",
+        "rawLogSha256": "2ab6988bba430701918200508307ba19fb5f472c4eb23bf75d16f6d34d033fa7"
+      }
+    },
+    "interpretation": {
+      "backup-setup": "Actual configuration-body backup authorization guard rejects archive after policy setup. Corrected fixture creates older archive first; no product guard weakened.",
+      "red": "Genuine missing floor: projection retains one-hour bound after real independently captured one-second source floor",
+      "green": "First implementation reaches final state assertions; oracle incorrectly compares whole pages whose projection roots differ. Ledger-row comparison corrected; raw failure preserved.",
+      "final": "Corrected bounded implementation passes90.49s. Known clock/digest retained, current bound shortened, later policy increase cannot renew it, absent target bytes create no proof, actual source cleanup/publication creates exact parent-bound proof with no quota refund.",
+      "indexed": "Existing80% fixture disk-pressure setup gate, before behavior; unchanged final image retained",
+      "indexed-green": "Same indexed image passes77.47s after scoped build-cache cleanup. Failed COMMIT explicitly preserves prior retention/removal/storage pages; normal recovery, different root, stale cursor and offline reader/source-loss checks remain."
+    },
+    "review": {
+      "standards": "No hard breaches. Material repeated-floor-scan availability concern resolved by per-class sorted covered-revision suffix minima/binary search; re-review0 remaining findings. No large-scale benchmark claim.",
+      "spec": "0 actionable findings; legitimate source delete_by shortening, flat ancestry, exact removal parent and no quota credit confirmed"
+    },
+    "cacheCleanup": {
+      "script": "prune-retention-build-cache.py",
+      "log": "31-retention-replay-cache-prune.log",
+      "scope": "Eight exact immutable unused/unshared reclaimable pip cache records older than20h; preflight all selections before any deletion; image/container/volume inventories equal before/after",
+      "disk": "80%6.3GiB available ->76%7.5GiB available; fixture threshold unchanged"
+    },
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed417 files",
+      ".venv/bin/mypy": "passed417 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed2271 files; contract/document checks only;31-retention-replay-contracts.log"
+    },
+    "nativeSuite": "Not rerun for this partial replay addition; final integrated qualification remains pending. Historical239pass/604skip at7e1a5ae is not a current rerun.",
+    "archivesSha256": {
+      "31-retention-replay-candidate.tar.gz": "c053044ea0483082a1c09a47a6aad127b9e8d5884c79c19deba14b7284c13dad",
+      "31-retention-replay-final-candidate.tar.gz": "d5ae7f5fb4309c67e017d6598ced75c8812394e87ba2b00e5e3988c9b66b68e8",
+      "31-retention-replay-indexed-candidate.tar.gz": "010d2016d2816eb2e842ebfd92227c99415c7b12d9f7586c2b62e9517a63a049",
+      "31-retention-replay-red-corrected.tar.gz": "4f52d33280f8d15170c7a1e24c800b72c63fac3a07e8c7ca9167692a34f542ef",
+      "31-retention-replay-red.tar.gz": "9adf6a3039c654fc6822f740e3ba1fbd9d4a65725ec3daa553556b9c41a4a503"
+    },
+    "artifactEncoding": "Readable XML/log trailing whitespace normalized; exact bytes in deterministic raw gzip. Original digests/testcase identities and private-key/JWT scan checked. No actual baseline/archive/private payload/key or credential committed.",
+    "remaining": [
+      "Post-baseline new collection ledger/control materialization and other typed replay",
+      "Unknown revision/lineage and concurrent publication qualification beyond current case",
+      "Complete owning capture and qualified epochs",
+      "Current identity/membership/accounting/supervisor/child/effects reconciliation and proven-safe restored work",
+      "Final integrated native/Linux qualification, whole-ticket two-axis review and PR to develop"
+    ],
+    "qualificationLimit": "Local component evidence only; no whole-ticket, reference-host capacity/sandbox/workload or release qualification"
   }
 }

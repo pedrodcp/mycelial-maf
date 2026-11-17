@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="76.529" timestamp="2026-11-17T10:48:38.259976+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_baseline_postgres" name="test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections" time="74.783"><failure message="AssertionError: assert {'projectionRoot': 'ab478b8c8102758d97eea859a9009d10d4ecfbea8aef2fb60c4c39f0bcd8712f', 'items': [{'delete_by': '2026-11-17T10:48:56.750962+00:00', 'content_id': 'd94440c0-8dfd-4037-98f2-cb192e55a12d', 'source_ids': [], 'collected_at': '2026-11-17T10:48:55.750962Z', 'content_class': 'input', 'metadata_sha256': 'a48633eb3c74ac35854ad6eb0d362998fd6151ee1997e4c3fde0db2dec5844f5'}]} == {'projectionRoot': 'e662eca876a025bfc166bbaf3197727af47fabe0e725c8c10437e788c0c11ffd', 'items...&#10;[+26 more lines; full report in element text]">tests/integration/test_recovery_baseline_postgres.py:410: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    assert projected["projectedRetention"] == before_revocation["projectedRetention"]
+E   AssertionError: assert {'projectionRoot': 'ab478b8c8102758d97eea859a9009d10d4ecfbea8aef2fb60c4c39f0bcd8712f', 'items': [{'delete_by': '2026-11-17T10:48:56.750962+00:00', 'content_id': 'd94440c0-8dfd-4037-98f2-cb192e55a12d', 'source_ids': [], 'collected_at': '2026-11-17T10:48:55.750962Z', 'content_class': 'input', 'metadata_sha256': 'a48633eb3c74ac35854ad6eb0d362998fd6151ee1997e4c3fde0db2dec5844f5'}]} == {'projectionRoot': 'e662eca876a025bfc166bbaf3197727af47fabe0e725c8c10437e788c0c11ffd', 'items': [{'delete_by': '2026-11-17T10:48:56.750962+00:00', 'content_id': 'd94440c0-8dfd-4037-98f2-cb192e55a12d', 'source_ids': [], 'collected_at': '2026-11-17T10:48:55.750962Z', 'content_class': 'input', 'metadata_sha256': 'a48633eb3c74ac35854ad6eb0d362998fd6151ee1997e4c3fde0db2dec5844f5'}]}
+E
+E     Common items:
+E     {'items': [{'collected_at': '2026-11-17T10:48:55.750962Z',
+E                 'content_class': 'input',
+E                 'content_id': 'd94440c0-8dfd-4037-98f2-cb192e55a12d',
+E                 'delete_by': '2026-11-17T10:48:56.750962+00:00',
+E                 'metadata_sha256': 'a48633eb3c74ac35854ad6eb0d362998fd6151ee1997e4c3fde0db2dec5844f5',
+E                 'source_ids': []}]}
+E     Differing items:
+E     {'projectionRoot': 'ab478b8c8102758d97eea859a9009d10d4ecfbea8aef2fb60c4c39f0bcd8712f'} != {'projectionRoot': 'e662eca876a025bfc166bbaf3197727af47fabe0e725c8c10437e788c0c11ffd'}
+E
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       {
+E     -     'projectionRoot': 'e662eca876a025bfc166bbaf3197727af47fabe0e725c8c10437e788c0c11ffd',
+E     +     'projectionRoot': 'ab478b8c8102758d97eea859a9009d10d4ecfbea8aef2fb60c4c39f0bcd8712f',
+E           'items': [
+E               {
+E                   'delete_by': '2026-11-17T10:48:56.750962+00:00',
+E                   'content_id': 'd94440c0-8dfd-4037-98f2-cb192e55a12d',
+E                   'source_ids': [],
+E                   'collected_at': '2026-11-17T10:48:55.750962Z',
+E                   'content_class': 'input',
+E                   'metadata_sha256': 'a48633eb3c74ac35854ad6eb0d362998fd6151ee1997e4c3fde0db2dec5844f5',
+E               },
+E           ],
+E       }</failure></testcase></testsuite></testsuites>

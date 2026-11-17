@@ -233,3 +233,13 @@ replacement failure/retry after an actual later source revocation. Output has
 independent100,000-row/128MiB/1MiB-frame limits. Other typed replay, concurrent
 publication, complete capture/activation and live reconciliation remain pending;
 no owning scope becomes covered from this addition.
+
+
+Retained-content replay now handles matching existing baseline ledgers:
+collection clocks/digests stay fixed, independently covered original floors can
+only shorten deadlines, and flat-ancestor bounds propagate. Removal proof rows
+require a matching committed obligation and observed completion. Payload absence
+never creates proof or refunds restored storage. Missing post-baseline collection
+ledgers and unknown original revisions remain deferred; conflicts/missing required
+ancestry reject projection. Other typed replay, all owning capture/epoch coverage
+and live safe activation remain pending. No capture scope is declared covered.
