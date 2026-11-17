@@ -29,7 +29,7 @@ from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.policy_client import PolicyClient
-from mycelial.services.settings import ServiceSettings
+from mycelial.services.settings import DatabaseSettings, ServiceSettings
 from mycelial.services.work_client import WorkClient
 from mycelial.work import allocation_binding
 from tests.integration.test_disclosure_postgres import (
@@ -42,9 +42,11 @@ from tests.integration.test_disclosure_postgres import (
 )
 from tests.integration.test_goals_postgres import allocation_case as _allocation_case
 from tests.integration.test_live_authority import environment as _authority_environment
-from tools.authority_fixture import PEER_AUDIENCE
+from tools.authority_fixture import PEER_AUDIENCE, AuthorityFixture
 from tools.human_fixture import HUMAN_AUDIENCE
 from tools.identity_fixture import client_config, write_private
+from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.restore_snapshot_fixture import SnapshotArchive
 from tools.service_fixture import start_service
 
 allocation_case = _allocation_case
@@ -375,6 +377,40 @@ class WorkEnvironment:
     root_settings: ServiceSettings
     acceptance_seconds: int = 15
     candidate_limit: int = 3
+    recovery_journal: RecoveryJournalFixture | None = None
+    provider_journal: RecoveryJournalFixture | None = None
+    provider_archive: tuple[SnapshotArchive, DatabaseSettings] | None = None
+
+
+def capture_work_service(
+    request: pytest.FixtureRequest,
+    fixture: AuthorityFixture,
+    settings: ServiceSettings,
+    scopes: list[str],
+) -> RecoveryJournalFixture:
+    """Register one actual service UID and release only its mounted custody after teardown."""
+    journal = RecoveryJournalFixture.start(authority_id=settings.instance_id)
+
+    def close_capture() -> None:
+        try:
+            for container in tuple(fixture.containers):
+                mounts = json.loads(
+                    fixture.docker("inspect", "--format", "{{json .Mounts}}", container)
+                )
+                if any(mount.get("Name") == journal.volumes[3] for mount in mounts):
+                    fixture.docker("rm", "--force", "--volumes", container)
+                    fixture.containers.remove(container)
+        finally:
+            journal.close()
+
+    request.addfinalizer(close_capture)
+    registry = journal.read_registry()
+    registry["registryRevision"] = 2
+    for producer in registry["authorities"][0]["sources"]:
+        producer["scopes"] = scopes
+    journal.replace_registry(registry)
+    journal.start_custodian()
+    return journal
 
 
 @pytest.fixture
@@ -384,6 +420,8 @@ def work_environment(
     e = disclosure_environment
     base = e.case[0]
     fixture = base.fixture
+    configuration = getattr(request, "param", 15)
+    journal = None
     requester, requester_subject = session(e, PEER_AUDIENCE, PEER_SCOPES)
     provider, provider_subject = session(e, PEER_AUDIENCE, PEER_SCOPES)
     owner, owner_subject = session(
@@ -398,6 +436,30 @@ def work_environment(
         network=UUID(base.agent_settings.network_id).int,
     )
     settings = settings.model_copy(update={"trusts": base.agent_settings.trusts})
+    provider_archive = None
+    if isinstance(configuration, dict) and configuration.get("capture_provider_backup"):
+        # Capture a real empty control archive before this fixture registers
+        # application definitions. It grants no configuration-body copy.
+        import secrets
+
+        from mycelial.services.backup_exporter_operator import provision_backup_exporter
+        from tools.restore_snapshot_fixture import create_snapshot_archive
+
+        password = fixture.directory / ("provider-exporter-" + uuid4().hex + ".password")
+        write_private(password, secrets.token_urlsafe(32))
+        exporter = settings.database.model_copy(
+            update={"role": "provider_exporter_" + uuid4().hex[:8], "password_file": str(password)}
+        )
+        provision_backup_exporter(
+            fixture.operator_settings().model_copy(update={"name": settings.database.name}),
+            exporter,
+        )
+        provider_archive = (
+            create_snapshot_archive(
+                settings, exporter, fixture.directory / ("archive-" + uuid4().hex)
+            ),
+            exporter,
+        )
     operator = create_pool(migrator, 1, control=False)
     for engine in (base.operator, operator):
         register_peer(
@@ -556,11 +618,32 @@ def work_environment(
             "work_contract_profile": str(manifest),
         }
     )
+    if isinstance(configuration, dict) and configuration.get("capture_root"):
+        journal = capture_work_service(request, fixture, root_settings, ["accounting", "fencing"])
+    provider_journal = None
+    if isinstance(configuration, dict) and configuration.get("capture_provider"):
+        provider_scopes = ["child", "fencing"]
+        if configuration.get("capture_provider_approval"):
+            provider_scopes.append("action")
+        if configuration.get("capture_provider_worker"):
+            provider_scopes.extend(["accounting", "session"])
+        if configuration.get("capture_provider_checkpoint"):
+            provider_scopes.append("deletion")
+        provider_scopes.sort()
+        provider_journal = capture_work_service(request, fixture, settings, provider_scopes)
     fixture.docker("stop", "--time", "1", base.service_container)
     base.service_container = start_service(
-        fixture, root_settings, os.environ["MYCELIAL_SERVICE_IMAGE"]
+        fixture, root_settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
     )
-    container = start_service(fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"])
+    container = start_service(
+        fixture,
+        settings,
+        os.environ["MYCELIAL_SERVICE_IMAGE"],
+        recovery_journal=provider_journal,
+        work_acceptance_fault=configuration.get("provider_acceptance_fault")
+        if isinstance(configuration, dict)
+        else None,
+    )
     policies = PolicyClient(
         settings.control_origin, UUID(settings.instance_id), owner, tls=fixture.tls
     )
@@ -635,7 +718,6 @@ def work_environment(
     long_goal: dict[str, Any] | None = None
     restore_limits: dict[str, str] | None = None
     long_limit_revision: int | None = None
-    configuration = getattr(request, "param", 15)
     acceptance_seconds: int = (
         configuration["acceptance"] if isinstance(configuration, dict) else configuration
     )
@@ -721,6 +803,9 @@ def work_environment(
             root_settings,
             acceptance_seconds,
             candidate_limit,
+            journal,
+            provider_journal,
+            provider_archive,
         )
     finally:
         if long_goal is not None:

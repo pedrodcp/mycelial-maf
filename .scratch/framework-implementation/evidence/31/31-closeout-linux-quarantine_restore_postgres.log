@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine PASSED [ 33%]
+tests/integration/test_quarantine_restore_postgres.py::test_wrong_signed_plaintext_digest_cannot_commit_quarantine PASSED [ 66%]
+tests/integration/test_quarantine_restore_postgres.py::test_lost_restore_reply_is_recovered_by_reader_only_status PASSED [100%]
+
+-- generated xml file: /tmp/31-closeout-linux-quarantine_restore_postgres.xml --
+======================== 3 passed in 105.97s (0:01:45) =========================

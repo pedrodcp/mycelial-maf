@@ -1,0 +1,42 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine FAILED
+QUALIFICATION FAILURE: tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine
+tests/integration/test_quarantine_restore_postgres.py:265: in test_operator_restores_only_safe_control_into_readonly_quarantine
+    assert capacity == [
+E   AssertionError: assert [{'pending': ...ing': 2, ...}] == [{'singleton'...reserved': 2}]
+E     
+E     At index 0 diff: {'pending': 0, 'return_reserved': 2, 'revision': 1, 'running': 2, 'singleton': True} != {'singleton': True, 'pending': 0, 'running': 2, 'return_reserved': 2}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       [
+E           {
+E     +         'pending': 0,...
+E     
+E     ...Full output truncated, use '-vv' to show
+
+
+=================================== FAILURES ===================================
+______ test_operator_restores_only_safe_control_into_readonly_quarantine _______
+tests/integration/test_quarantine_restore_postgres.py:265: in test_operator_restores_only_safe_control_into_readonly_quarantine
+    assert capacity == [
+E   AssertionError: assert [{'pending': ...ing': 2, ...}] == [{'singleton'...reserved': 2}]
+E     
+E     At index 0 diff: {'pending': 0, 'return_reserved': 2, 'revision': 1, 'running': 2, 'singleton': True} != {'singleton': True, 'pending': 0, 'running': 2, 'return_reserved': 2}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)
+E       [
+E           {
+E     +         'pending': 0,...
+E     
+E     ...Full output truncated, use '-vv' to show
+------------ generated xml file: /tmp/31-first-quarantine-green.xml ------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine
+========================= 1 failed in 62.32s (0:01:02) =========================

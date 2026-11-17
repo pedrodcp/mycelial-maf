@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="158.274" timestamp="2026-11-17T11:55:55.485016+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accounting_postgres" name="test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False]" time="90.267" /><testcase classname="tests.integration.test_recovery_accounting_postgres" name="test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-legacy-True]" time="66.666"><failure message="AssertionError: docker: Error response from daemon: No such image: sha256:982a887b58503a91fc3c27fc0df425277d15e09c35e0d54be1c07cc419dc6c3c&#10;&#10;Run 'docker run --help' for more information">tests/integration/test_recovery_accounting_postgres.py:153: in test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance
+    response = allocate_as_producer(
+tools/recovery_accounting_fixture.py:268: in allocate_as_producer
+    raise AssertionError(result.stderr)
+E   AssertionError: docker: Error response from daemon: No such image: sha256:982a887b58503a91fc3c27fc0df425277d15e09c35e0d54be1c07cc419dc6c3c
+E
+E   Run 'docker run --help' for more information</failure></testcase></testsuite></testsuites>

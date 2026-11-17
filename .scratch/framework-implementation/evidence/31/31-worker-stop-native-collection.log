@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform darwin -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0
+rootdir: /Users/pepinhei/Documents/ChatGPT/multi-agent-framework
+configfile: pyproject.toml
+plugins: platformdirs-4.14.5, anyio-4.16.0
+collected 4 items
+
+tests/integration/test_recovery_worker_stop_postgres.py ssss             [100%]
+
+-------- generated xml file: /tmp/31-worker-stop-native-collection.xml ---------
+=========================== short test summary info ============================
+SKIPPED [1] tests/integration/test_recovery_worker_stop_postgres.py:51: requires a real owner-activated worker and independently registered custody
+SKIPPED [1] tests/integration/test_recovery_worker_stop_postgres.py:127: requires a real owner-activated worker and independently registered custody
+SKIPPED [2] tests/integration/test_recovery_worker_stop_postgres.py:221: requires a real owner-activated worker and independently registered custody
+============================== 4 skipped in 2.16s ==============================

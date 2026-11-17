@@ -1,0 +1,20 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_allocation_reconciliation_postgres.py::test_live_withdrawal_reconciliation_captures_original_provider_decision_without_refund[work_environment0] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_live_withdrawal_reconciliation_captures_original_provider_decision_without_refund[work_environment0] _
+tests/integration/test_recovery_allocation_reconciliation_postgres.py:159: in test_live_withdrawal_reconciliation_captures_original_provider_decision_without_refund
+    assert "error" not in reconciled, "captured source cannot reconcile a live withdrawal"
+E   AssertionError: captured source cannot reconcile a live withdrawal
+E   assert 'error' not in {'error': 'accounting_observation_reconciliation_required', 'status': 409}
+------ generated xml file: /tmp/31-live-allocation-reconciliation-red.xml ------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_allocation_reconciliation_postgres.py::test_live_withdrawal_reconciliation_captures_original_provider_decision_without_refund[work_environment0]
+======================== 1 failed in 106.12s (0:01:46) =========================

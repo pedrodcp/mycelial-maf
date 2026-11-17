@@ -1,0 +1,22 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections _
+tests/integration/test_recovery_baseline_postgres.py:53: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    provision_backup_exporter(migrator, exporter)
+.venv/lib/python3.14/site-packages/mycelial/services/backup_exporter_operator.py:91: in provision_backup_exporter
+    raise ServiceFault("backup_exporter_provisioning_failed") from None
+E   mycelial.services.settings.ServiceFault: backup_exporter_provisioning_failed
+-------------- generated xml file: /tmp/31-baseline-fence-red.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections - mycelial.services.settings.ServiceFault: backup_exporter_provisioning_failed
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 4.71s ===============================

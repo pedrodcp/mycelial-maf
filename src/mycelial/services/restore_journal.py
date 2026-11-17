@@ -1,0 +1,733 @@
+"""Read current independent custody evidence for denial-only restore overlays.
+
+A mechanically complete signed prefix is not source capture coverage. This reader
+does not grant execution, repair source state, or infer a baseline from a suffix.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from mycelial.services.recovery_journal import (
+    CAPSULE_TYPES,
+    MAX_SAFE,
+    RECORD_DOMAIN,
+    AllocationClaimClosedCapsule,
+    AllocationClaimCloseIntent,
+    AllocationClaimedCapsule,
+    AllocationClaimIntent,
+    AllocationIssuedCapsule,
+    AllocationObservationIntent,
+    AllocationObservedCapsule,
+    AllocationPlanIntent,
+    AllocationTaskIntent,
+    AllocationTaskReconciledCapsule,
+    ApprovedTaskAcceptancePlan,
+    AuthorityRef,
+    ClientProfile,
+    CollectionPlanIntent,
+    DeletionRemovalCapsule,
+    DerivedCollectionPlanIntent,
+    EpochOpenData,
+    FileCollectionCompletionCapsule,
+    FileCollectionPlanIntent,
+    IntentRequest,
+    JournalCheckpoint,
+    JournalClient,
+    JournalRecord,
+    OriginalRetentionFloorCapsule,
+    OriginalRetentionFloorIntent,
+    SignedRecord,
+    TaskAcceptanceIntent,
+    TaskAcceptedCapsules,
+    WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointIntent,
+    WorkerCheckpointPlan,
+    WorkerLaunchClaimedCapsule,
+    WorkerLaunchIntent,
+    WorkerReconcileStopIntent,
+    WorkerReturnIntent,
+    WorkerSessionReplacedCapsule,
+    WorkerSessionReplacementIntent,
+    WorkerSessionReplacementPlan,
+    WorkerStopIntent,
+    WorkerStopIntents,
+    WorkerStoppedCapsules,
+    WorkerStopPlan,
+    allocation_capsule,
+    allocation_claim_transaction_id,
+    allocation_close_transaction_id,
+    allocation_observation_transaction_id,
+    allocation_transaction_id,
+    canonical,
+    collection_capsule,
+    collection_transaction_id,
+    derived_collection_capsule,
+    derived_collection_transaction_id,
+    digest,
+    file_collection_transaction_id,
+    protected_json,
+    validate_allocation_claim_issue,
+    validate_allocation_close_issue,
+    validate_allocation_observation_records,
+    validate_allocation_task_parent,
+    validate_derived_parent_record,
+    validate_file_completion,
+    validate_worker_checkpoint_parent,
+    validate_worker_session_parent,
+    validate_worker_stop_parent,
+    verify,
+)
+from mycelial.services.settings import ServiceFault
+
+ZERO_HASH = "0" * 64
+MAX_RECORDS = 100_000
+MAX_BYTES = 128 * 1024 * 1024
+MAX_SECONDS = 120
+
+
+@dataclass(frozen=True)
+class VerifiedRestoreEvidence:
+    """Expose one fully joined challenged prefix, without source-completeness claims."""
+
+    profile_sha256: str
+    checkpoint: JournalCheckpoint
+    records: tuple[SignedRecord, ...]
+
+
+def _profile(path: Path) -> tuple[ClientProfile, tuple[int, ...]]:
+    """Detect protected-profile replacement during one evidence acquisition."""
+    before = path.lstat()
+    profile = ClientProfile.model_validate(protected_json(path, 65536))
+    after = path.lstat()
+
+    def identity(value: os.stat_result) -> tuple[int, ...]:
+        return (
+            value.st_dev,
+            value.st_ino,
+            value.st_size,
+            value.st_mtime_ns,
+            value.st_ctime_ns,
+        )
+
+    if identity(before) != identity(after):
+        raise ServiceFault("restore_journal_unavailable")
+    return profile, identity(after)
+
+
+def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
+    """Join producer identity and every pinned transition field to its first intent."""
+    prior, record = intent.record, terminal.record
+    capsule = record.data
+    if not isinstance(capsule, CAPSULE_TYPES) or (
+        capsule.intentHash != intent.recordHash
+        or capsule.transition_binding() != prior.bindingSha256
+        or record.bindingSha256 != prior.bindingSha256
+        or record.scopes != prior.scopes
+        or record.entities != prior.entities
+        or record.producerServiceId != prior.producerServiceId
+        or record.producerKeyId != prior.producerKeyId
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    planned = prior.data
+    if isinstance(planned, WorkerCheckpointIntent):
+        if (
+            not isinstance(capsule, WorkerCheckpointCreatedCapsule)
+            or capsule.plan() != planned.checkpoint
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, WorkerCheckpointCreatedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, WorkerStopIntents):
+        if not isinstance(capsule, WorkerStoppedCapsules) or capsule.plan() != planned.stopping:
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, WorkerStoppedCapsules):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, WorkerSessionReplacementIntent):
+        if (
+            not isinstance(capsule, WorkerSessionReplacedCapsule)
+            or capsule.plan() != planned.replacement
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, WorkerSessionReplacedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, WorkerLaunchIntent):
+        if not isinstance(capsule, WorkerLaunchClaimedCapsule) or capsule.plan() != planned.launch:
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, WorkerLaunchClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, TaskAcceptanceIntent):
+        if not isinstance(capsule, TaskAcceptedCapsules) or capsule.plan() != planned.acceptance:
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, TaskAcceptedCapsules):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, AllocationTaskIntent):
+        if capsule != planned.reconciliation.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, AllocationTaskReconciledCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, CollectionPlanIntent) and capsule != collection_capsule(
+        planned.inputs, planned.collectionPlan, intent.recordHash
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, DerivedCollectionPlanIntent) and capsule != derived_collection_capsule(
+        planned.inputs, planned.collectionPlan, intent.recordHash
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, AllocationPlanIntent) and capsule != allocation_capsule(
+        planned.inputs, planned.allocationPlan, intent.recordHash
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, OriginalRetentionFloorIntent):
+        if capsule != planned.floor.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, OriginalRetentionFloorCapsule):
+        # A generic deletion intent never proves the complete policy-floor plan.
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, AllocationClaimCloseIntent):
+        if capsule != planned.closure.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, AllocationClaimClosedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+
+    if isinstance(planned, AllocationClaimIntent):
+        if capsule != planned.claim.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, AllocationClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, FileCollectionPlanIntent):
+        if not isinstance(capsule, FileCollectionCompletionCapsule):
+            raise ServiceFault("restore_journal_unavailable")
+        validate_file_completion(planned.inputs, planned.collectionPlan, capsule, intent.recordHash)
+    elif isinstance(capsule, FileCollectionCompletionCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, AllocationObservationIntent):
+        if capsule != planned.observation.model_copy(update={"intentHash": intent.recordHash}):
+            raise ServiceFault("restore_journal_unavailable")
+    elif capsule.kind == "allocation_observed":
+        raise ServiceFault("restore_journal_unavailable")
+
+
+def _checkpoint_parent(
+    record: JournalRecord,
+    plan: WorkerCheckpointPlan,
+    terminals: dict[str, SignedRecord],
+    before_sequence: int,
+) -> None:
+    """Join a checkpoint to the original launch/latest channel at its reservation."""
+    initials = [
+        r
+        for r in terminals.values()
+        if r.record.sequence < before_sequence
+        and isinstance(r.record.data, WorkerLaunchClaimedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    previous = [
+        r
+        for r in terminals.values()
+        if r.record.sequence < before_sequence
+        and isinstance(r.record.data, WorkerSessionReplacedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    if len(initials) != 1:
+        raise ServiceFault("restore_journal_unavailable")
+    initial = initials[0]
+    head = max(previous, key=lambda item: item.record.sequence) if previous else initial
+    if (initial.record.producerServiceId, initial.record.producerKeyId) != (
+        record.producerServiceId,
+        record.producerKeyId,
+    ) or not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    prior = head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+    try:
+        validate_worker_checkpoint_parent(
+            plan, initial.record.data, prior, initial.recordHash, head.recordHash
+        )
+    except ValueError:
+        raise ServiceFault("restore_journal_unavailable") from None
+
+
+def _stop_parent(
+    record: JournalRecord,
+    plan: WorkerStopPlan,
+    terminals: dict[str, SignedRecord],
+) -> None:
+    initials = [
+        r
+        for r in terminals.values()
+        if isinstance(r.record.data, WorkerLaunchClaimedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    previous = [
+        r
+        for r in terminals.values()
+        if isinstance(r.record.data, WorkerSessionReplacedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    if len(initials) != 1:
+        raise ServiceFault("restore_journal_unavailable")
+    initial = initials[0]
+    head = max(previous, key=lambda value: value.record.sequence) if previous else initial
+    if (initial.record.producerServiceId, initial.record.producerKeyId) != (
+        record.producerServiceId,
+        record.producerKeyId,
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    prior = head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+    try:
+        validate_worker_stop_parent(
+            plan, initial.record.data, prior, initial.recordHash, head.recordHash
+        )
+    except ValueError:
+        raise ServiceFault("restore_journal_unavailable") from None
+
+
+def _session_parent(
+    record: JournalRecord,
+    plan: WorkerSessionReplacementPlan,
+    terminals: dict[str, SignedRecord],
+) -> None:
+    initials = [
+        r
+        for r in terminals.values()
+        if isinstance(r.record.data, WorkerLaunchClaimedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    previous = [
+        r
+        for r in terminals.values()
+        if isinstance(r.record.data, WorkerSessionReplacedCapsule)
+        and r.record.data.jobId == plan.jobId
+    ]
+    if len(initials) != 1:
+        raise ServiceFault("restore_journal_unavailable")
+    initial = initials[0]
+    head = max(previous, key=lambda value: value.record.sequence) if previous else initial
+    if (initial.record.producerServiceId, initial.record.producerKeyId) != (
+        record.producerServiceId,
+        record.producerKeyId,
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+        raise ServiceFault("restore_journal_unavailable")
+    prior = head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+    try:
+        validate_worker_session_parent(
+            plan, initial.record.data, prior, initial.recordHash, head.recordHash
+        )
+    except ValueError:
+        raise ServiceFault("restore_journal_unavailable") from None
+
+
+def _task_parent(
+    record: JournalRecord,
+    capsule: AllocationTaskReconciledCapsule,
+    terminals: dict[str, SignedRecord],
+) -> None:
+    """Reject missing task-accounting parents, substituted producers and committed forks."""
+    heads = [
+        value
+        for value in terminals.values()
+        if isinstance(
+            value.record.data, (AllocationObservedCapsule, AllocationTaskReconciledCapsule)
+        )
+        and value.record.data.allocationId == capsule.allocationId
+    ]
+    if not heads:
+        raise ServiceFault("restore_journal_unavailable")
+    parent = max(heads, key=lambda value: value.record.sequence)
+    data = parent.record.data
+    if (
+        not isinstance(data, (AllocationObservedCapsule, AllocationTaskReconciledCapsule))
+        or parent.recordHash != capsule.previousRecordHash
+        or parent.record.transactionId != capsule.previousTransactionId
+        or parent.record.producerServiceId != record.producerServiceId
+        or parent.record.producerKeyId != record.producerKeyId
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    validate_allocation_task_parent(capsule, data)
+
+
+def _derived_parents(
+    record: JournalRecord, intents: dict[str, SignedRecord], terminals: dict[str, SignedRecord]
+) -> None:
+    """Join each derived plan to earlier captured local originals and current known floors."""
+    planned = record.data
+    if not isinstance(planned, DerivedCollectionPlanIntent):
+        raise ServiceFault("restore_journal_unavailable")
+    floors = tuple(
+        signed.record.data
+        for signed in terminals.values()
+        if isinstance(signed.record.data, OriginalRetentionFloorCapsule)
+    )
+    removed = {
+        signed.record.data.contentId
+        for signed in terminals.values()
+        if isinstance(signed.record.data, DeletionRemovalCapsule)
+    }
+    for binding in planned.collectionPlan.sourceBindings:
+        identifier = collection_transaction_id(record.authorityRef, binding.contentId)
+        parent = intents.get(identifier)
+        if parent is None:
+            identifier = file_collection_transaction_id(record.authorityRef, binding.contentId)
+            parent = intents.get(identifier)
+        if parent is None or identifier not in terminals or binding.contentId in removed:
+            raise ServiceFault("restore_journal_unavailable")
+        validate_derived_parent_record(binding, parent.record, record, floors)
+
+
+def _read(
+    profile_path: Path,
+    authority: AuthorityRef,
+    minimum_head_sequence: int,
+    minimum_head_hash: str,
+    minimum_checkpoint_revision: int,
+) -> VerifiedRestoreEvidence:
+    started = time.monotonic()
+    profile, identity = _profile(profile_path)
+    if profile.authorityRef != authority:
+        raise ServiceFault("restore_journal_unavailable")
+
+    def guard() -> None:
+        if time.monotonic() - started >= MAX_SECONDS:
+            raise ServiceFault("restore_journal_limit")
+        current, current_identity = _profile(profile_path)
+        if current != profile or current_identity != identity:
+            raise ServiceFault("restore_journal_unavailable")
+
+    records: list[SignedRecord] = []
+    intents: dict[str, SignedRecord] = {}
+    terminals: dict[str, SignedRecord] = {}
+    size, previous = 0, ZERO_HASH
+    with JournalClient(profile_path) as client:
+        challenge = secrets.token_hex(32)
+        guard()
+        checkpoint = client.read_checkpoint(challenge)
+        guard()
+        if (
+            checkpoint.challenge != challenge
+            or checkpoint.authorityRef != authority
+            or checkpoint.streamId != profile.streamId
+            or checkpoint.epoch != profile.epoch
+            or checkpoint.headSequence < minimum_head_sequence
+            or checkpoint.checkpointRevision < minimum_checkpoint_revision
+            or checkpoint.headSequence < 1
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+        if checkpoint.headSequence > MAX_RECORDS:
+            raise ServiceFault("restore_journal_limit")
+        while len(records) < checkpoint.headSequence:
+            guard()
+            page = list(client.iter_records(after_sequence=len(records), limit=64))
+            guard()
+            if not page:
+                raise ServiceFault("restore_journal_unavailable")
+            for signed in page:
+                if time.monotonic() - started >= MAX_SECONDS:
+                    raise ServiceFault("restore_journal_limit")
+                # Appends after the challenge are not part of this evidence prefix.
+                if len(records) == checkpoint.headSequence:
+                    break
+                record = signed.record
+                size += len(canonical(signed)) + 1
+                if size > MAX_BYTES or len(records) >= MAX_RECORDS:
+                    raise ServiceFault("restore_journal_limit")
+                key = next((key for key in profile.recordKeys if key.keyId == record.keyId), None)
+                if (
+                    key is None
+                    or record.authorityRef != authority
+                    or record.streamId != profile.streamId
+                    or record.epoch != profile.epoch
+                    or record.sequence != len(records) + 1
+                    or record.previousHash != previous
+                    or signed.recordHash != digest(RECORD_DOMAIN, record)
+                ):
+                    raise ServiceFault("restore_journal_unavailable")
+                verify(key.publicKey, RECORD_DOMAIN, record, signed.signature)
+                if record.sequence == minimum_head_sequence and (
+                    signed.recordHash != minimum_head_hash
+                ):
+                    raise ServiceFault("restore_journal_unavailable")
+                if record.phase == "epoch_open":
+                    if record.sequence != 1 or not isinstance(record.data, EpochOpenData):
+                        raise ServiceFault("restore_journal_unavailable")
+                elif record.sequence == 1 or record.transactionId is None:
+                    raise ServiceFault("restore_journal_unavailable")
+                elif record.phase == "intent":
+                    if record.transactionId in intents or not isinstance(
+                        record.data,
+                        (
+                            IntentRequest,
+                            CollectionPlanIntent,
+                            DerivedCollectionPlanIntent,
+                            FileCollectionPlanIntent,
+                            AllocationPlanIntent,
+                            OriginalRetentionFloorIntent,
+                            AllocationClaimCloseIntent,
+                            AllocationClaimIntent,
+                            AllocationObservationIntent,
+                            AllocationTaskIntent,
+                            WorkerSessionReplacementIntent,
+                            WorkerCheckpointIntent,
+                            WorkerStopIntent,
+                            WorkerReturnIntent,
+                            WorkerReconcileStopIntent,
+                            WorkerLaunchIntent,
+                            TaskAcceptanceIntent,
+                        ),
+                    ):
+                        raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, WorkerCheckpointIntent):
+                        if any(
+                            (
+                                isinstance(prior.record.data, WorkerStopIntents)
+                                and prior.record.data.stopping.jobId == record.data.checkpoint.jobId
+                            )
+                            or (
+                                isinstance(prior.record.data, WorkerCheckpointIntent)
+                                and prior.record.data.checkpoint.checkpointId
+                                == record.data.checkpoint.checkpointId
+                            )
+                            for prior in intents.values()
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        _checkpoint_parent(
+                            record, record.data.checkpoint, terminals, record.sequence
+                        )
+                    if isinstance(record.data, WorkerStopIntents):
+                        _stop_parent(record, record.data.stopping, terminals)
+                    if isinstance(record.data, WorkerSessionReplacementIntent):
+                        if any(
+                            isinstance(prior.record.data, WorkerStopIntents)
+                            and prior.record.data.stopping.jobId == record.data.replacement.jobId
+                            for prior in intents.values()
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        _session_parent(record, record.data.replacement, terminals)
+                        target = record.data.replacement.nextSessionId
+                        for prior in intents.values():
+                            prior_value = prior.record.data
+                            if isinstance(prior_value, WorkerLaunchIntent) and target in {
+                                prior_value.launch.jobId,
+                                prior_value.launch.attemptId,
+                                prior_value.launch.sessionId,
+                                prior_value.launch.resultId,
+                            }:
+                                raise ServiceFault("restore_journal_unavailable")
+                            if (
+                                isinstance(prior_value, WorkerSessionReplacementIntent)
+                                and prior_value.replacement.nextSessionId == target
+                            ):
+                                raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, WorkerLaunchIntent):
+                        value = record.data.launch
+                        identities = {value.jobId, value.attemptId, value.sessionId, value.resultId}
+                        if any(
+                            isinstance(prior.record.data, WorkerSessionReplacementIntent)
+                            and prior.record.data.replacement.nextSessionId in identities
+                            for prior in intents.values()
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        for prior in intents.values():
+                            if not isinstance(prior.record.data, WorkerLaunchIntent):
+                                continue
+                            other = prior.record.data.launch
+                            if value.taskRef == other.taskRef or identities.intersection(
+                                {other.jobId, other.attemptId, other.sessionId, other.resultId}
+                            ):
+                                raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, TaskAcceptanceIntent):
+                        if any(
+                            isinstance(prior.record.data, TaskAcceptanceIntent)
+                            and (
+                                prior.record.data.acceptance.taskRef
+                                == record.data.acceptance.taskRef
+                                or (
+                                    isinstance(
+                                        prior.record.data.acceptance, ApprovedTaskAcceptancePlan
+                                    )
+                                    and isinstance(
+                                        record.data.acceptance, ApprovedTaskAcceptancePlan
+                                    )
+                                    and prior.record.data.acceptance.approval.approvalId
+                                    == record.data.acceptance.approval.approvalId
+                                )
+                            )
+                            for prior in intents.values()
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, AllocationTaskIntent):
+                        _task_parent(record, record.data.reconciliation, terminals)
+                    if isinstance(record.data, AllocationClaimCloseIntent):
+                        closure = record.data.closure
+                        issue_id = allocation_transaction_id(
+                            authority, closure.goalId, closure.requesterAgentId, closure.requestId
+                        )
+                        issue = terminals.get(issue_id)
+                        issue_intent = intents.get(issue_id)
+                        if (
+                            issue is None
+                            or issue_intent is None
+                            or not isinstance(issue_intent.record.data, AllocationPlanIntent)
+                            or not isinstance(issue.record.data, AllocationIssuedCapsule)
+                            or issue.record.producerServiceId != record.producerServiceId
+                            or issue.record.producerKeyId != record.producerKeyId
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        validate_allocation_close_issue(closure, issue.record.data)
+                    if isinstance(record.data, AllocationClaimIntent):
+                        claim = record.data.claim
+                        issue_id = allocation_transaction_id(
+                            authority, claim.goalId, claim.requesterAgentId, claim.requestId
+                        )
+                        issue = terminals.get(issue_id)
+                        issue_intent = intents.get(issue_id)
+                        if (
+                            issue is None
+                            or issue_intent is None
+                            or not isinstance(issue_intent.record.data, AllocationPlanIntent)
+                            or not isinstance(issue.record.data, AllocationIssuedCapsule)
+                            or issue.record.producerServiceId != record.producerServiceId
+                            or issue.record.producerKeyId != record.producerKeyId
+                            or allocation_close_transaction_id(authority, claim.allocationId)
+                            in intents
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        validate_allocation_claim_issue(claim, issue.record.data)
+                    if isinstance(record.data, AllocationClaimCloseIntent) and (
+                        allocation_claim_transaction_id(authority, record.data.closure.allocationId)
+                        in intents
+                    ):
+                        raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(
+                        record.data,
+                        (
+                            CollectionPlanIntent,
+                            DerivedCollectionPlanIntent,
+                            FileCollectionPlanIntent,
+                        ),
+                    ):
+                        target = record.data.inputs.contentId
+                        if any(
+                            identifier in intents
+                            for identifier in (
+                                collection_transaction_id(authority, target),
+                                derived_collection_transaction_id(authority, target),
+                                file_collection_transaction_id(authority, target),
+                            )
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, DerivedCollectionPlanIntent):
+                        _derived_parents(record, intents, terminals)
+                    if isinstance(record.data, AllocationObservationIntent):
+                        observation = record.data.observation
+                        if record.transactionId != allocation_observation_transaction_id(
+                            authority, observation.allocationId
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        issue_id = allocation_transaction_id(
+                            authority,
+                            observation.goalId,
+                            observation.requesterAgentId,
+                            observation.requestId,
+                        )
+                        claim_id = allocation_claim_transaction_id(
+                            authority, observation.allocationId
+                        )
+                        issue_intent, claim_intent = intents.get(issue_id), intents.get(claim_id)
+                        observed_issue = terminals.get(issue_id)
+                        observed_claim = terminals.get(claim_id)
+                        if (
+                            issue_intent is None
+                            or claim_intent is None
+                            or observed_issue is None
+                            or observed_claim is None
+                            or not isinstance(issue_intent.record.data, AllocationPlanIntent)
+                            or not isinstance(claim_intent.record.data, AllocationClaimIntent)
+                        ):
+                            raise ServiceFault("restore_journal_unavailable")
+                        validate_allocation_observation_records(
+                            observation, observed_issue.record, observed_claim.record, record
+                        )
+                    intents[record.transactionId] = signed
+                else:
+                    intent = intents.get(record.transactionId)
+                    if intent is None or record.transactionId in terminals:
+                        raise ServiceFault("restore_journal_unavailable")
+                    _terminal(intent, signed)
+                    if isinstance(record.data, WorkerSessionReplacedCapsule):
+                        _session_parent(record, record.data.plan(), terminals)
+                    if isinstance(record.data, WorkerCheckpointCreatedCapsule):
+                        _checkpoint_parent(
+                            record, record.data.plan(), terminals, intent.record.sequence
+                        )
+                    if isinstance(record.data, WorkerStoppedCapsules):
+                        _stop_parent(record, record.data.plan(), terminals)
+                    if isinstance(record.data, AllocationTaskReconciledCapsule):
+                        _task_parent(record, record.data, terminals)
+                    terminals[record.transactionId] = signed
+                previous = signed.recordHash
+                records.append(signed)
+        if previous != checkpoint.headHash:
+            raise ServiceFault("restore_journal_unavailable")
+        unresolved = len(intents) - len(terminals)
+        cut = checkpoint.headSequence + 1
+        for transaction_id, intent in reversed(intents.items()):
+            terminal = terminals.get(transaction_id)
+            if intent.record.sequence < cut and (
+                terminal is None or terminal.record.sequence >= cut
+            ):
+                cut = intent.record.sequence
+        if checkpoint.unresolvedCount != unresolved or checkpoint.completeThrough != cut - 1:
+            raise ServiceFault("restore_journal_unavailable")
+        guard()
+    return VerifiedRestoreEvidence(
+        hashlib.sha256(canonical(profile)).hexdigest(), checkpoint, tuple(records)
+    )
+
+
+def read_restore_evidence(
+    profile_path: Path,
+    authority: AuthorityRef,
+    *,
+    minimum_head_sequence: int = 0,
+    minimum_head_hash: str = ZERO_HASH,
+    minimum_checkpoint_revision: int = 0,
+) -> VerifiedRestoreEvidence:
+    """Join bounded current signed custody evidence for denial-only reconciliation.
+
+    Pending intents remain unknown. Empty coverage, baseline and state root do
+    not invalidate denial evidence and never authorize restoring live execution.
+    """
+    if (
+        type(minimum_head_sequence) is not int
+        or not 0 <= minimum_head_sequence <= MAX_SAFE
+        or type(minimum_checkpoint_revision) is not int
+        or not 0 <= minimum_checkpoint_revision <= MAX_SAFE
+        or not isinstance(minimum_head_hash, str)
+        or re.fullmatch(r"[0-9a-f]{64}", minimum_head_hash) is None
+        or (minimum_head_sequence == 0 and minimum_head_hash != ZERO_HASH)
+    ):
+        raise ServiceFault("invalid_restore_journal", 400)
+    try:
+        return _read(
+            profile_path,
+            authority,
+            minimum_head_sequence,
+            minimum_head_hash,
+            minimum_checkpoint_revision,
+        )
+    except ServiceFault as error:
+        if error.code in {"restore_journal_unavailable", "restore_journal_limit"}:
+            raise
+        raise ServiceFault("restore_journal_unavailable") from None
+    except OSError, ValueError, TypeError:
+        raise ServiceFault("restore_journal_unavailable") from None

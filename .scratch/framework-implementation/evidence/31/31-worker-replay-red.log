@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_restore_workers_postgres.py::test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0] _
+tests/integration/test_restore_workers_postgres.py:161: in test_confirmed_launch_restores_task_job_and_holds_without_starting_worker
+    assert len(jobs) == 1, "confirmed worker launch missing from restored controls"
+E   AssertionError: confirmed worker launch missing from restored controls
+E   assert 0 == 1
+E    +  where 0 = len([])
+-------------- generated xml file: /tmp/31-worker-replay-red.xml ---------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_workers_postgres.py::test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0] - AssertionError: confirmed worker launch missing from restored controls
+assert 0 == 1
+ +  where 0 = len([])
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================== 1 failed in 151.75s (0:02:31) =========================

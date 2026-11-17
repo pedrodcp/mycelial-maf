@@ -19,6 +19,29 @@ from sqlalchemy import Connection, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance, validate_schemas
 from mycelial.services.contracts import validate_record
+from mycelial.services.recovery_journal import WorkerCapacity, WorkerReconcileStopPlan
+from mycelial.services.recovery_work import require_work_profile
+from mycelial.services.recovery_worker_checkpoint import (
+    CheckpointProposal,
+    CheckpointSnapshot,
+    PreparedCheckpoint,
+    existing_checkpoint,
+    propose_checkpoint,
+    publish_checkpoint,
+    require_checkpoint_publication,
+    reserve_checkpoint,
+    retain_checkpoint,
+    storage_snapshot,
+)
+from mycelial.services.recovery_worker_stop import (
+    PreparedStop,
+    StopProposal,
+    authenticate_reconciled_stop,
+    propose_reconciled_stop,
+    publish_stop,
+    reserve_stop,
+    retain_stop,
+)
 from mycelial.services.retention_ledger import require_not_quarantined
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
@@ -120,11 +143,29 @@ class ExecutionRecovery:
         """Validate bounded state and bind it to the current input, handler and action ledger."""
         self.enabled()
         validate_schemas([profile.state_schema])
-        reference = profile.reference()
         validate_instance(profile.state_schema, state)
         content = rfc8785.dumps(state)
+        result = self._checkpoint(session, content, profile, None)
+        if isinstance(result, CheckpointProposal):
+            prepared = reserve_checkpoint(result)
+            result = self._checkpoint(session, content, profile, prepared)
+        if isinstance(result, CheckpointProposal):
+            raise ServiceFault("checkpoint_plan_stale", 409)
+        publish_checkpoint(self.store, UUID(result["checkpointId"]))
+        return result
+
+    def _checkpoint(
+        self,
+        session: WorkerSession,
+        content: bytes,
+        profile: CheckpointProfile,
+        prepared: PreparedCheckpoint | None,
+    ) -> dict[str, Any] | CheckpointProposal:
+        """Repeat current channel/content/action checks around independent custody."""
+        reference = profile.reference()
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, session.coordinator_generation)
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             self.work.policy._lock_authority(connection)
             context = self.workers.context(connection, session)
             if context.job["handlerRef"] != profile.handler_ref:
@@ -133,12 +174,16 @@ class ExecutionRecovery:
                 connection, UUID(context.job["context"]["taskRef"]["taskId"])
             )
             ledger, refs = self.ledger(connection, task["task_id"])
-            identifier = uuid4()
+            identifier = UUID(prepared.proposal.plan.checkpointId) if prepared else uuid4()
             sources = self.workers.output_sources(connection, context.job)
             if sources is None:
                 raise ServiceFault("checkpoint_source_unavailable", 409)
             source_ids, source_bound = sources
-            created = datetime.now(UTC)
+            created = (
+                datetime.fromisoformat(prepared.proposal.plan.createdAt)
+                if prepared
+                else datetime.now(UTC)
+            )
             until = self.workers.output_expiry(
                 connection,
                 task,
@@ -167,6 +212,36 @@ class ExecutionRecovery:
                 actionReceiptRefs=refs,
             )
             validate_record("CheckpointRecord", record)
+            row = (
+                connection.execute(
+                    text("SELECT * FROM control.worker_jobs WHERE job_id=:id FOR UPDATE"),
+                    {"id": session.job_id},
+                )
+                .mappings()
+                .one()
+            )
+            handler = self.workers.catalog.select(context.job["contractRef"])
+            snapshot = CheckpointSnapshot(
+                record,
+                digest(task["input"]),
+                ledger,
+                digest(handler.registration),
+                digest([dict(value) for value in context.inherited_limits]),
+                until,
+                source_ids,
+                len(content),
+            )
+            proposal = propose_checkpoint(self.store, connection, row, task, snapshot, prepared)
+            if proposal is not None:
+                # Another caller may have saved the independently selected
+                # checkpoint while this caller was reserving custody. Recheck
+                # under the storage lock before charging or inserting again.
+                previous = existing_checkpoint(self.store, connection, proposal, snapshot)
+                if previous is not None:
+                    return previous
+                if prepared is None:
+                    return proposal
+            before_storage = storage_snapshot(connection)
             check_disk(connection, dispatch=True)
             charge(connection, 8192, len(content))
             connection.execute(
@@ -193,20 +268,36 @@ class ExecutionRecovery:
                 text("INSERT INTO payload.worker_checkpoints VALUES (:id,:content)"),
                 {"id": identifier, "content": content},
             )
+            if prepared is not None:
+                retain_checkpoint(self.store, connection, prepared, snapshot, before_storage)
             return record
 
     def reconcile_stopped(self, job_id: UUID, outcome: ProcessOutcome) -> None:
-        """Accept only installed supervisor observations for the original stable job.
+        """Publish trusted original-job stopping before acknowledgement or capacity reuse.
 
-        Missing launcher records, caller timeouts and peer assertions must never
-        call this seam as stopped. Production adapters must bind their observation
-        to the authenticated launcher/job; this seam itself has no wire endpoint.
+        Only an installed supervisor adapter can supply this observation. A lost
+        process, expired lease or peer assertion is never stopping evidence.
         """
         self.enabled()
         if outcome.execution not in {"stopped", "not_started"} or not outcome.worker_instance:
             raise ServiceFault("supervisor_stop_unknown", 409)
+        proposal = self._reconcile_stopped(job_id, outcome, None)
+        if isinstance(proposal, StopProposal):
+            prepared = reserve_stop(proposal)
+            self._reconcile_stopped(job_id, outcome, prepared)
+            publish_stop(self.store, job_id)
+        elif proposal is True:
+            # Exact retries of already committed source SQL still owe their
+            # original independent terminal publication before acknowledgement.
+            publish_stop(self.store, job_id)
+
+    def _reconcile_stopped(
+        self, job_id: UUID, outcome: ProcessOutcome, prepared: PreparedStop | None
+    ) -> StopProposal | bool | None:
+        """Repeat the lost-job/request/coordinator CAS around independent custody."""
         with self.store.pools.ordinary.begin() as connection:
-            self.work.fence(connection, None)
+            generation = self.work.fence(connection, None)
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             self.work.policy._lock_authority(connection)
             row = (
                 connection.execute(
@@ -219,10 +310,31 @@ class ExecutionRecovery:
             if row is None:
                 raise ServiceFault("not_found", 404)
             if row["job"]["state"] == "stopped":
-                return
+                if require_work_profile(self.store, connection):
+                    authenticate_reconciled_stop(self.store, connection, job_id, outcome)
+                    return True
+                return None
             if row["job"]["state"] != "lost" or row["session_active"]:
                 raise ServiceFault("job_not_interrupted", 409)
             task, request = self.workers._task(connection, row["task_id"])
+            proposal = propose_reconciled_stop(
+                self.store,
+                connection,
+                row,
+                task,
+                request,
+                outcome,
+                self.workers.holder,
+                generation,
+                prepared,
+            )
+            if proposal is not None and prepared is None:
+                return proposal
+            before_capacity = (
+                connection.execute(text("SELECT * FROM control.work_capacity WHERE singleton"))
+                .mappings()
+                .one()
+            )
             self.work._advance_task(connection, task)
             now = timestamp(datetime.now(UTC))
             self.workers._revoke(
@@ -232,6 +344,7 @@ class ExecutionRecovery:
                 now,
                 outcome.worker_instance,
                 never_started=outcome.execution == "not_started",
+                observation_id=UUID(prepared.proposal.plan.stopEvidenceId) if prepared else None,
             )
             pending = (
                 task["record"]["lifecycle"] == "open"
@@ -250,7 +363,31 @@ class ExecutionRecovery:
             task["record"].update(revision=task["record"]["revision"] + 1, updatedAt=now)
             self.work._save_task(connection, task)
             self.work.cancellation.confirm(connection, task)
-            self.decision(connection, task, "wait_for_evidence", "checkpoint_required")
+            plan = prepared.proposal.plan if prepared else None
+            decision = self.decision(
+                connection,
+                task,
+                "wait_for_evidence",
+                "checkpoint_required",
+                decision_id=UUID(plan.recoveryDecisionId)
+                if isinstance(plan, WorkerReconcileStopPlan)
+                else None,
+            )
+            if prepared is not None:
+                retain_stop(
+                    self.store,
+                    connection,
+                    prepared,
+                    task,
+                    WorkerCapacity(
+                        pending=before_capacity["pending"],
+                        running=before_capacity["running"],
+                        returnReserved=before_capacity["return_reserved"],
+                    ),
+                    returned_pending=pending,
+                    recovery_decision=decision,
+                )
+            return None
 
     def reconcile_action(
         self,
@@ -311,7 +448,14 @@ class ExecutionRecovery:
             )
 
     def decision(
-        self, connection: Connection, task: dict[str, Any], mode: str, reason: str, **fields: Any
+        self,
+        connection: Connection,
+        task: dict[str, Any],
+        mode: str,
+        reason: str,
+        *,
+        decision_id: UUID | None = None,
+        **fields: Any,
     ) -> dict[str, Any]:
         """Retain a bounded decision without changing task terms or observations."""
         # These controls outlive private explanations; installed callers may
@@ -324,7 +468,7 @@ class ExecutionRecovery:
         terms = task["record"]["acceptedTerms"]
         now = datetime.now(UTC)
         record = dict(
-            decisionId=str(uuid4()),
+            decisionId=str(decision_id or uuid4()),
             agentId=self.store.settings.instance_id,
             taskRef=task["record"]["taskRef"],
             operationId=terms["operationId"],
@@ -423,6 +567,7 @@ class CheckpointLaunch:
         ):
             raise ServiceFault("supervisor_stop_unknown", 409)
         require_not_quarantined(connection, "worker_checkpoints", str(self.checkpoint))
+        require_checkpoint_publication(self.recovery.store, connection, self.checkpoint)
         checkpoint = (
             connection.execute(
                 text(

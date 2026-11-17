@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_journal_custody.py::test_live_registry_revokes_exact_producer_without_losing_pending_obligations PASSED
+
+--------- generated xml file: /tmp/31-journal-live-registry-green.xml ----------
+============================== 1 passed in 8.27s ===============================

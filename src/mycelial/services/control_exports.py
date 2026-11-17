@@ -27,7 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import mycelial
 from mycelial.policy import definition_reference, verify_definition
 from mycelial.services.contracts import validate_record
-from mycelial.services.control_backup_v33 import (
+from mycelial.services.control_backup_v57 import (
     EVENT_BODY_COLUMNS,
     NETWORK_BODY_COLUMNS,
     SOURCE_COLUMNS,
@@ -39,7 +39,7 @@ from mycelial.services.network_backup_source import NetworkBackupSource
 from mycelial.services.settings import DatabaseSettings, ServiceFault, _read_file
 from mycelial.services.signal_events import validate_signal_source
 
-TABLE_SET_VERSION = "control-v33"
+TABLE_SET_VERSION = "control-v57"
 MAX_ROWS = 2097152
 MAX_BYTES = 1073741824
 MAX_ROW_BYTES = 1048576
@@ -48,7 +48,7 @@ MAX_BINDINGS = 65536
 MAX_BINDING_ROW_BYTES = 4096
 MAX_SECONDS = 300
 
-_TABLES = tuple((table.name, ",".join(table.columns), table.order) for table in TABLES) + (
+CONTROL_TABLES = tuple((table.name, ",".join(table.columns), table.order) for table in TABLES) + (
     (
         "configuration_metadata",
         "body_id,name,version,sha256,kind,collected_at,original_delete_by,"
@@ -57,7 +57,7 @@ _TABLES = tuple((table.name, ",".join(table.columns), table.order) for table in 
     ),
 )
 
-_VIEW_COLUMNS = {table: columns.split(",") for table, columns, _ in _TABLES} | {
+_VIEW_COLUMNS = {table: columns.split(",") for table, columns, _ in CONTROL_TABLES} | {
     "snapshot_header": [
         "instance_id",
         "kind",
@@ -83,16 +83,16 @@ _VIEW_COLUMNS = {table: columns.split(",") for table, columns, _ in _TABLES} | {
 }
 
 
-def _json_value(value: Any) -> Any:
+def control_json_value(value: Any) -> Any:
     """Convert database scalars without serializing arbitrary object representations."""
     if isinstance(value, UUID):
         return str(value)
     if isinstance(value, datetime):
         return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
     if isinstance(value, list):
-        return [_json_value(item) for item in value]
+        return [control_json_value(item) for item in value]
     if isinstance(value, dict):
-        return {key: _json_value(item) for key, item in value.items()}
+        return {key: control_json_value(item) for key, item in value.items()}
     if value is None or type(value) in {str, int, bool}:
         return value
     if type(value) is float and math.isfinite(value):
@@ -109,6 +109,78 @@ def _build_identity() -> str:
         digest.update(path.relative_to(root).as_posix().encode() + b"\x00")
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     return metadata.version("mycelial-maf") + "+sha256:" + digest.hexdigest()
+
+
+def validate_control_exporter(connection: Connection) -> dict[str, Any]:
+    """Require the frozen safe views and a strictly read-only, non-member exporter role."""
+    safe_role = connection.execute(
+        text(
+            "SELECT NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole "
+            "AND NOT r.rolreplication AND NOT r.rolbypassrls AND NOT r.rolinherit "
+            "AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) "
+            "AND NOT has_database_privilege(current_user,current_database(),'CREATE') "
+            "AND NOT has_database_privilege(current_user,current_database(),'TEMPORARY') "
+            "AND NOT EXISTS(SELECT 1 FROM pg_namespace n WHERE "
+            "n.nspname IN ('control','payload','public','backup') "
+            "AND has_schema_privilege(current_user,n.oid,'CREATE')) "
+            "AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n "
+            "ON n.oid=c.relnamespace WHERE n.nspname IN ('control','payload') "
+            "AND c.relkind IN ('r','p','v','m','f') AND "
+            "(has_any_column_privilege(current_user,c.oid,'SELECT') "
+            "OR has_table_privilege(current_user,c.oid,"
+            "'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))) "
+            "FROM pg_roles r WHERE r.rolname=current_user"
+        )
+    ).scalar_one()
+    if safe_role is not True:
+        raise ServiceFault("backup_exporter_overprivileged")
+    sources = (
+        connection.execute(
+            text(
+                "SELECT c.relname,array_agg(a.attname::text ORDER BY a.attname) AS columns "
+                "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "JOIN pg_attribute a ON a.attrelid=c.oid "
+                "AND a.attnum>0 AND NOT a.attisdropped "
+                "WHERE n.nspname='control' AND c.relkind IN ('r','p') "
+                "AND c.relname<>'alembic_version' GROUP BY c.relname"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    if {source["relname"]: tuple(source["columns"]) for source in sources} != SOURCE_COLUMNS:
+        raise ServiceFault("backup_source_schema_incompatible")
+    views = (
+        connection.execute(
+            text(
+                "SELECT c.relname,array_agg(a.attname::text ORDER BY a.attnum) AS columns,"
+                "coalesce('security_barrier=true'=ANY(c.reloptions),false) AS barrier "
+                "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
+                "JOIN pg_attribute a ON a.attrelid=c.oid "
+                "AND a.attnum>0 AND NOT a.attisdropped "
+                "WHERE n.nspname='backup' GROUP BY c.oid,c.relname,c.reloptions"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    if {view["relname"]: view["columns"] for view in views} != _VIEW_COLUMNS or not all(
+        view["barrier"] for view in views
+    ):
+        raise ServiceFault("backup_export_schema_incompatible")
+    row = (
+        connection.execute(
+            text(
+                "SELECT instance_id,kind,owner_id,network_id,configuration_seconds,"
+                "schema_revision,snapshot_at FROM backup.snapshot_header"
+            )
+        )
+        .mappings()
+        .one()
+    )
+    if row["schema_revision"] != SCHEMA_REVISION:
+        raise ServiceFault("schema_incompatible")
+    return dict(row)
 
 
 class StreamingSnapshot:
@@ -189,75 +261,7 @@ class StreamingSnapshot:
             self._transaction = self._connection.begin()
             self._connection.execute(text("SET TRANSACTION READ ONLY"))
             self._connection.execute(text("SET LOCAL jit=off"))
-            safe_role = self._connection.execute(
-                text(
-                    "SELECT NOT r.rolsuper AND NOT r.rolcreatedb AND NOT r.rolcreaterole "
-                    "AND NOT r.rolreplication AND NOT r.rolbypassrls AND NOT r.rolinherit "
-                    "AND NOT EXISTS(SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid) "
-                    "AND NOT has_database_privilege(current_user,current_database(),'CREATE') "
-                    "AND NOT has_database_privilege(current_user,current_database(),'TEMPORARY') "
-                    "AND NOT EXISTS(SELECT 1 FROM pg_namespace n WHERE "
-                    "n.nspname IN ('control','payload','public','backup') "
-                    "AND has_schema_privilege(current_user,n.oid,'CREATE')) "
-                    "AND NOT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n "
-                    "ON n.oid=c.relnamespace WHERE n.nspname IN ('control','payload') "
-                    "AND c.relkind IN ('r','p','v','m','f') AND "
-                    "(has_any_column_privilege(current_user,c.oid,'SELECT') "
-                    "OR has_table_privilege(current_user,c.oid,"
-                    "'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'))) "
-                    "FROM pg_roles r WHERE r.rolname=current_user"
-                )
-            ).scalar_one()
-            if safe_role is not True:
-                raise ServiceFault("backup_exporter_overprivileged")
-            sources = (
-                self._connection.execute(
-                    text(
-                        "SELECT c.relname,array_agg(a.attname::text ORDER BY a.attname) AS columns "
-                        "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
-                        "JOIN pg_attribute a ON a.attrelid=c.oid "
-                        "AND a.attnum>0 AND NOT a.attisdropped "
-                        "WHERE n.nspname='control' AND c.relkind IN ('r','p') "
-                        "AND c.relname<>'alembic_version' GROUP BY c.relname"
-                    )
-                )
-                .mappings()
-                .all()
-            )
-            if {
-                source["relname"]: tuple(source["columns"]) for source in sources
-            } != SOURCE_COLUMNS:
-                raise ServiceFault("backup_source_schema_incompatible")
-            views = (
-                self._connection.execute(
-                    text(
-                        "SELECT c.relname,array_agg(a.attname::text ORDER BY a.attnum) AS columns,"
-                        "coalesce('security_barrier=true'=ANY(c.reloptions),false) AS barrier "
-                        "FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace "
-                        "JOIN pg_attribute a ON a.attrelid=c.oid "
-                        "AND a.attnum>0 AND NOT a.attisdropped "
-                        "WHERE n.nspname='backup' GROUP BY c.oid,c.relname,c.reloptions"
-                    )
-                )
-                .mappings()
-                .all()
-            )
-            if {view["relname"]: view["columns"] for view in views} != _VIEW_COLUMNS or not all(
-                view["barrier"] for view in views
-            ):
-                raise ServiceFault("backup_export_schema_incompatible")
-            row = (
-                self._connection.execute(
-                    text(
-                        "SELECT instance_id,kind,owner_id,network_id,configuration_seconds,"
-                        "schema_revision,snapshot_at FROM backup.snapshot_header"
-                    )
-                )
-                .mappings()
-                .one()
-            )
-            if row["schema_revision"] != SCHEMA_REVISION:
-                raise ServiceFault("schema_incompatible")
+            row = validate_control_exporter(self._connection)
             self._kind = row["kind"]
             if row["kind"] == "network":
                 if self.network_source is None:
@@ -297,15 +301,15 @@ class StreamingSnapshot:
                     version=configuration["version"],
                     sha256=configuration["sha256"],
                     authorityRef={"kind": row["kind"], "id": str(row["instance_id"])},
-                    firstCollectedAt=_json_value(configuration["collected_at"]),
-                    originalCollectedAt=_json_value(configuration["collected_at"]),
-                    originalDeleteBy=_json_value(configuration["original_delete_by"]),
-                    deleteBy=_json_value(until),
+                    firstCollectedAt=control_json_value(configuration["collected_at"]),
+                    originalCollectedAt=control_json_value(configuration["collected_at"]),
+                    originalDeleteBy=control_json_value(configuration["original_delete_by"]),
+                    deleteBy=control_json_value(until),
                 )
                 if self._kind == "network":
                     if self.network_source is None:
                         raise ServiceFault("backup_network_configuration_unavailable")
-                    binding.update(_json_value(self.network_source.binding(configuration)))
+                    binding.update(control_json_value(self.network_source.binding(configuration)))
                     self._deadline = min(
                         self._deadline, datetime.fromisoformat(binding["deleteBy"])
                     )
@@ -328,8 +332,8 @@ class StreamingSnapshot:
                 buildVersion=_build_identity(),
                 lockSha256=lock_digest,
                 tableSetVersion=f"{row['kind']}-{TABLE_SET_VERSION}",
-                createdAt=_json_value(row["snapshot_at"]),
-                deleteBy=_json_value(self._deadline),
+                createdAt=control_json_value(row["snapshot_at"]),
+                deleteBy=control_json_value(self._deadline),
                 configurationBindingsSha256=binding_digest.hexdigest(),
                 configurationCoverage="network-owner-authorized"
                 if self._kind == "network"
@@ -480,7 +484,7 @@ class StreamingSnapshot:
         def encode(table: str, row: dict[str, Any]) -> bytes:
             nonlocal total, count
             self._check_live()
-            chunk = rfc8785.dumps({"table": table, "row": _json_value(row)}) + b"\n"
+            chunk = rfc8785.dumps({"table": table, "row": control_json_value(row)}) + b"\n"
             total += len(chunk)
             count += 1
             if len(chunk) > MAX_ROW_BYTES or total > MAX_BYTES or count > MAX_ROWS:
@@ -489,7 +493,7 @@ class StreamingSnapshot:
 
         try:
             yield encode("__header__", self._header)
-            for table, columns, order in _TABLES:
+            for table, columns, order in CONTROL_TABLES:
                 # All interpolated identifiers are private constants, never caller inputs.
                 rows = self._connection.execution_options(yield_per=64).execute(
                     text(f"SELECT {columns} FROM backup.{table} ORDER BY {order}")  # noqa: S608
@@ -602,8 +606,9 @@ class StreamingSnapshot:
                             if (
                                 row["quarantined"]
                                 or row["sha256"] != binding["sha256"]
-                                or _json_value(row["collected_at"]) != binding["firstCollectedAt"]
-                                or _json_value(row["original_delete_by"])
+                                or control_json_value(row["collected_at"])
+                                != binding["firstCollectedAt"]
+                                or control_json_value(row["original_delete_by"])
                                 != binding["originalDeleteBy"]
                                 or not isinstance(row["collected_at"], datetime)
                                 or not isinstance(row["original_delete_by"], datetime)

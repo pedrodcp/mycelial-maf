@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="22.798" timestamp="2026-11-17T18:31:49.591228+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_membership_postgres" name="test_pending_approval_denies_fresh_use_and_retries_exact_revision[invalid-history]" time="22.311"><failure message="AssertionError: {'error': 'schema_incompatible', 'status': 503}&#10;assert None == 'suspended'&#10; +  where None = &lt;built-in method get of dict object at 0xe30f0c965880&gt;('state')&#10; +    where &lt;built-in method get of dict object at 0xe30f0c965880&gt; = {'error': 'schema_incompatible', 'status': 503}.get">tests/integration/test_recovery_membership_postgres.py:289: in test_pending_approval_denies_fresh_use_and_retries_exact_revision
+    assert changed.get("state") == state, changed
+E   AssertionError: {'error': 'schema_incompatible', 'status': 503}
+E   assert None == 'suspended'
+E    +  where None = &lt;built-in method get of dict object at 0xe30f0c965880&gt;('state')
+E    +    where &lt;built-in method get of dict object at 0xe30f0c965880&gt; = {'error': 'schema_incompatible', 'status': 503}.get</failure></testcase></testsuite></testsuites>

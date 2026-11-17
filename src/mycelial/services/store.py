@@ -198,6 +198,25 @@ class ControlStore:
                         ('control.request_allocations',ARRAY['SELECT','INSERT','UPDATE']),
                         ('payload.goal_inputs',ARRAY['SELECT','INSERT']),
                         ('control.origin_contents',ARRAY['SELECT','INSERT','UPDATE']),
+                        ('control.recovery_collection_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_collection_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_derived_collection_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_accounting_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_accounting_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_allocation_closures',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_allocation_claims',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_allocation_observations',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_work_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_worker_checkpoints',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_worker_stops',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_worker_sessions',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_worker_launches',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_work_acceptances',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_allocation_tasks',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_action_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_action_claims',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_file_collection_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_file_collection_outbox',ARRAY['SELECT','INSERT']),
                         ('payload.origin_contents',ARRAY['SELECT','INSERT']),
                         ('control.disclosure_decisions',ARRAY['SELECT','INSERT','UPDATE']),
                         ('payload.disclosure_decisions',ARRAY['SELECT','INSERT']),
@@ -210,6 +229,8 @@ class ControlStore:
                         ('control.deletion_reports',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.retention_health',ARRAY['SELECT','UPDATE']),
                         ('control.retention_removals',ARRAY['SELECT']),
+                        ('control.recovery_deletion_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_deletion_publications',ARRAY['SELECT','INSERT']),
                         ('control.delivery_tombstones',ARRAY['SELECT']),
                         ('control.selection_cursors',ARRAY['SELECT','INSERT','UPDATE']),
                         ('control.result_validations',ARRAY['SELECT','INSERT']),
@@ -282,11 +303,115 @@ class ControlStore:
                     or private_proof_access is not False
                     or grants is not True
                     or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_collection_outbox','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_derived_collection_outbox','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_accounting_outbox','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_allocation_closures','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_allocation_claims','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_allocation_observations',"
+                            "'terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_allocation_tasks','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_worker_stops','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_worker_checkpoints','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_worker_sessions','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_worker_launches','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_work_acceptances','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_action_claims','terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_file_collection_outbox',"
+                            "'terminal_receipt','UPDATE') "
+                            "AND has_column_privilege(current_user,"
+                            "'control.recovery_file_collection_outbox','completion','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
                         text("""
                             SELECT bool_or(has_table_privilege(current_user,t.name,o.operation))
                             FROM (VALUES ('control.storage_pressure'),('control.event_sources'),
                                 ('control.identity_revocations'),('control.membership_publishers'),
-                                ('control.configuration_recipients'))
+                                ('control.configuration_recipients'),
+                                ('control.recovery_retention_floor_enrollment'),
+                                ('control.recovery_retention_floor_operations'))
                                 AS t(name)
                             CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))
                                 AS o(operation)
@@ -433,6 +558,9 @@ class ControlStore:
                     ).scalar_one_or_none()
                     if state != "approved":
                         raise ServiceFault("forbidden", 403)
+                    from mycelial.services.recovery_membership import require_membership_publication
+
+                    require_membership_publication(self, connection, principal.agent_id)
                 return principal
             administrator = connection.execute(
                 text("SELECT administrator_id FROM control.network_authority")

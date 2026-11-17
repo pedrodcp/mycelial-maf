@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="151.748" timestamp="2026-11-17T14:59:58.789789+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_workers_postgres" name="test_confirmed_launch_restores_task_job_and_holds_without_starting_worker[work_environment0]" time="150.210"><failure message="AssertionError: confirmed worker launch missing from restored controls&#10;assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_restore_workers_postgres.py:161: in test_confirmed_launch_restores_task_job_and_holds_without_starting_worker
+    assert len(jobs) == 1, "confirmed worker launch missing from restored controls"
+E   AssertionError: confirmed worker launch missing from restored controls
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

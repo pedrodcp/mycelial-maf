@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_restore_files_postgres.py::test_confirmed_file_controls_survive_source_loss_without_restoring_bytes FAILED [100%]
+
+=================================== FAILURES ===================================
+___ test_confirmed_file_controls_survive_source_loss_without_restoring_bytes ___
+tests/integration/test_restore_files_postgres.py:189: in test_confirmed_file_controls_survive_source_loss_without_restoring_bytes
+    assert child.get("readable") is True, child
+E   AssertionError: {'error': 'artifact_stream_required', 'status': 409}
+E   assert None is True
+E    +  where None = <built-in method get of dict object at 0xf5f8614ca000>('readable')
+E    +    where <built-in method get of dict object at 0xf5f8614ca000> = {'error': 'artifact_stream_required', 'status': 409}.get
+-------------- generated xml file: /tmp/31-file-replay-green.xml ---------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_files_postgres.py::test_confirmed_file_controls_survive_source_loss_without_restoring_bytes - AssertionError: {'error': 'artifact_stream_required', 'status': 409}
+assert None is True
+ +  where None = <built-in method get of dict object at 0xf5f8614ca000>('readable')
+ +    where <built-in method get of dict object at 0xf5f8614ca000> = {'error': 'artifact_stream_required', 'status': 409}.get
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 28.97s ==============================

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="16.332" timestamp="2026-11-17T11:33:39.251777+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_membership_postgres" name="test_membership_replay_preserves_revisions_and_uncertain_later_removal" time="14.945"><failure message="mycelial.services.settings.ServiceFault: configuration_retention_unconfigured">tests/integration/test_restore_membership_postgres.py:110: in test_membership_replay_preserves_revisions_and_uncertain_later_removal
+    archive = create_snapshot_archive(settings, exporter, tmp_path / "archive")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/restore_snapshot_fixture.py:92: in create_snapshot_archive
+    with StreamingSnapshot(
+.venv/lib/python3.14/site-packages/mycelial/services/control_exports.py:246: in __enter__
+    raise ServiceFault("configuration_retention_unconfigured")
+E   mycelial.services.settings.ServiceFault: configuration_retention_unconfigured</failure></testcase></testsuite></testsuites>

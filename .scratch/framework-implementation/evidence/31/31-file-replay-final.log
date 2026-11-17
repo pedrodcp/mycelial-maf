@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_restore_files_postgres.py::test_confirmed_file_controls_survive_source_loss_without_restoring_bytes PASSED [ 33%]
+tests/integration/test_recovery_derived_collection_postgres.py::test_derived_first_plan_survives_precommit_loss_and_preserves_source_expiry PASSED [ 66%]
+tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections PASSED [100%]
+
+-------------- generated xml file: /tmp/31-file-replay-final.xml ---------------
+======================== 3 passed in 195.54s (0:03:15) =========================

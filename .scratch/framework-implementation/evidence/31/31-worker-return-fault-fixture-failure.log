@@ -1,0 +1,23 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_recovery_worker_return_postgres.py::test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0] FAILED [ 25%]
+
+=================================== FAILURES ===================================
+_ test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0] _
+tests/integration/test_recovery_worker_return_postgres.py:238: in test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold
+    assert journal.custodian_is_stopped()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_journal_fixture.py:445: in custodian_is_stopped
+    raise RuntimeError("journal_fixture_state_unavailable")
+E   RuntimeError: journal_fixture_state_unavailable
+------------- generated xml file: /tmp/31-worker-return-faults.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_worker_return_postgres.py::test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0] - RuntimeError: journal_fixture_state_unavailable
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================== 1 failed in 138.47s (0:02:18) =========================

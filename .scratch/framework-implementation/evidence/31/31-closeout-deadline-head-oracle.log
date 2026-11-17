@@ -1,0 +1,30 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 7 items
+
+tests/integration/test_recovery_journal_deadline.py::test_fragmented_request_has_one_total_deadline_and_reader_can_continue[header] FAILED [ 14%]
+tests/integration/test_recovery_journal_deadline.py::test_fragmented_request_has_one_total_deadline_and_reader_can_continue[body] FAILED [ 28%]
+tests/integration/test_recovery_journal_custody.py::test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart PASSED [ 42%]
+tests/integration/test_recovery_journal_custody.py::test_full_custodian_preserves_reserved_terminal_capacity_across_restart PASSED [ 57%]
+tests/integration/test_recovery_journal_custody.py::test_current_anchor_rejects_valid_older_signed_segments_after_operator_rollback PASSED [ 71%]
+tests/integration/test_recovery_journal_custody.py::test_live_registry_revokes_exact_producer_without_losing_pending_obligations PASSED [ 85%]
+tests/integration/test_recovery_journal_records.py::test_reader_resumes_bounded_signed_record_pages_after_custodian_restart PASSED [100%]
+
+=================================== FAILURES ===================================
+_ test_fragmented_request_has_one_total_deadline_and_reader_can_continue[header] _
+tests/integration/test_recovery_journal_deadline.py:37: in test_fragmented_request_has_one_total_deadline_and_reader_can_continue
+    assert checkpoint["headSequence"] == 0
+E   assert 1 == 0
+_ test_fragmented_request_has_one_total_deadline_and_reader_can_continue[body] _
+tests/integration/test_recovery_journal_deadline.py:37: in test_fragmented_request_has_one_total_deadline_and_reader_can_continue
+    assert checkpoint["headSequence"] == 0
+E   assert 1 == 0
+----------- generated xml file: /tmp/31-closeout-deadline-green.xml ------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_journal_deadline.py::test_fragmented_request_has_one_total_deadline_and_reader_can_continue[header] - assert 1 == 0
+FAILED tests/integration/test_recovery_journal_deadline.py::test_fragmented_request_has_one_total_deadline_and_reader_can_continue[body] - assert 1 == 0
+=================== 2 failed, 5 passed in 151.04s (0:02:31) ====================

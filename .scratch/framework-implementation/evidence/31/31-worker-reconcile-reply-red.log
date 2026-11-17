@@ -1,0 +1,28 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items / 1 deselected / 1 selected
+
+tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_lost_reply-work_environment0] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_lost_reply-work_environment0] _
+tests/integration/test_recovery_worker_reconcile_postgres.py:70: in test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay
+    assert result["status"] == "reconciled", result
+E   AssertionError: {'status': 'denied', 'phase': 'reconcile_stopped', 'code': 'journal_conflict', 'httpStatus': 409}
+E   assert 'denied' == 'reconciled'
+E
+E     - reconciled
+E     + denied
+---------- generated xml file: /tmp/31-worker-reconcile-reply-red.xml ----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_lost_reply-work_environment0] - AssertionError: {'status': 'denied', 'phase': 'reconcile_stopped', 'code': 'journal_conflict', 'httpStatus': 409}
+assert 'denied' == 'reconciled'
+
+  - reconciled
+  + denied
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+================= 1 failed, 1 deselected in 107.26s (0:01:47) ==================

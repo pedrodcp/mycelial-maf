@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="67.753" timestamp="2026-11-17T12:23:09.843047+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_accounting_postgres" name="test_allocation_replay_preserves_spent_units_and_pending_reservations" time="66.248"><failure message="mycelial.services.settings.ServiceFault: invalid_request">tests/integration/test_restore_accounting_postgres.py:163: in test_allocation_replay_preserves_spent_units_and_pending_reservations
+    goal = goals.submit(
+.venv/lib/python3.14/site-packages/mycelial/services/goals.py:241: in submit
+    validate_record("GoalSubmission", body)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase></testsuite></testsuites>

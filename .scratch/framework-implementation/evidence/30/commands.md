@@ -6,11 +6,12 @@ Results and phase-specific candidates are recorded in `qualification.json` and
 
 ## Native frozen quality and wheel
 
-Run from the managed checkout:
+Run from a managed checkout's repository root. The shared Git directory locates
+the original populated cache without recording a machine-specific checkout path:
 
 ```sh
-cd /Users/pepinhei/.codex/worktrees/retention-cleanup/multi-agent-framework
-bash .scratch/framework-implementation/evidence/30/run-maintenance-quality-native.sh /Users/pepinhei/Documents/ChatGPT/multi-agent-framework/.runtime/uv-cache
+backup_validation_common_git_dir=$(git rev-parse --path-format=absolute --git-common-dir)
+bash .scratch/framework-implementation/evidence/30/run-maintenance-quality-native.sh "${backup_validation_common_git_dir%/.git}/.runtime/uv-cache"
 ```
 
 The first argument is the existing populated frozen offline cache. The runner sets
@@ -28,7 +29,7 @@ The script's redirects preserve separate install, quality, build and manifest
 outputs under `/private/tmp/30-maintenance-native-*` plus the JUnit path above.
 Copied final evidence is `30-maintenance-native.{log,xml}`,
 `30-maintenance-native-install.log`, `30-maintenance-native-build.log` and
-`30-maintenance-native-manifest.json`. 
+`30-maintenance-native-manifest.json`.
 
 ## Linux frozen package and compatibility image
 
@@ -50,7 +51,7 @@ This helper exports the locked requirements, downloads hash-verified wheels and
 builds with Docker `--network=none`, the pinned Python 3.14.7 base and an isolated
 wheel-only context. Downloads need the configured package source/cache; calling
 this command is distinct from the frozen offline package install. It is a
-compatibility image, not production native-driver/rootless qualification. 
+compatibility image, not production native-driver/rootless qualification.
 
 ## Linux final quality and components
 

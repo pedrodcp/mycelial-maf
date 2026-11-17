@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_worker_return_postgres.py::test_returned_worker_retains_pending_capacity_and_cannot_replay[work_environment0] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_returned_worker_retains_pending_capacity_and_cannot_replay[work_environment0] _
+tests/integration/test_recovery_worker_return_postgres.py:71: in test_returned_worker_retains_pending_capacity_and_cannot_replay
+    assert len(returns) == 1, (
+E   AssertionError: supervisor returned pending capacity without independently retained stop/return evidence
+E   assert 0 == 1
+E    +  where 0 = len([])
+-------------- generated xml file: /tmp/31-worker-return-red.xml ---------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_worker_return_postgres.py::test_returned_worker_retains_pending_capacity_and_cannot_replay[work_environment0] - AssertionError: supervisor returned pending capacity without independently retained stop/return evidence
+assert 0 == 1
+ +  where 0 = len([])
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================== 1 failed in 131.51s (0:02:11) =========================

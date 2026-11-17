@@ -95,6 +95,13 @@ class OriginStore:
 
     def describe(self, connection: Connection, artifact: UUID) -> RegisteredContent:
         """Resolve private bytes; a surviving control reference cannot authorise missing content."""
+        from mycelial.services.recovery_collection import require_collection_publication
+        from mycelial.services.recovery_derived_collection import require_derived_publication
+        from mycelial.services.recovery_file_collection import require_file_collection_publication
+
+        require_collection_publication(self.store, connection, artifact)
+        require_derived_publication(self.store, connection, artifact)
+        require_file_collection_publication(self.store, connection, artifact)
         row = (
             connection.execute(
                 text(
@@ -178,6 +185,18 @@ class OriginStore:
         content_class: ContentClass = "input",
     ) -> RegisteredContent:
         """Register owner-ingested original data, never a peer's portable origin assertion."""
+        if self.store.settings.recovery_journal_profile is not None:
+            from mycelial.services.recovery_collection import OriginalCollectionCapture
+
+            return OriginalCollectionCapture(self).register(
+                identity,
+                artifact,
+                data,
+                classification=classification,
+                delete_by=delete_by,
+                allow_minimal_control=allow_minimal_control,
+                content_class=content_class,
+            )
         return self._register_content(
             identity,
             artifact,
@@ -203,6 +222,19 @@ class OriginStore:
         """Preserve every registered source authority and its earlier deletion bound."""
         if not sources or len(sources) > 64 or len(set(sources)) != len(sources):
             raise ServiceFault("invalid_request", 400)
+        if self.store.settings.recovery_journal_profile is not None:
+            from mycelial.services.recovery_derived_collection import DerivedCollectionCapture
+
+            return DerivedCollectionCapture(self).register(
+                identity,
+                artifact,
+                data,
+                sources=sources,
+                classification=classification,
+                delete_by=delete_by,
+                allow_minimal_control=allow_minimal_control,
+                content_class=content_class,
+            )
         return self._register_content(
             identity,
             artifact,
@@ -231,8 +263,10 @@ class OriginStore:
         if type(data) is not bytes or len(data) > INLINE_CONTENT_BYTES:
             raise ServiceFault("payload_too_large", 413)
         if (
-            content_class not in {"input", "result", "knowledge"}
+            type(content_class) is not str
+            or content_class not in {"input", "result", "knowledge"}
             or type(allow_minimal_control) is not bool
+            or not isinstance(delete_by, datetime)
             or delete_by.tzinfo is None
             or datetime.now(UTC) >= delete_by
         ):
@@ -240,6 +274,10 @@ class OriginStore:
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._owner(connection, identity)
+                if task_source is None:
+                    from mycelial.services.recovery_collection import require_collection_profile
+
+                    require_collection_profile(self.store, connection)
                 policy, _ = self.policy.current(connection, "policy")
                 source_contents = [self.load(connection, source) for source in sources]
                 source_refs: list[dict[str, Any]] = []
@@ -321,6 +359,18 @@ class OriginStore:
                     text("SELECT metadata FROM payload.origin_contents WHERE artifact_id=:id"),
                     {"id": artifact},
                 ).scalar_one_or_none()
+                prior = (
+                    connection.execute(
+                        text("SELECT * FROM control.origin_contents WHERE artifact_id=:id"),
+                        {"id": artifact},
+                    )
+                    .mappings()
+                    .one_or_none()
+                )
+                if prior is not None and existing is None:
+                    # Minimal control survives payload removal. Its missing first
+                    # metadata can never justify a new collection clock.
+                    raise ServiceFault("content_expired", 410)
                 collected = (
                     existing["retention"]["collectedAt"]
                     if existing is not None
@@ -357,14 +407,6 @@ class OriginStore:
                 if len(encoded) > ORIGIN_METADATA_BYTES:
                     raise ServiceFault("payload_too_large", 413)
                 fingerprint = hashlib.sha256(encoded).hexdigest()
-                prior = (
-                    connection.execute(
-                        text("SELECT * FROM control.origin_contents WHERE artifact_id=:id"),
-                        {"id": artifact},
-                    )
-                    .mappings()
-                    .one_or_none()
-                )
                 if prior is not None:
                     if prior["content_sha256"] != digest or prior["metadata_sha256"] != fingerprint:
                         raise ServiceFault("conflict", 409)

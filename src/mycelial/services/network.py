@@ -206,6 +206,13 @@ class NetworkStore:
 
     def manage(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Apply revision-checked lifecycle changes without claiming remote stopping."""
+        try:
+            return self._manage(identity, content)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def _manage(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
+        """Coordinate source command capture while preserving the existing public result."""
         body = _body(content, "MembershipCommand")
         agent = UUID(body["agentId"])
         target = CommandTarget(
@@ -215,6 +222,11 @@ class NetworkStore:
             self.network,
             {"agentId": agent},
         )
+
+        from mycelial.services.recovery_membership import MembershipCapture
+
+        capture = MembershipCapture(self.store)
+        prepared = capture.prepare(identity, body)
 
         def current(connection: Connection) -> Any:
             row = (
@@ -237,6 +249,7 @@ class NetworkStore:
 
         def mutate(connection: Connection) -> dict[str, Any]:
             row = current(connection)
+            capture.validate(connection, prepared, identity, body)
             transitions = {
                 "requested": {"approved", "removed"},
                 "approved": {"suspended", "removed"},
@@ -300,10 +313,18 @@ class NetworkStore:
                 safety=body["state"] in {"suspended", "removed"},
                 history_seconds=self.store.settings.history_retention_seconds,
             )
+            if prepared is not None:
+                capture.record(connection, prepared)
             return record
 
         # Existing suspension/removal must retain access to the safety reserve.
         ledger = self.safety_ledger if body["state"] in {"suspended", "removed"} else self.ledger
+        result = ledger.execute(identity, target, content, lock_revision=revision, mutate=mutate)
+        if prepared is None:
+            return result
+        capture.publish_existing(identity, body)
+        # Reauthenticate and recheck private result retention after external I/O.
+        # The durable command row is retained; this only reads its exact replay.
         return ledger.execute(identity, target, content, lock_revision=revision, mutate=mutate)
 
     def members(self, identity: AuthenticatedIdentity, query: PageQuery) -> dict[str, Any]:
@@ -342,18 +363,24 @@ class NetworkStore:
     def status(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Bind a fresh, bounded status response to the exact query and permitted IDs."""
         body = _body(content, "MembershipQuery")
+        from mycelial.services.recovery_membership import require_membership_publication
+
         agents = [UUID(value) for value in body["agentIds"]]
         try:
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
                 registered = self._authorize(connection, identity, "network:membership:verify")
                 if registered.identity.kind == "agent":
+                    if registered.agent_id is None:
+                        raise ServiceFault("forbidden", 403)
                     state = connection.execute(
                         text("SELECT state FROM control.memberships WHERE agent_id=:agent"),
                         {"agent": registered.agent_id},
                     ).scalar_one_or_none()
                     if state != "approved" and agents != [registered.agent_id]:
                         raise ServiceFault("forbidden", 403)
+                    if state == "approved":
+                        require_membership_publication(self.store, connection, registered.agent_id)
                 rows = (
                     connection.execute(
                         text(
@@ -365,6 +392,9 @@ class NetworkStore:
                     .mappings()
                     .all()
                 )
+                for row in rows:
+                    if row["state"] == "approved":
+                        require_membership_publication(self.store, connection, row["agent_id"])
                 observed = {row["agent_id"]: row for row in rows}
                 members = [
                     {
@@ -411,6 +441,10 @@ class NetworkStore:
                     .mappings()
                     .all()
                 )
+                from mycelial.services.recovery_membership import require_membership_publication
+
+                for row in rows:
+                    require_membership_publication(self.store, connection, row["agent_id"])
                 return self._page(rows, query, identity, "directory", "entries")
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -548,6 +582,9 @@ class NetworkStore:
         )
         if row is None:
             raise ServiceFault("forbidden", 403)
+        from mycelial.services.recovery_membership import require_membership_publication
+
+        require_membership_publication(self.store, connection, agent)
         return dict(row)
 
     @staticmethod

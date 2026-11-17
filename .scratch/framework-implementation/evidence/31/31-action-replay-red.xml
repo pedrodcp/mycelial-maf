@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="121.456" timestamp="2026-11-17T13:50:00.883076+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_actions_postgres" name="test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects" time="119.838"><failure message="AssertionError: spent claim missing from recovery&#10;assert None == '73ea4eeb-5050-4f7a-bcf6-9ccdf1e402ee'">tests/integration/test_restore_actions_postgres.py:252: in test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects
+    assert actions[second]["claim_id"] == second, "spent claim missing from recovery"
+E   AssertionError: spent claim missing from recovery
+E   assert None == '73ea4eeb-5050-4f7a-bcf6-9ccdf1e402ee'</failure></testcase></testsuite></testsuites>

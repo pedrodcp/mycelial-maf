@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_retention_floor_postgres.py::test_original_floor_survives_later_policy_increase FAILED [100%]
+
+=================================== FAILURES ===================================
+______________ test_original_floor_survives_later_policy_increase ______________
+tests/integration/test_recovery_retention_floor_postgres.py:101: in test_original_floor_survives_later_policy_increase
+    shortened = reconfigure_as_operator(
+tools/recovery_floor_fixture.py:188: in reconfigure_as_operator
+    raise RuntimeError("retention_operator_fixture_call_failed")
+E   RuntimeError: retention_operator_fixture_call_failed
+------------- generated xml file: /tmp/31-retention-floor-red.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_retention_floor_postgres.py::test_original_floor_survives_later_policy_increase
+============================== 1 failed in 12.69s ==============================

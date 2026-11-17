@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_restore_files_postgres.py::test_confirmed_file_controls_survive_source_loss_without_restoring_bytes FAILED [100%]
+
+=================================== FAILURES ===================================
+___ test_confirmed_file_controls_survive_source_loss_without_restoring_bytes ___
+tests/integration/test_restore_files_postgres.py:189: in test_confirmed_file_controls_survive_source_loss_without_restoring_bytes
+    assert child.get("readable") is True, child
+E   AssertionError: {'error': 'journal_profile_required', 'status': 503}
+E   assert None is True
+E    +  where None = <built-in method get of dict object at 0xf719ebabe940>('readable')
+E    +    where <built-in method get of dict object at 0xf719ebabe940> = {'error': 'journal_profile_required', 'status': 503}.get
+----------- generated xml file: /tmp/31-file-replay-behavior-red.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_files_postgres.py::test_confirmed_file_controls_survive_source_loss_without_restoring_bytes - AssertionError: {'error': 'journal_profile_required', 'status': 503}
+assert None is True
+ +  where None = <built-in method get of dict object at 0xf719ebabe940>('readable')
+ +    where <built-in method get of dict object at 0xf719ebabe940> = {'error': 'journal_profile_required', 'status': 503}.get
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 31.33s ==============================

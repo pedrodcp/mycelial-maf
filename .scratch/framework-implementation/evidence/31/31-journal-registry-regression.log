@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_recovery_journal_custody.py::test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart PASSED
+tests/integration/test_recovery_journal_custody.py::test_full_custodian_preserves_reserved_terminal_capacity_across_restart PASSED
+tests/integration/test_recovery_journal_custody.py::test_current_anchor_rejects_valid_older_signed_segments_after_operator_rollback PASSED
+tests/integration/test_recovery_journal_custody.py::test_live_registry_revokes_exact_producer_without_losing_pending_obligations PASSED
+
+--------- generated xml file: /tmp/31-journal-registry-regression.xml ----------
+============================== 4 passed in 39.94s ==============================

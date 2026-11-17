@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 import psycopg
@@ -21,6 +22,32 @@ from mycelial.services.records import PrincipalRegistration
 from mycelial.services.settings import DatabaseSettings, ServiceFault, ServiceSettings
 from tools.human_fixture import HUMAN_AUDIENCE, HUMAN_CLIENT, HUMAN_SUBJECT, HumanIdentityFixture
 from tools.identity_fixture import available_port, pinned_image, write_private
+
+if TYPE_CHECKING:
+    from tools.recovery_journal_fixture import RecoveryJournalFixture
+    from tools.recovery_work_fixture import WorkAcceptanceFault
+    from tools.recovery_worker_checkpoint_fixture import WorkerCheckpointFault
+    from tools.recovery_worker_launch_fixture import WorkerLaunchFault
+    from tools.recovery_worker_session_fixture import WorkerSessionMode
+    from tools.recovery_worker_stop_fixture import WorkerStopFault
+
+_COPY_CAPTURE_CONFIG = """
+import os
+from pathlib import Path
+files = list(Path('/input').iterdir())
+if len(files) > 128 or any(not p.is_file() or p.is_symlink() for p in files):
+    raise ValueError('fixture_config_files_invalid')
+if sum(p.stat().st_size for p in files) > 16 * 1024 * 1024:
+    raise ValueError('fixture_config_size_exceeded')
+for source in files:
+    target = Path('/service', source.name)
+    with target.open('xb') as output:
+        output.write(source.read_bytes())
+    target.chmod(0o600)
+    os.chown(target, 10001, 10001)
+os.chmod('/service', 0o700)
+os.chown('/service', 10001, 10001)
+"""
 
 
 @dataclass
@@ -399,7 +426,19 @@ def write_config(path: Path, settings: ServiceSettings) -> None:
     write_private(path, "\n".join(lines) + "\n")
 
 
-def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str) -> str:
+def start_service(
+    fixture: ServiceFixture,
+    settings: ServiceSettings,
+    image: str,
+    *,
+    recovery_journal: RecoveryJournalFixture | None = None,
+    work_acceptance_fault: WorkAcceptanceFault | None = None,
+    worker_launch_fault: WorkerLaunchFault | None = None,
+    worker_session_task: UUID | None = None,
+    worker_session_mode: WorkerSessionMode = "normal",
+    worker_stop_fault: WorkerStopFault | None = None,
+    worker_checkpoint_fault: WorkerCheckpointFault | None = None,
+) -> str:
     """Launch one hardened service with only its own read-only secrets/configuration."""
     import json
     import os
@@ -490,6 +529,26 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
             connection[key] = f"/service/{name}"
         write_private(directory / "launcher.json", json.dumps(connection))
         data["launcher_connection"] = "/service/launcher.json"
+    journal_mounts: list[str] = []
+    service_uid = f"{os.getuid()}:{os.getgid()}"
+    service_mounts = ["--volume", f"{directory}:/service:ro"]
+    if recovery_journal is not None:
+        from tools.recovery_journal_fixture import PRODUCER_UID
+
+        if (recovery_journal.authority_kind, recovery_journal.authority_id) != (
+            settings.kind,
+            settings.instance_id,
+        ):
+            raise ValueError("fixture_journal_authority_mismatch")
+        data["recovery_journal_profile"] = "/producer/profile.json"
+        service_uid = f"{PRODUCER_UID}:{PRODUCER_UID}"
+        service_mounts = ["--mount", "type=volume,destination=/service,readonly"]
+        journal_mounts = [
+            "--volume",
+            f"{recovery_journal.volumes[2]}:/socket:ro",
+            "--volume",
+            f"{recovery_journal.volumes[3]}:/producer:ro",
+        ]
     configuration = ServiceSettings.model_validate(data)
     write_config(directory / "service.toml", configuration)
     name = f"mycelial-service-{uuid4().hex}"
@@ -503,15 +562,61 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
         # of separately bounded agent and worker containers. Keep room for each
         # process and staged content; the worker's own limits still apply.
         memory, cpus, scratch = "768m", "2", "64m"
+    entrypoint: list[str] = []
+    command = ["serve", "--config", "/service/service.toml"]
+    if work_acceptance_fault is not None:
+        if recovery_journal is None:
+            raise ValueError("acceptance_fixture_requires_registered_source")
+        from tools.recovery_work_fixture import acceptance_fault_command
+
+        entrypoint, command = acceptance_fault_command(work_acceptance_fault)
+    if worker_launch_fault is not None:
+        if recovery_journal is None or work_acceptance_fault is not None:
+            raise ValueError("worker_launch_fixture_requires_exclusive_registered_source")
+        from tools.recovery_worker_launch_fixture import launch_fault_command
+
+        entrypoint, command = launch_fault_command(worker_launch_fault)
+    if worker_session_task is not None:
+        if (
+            recovery_journal is None
+            or work_acceptance_fault is not None
+            or worker_launch_fault is not None
+        ):
+            raise ValueError("worker_session_driver_requires_exclusive_registered_source")
+        from tools.recovery_worker_session_fixture import session_driver_command
+
+        entrypoint, command = session_driver_command(worker_session_task, worker_session_mode)
+    if worker_stop_fault is not None:
+        if (
+            recovery_journal is None
+            or work_acceptance_fault is not None
+            or worker_launch_fault is not None
+            or worker_session_task is not None
+        ):
+            raise ValueError("worker_stop_fixture_requires_exclusive_registered_source")
+        from tools.recovery_worker_stop_fixture import stop_fault_command
+
+        entrypoint, command = stop_fault_command(worker_stop_fault)
+    if worker_checkpoint_fault is not None:
+        if (
+            recovery_journal is None
+            or work_acceptance_fault is not None
+            or worker_launch_fault is not None
+            or worker_session_task is not None
+            or worker_stop_fault is not None
+        ):
+            raise ValueError("worker_checkpoint_fixture_requires_exclusive_registered_source")
+        from tools.recovery_worker_checkpoint_fixture import checkpoint_fault_command
+
+        entrypoint, command = checkpoint_fault_command(worker_checkpoint_fault)
     fixture.docker(
-        "run",
-        "--detach",
+        *(["run", "--detach"] if recovery_journal is None else ["create"]),
         "--name",
         name,
         "--network",
         "host",
         "--user",
-        f"{os.getuid()}:{os.getgid()}",
+        service_uid,
         "--read-only",
         "--cap-drop",
         "ALL",
@@ -533,14 +638,58 @@ def start_service(fixture: ServiceFixture, settings: ServiceSettings, image: str
         "max-size=1m",
         "--log-opt",
         "max-file=3",
-        "--volume",
-        f"{directory}:/service:ro",
+        *service_mounts,
+        *journal_mounts,
+        *entrypoint,
         image,
-        "serve",
-        "--config",
-        "/service/service.toml",
+        *command,
     )
-    wait_for_service_ready(fixture, settings, name)
+    if recovery_journal is not None:
+        # Provision only this service's private configuration for its registered
+        # UID. Setup never mounts custody or producer keys. DAC_OVERRIDE reads
+        # the fixture owner's mode-0600 files through a read-only bind mount.
+        mounts = json.loads(fixture.docker("inspect", "--format", "{{json .Mounts}}", name))
+        volume = next(mount["Name"] for mount in mounts if mount["Destination"] == "/service")
+        fixture.docker(
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--read-only",
+            "--user",
+            "0:0",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "CHOWN",
+            "--cap-add",
+            "DAC_OVERRIDE",
+            "--security-opt",
+            "no-new-privileges",
+            "--memory",
+            "128m",
+            "--cpus",
+            "1",
+            "--pids-limit",
+            "32",
+            "--volume",
+            f"{directory}:/input:ro",
+            "--volume",
+            f"{volume}:/service",
+            "--entrypoint",
+            "python",
+            image,
+            "-I",
+            "-c",
+            _COPY_CAPTURE_CONFIG,
+        )
+        fixture.docker("start", name)
+    if worker_session_task is not None:
+        from tools.recovery_worker_session_fixture import wait_session_driver
+
+        wait_session_driver(fixture, name, ready=True)
+    else:
+        wait_for_service_ready(fixture, settings, name)
     return name
 
 

@@ -1,0 +1,16 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine SQL_DIAGNOSTIC {'state': '42501', 'table': None, 'column': None, 'constraint': None, 'message': 'permission denied for table control_records'}
+SQL_DIAGNOSTIC {'state': '42P01', 'table': None, 'column': None, 'constraint': None, 'message': 'relation "payload.broker_actions" does not exist'}
+PASSED
+tests/integration/test_quarantine_restore_postgres.py::test_wrong_signed_plaintext_digest_cannot_commit_quarantine PASSED
+tests/integration/test_quarantine_restore_postgres.py::test_lost_restore_reply_is_recovered_by_reader_only_status PASSED
+
+----------- generated xml file: /tmp/31-v34-quarantine-complete.xml ------------
+========================= 3 passed in 60.40s (0:01:00) =========================

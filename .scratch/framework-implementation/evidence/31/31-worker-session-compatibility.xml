@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="103.698" timestamp="2026-11-16T15:33:41.167861+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_workers_postgres" name="test_session_replacement_and_duplicate_launch_are_fenced[60]" time="102.231"><failure message="mycelial.services.settings.ServiceFault: temporarily_unavailable">tests/integration/test_workers_postgres.py:325: in test_session_replacement_and_duplicate_launch_are_fenced
+    input_message, input_permission = input_with_disclosure(e, e.client.task(task_id))
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_work_postgres.py:991: in input_with_disclosure
+    receipt = e.preflight.offer(
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_client.py:134: in offer
+    record = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</failure></testcase></testsuite></testsuites>

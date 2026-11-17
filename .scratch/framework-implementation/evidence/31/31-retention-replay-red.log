@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections _
+tests/integration/test_recovery_baseline_postgres.py:262: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    assert datetime.fromisoformat(effective_ledger[0]["delete_by"]) == expected_expiry
+E   AssertionError: assert datetime.datetime(2026, 11, 17, 11, 44, 3, 832643, tzinfo=datetime.timezone.utc) == datetime.datetime(2026, 11, 17, 10, 44, 6, 887621, tzinfo=datetime.timezone.utc)
+E    +  where datetime.datetime(2026, 11, 17, 11, 44, 3, 832643, tzinfo=datetime.timezone.utc) = <built-in method fromisoformat of type object at 0xaddfc046a7f8>('2026-11-17T11:44:03.832643Z')
+E    +    where <built-in method fromisoformat of type object at 0xaddfc046a7f8> = datetime.fromisoformat
+------------- generated xml file: /tmp/31-retention-replay-red.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections - AssertionError: assert datetime.datetime(2026, 11, 17, 11, 44, 3, 832643, tzinfo=datetime.timezone.utc) == datetime.datetime(2026, 11, 17, 10, 44, 6, 887621, tzinfo=datetime.timezone.utc)
+ +  where datetime.datetime(2026, 11, 17, 11, 44, 3, 832643, tzinfo=datetime.timezone.utc) = <built-in method fromisoformat of type object at 0xaddfc046a7f8>('2026-11-17T11:44:03.832643Z')
+ +    where <built-in method fromisoformat of type object at 0xaddfc046a7f8> = datetime.fromisoformat
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 38.79s ==============================

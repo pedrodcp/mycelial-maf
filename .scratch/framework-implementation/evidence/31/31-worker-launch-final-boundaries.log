@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items / 2 deselected / 3 selected
+
+tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_before_terminal-work_environment1] PASSED [ 33%]
+tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2] PASSED [ 66%]
+tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[after_terminal-work_environment3] PASSED [100%]
+
+-------- generated xml file: /tmp/31-worker-launch-final-boundaries.xml --------
+================= 3 passed, 2 deselected in 434.04s (0:07:14) ==================

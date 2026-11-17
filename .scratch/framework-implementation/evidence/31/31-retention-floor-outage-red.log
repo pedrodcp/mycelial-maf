@@ -1,0 +1,20 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items / 1 deselected / 1 selected
+
+tests/integration/test_recovery_retention_floor_postgres.py::test_unpublished_floor_still_expires_and_cleans_with_older_runtime_profile FAILED [100%]
+
+=================================== FAILURES ===================================
+__ test_unpublished_floor_still_expires_and_cleans_with_older_runtime_profile __
+tests/integration/test_recovery_retention_floor_postgres.py:314: in test_unpublished_floor_still_expires_and_cleans_with_older_runtime_profile
+    assert remaining == 0, f"expired payload survived public poll: {polled}"
+E   AssertionError: expired payload survived public poll: {'generatedAt': '2026-11-13T11:59:53.706378Z', 'state': 'policy_sync_required', 'truncated': False, 'items': [{'kind': 'registered_content', 'recordKey': '7e8849ff-e50a-4fb2-b851-eed5258f8e86', 'deleteBy': '2026-11-13T11:59:48.441530Z', 'sourceKnown': True, 'removalBlocked': True}], 'agentId': '37622512-2eb6-408f-b068-7c929abedc88'}
+E   assert 1 == 0
+---------- generated xml file: /tmp/31-retention-floor-outage-red.xml ----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_retention_floor_postgres.py::test_unpublished_floor_still_expires_and_cleans_with_older_runtime_profile
+======================= 1 failed, 1 deselected in 18.29s =======================

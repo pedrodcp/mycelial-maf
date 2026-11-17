@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="104.501" timestamp="2026-11-16T17:32:41.478470+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_return_postgres" name="test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0]" time="103.027"><failure message="AssertionError: assert 'declined' == 'accepted'&#10;  &#10;  - accepted&#10;  + declined">tests/integration/test_recovery_worker_return_postgres.py:78: in test_returned_worker_retains_pending_capacity_and_cannot_replay
+    settings, task_id = prepared_session_driver(
+tests/integration/test_recovery_worker_session_postgres.py:74: in prepared_session_driver
+    assert decision["decision"] == "accepted"
+E   AssertionError: assert 'declined' == 'accepted'
+E
+E     - accepted
+E     + declined</failure></testcase></testsuite></testsuites>

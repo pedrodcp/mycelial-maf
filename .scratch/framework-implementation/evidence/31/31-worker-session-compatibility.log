@@ -1,0 +1,27 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_workers_postgres.py::test_session_replacement_and_duplicate_launch_are_fenced[60] FAILED [ 33%]
+
+=================================== FAILURES ===================================
+_________ test_session_replacement_and_duplicate_launch_are_fenced[60] _________
+tests/integration/test_workers_postgres.py:325: in test_session_replacement_and_duplicate_launch_are_fenced
+    input_message, input_permission = input_with_disclosure(e, e.client.task(task_id))
+                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_work_postgres.py:991: in input_with_disclosure
+    receipt = e.preflight.offer(
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_client.py:134: in offer
+    record = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable
+--------- generated xml file: /tmp/31-worker-session-compatibility.xml ---------
+=========================== short test summary info ============================
+FAILED tests/integration/test_workers_postgres.py::test_session_replacement_and_duplicate_launch_are_fenced[60] - mycelial.services.settings.ServiceFault: temporarily_unavailable
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================== 1 failed in 103.69s (0:01:43) =========================

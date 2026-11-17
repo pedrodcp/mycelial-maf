@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="279.753" timestamp="2026-11-16T13:51:35.395589+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_approved_acceptance_postgres" name="test_owner_approval_consumption_and_task_acceptance_share_independent_custody[work_environment0]" time="103.154" /><testcase classname="tests.integration.test_recovery_approved_acceptance_postgres" name="test_grant_revocation_or_source_exit_preserves_exact_single_consumption[pause_after_intent-work_environment0]" time="91.585" /><testcase classname="tests.integration.test_recovery_approved_acceptance_postgres" name="test_grant_revocation_or_source_exit_preserves_exact_single_consumption[before_terminal-work_environment1]" time="83.921"><failure message="mycelial.services.settings.ServiceFault: invalid_request">tests/integration/test_recovery_approved_acceptance_postgres.py:186: in test_grant_revocation_or_source_exit_preserves_exact_single_consumption
+    message, request, granted = granted_request(
+tests/integration/test_recovery_approved_acceptance_postgres.py:79: in granted_request
+    e.approvals.change(
+.venv/lib/python3.14/site-packages/mycelial/services/approval_client.py:92: in change
+    validate_record("ApprovalCommand", body)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase></testsuite></testsuites>

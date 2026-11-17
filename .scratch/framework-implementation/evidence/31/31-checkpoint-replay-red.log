@@ -1,0 +1,32 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items / 1 deselected / 1 selected
+
+tests/integration/test_restore_checkpoints_postgres.py::test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation] _
+tests/integration/test_restore_checkpoints_postgres.py:140: in test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state
+    settings, task = prepared_session_driver(
+tests/integration/test_recovery_worker_session_postgres.py:68: in prepared_session_driver
+    message, permission = request_with_disclosure(
+tests/integration/test_work_postgres.py:892: in request_with_disclosure
+    unit = e.units.allocate(allocation_binding(message))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:70: in allocate
+    return self._request(binding, None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:49: in _request
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden
+------------ generated xml file: /tmp/31-checkpoint-replay-red.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_checkpoints_postgres.py::test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation] - mycelial.services.settings.ServiceFault: forbidden
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+================== 1 failed, 1 deselected in 95.72s (0:01:35) ==================

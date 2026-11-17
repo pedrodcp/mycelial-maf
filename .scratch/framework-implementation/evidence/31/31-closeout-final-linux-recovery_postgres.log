@@ -1,0 +1,284 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_recovery_postgres.py::test_checkpoint_continues_same_attempt_only_after_trusted_stop[60] PASSED [ 16%]
+tests/integration/test_recovery_postgres.py::test_restart_reconciles_original_job_and_rejects_corrupt_or_missing_checkpoint[60] PASSED [ 33%]
+tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment0] FAILED [ 50%]
+tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1] FAILED [ 66%]
+tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1] ERROR [ 66%]
+tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2] ERROR [ 83%]
+tests/integration/test_recovery_postgres.py::test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60] ERROR [100%]
+
+==================================== ERRORS ====================================
+_ ERROR at teardown of test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1] _
+  + Exception Group Traceback (most recent call last):
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 361, in from_call
+  |     result: TResult | None = func()
+  |                              ~~~~^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 250, in <lambda>
+  |     lambda: runtest_hook(item=item, **kwds),
+  |             ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_caller.py", line 197, in __call__
+  |     return self._hookexec(
+  |            ~~~~~~~~~~~~~~^
+  |         self.name, self._hookimpls.copy(), call_kwargs, firstresult
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |     )
+  |     ^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/pluggy/_manager.py", line 183, in _hookexec
+  |     return self._inner_hookexec(hook_name, methods, kwargs, firstresult)
+  |            ~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/logging.py", line 886, in pytest_runtest_teardown
+  |     yield
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/capture.py", line 911, in pytest_runtest_teardown
+  |     return (yield)
+  |             ^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 199, in pytest_runtest_teardown
+  |     item.session._setupstate.teardown_exact(nextitem)
+  |     ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^
+  |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/_pytest/runner.py", line 579, in teardown_exact
+  |     raise exceptions[0]
+  | ExceptionGroup: errors while tearing down <Function test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1]> (2 sub-exceptions)
+  +-+---------------- 1 ----------------
+    | Traceback (most recent call last):
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/tests/integration/test_goals_postgres.py", line 248, in allocation_case
+    |     current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
+    |     raise ServiceFault("storage_unavailable") from None
+    | mycelial.services.settings.ServiceFault: storage_unavailable
+    +---------------- 2 ----------------
+    | Traceback (most recent call last):
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/tests/integration/test_work_postgres.py", line 813, in work_environment
+    |     current = goals.read(original_owner, UUID(long_goal["goalRef"]["goalId"]))
+    |   File "/home/pepinhei.guest/mycelial-qualification/src/retention/.venv/lib/python3.14/site-packages/mycelial/services/goals.py", line 380, in read
+    |     raise ServiceFault("storage_unavailable") from None
+    | mycelial.services.settings.ServiceFault: storage_unavailable
+    +------------------------------------
+_ ERROR at setup of test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2] _
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1387: in _checkout
+    raise exc.InvalidatePoolError()
+E   sqlalchemy.exc.InvalidatePoolError: ()
+
+During handling of the above exception, another exception occurred:
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:154: in __init__
+    self._dbapi_connection = engine.raw_connection()
+                             ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3303: in raw_connection
+    return self.pool.connect()
+           ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:445: in connect
+    return _ConnectionFairy._checkout(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1421: in _checkout
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1418: in _checkout
+    fairy._connection_record.get_connection()
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:864: in get_connection
+    self.__connect()
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:928: in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:645: in connect
+    return dialect.connect(*cargs_tup, **cparams)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:869: in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/connection.py:126: in connect
+    raise last_ex.with_traceback(None)
+E   psycopg.OperationalError: connection failed: connection to server at "127.0.0.1", port 50333 failed: FATAL:  the database system is in recovery mode
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_goals_postgres.py:168: in allocation_case
+    with e.operator.begin() as connection:
+         ^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3243: in begin
+    with self.connect() as conn:
+         ^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3279: in connect
+    return self._connection_cls(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:156: in __init__
+    Connection._handle_dbapi_exception_noconnection(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2436: in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:154: in __init__
+    self._dbapi_connection = engine.raw_connection()
+                             ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3303: in raw_connection
+    return self.pool.connect()
+           ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:445: in connect
+    return _ConnectionFairy._checkout(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1421: in _checkout
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1418: in _checkout
+    fairy._connection_record.get_connection()
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:864: in get_connection
+    self.__connect()
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:928: in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:645: in connect
+    return dialect.connect(*cargs_tup, **cparams)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:869: in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/connection.py:126: in connect
+    raise last_ex.with_traceback(None)
+E   sqlalchemy.exc.OperationalError: (psycopg.OperationalError) connection failed: connection to server at "127.0.0.1", port 50333 failed: FATAL:  the database system is in recovery mode
+E   (Background on this error at: https://sqlalche.me/e/21/e3q8)
+_ ERROR at setup of test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60] _
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:154: in __init__
+    self._dbapi_connection = engine.raw_connection()
+                             ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3303: in raw_connection
+    return self.pool.connect()
+           ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:445: in connect
+    return _ConnectionFairy._checkout(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1340: in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:718: in checkout
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:716: in checkout
+    dbapi_connection = rec.get_connection()
+                       ^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:864: in get_connection
+    self.__connect()
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:928: in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:645: in connect
+    return dialect.connect(*cargs_tup, **cparams)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:869: in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/connection.py:126: in connect
+    raise last_ex.with_traceback(None)
+E   psycopg.OperationalError: connection failed: connection to server at "127.0.0.1", port 50333 failed: FATAL:  the database system is in recovery mode
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_goals_postgres.py:168: in allocation_case
+    with e.operator.begin() as connection:
+         ^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3243: in begin
+    with self.connect() as conn:
+         ^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3279: in connect
+    return self._connection_cls(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:156: in __init__
+    Connection._handle_dbapi_exception_noconnection(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2436: in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:154: in __init__
+    self._dbapi_connection = engine.raw_connection()
+                             ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:3303: in raw_connection
+    return self.pool.connect()
+           ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:445: in connect
+    return _ConnectionFairy._checkout(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:1340: in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:718: in checkout
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:716: in checkout
+    dbapi_connection = rec.get_connection()
+                       ^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:864: in get_connection
+    self.__connect()
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:932: in __connect
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv/lib/python3.14/site-packages/sqlalchemy/pool/base.py:928: in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/create.py:645: in connect
+    return dialect.connect(*cargs_tup, **cparams)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/default.py:869: in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/connection.py:126: in connect
+    raise last_ex.with_traceback(None)
+E   sqlalchemy.exc.OperationalError: (psycopg.OperationalError) connection failed: connection to server at "127.0.0.1", port 50333 failed: FATAL:  the database system is in recovery mode
+E   (Background on this error at: https://sqlalche.me/e/21/e3q8)
+=================================== FAILURES ===================================
+_ test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment0] _
+tests/integration/test_recovery_postgres.py:312: in test_retry_preserves_operation_usage_across_request_ids_and_restart
+    assert result["state"] == "accepted", result
+E   AssertionError: {'state': 'uncertain', 'acceptBy': '2026-11-17T16:49:33.920788Z', 'completeBy': '2026-11-17T16:52:13.920788Z', 'inputDueBy': '2026-11-17T16:50:43.920788Z', 'attemptsUsed': 1, 'requestCount': 1, 'candidateCount': 1}
+E   assert 'uncertain' == 'accepted'
+E
+E     - accepted
+E     + uncertain
+_ test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1] _
+tests/integration/test_recovery_postgres.py:310: in test_retry_preserves_operation_usage_across_request_ids_and_restart
+    result = requester.advance(opaque)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/requester.py:1079: in advance
+    raise ServiceFault("storage_unavailable") from None
+E   mycelial.services.settings.ServiceFault: storage_unavailable
+---- generated xml file: /tmp/31-closeout-final-linux-recovery_postgres.xml ----
+=========================== short test summary info ============================
+ERROR tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1] - ExceptionGroup: errors while tearing down <Function test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1]> (2 sub-exceptions)
+ERROR tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2] - sqlalchemy.exc.OperationalError: (psycopg.OperationalError) connection failed: connection to server at "127.0.0.1", port 50333 failed: FATAL:  the database system is in recovery mode
+(Background on this error at: https://sqlalche.me/e/21/e3q8)
+ERROR tests/integration/test_recovery_postgres.py::test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60] - sqlalchemy.exc.OperationalError: (psycopg.OperationalError) connection failed: connection to server at "127.0.0.1", port 50333 failed: FATAL:  the database system is in recovery mode
+(Background on this error at: https://sqlalche.me/e/21/e3q8)
+FAILED tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment0] - AssertionError: {'state': 'uncertain', 'acceptBy': '2026-11-17T16:49:33.920788Z', 'completeBy': '2026-11-17T16:52:13.920788Z', 'inputDueBy': '2026-11-17T16:50:43.920788Z', 'attemptsUsed': 1, 'requestCount': 1, 'candidateCount': 1}
+assert 'uncertain' == 'accepted'
+
+  - accepted
+  + uncertain
+FAILED tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1] - mycelial.services.settings.ServiceFault: storage_unavailable
+============== 2 failed, 2 passed, 3 errors in 406.15s (0:06:46) ===============

@@ -1,0 +1,815 @@
+{
+  "configuration": {
+    "modules": [
+      "tests/integration/test_quarantine_restore_postgres.py",
+      "tests/integration/test_restore_accounting_postgres.py",
+      "tests/integration/test_restore_checkpoints_postgres.py",
+      "tests/integration/test_restore_actions_postgres.py",
+      "tests/integration/test_restore_denials_postgres.py",
+      "tests/integration/test_restore_disk_loss.py",
+      "tests/integration/test_restore_files_postgres.py",
+      "tests/integration/test_restore_membership_postgres.py",
+      "tests/integration/test_restore_workers_postgres.py",
+      "tests/integration/test_recovery_worker_checkpoint_postgres.py",
+      "tests/integration/test_recovery_worker_reconcile_postgres.py",
+      "tests/integration/test_recovery_worker_return_postgres.py",
+      "tests/integration/test_recovery_capture_postgres.py",
+      "tests/integration/test_recovery_postgres.py",
+      "tests/integration/test_recovery_provider_acceptance_postgres.py",
+      "tests/integration/test_recovery_worker_session_postgres.py",
+      "tests/integration/test_recovery_accounting_postgres.py",
+      "tests/integration/test_recovery_membership_postgres.py",
+      "tests/integration/test_recovery_worker_launch_postgres.py",
+      "tests/integration/test_recovery_action_outcome_postgres.py",
+      "tests/integration/test_recovery_action_postgres.py",
+      "tests/integration/test_recovery_approved_acceptance_postgres.py",
+      "tests/integration/test_recovery_approved_action_postgres.py",
+      "tests/integration/test_recovery_file_collection_postgres.py",
+      "tests/integration/test_recovery_file_removal_postgres.py",
+      "tests/integration/test_recovery_journal_custody.py",
+      "tests/integration/test_recovery_worker_stop_postgres.py",
+      "tests/integration/test_recovery_accounting_receipts_postgres.py",
+      "tests/integration/test_recovery_collection_postgres.py",
+      "tests/integration/test_recovery_deletion_postgres.py",
+      "tests/integration/test_recovery_accepted_reconciliation_postgres.py",
+      "tests/integration/test_recovery_action_receipts_postgres.py",
+      "tests/integration/test_recovery_journal_deadline.py",
+      "tests/integration/test_recovery_retention_floor_postgres.py",
+      "tests/integration/test_recovery_allocation_observation_postgres.py",
+      "tests/integration/test_recovery_allocation_reconciliation_postgres.py",
+      "tests/integration/test_recovery_baseline_postgres.py",
+      "tests/integration/test_recovery_derived_collection_postgres.py",
+      "tests/integration/test_recovery_journal_records.py",
+      "tests/integration/test_recovery_revocation_postgres.py"
+    ],
+    "collectedCases": 130,
+    "workers": 2,
+    "environment": {
+      "MYCELIAL_RECOVERY_ACCEPTED_RECONCILIATION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_ACCOUNTING_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_ACCOUNTING_RECEIPTS_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_ACCOUNTING_REPLAY_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_ACTION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_ACTION_OUTCOME_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_ACTION_RECEIPTS_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_ACTION_REPLAY_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_APPROVED_ACCEPTANCE_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_APPROVED_ACTION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_BASELINE_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_CAPTURE_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_CHECKPOINT_REPLAY_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_COLLECTION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_DELETION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_DERIVED_COLLECTION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_FILE_COLLECTION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_FILE_REMOVAL_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_FILE_REPLAY_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_JOURNAL_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_MEMBERSHIP_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_MEMBERSHIP_REPLAY_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_PROVIDER_ACCEPTANCE_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_RECONCILIATION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_RETENTION_FLOOR_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_REVOCATION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_WORKER_REPLAY_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_WORKER_RETURN_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_WORKER_SESSION_INTEGRATION": "1",
+      "MYCELIAL_RECOVERY_WORKER_STOP_INTEGRATION": "1",
+      "MYCELIAL_RESTORE_DENIALS_INTEGRATION": "1",
+      "MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION": "1",
+      "MYCELIAL_RESTORE_INTEGRATION": "1",
+      "MYCELIAL_AGE_BINARY": "/tmp/mycelial-age-1.3.2",
+      "MYCELIAL_SERVICE_IMAGE": "sha256:f81a4f2f8c0eb3cccb640cfbfa0d7979f67f85d093b184e782ba40a7b0cca517",
+      "MYCELIAL_RECOVERY_LEGACY_ALLOCATION_IMAGE": "mycelial-allocation-legacy-36dc19d:local",
+      "MYCELIAL_RECOVERY_LEGACY_CLAIM_IMAGE": "mycelial-claim-legacy-5a64abf:local",
+      "MYCELIAL_RECOVERY_PRE_RECEIPT_IMAGE": "mycelial-receipt-baseline-b9ac054:local"
+    }
+  },
+  "results": [
+    {
+      "module": "tests/integration/test_restore_disk_loss.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_restore_disk_loss.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-restore_disk_loss.xml",
+        "-s"
+      ],
+      "startedAt": "2026-11-17T16:02:45.394468+00:00",
+      "seconds": 26.041,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-restore_disk_loss.log",
+      "junit": "/tmp/31-closeout-final-linux-restore_disk_loss.xml"
+    },
+    {
+      "module": "tests/integration/test_quarantine_restore_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_quarantine_restore_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-quarantine_restore_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:03:11.339944+00:00",
+      "seconds": 108.97,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-quarantine_restore_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-quarantine_restore_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_restore_checkpoints_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_restore_checkpoints_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-restore_checkpoints_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:05:00.212166+00:00",
+      "seconds": 424.013,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-restore_checkpoints_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-restore_checkpoints_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_restore_accounting_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_restore_accounting_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-restore_accounting_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:03:11.340431+00:00",
+      "seconds": 550.134,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-restore_accounting_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-restore_accounting_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_restore_denials_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_restore_denials_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-restore_denials_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:12:20.762192+00:00",
+      "seconds": 107.009,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-restore_denials_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-restore_denials_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_restore_files_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_restore_files_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-restore_files_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:14:07.561827+00:00",
+      "seconds": 62.42,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-restore_files_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-restore_files_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_restore_actions_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_restore_actions_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-restore_actions_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:12:03.613968+00:00",
+      "seconds": 219.92,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-restore_actions_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-restore_actions_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_restore_membership_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_restore_membership_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-restore_membership_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:15:09.882388+00:00",
+      "seconds": 70.539,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-restore_membership_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-restore_membership_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_restore_workers_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_restore_workers_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-restore_workers_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:15:43.222931+00:00",
+      "seconds": 198.494,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-restore_workers_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-restore_workers_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_checkpoint_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_checkpoint_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_worker_checkpoint_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:16:20.321634+00:00",
+      "seconds": 1495.794,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-final-linux-recovery_worker_checkpoint_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_worker_checkpoint_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_reconcile_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_reconcile_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_worker_reconcile_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:19:01.310822+00:00",
+      "seconds": 1338.45,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-final-linux-recovery_worker_reconcile_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_worker_reconcile_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_capture_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_capture_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_capture_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:41:18.541645+00:00",
+      "seconds": 176.903,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-final-linux-recovery_capture_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_capture_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:44:15.448054+00:00",
+      "seconds": 407.504,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-final-linux-recovery_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_return_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_return_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_worker_return_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:41:14.596222+00:00",
+      "seconds": 1403.227,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-final-linux-recovery_worker_return_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_worker_return_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_provider_acceptance_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_provider_acceptance_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_provider_acceptance_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T16:51:02.854621+00:00",
+      "seconds": 1086.59,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_provider_acceptance_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_provider_acceptance_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_accounting_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_accounting_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_accounting_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:09:09.346738+00:00",
+      "seconds": 621.159,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_accounting_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_accounting_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_session_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_session_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_worker_session_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:04:37.742192+00:00",
+      "seconds": 1076.392,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-final-linux-recovery_worker_session_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_worker_session_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_membership_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_membership_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_membership_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:19:30.201358+00:00",
+      "seconds": 208.063,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-final-linux-recovery_membership_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_membership_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_action_outcome_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_action_outcome_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_action_outcome_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:22:58.162066+00:00",
+      "seconds": 512.253,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_action_outcome_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_action_outcome_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_launch_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_launch_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_worker_launch_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:22:33.619695+00:00",
+      "seconds": 879.149,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-final-linux-recovery_worker_launch_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_worker_launch_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_action_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_action_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_action_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:31:30.207750+00:00",
+      "seconds": 466.513,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_action_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_action_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_approved_action_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_approved_action_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_approved_action_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:39:16.522474+00:00",
+      "seconds": 508.464,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_approved_action_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_approved_action_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_approved_acceptance_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_approved_acceptance_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_approved_acceptance_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:37:12.459098+00:00",
+      "seconds": 655.794,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_approved_acceptance_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_approved_acceptance_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_file_collection_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_file_collection_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_file_collection_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:47:44.683139+00:00",
+      "seconds": 159.376,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_file_collection_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_file_collection_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_file_removal_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_file_removal_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_file_removal_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:48:07.850087+00:00",
+      "seconds": 186.173,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_file_removal_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_file_removal_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_journal_custody.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_journal_custody.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_journal_custody.xml"
+      ],
+      "startedAt": "2026-11-17T17:50:23.960214+00:00",
+      "seconds": 127.785,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_journal_custody.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_journal_custody.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_accounting_receipts_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_accounting_receipts_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_accounting_receipts_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:52:31.747149+00:00",
+      "seconds": 350.222,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_accounting_receipts_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_accounting_receipts_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_collection_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_collection_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_collection_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:58:21.972683+00:00",
+      "seconds": 92.073,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_collection_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_collection_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_deletion_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_deletion_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_deletion_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:59:54.046952+00:00",
+      "seconds": 109.701,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_deletion_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_deletion_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_stop_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_stop_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_worker_stop_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T17:51:13.924003+00:00",
+      "seconds": 697.597,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_worker_stop_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_worker_stop_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_action_receipts_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_action_receipts_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_action_receipts_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:02:51.522854+00:00",
+      "seconds": 215.921,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_action_receipts_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_action_receipts_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_journal_deadline.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_journal_deadline.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_journal_deadline.xml"
+      ],
+      "startedAt": "2026-11-17T18:06:27.450204+00:00",
+      "seconds": 27.295,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_journal_deadline.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_journal_deadline.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_retention_floor_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_retention_floor_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_retention_floor_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:06:54.747293+00:00",
+      "seconds": 56.256,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_retention_floor_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_retention_floor_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_accepted_reconciliation_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_accepted_reconciliation_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_accepted_reconciliation_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:01:43.751239+00:00",
+      "seconds": 382.76,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_accepted_reconciliation_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_accepted_reconciliation_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_allocation_observation_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_allocation_observation_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_allocation_observation_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:07:51.005136+00:00",
+      "seconds": 148.319,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_allocation_observation_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_allocation_observation_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_allocation_reconciliation_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_allocation_reconciliation_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_allocation_reconciliation_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:08:06.512738+00:00",
+      "seconds": 171.31,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_allocation_reconciliation_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_allocation_reconciliation_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_derived_collection_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_derived_collection_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_derived_collection_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:10:57.823846+00:00",
+      "seconds": 34.835,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_derived_collection_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_derived_collection_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_journal_records.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_journal_records.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_journal_records.xml"
+      ],
+      "startedAt": "2026-11-17T18:11:32.660155+00:00",
+      "seconds": 20.175,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_journal_records.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_journal_records.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_baseline_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_baseline_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_baseline_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:10:19.326477+00:00",
+      "seconds": 115.403,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_baseline_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_baseline_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_revocation_postgres.py",
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_revocation_postgres.py",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-final-linux-recovery_revocation_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:11:52.836500+00:00",
+      "seconds": 49.679,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-final-linux-recovery_revocation_postgres.log",
+      "junit": "/tmp/31-closeout-final-linux-recovery_revocation_postgres.xml"
+    }
+  ]
+}

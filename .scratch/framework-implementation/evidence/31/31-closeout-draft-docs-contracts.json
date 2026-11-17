@@ -1,0 +1,9 @@
+{
+  "argv": [
+    ".venv/bin/python",
+    "docs/contracts/v1/verify_spec.py"
+  ],
+  "seconds": 6.061,
+  "exitCode": 0,
+  "reason": "Draft PR links and retained-capture criterion wording clarified after read-only review."
+}

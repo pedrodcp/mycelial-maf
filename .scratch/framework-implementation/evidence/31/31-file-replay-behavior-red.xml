@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="31.321" timestamp="2026-11-17T13:30:39.679039+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_files_postgres" name="test_confirmed_file_controls_survive_source_loss_without_restoring_bytes" time="29.927"><failure message="AssertionError: {'error': 'journal_profile_required', 'status': 503}&#10;assert None is True&#10; +  where None = &lt;built-in method get of dict object at 0xf719ebabe940&gt;('readable')&#10; +    where &lt;built-in method get of dict object at 0xf719ebabe940&gt; = {'error': 'journal_profile_required', 'status': 503}.get">tests/integration/test_restore_files_postgres.py:189: in test_confirmed_file_controls_survive_source_loss_without_restoring_bytes
+    assert child.get("readable") is True, child
+E   AssertionError: {'error': 'journal_profile_required', 'status': 503}
+E   assert None is True
+E    +  where None = &lt;built-in method get of dict object at 0xf719ebabe940&gt;('readable')
+E    +    where &lt;built-in method get of dict object at 0xf719ebabe940&gt; = {'error': 'journal_profile_required', 'status': 503}.get</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,22 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_recovery_journal_deadline.py::test_fragmented_request_has_one_total_deadline_and_reader_can_continue[header] FAILED [ 50%]
+
+=================================== FAILURES ===================================
+_ test_fragmented_request_has_one_total_deadline_and_reader_can_continue[header] _
+tests/integration/test_recovery_journal_deadline.py:32: in test_fragmented_request_has_one_total_deadline_and_reader_can_continue
+    assert result["released"] is True, "slow frame exceeded custody's total request budget"
+E   AssertionError: slow frame exceeded custody's total request budget
+E   assert False is True
+------------ generated xml file: /tmp/31-closeout-deadline-red.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_journal_deadline.py::test_fragmented_request_has_one_total_deadline_and_reader_can_continue[header] - AssertionError: slow frame exceeded custody's total request budget
+assert False is True
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 10.34s ==============================

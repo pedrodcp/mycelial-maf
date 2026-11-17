@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="127.260" timestamp="2026-11-16T18:01:26.615890+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_return_postgres" name="test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold[work_environment0]" time="126.091"><failure message="RuntimeError: recovery_journal_fixture_command_failed">tests/integration/test_recovery_worker_return_postgres.py:247: in test_return_publication_outage_blocks_acknowledgement_and_retries_original_hold
+    journal.restart_custodian()
+tools/recovery_journal_fixture.py:477: in restart_custodian
+    self.stop_custodian()
+tools/recovery_journal_fixture.py:405: in stop_custodian
+    self._run(
+tools/recovery_journal_fixture.py:125: in _run
+    raise RuntimeError("recovery_journal_fixture_command_failed")
+E   RuntimeError: recovery_journal_fixture_command_failed</failure></testcase></testsuite></testsuites>

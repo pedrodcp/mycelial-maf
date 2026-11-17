@@ -1,0 +1,103 @@
+{
+  "reason": "Explicit final PR command/duration recording; no application changes since 091cf44.",
+  "results": [
+    {
+      "check": "lint",
+      "argv": [
+        ".venv/bin/ruff",
+        "check",
+        "src",
+        "tests",
+        "tools"
+      ],
+      "cwd": "<checkout>",
+      "environment": {
+        "UV_CACHE_DIR": ".runtime/uv-cache"
+      },
+      "startedAt": "2026-11-17T16:47:31.207747+00:00",
+      "seconds": 0.13,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-timed-lint.log"
+    },
+    {
+      "check": "format",
+      "argv": [
+        ".venv/bin/ruff",
+        "format",
+        "--check",
+        "src",
+        "tests",
+        "tools"
+      ],
+      "cwd": "<checkout>",
+      "environment": {
+        "UV_CACHE_DIR": ".runtime/uv-cache"
+      },
+      "startedAt": "2026-11-17T16:47:31.341683+00:00",
+      "seconds": 0.065,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-timed-format.log"
+    },
+    {
+      "check": "mypy",
+      "argv": [
+        ".venv/bin/mypy"
+      ],
+      "cwd": "<checkout>",
+      "environment": {
+        "UV_CACHE_DIR": ".runtime/uv-cache"
+      },
+      "startedAt": "2026-11-17T16:47:31.407603+00:00",
+      "seconds": 1.445,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-timed-mypy.log"
+    },
+    {
+      "check": "imports",
+      "argv": [
+        ".venv/bin/python",
+        "tools/check_imports.py"
+      ],
+      "cwd": "<checkout>",
+      "environment": {
+        "UV_CACHE_DIR": ".runtime/uv-cache"
+      },
+      "startedAt": "2026-11-17T16:47:32.852873+00:00",
+      "seconds": 2.499,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-timed-imports.log"
+    },
+    {
+      "check": "lock",
+      "argv": [
+        ".venv/bin/uv",
+        "lock",
+        "--check",
+        "--offline"
+      ],
+      "cwd": "<checkout>",
+      "environment": {
+        "UV_CACHE_DIR": ".runtime/uv-cache"
+      },
+      "startedAt": "2026-11-17T16:47:35.352706+00:00",
+      "seconds": 0.134,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-timed-lock.log"
+    },
+    {
+      "check": "contracts",
+      "argv": [
+        ".venv/bin/python",
+        "docs/contracts/v1/verify_spec.py"
+      ],
+      "cwd": "<checkout>",
+      "environment": {
+        "UV_CACHE_DIR": ".runtime/uv-cache"
+      },
+      "startedAt": "2026-11-17T16:47:35.487270+00:00",
+      "seconds": 4.642,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-timed-contracts.log"
+    }
+  ]
+}

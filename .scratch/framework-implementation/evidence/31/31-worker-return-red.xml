@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="131.513" timestamp="2026-11-16T16:53:10.306767+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_return_postgres" name="test_returned_worker_retains_pending_capacity_and_cannot_replay[work_environment0]" time="130.095"><failure message="AssertionError: supervisor returned pending capacity without independently retained stop/return evidence&#10;assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_worker_return_postgres.py:71: in test_returned_worker_retains_pending_capacity_and_cannot_replay
+    assert len(returns) == 1, (
+E   AssertionError: supervisor returned pending capacity without independently retained stop/return evidence
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

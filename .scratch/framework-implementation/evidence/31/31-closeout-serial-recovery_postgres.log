@@ -1,0 +1,64 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment0] FAILED [ 25%]
+tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1] FAILED [ 50%]
+tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2] FAILED [ 75%]
+tests/integration/test_recovery_postgres.py::test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment0] _
+tests/integration/test_recovery_postgres.py:312: in test_retry_preserves_operation_usage_across_request_ids_and_restart
+    assert result["state"] == "accepted", result
+E   AssertionError: {'state': 'unfulfilled', 'reason': 'invalid_request', 'acceptBy': '2026-11-17T18:23:20.719692Z', 'completeBy': '2026-11-17T18:26:00.719692Z', 'inputDueBy': '2026-11-17T18:24:30.719692Z', 'attemptsUsed': 0, 'requestCount': 1, 'candidateCount': 1}
+E   assert 'unfulfilled' == 'accepted'
+E
+E     - accepted
+E     + unfulfilled
+_ test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1] _
+tests/integration/test_recovery_postgres.py:312: in test_retry_preserves_operation_usage_across_request_ids_and_restart
+    assert result["state"] == "accepted", result
+E   AssertionError: {'state': 'uncertain', 'acceptBy': '2026-11-17T18:24:26.011787Z', 'completeBy': '2026-11-17T18:27:06.011787Z', 'inputDueBy': '2026-11-17T18:25:36.011787Z', 'attemptsUsed': 1, 'requestCount': 1, 'candidateCount': 1}
+E   assert 'uncertain' == 'accepted'
+E
+E     - accepted
+E     + uncertain
+_ test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2] _
+tests/integration/test_recovery_postgres.py:312: in test_retry_preserves_operation_usage_across_request_ids_and_restart
+    assert result["state"] == "accepted", result
+E   AssertionError: {'state': 'uncertain', 'acceptBy': '2026-11-17T18:25:31.992656Z', 'completeBy': '2026-11-17T18:28:11.992656Z', 'inputDueBy': '2026-11-17T18:26:41.992656Z', 'attemptsUsed': 1, 'requestCount': 1, 'candidateCount': 1}
+E   assert 'uncertain' == 'accepted'
+E
+E     - accepted
+E     + uncertain
+_ test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60] _
+tests/integration/test_recovery_postgres.py:457: in test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays
+    output = json.loads(workers.owner_read(identity, identifier, result=True))
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/workers.py:1165: in owner_read
+    raise ServiceFault("not_found", 404)
+E   mycelial.services.settings.ServiceFault: not_found
+------ generated xml file: /tmp/31-closeout-serial-recovery_postgres.xml -------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment0] - AssertionError: {'state': 'unfulfilled', 'reason': 'invalid_request', 'acceptBy': '2026-11-17T18:23:20.719692Z', 'completeBy': '2026-11-17T18:26:00.719692Z', 'inputDueBy': '2026-11-17T18:24:30.719692Z', 'attemptsUsed': 0, 'requestCount': 1, 'candidateCount': 1}
+assert 'unfulfilled' == 'accepted'
+
+  - accepted
+  + unfulfilled
+FAILED tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1] - AssertionError: {'state': 'uncertain', 'acceptBy': '2026-11-17T18:24:26.011787Z', 'completeBy': '2026-11-17T18:27:06.011787Z', 'inputDueBy': '2026-11-17T18:25:36.011787Z', 'attemptsUsed': 1, 'requestCount': 1, 'candidateCount': 1}
+assert 'uncertain' == 'accepted'
+
+  - accepted
+  + uncertain
+FAILED tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2] - AssertionError: {'state': 'uncertain', 'acceptBy': '2026-11-17T18:25:31.992656Z', 'completeBy': '2026-11-17T18:28:11.992656Z', 'inputDueBy': '2026-11-17T18:26:41.992656Z', 'attemptsUsed': 1, 'requestCount': 1, 'candidateCount': 1}
+assert 'uncertain' == 'accepted'
+
+  - accepted
+  + uncertain
+FAILED tests/integration/test_recovery_postgres.py::test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60] - mycelial.services.settings.ServiceFault: not_found
+======================== 4 failed in 331.50s (0:05:31) =========================

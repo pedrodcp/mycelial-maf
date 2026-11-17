@@ -26,6 +26,7 @@ from mycelial.services.database import require_schema
 from mycelial.services.delivery import DeliveryStore, reserve_queue
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_capture import acquire_captured, require_capture_barrier
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 
@@ -66,26 +67,40 @@ class DeliveryCoordinator:
         """Acquire an expired lease, or renew this exact unexpired generation."""
         started = time.monotonic()
         try:
-            with self.delivery.store.pools.ordinary.begin() as connection:
-                require_schema(connection, runtime=True)
-                row = connection.execute(
-                    text(
-                        "UPDATE control.coordinator SET holder=:holder,generation=generation+1,"
-                        "expires_at=clock_timestamp()+interval '10 seconds' "
-                        "WHERE singleton AND expires_at<=clock_timestamp() RETURNING generation"
-                    ),
-                    {"holder": self.holder},
-                ).scalar_one_or_none()
+            if self.delivery.store.settings.recovery_journal_profile is not None:
+                row = acquire_captured(self.delivery.store, self.holder)
+            else:
+                row = self._acquire_uncaptured()
             if row is None:
                 self._valid_until = 0
                 return False
+            if time.monotonic() >= started + 10:
+                raise ServiceFault("coordinator_fenced")
             self.generation = row
             self._valid_until = started + 10
             self._renew_at = started + 2
             return True
+        except ServiceFault:
+            self._valid_until = 0
+            raise
         except SQLAlchemyError:
             self._valid_until = 0
             raise ServiceFault("storage_unavailable") from None
+
+    def _acquire_uncaptured(self) -> int | None:
+        """Keep legacy acquisition only while no capture enrollment exists."""
+        with self.delivery.store.pools.ordinary.begin() as connection:
+            require_schema(connection, runtime=True)
+            require_capture_barrier(connection, self.delivery.store.settings)
+            row = connection.execute(
+                text(
+                    "UPDATE control.coordinator SET holder=:holder,generation=generation+1,"
+                    "expires_at=clock_timestamp()+interval '10 seconds' "
+                    "WHERE singleton AND expires_at<=clock_timestamp() RETURNING generation"
+                ),
+                {"holder": self.holder},
+            ).scalar_one_or_none()
+            return int(row) if row is not None else None
 
     def renew(self) -> None:
         """Renew every two seconds; expiry never resurrects an old generation."""
@@ -102,6 +117,9 @@ class DeliveryCoordinator:
                 )
             self._valid_until = started + 10
             self._renew_at = started + 2
+        except ServiceFault:
+            self._valid_until = 0
+            raise
         except SQLAlchemyError:
             self._valid_until = 0
             raise ServiceFault("storage_unavailable") from None
@@ -111,6 +129,11 @@ class DeliveryCoordinator:
         if expected_generation is not None and expected_generation != self.generation:
             raise ServiceFault("coordinator_fenced")
         require_schema(connection, runtime=True)
+        try:
+            require_capture_barrier(connection, self.delivery.store.settings, self.generation)
+        except ServiceFault:
+            self._valid_until = 0
+            raise
         if time.monotonic() >= self._valid_until:
             raise ServiceFault("coordinator_fenced")
         accepted = connection.execute(

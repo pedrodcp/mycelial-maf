@@ -1,0 +1,5909 @@
+"""Authenticate bounded independent custody without granting source execution authority.
+
+The Unix kernel pins peers; registered Ed25519 keys pin producers and custodians.
+Journal/checkpoint keys and domains are independent of backup signing. Initial
+checkpoints deliberately attest no captured source coverage or reconciled state.
+"""
+
+from __future__ import annotations
+
+import base64
+import copy
+import hashlib
+import os
+import socket
+import stat
+import struct
+import time
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import TracebackType
+from typing import Annotated, Any, Literal, Self
+from uuid import NAMESPACE_URL, uuid5
+
+import rfc8785
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from mycelial.services.contracts import validate_record
+from mycelial.services.control_backup_v29 import LIMITS
+from mycelial.services.settings import ServiceFault, _read_file
+from mycelial.services.wire import decode_body
+from mycelial.services.worker_launch_controls import LaunchControlObservation, LaunchRecoveryFacts
+
+MAX_SAFE = 2**53 - 1
+MAX_FRAME = 1048576
+MAX_FRAME_SECONDS = 60.0
+MAX_CAPSULE = 1040000
+TERMINAL_RESERVE = MAX_FRAME + 65536
+CHECKPOINT_RESERVE = 65536
+REQUEST_DOMAIN = b"mycelial-recovery-journal-request-v1\x00"
+RESPONSE_DOMAIN = b"mycelial-recovery-journal-response-v1\x00"
+RECORD_DOMAIN = b"mycelial-recovery-journal-record-v1\x00"
+RECEIPT_DOMAIN = b"mycelial-recovery-journal-receipt-v1\x00"
+CHECKPOINT_DOMAIN = b"mycelial-recovery-journal-checkpoint-v1\x00"
+Version = Annotated[int, Field(ge=1, le=1)]
+SafeInt = Annotated[int, Field(ge=0, le=MAX_SAFE)]
+PositiveInt = Annotated[int, Field(ge=1, le=MAX_SAFE)]
+Uuid = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+]
+# Source commands may derive a stable UUIDv5 for an irreversible exact retry.
+# Authority, stream, service and business-entity identities remain UUIDv4.
+TransactionId = Annotated[
+    str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[45][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+]
+Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
+Scope = Literal[
+    "deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"
+]
+ErrorCode = Literal[
+    "journal_conflict",
+    "journal_identity_mismatch",
+    "journal_unavailable",
+    "journal_capacity_exceeded",
+    "journal_invalid_request",
+    "journal_epoch_mismatch",
+    "journal_checkpoint_challenge_mismatch",
+    "journal_not_found",
+    "journal_forbidden",
+]
+
+
+class JournalModel(BaseModel):
+    """Reject unknown fields, coercion and changes after validation."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class AuthorityRef(JournalModel):
+    """Name one independently registered framework authority."""
+
+    kind: Literal["agent", "network", "identity"]
+    id: Uuid
+
+
+class BaselineFence(JournalModel):
+    """Record an operator-observed connection fence, never physical worker stopping."""
+
+    databaseSha256: Digest
+    connectionsAllowed: Literal[False] = False
+    otherConnections: Literal[0] = 0
+    preparedTransactions: Literal[0] = 0
+    fencedAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the observed fence clock in explicit UTC."""
+        if datetime.fromisoformat(self.fencedAt).utcoffset() != timedelta(0):
+            raise ValueError("baseline_timezone_required")
+        return self
+
+
+class BaselineHeader(JournalModel):
+    """Pin the snapshot to its source, frozen catalogue and independently read head."""
+
+    version: Version = 1
+    enrollmentId: Uuid
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    headSequence: SafeInt
+    headHash: Digest
+    checkpointRevision: PositiveInt
+    schemaRevision: Literal["0057_recovery_worker_checkpoint"]
+    tableSetVersion: Literal["agent-control-v57", "network-control-v57"]
+    fence: BaselineFence
+    coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject a catalogue belonging to a different authority kind."""
+        if self.tableSetVersion != self.authorityRef.kind + "-control-v57":
+            raise ValueError("baseline_authority_mismatch")
+        return self
+
+
+class BaselineManifest(BaselineHeader):
+    """Bind a fully consumed bounded control snapshot without inventing past coverage."""
+
+    rows: int = Field(ge=1, le=100000)
+    recordBytes: int = Field(ge=1, le=134217728)
+    recordsSha256: Digest
+    stateRoot: Digest
+    familyCounts: dict[str, SafeInt] = Field(max_length=83)
+
+    @model_validator(mode="after")
+    def valid_manifest(self) -> Self:
+        """Account for every frozen family, including empty ones."""
+        from mycelial.services.restore_records import SUPPORTED_FAMILIES
+
+        if set(self.familyCounts) != set(SUPPORTED_FAMILIES) or (
+            sum(self.familyCounts.values()) != self.rows or self.familyCounts["instance"] != 1
+        ):
+            raise ValueError("baseline_invalid_counts")
+        return self
+
+
+class BaselineRegistration(JournalModel):
+    """Pin exact baseline bytes through protected operator trust, outside source storage."""
+
+    fileSha256: Digest
+    fileBytes: int = Field(ge=1, le=134217728)
+    manifest: BaselineManifest
+
+
+class BaselineChunk(JournalModel):
+    """Authenticate one bounded byte range of the independently pinned safe baseline."""
+
+    kind: Literal["baseline_chunk"] = "baseline_chunk"
+    baseline: BaselineRegistration
+    offset: SafeInt
+    data: str = Field(max_length=349528)
+    eof: bool
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require canonical base64, exact EOF and progress within the pinned file."""
+        content = base64.b64decode(self.data, validate=True)
+        end = self.offset + len(content)
+        if (
+            base64.b64encode(content).decode("ascii") != self.data
+            or len(content) > 262144
+            or end > self.baseline.fileBytes
+            or self.eof != (end == self.baseline.fileBytes)
+            or (not content and not self.eof)
+        ):
+            raise ValueError("baseline_invalid_chunk")
+        return self
+
+    def content(self) -> bytes:
+        """Decode only the already validated bounded wire value."""
+        return base64.b64decode(self.data, validate=True)
+
+
+class KeyRegistration(JournalModel):
+    """Retain historical keys without allowing fresh revoked writes."""
+
+    keyId: KeyId
+    publicKey: str = Field(min_length=44, max_length=44)
+    state: Literal["active", "retired", "revoked"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require canonical raw Ed25519 public-key encoding."""
+        _public_key(self.publicKey)
+        return self
+
+
+class SourceRegistration(JournalModel):
+    """Pin the exact kernel UID, service identity and signing key."""
+
+    serviceId: Uuid
+    uid: int = Field(ge=0, le=2147483647)
+    keyId: KeyId
+    publicKey: str = Field(min_length=44, max_length=44)
+    role: Literal["producer", "reader"]
+    scopes: list[Scope] = Field(min_length=1, max_length=8)
+    state: Literal["active", "retired", "revoked"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep keys and explicit scopes canonical."""
+        _public_key(self.publicKey)
+        if self.scopes != sorted(set(self.scopes)):
+            raise ValueError("journal_scopes_not_canonical")
+        return self
+
+
+class AuthorityRegistration(JournalModel):
+    """Pin epochs and independent custody/checkpoint keys outside source storage."""
+
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    activeEpoch: PositiveInt
+    recordKeys: list[KeyRegistration] = Field(min_length=1, max_length=64)
+    checkpointKeys: list[KeyRegistration] = Field(min_length=1, max_length=64)
+    sources: list[SourceRegistration] = Field(min_length=1, max_length=1024)
+    minimumCheckpointRevision: SafeInt
+    minimumHeadSequence: SafeInt
+    minimumHeadHash: Digest
+    baseline: BaselineRegistration | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Forbid interchangeable producer, record and checkpoint identities."""
+        keys: list[KeyRegistration | SourceRegistration] = [
+            *self.recordKeys,
+            *self.checkpointKeys,
+            *self.sources,
+        ]
+        if len({k.keyId for k in keys}) != len(keys) or len({k.publicKey for k in keys}) != len(
+            keys
+        ):
+            raise ValueError("journal_key_role_reuse")
+        if self.baseline is not None and (
+            self.baseline.manifest.authorityRef != self.authorityRef
+            or self.baseline.manifest.streamId != self.streamId
+            or self.baseline.manifest.epoch != self.activeEpoch
+        ):
+            raise ValueError("baseline_identity_mismatch")
+        return self
+
+
+class OperatorRegistry(JournalModel):
+    """Supply live operator trust independently of archive signer registration."""
+
+    version: Version
+    registryRevision: PositiveInt
+    authorities: list[AuthorityRegistration] = Field(min_length=1, max_length=1024)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep authority/stream lookup unambiguous."""
+        if len({(a.authorityRef.kind, a.authorityRef.id) for a in self.authorities}) != len(
+            self.authorities
+        ):
+            raise ValueError("journal_duplicate_authority")
+        if len({a.streamId for a in self.authorities}) != len(self.authorities):
+            raise ValueError("journal_duplicate_stream")
+        return self
+
+
+class CustodianSettings(JournalModel):
+    """Bound independent private storage and its protected local listener."""
+
+    version: Version
+    socketPath: str = Field(min_length=1, max_length=100)
+    custodianUid: int = Field(ge=0, le=2147483647)
+    socketGroup: int = Field(ge=0, le=2147483647)
+    storageDirectory: str = Field(min_length=1, max_length=4096)
+    anchorDirectory: str = Field(min_length=1, max_length=4096)
+    registryFile: str = Field(min_length=1, max_length=4096)
+    recordKeyFile: str = Field(min_length=1, max_length=4096)
+    recordKeyId: KeyId
+    checkpointKeyFile: str = Field(min_length=1, max_length=4096)
+    checkpointKeyId: KeyId
+    totalBytes: int = Field(ge=TERMINAL_RESERVE * 2, le=MAX_SAFE)
+    segmentBytes: int = Field(ge=MAX_FRAME, le=134217728)
+    maximumConnections: int = Field(ge=1, le=64)
+    requestSeconds: int = Field(ge=1, le=60)
+    baselineDirectory: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    baselineBytes: int = Field(default=0, ge=0, le=MAX_SAFE, exclude_if=lambda value: value == 0)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Separate current anchors, segments, keys, registry and socket paths."""
+        values = (
+            self.socketPath,
+            self.storageDirectory,
+            self.anchorDirectory,
+            self.registryFile,
+            self.recordKeyFile,
+            self.checkpointKeyFile,
+        ) + ((self.baselineDirectory,) if self.baselineDirectory is not None else ())
+        if any(not Path(v).is_absolute() or "\x00" in v for v in values):
+            raise ValueError("journal_absolute_paths_required")
+        store, anchor = Path(self.storageDirectory).resolve(), Path(self.anchorDirectory).resolve()
+        if store.is_relative_to(anchor) or anchor.is_relative_to(store):
+            raise ValueError("journal_anchor_not_independent")
+        baseline = Path(self.baselineDirectory).resolve() if self.baselineDirectory else None
+        if (baseline is None) != (self.baselineBytes == 0) or (
+            baseline is not None
+            and any(
+                baseline.is_relative_to(path) or path.is_relative_to(baseline)
+                for path in (store, anchor)
+            )
+        ):
+            raise ValueError("journal_baseline_custody_invalid")
+        for value in (
+            self.socketPath,
+            self.registryFile,
+            self.recordKeyFile,
+            self.checkpointKeyFile,
+        ):
+            path = Path(value).resolve()
+            if (
+                path.is_relative_to(store)
+                or path.is_relative_to(anchor)
+                or (baseline is not None and path.is_relative_to(baseline))
+            ):
+                raise ValueError("journal_custody_overlap")
+        if self.recordKeyFile == self.checkpointKeyFile or self.recordKeyId == self.checkpointKeyId:
+            raise ValueError("journal_key_role_reuse")
+        if self.segmentBytes > self.totalBytes:
+            raise ValueError("journal_segment_exceeds_budget")
+        return self
+
+
+class ClientProfile(JournalModel):
+    """Select independently protected current custody trust, never archive paths."""
+
+    version: Version
+    socketPath: str = Field(min_length=1, max_length=100)
+    custodianUid: int = Field(ge=0, le=2147483647)
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt = Field(
+        description="Minimum accepted live operator registry revision"
+    )
+    serviceId: Uuid
+    keyId: KeyId
+    signingKeyFile: str = Field(min_length=1, max_length=4096)
+    recordKeys: list[KeyRegistration] = Field(min_length=1, max_length=64)
+    checkpointKeys: list[KeyRegistration] = Field(min_length=1, max_length=64)
+    minimumCheckpointRevision: SafeInt
+    minimumHeadSequence: SafeInt
+    minimumHeadHash: Digest
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject relative paths and key-role substitution."""
+        if not Path(self.socketPath).is_absolute() or not Path(self.signingKeyFile).is_absolute():
+            raise ValueError("journal_absolute_paths_required")
+        keys = [*self.recordKeys, *self.checkpointKeys]
+        if len({k.keyId for k in keys}) != len(keys) or len({k.publicKey for k in keys}) != len(
+            keys
+        ):
+            raise ValueError("journal_key_role_reuse")
+        return self
+
+
+class EntityRef(JournalModel):
+    """Name a supported control entity, never a table or executable path."""
+
+    family: Literal[
+        "coordinator",
+        "identity_revocations",
+        "memberships",
+        "registered_content",
+        "goals",
+        "request_allocations",
+        "retention_policy",
+        "broker_actions",
+        "work_tasks",
+        "approvals",
+        "work_capacity",
+        "worker_jobs",
+        "worker_checkpoints",
+        "storage_usage",
+    ]
+    id: Uuid
+
+
+class IntentRequest(JournalModel):
+    """Reserve a stable transaction before covered source mutation."""
+
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["fencing", "revocation", "deletion", "action"]] = Field(
+        min_length=1, max_length=1
+    )
+    entities: list[EntityRef] = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject duplicate entity bindings and oversized reservation input."""
+        if len({(e.family, e.id) for e in self.entities}) != len(self.entities):
+            raise ValueError("journal_duplicate_entity")
+        family = {
+            "fencing": "coordinator",
+            "revocation": "identity_revocations",
+            "deletion": "registered_content",
+            "action": "broker_actions",
+        }[self.scopes[0]]
+        if self.scopes == ["revocation"] and self.entities[0].family == "memberships":
+            family = "memberships"
+        if (self.scopes[0] in {"deletion", "action"} or family == "memberships") and (
+            len(self.entities) != 1
+        ):
+            raise ValueError("journal_single_entity_required")
+        if any(entity.family != family for entity in self.entities):
+            raise ValueError("journal_scope_family_mismatch")
+        if len(canonical(self)) > 32768:
+            raise ValueError("journal_intent_too_large")
+        return self
+
+
+class FenceCapsule(JournalModel):
+    """Carry one typed source transition without claiming global capture coverage."""
+
+    kind: Literal["coordinator_fenced"]
+    intentHash: Digest
+    beforeGeneration: SafeInt
+    afterGeneration: PositiveInt
+    holderId: Uuid
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep business generations increasing and JSON safe."""
+        if self.afterGeneration <= self.beforeGeneration:
+            raise ValueError("journal_generation_not_increasing")
+        return self
+
+    def transition_binding(self) -> str:
+        """Hash the transition separately from its later intent transport link."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class EpochOpenData(JournalModel):
+    """Open a registered epoch without inventing a source baseline."""
+
+    kind: Literal["epoch_open"] = "epoch_open"
+    registryRevision: PositiveInt
+
+
+class IdentityRevokedCapsule(JournalModel):
+    """Bind one scoped identity denial without carrying secrets, diagnostics or policy."""
+
+    kind: Literal["identity_revoked"]
+    intentHash: Digest
+    issuer: str = Field(min_length=1, max_length=2048)
+    referenceKind: Literal["issuer", "client", "proof", "client_key"]
+    reference: str = Field(min_length=1, max_length=256)
+
+    def transition_binding(self) -> str:
+        """Hash the exact public denial independently of its intent transport link."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+MembershipState = Literal["requested", "approved", "suspended", "removed"]
+
+
+class MembershipChangePlan(JournalModel):
+    """Reserve exact network-owned membership before-state and one permitted CAS change."""
+
+    kind: Literal["membership_changed"]
+    intentHash: Digest
+    agentId: Uuid
+    ownerId: Uuid
+    memberPrincipalId: Uuid
+    actorPrincipalId: Uuid
+    commandId: Uuid
+    commandBodySha256: Digest
+    ledgerBindingSha256: Digest
+    beforeRevision: PositiveInt
+    afterRevision: PositiveInt
+    beforeState: MembershipState
+    afterState: Literal["approved", "suspended", "removed"]
+    beforeRecordSha256: Digest
+    beforeChangedAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Permit one original revision increment and only the owned membership lifecycle."""
+        transitions = {
+            "requested": {"approved", "removed"},
+            "approved": {"suspended", "removed"},
+            "suspended": {"approved", "removed"},
+            "removed": set(),
+        }
+        if (
+            self.afterRevision != self.beforeRevision + 1
+            or self.afterState not in transitions[self.beforeState]
+        ):
+            raise ValueError("journal_invalid_membership_change")
+        _utc_instant(self.beforeChangedAt)
+        return self
+
+    def transition_binding(self) -> str:
+        """Seal every known identity, command, before-state and target before source SQL."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class MembershipChangedCapsule(MembershipChangePlan):
+    """Retain actual membership SQL after-state, never a token or private reason."""
+
+    changedAt: str = Field(min_length=20, max_length=40)
+    afterRecordSha256: Digest
+    eventId: Uuid
+    eventBodySha256: Digest
+
+    @model_validator(mode="after")
+    def valid_clock(self) -> Self:
+        """Reject a source clock regression without renewing membership authority."""
+        if _utc_instant(self.changedAt) < _utc_instant(self.beforeChangedAt):
+            raise ValueError("journal_invalid_membership_clock")
+        return self
+
+    def transition_binding(self) -> str:
+        """Join the reservation; the full signed terminal also binds actual SQL observations."""
+        return hashlib.sha256(
+            canonical(
+                self.model_dump(
+                    exclude={
+                        "intentHash",
+                        "changedAt",
+                        "afterRecordSha256",
+                        "eventId",
+                        "eventBodySha256",
+                    }
+                )
+            )
+        ).hexdigest()
+
+
+def membership_change_transaction_id(
+    authority: AuthorityRef,
+    stream: str,
+    epoch: int,
+    service: str,
+    key: str,
+    actor: str,
+    command: str,
+) -> str:
+    """Keep one stable command identity within its actual registered network source epoch."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-membership-change-v1",
+                    authority.model_dump(),
+                    stream,
+                    epoch,
+                    service,
+                    key,
+                    actor,
+                    command,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+class ActionClaimedCapsule(JournalModel):
+    """Retain one policy-allowed claim without parameters, credentials or effect assertions.
+
+    Approval-based dispatch requires its separate atomic consumption capsule and
+    is not represented by this type. The claim uses its existing random action
+    UUID in a distinct namespace: one action has exactly one irreversible claim.
+    This stable public identifier is bookkeeping, never a dispatch credential.
+    """
+
+    kind: Literal["action_claimed"]
+    intentHash: Digest
+    actionId: Uuid
+    claimId: Uuid
+    jobId: Uuid
+    taskId: Uuid
+    operationId: Uuid
+    generation: PositiveInt
+    actionKeySha256: Digest
+    requestSha256: Digest
+    bodySha256: Digest
+    parametersSha256: Digest
+    adapterSha256: Digest
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    actionCreatedAt: str = Field(min_length=20, max_length=40)
+    completeBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the sole spent claim and reject an invalid original action lifetime."""
+        if self.claimId != self.actionId or _utc_instant(self.actionCreatedAt) >= _utc_instant(
+            self.completeBy
+        ):
+            raise ValueError("journal_invalid_action_claim")
+        return self
+
+    def transition_binding(self) -> str:
+        """Fingerprint the exact immutable source intent, policy epoch and spent claim."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class ApprovalConsumptionPlan(JournalModel):
+    """Bind an exact granted before-state and its single permitted revision delta."""
+
+    approvalId: Uuid
+    bindingSha256: Digest
+    beforeRevision: PositiveInt
+    afterRevision: PositiveInt
+    beforeRecordSha256: Digest
+    grantedAt: str = Field(min_length=20, max_length=40)
+    expiresAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Allow one consumption within the original grant, never a renewed lifetime."""
+        if self.afterRevision != self.beforeRevision + 1 or _utc_instant(
+            self.grantedAt
+        ) >= _utc_instant(self.expiresAt):
+            raise ValueError("journal_invalid_approval_consumption")
+        return self
+
+
+class ApprovalConsumption(ApprovalConsumptionPlan):
+    """Retain the owning SQL transaction's actual consumption clock and after-state."""
+
+    consumedAt: str = Field(min_length=20, max_length=40)
+    afterRecordSha256: Digest
+
+    @model_validator(mode="after")
+    def valid_consumption(self) -> Self:
+        """Reject a consumed observation outside its exact original grant lifetime."""
+        if (
+            not _utc_instant(self.grantedAt)
+            <= _utc_instant(self.consumedAt)
+            < _utc_instant(self.expiresAt)
+        ):
+            raise ValueError("journal_invalid_approval_consumption_clock")
+        return self
+
+
+class ApprovedActionClaimPlan(JournalModel):
+    """Reserve stable source/approval facts before SQL without inventing an observed clock.
+
+    This source-only plan is not a journal commit type. SQL chooses consumedAt
+    and its after-record hash; the complete terminal signature then retains those
+    observed facts. The reservation seals every business identity, before-state,
+    policy binding, lifetime and exact revision delta needed for that mutation.
+    """
+
+    kind: Literal["approved_action_claimed"]
+    intentHash: Digest
+    actionId: Uuid
+    claimId: Uuid
+    jobId: Uuid
+    taskId: Uuid
+    operationId: Uuid
+    generation: PositiveInt
+    actionKeySha256: Digest
+    requestSha256: Digest
+    bodySha256: Digest
+    parametersSha256: Digest
+    adapterSha256: Digest
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    actionCreatedAt: str = Field(min_length=20, max_length=40)
+    completeBy: str = Field(min_length=20, max_length=40)
+    approval: ApprovalConsumptionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the sole action claim and prevent extending its original authority bound."""
+        if self.claimId != self.actionId or (
+            _utc_instant(self.actionCreatedAt) >= _utc_instant(self.completeBy)
+            or _utc_instant(self.approval.expiresAt) > _utc_instant(self.completeBy)
+        ):
+            raise ValueError("journal_invalid_approved_action_claim")
+        return self
+
+    def transition_binding(self) -> str:
+        """Hash every planned field; observed fields exist only on the full commit type."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class ApprovedActionClaimedCapsule(ApprovedActionClaimPlan):
+    """Retain atomic claim/consumption as signed evidence, never a reusable grant."""
+
+    approval: ApprovalConsumption
+
+    def transition_binding(self) -> str:
+        """Join the exact reservation; the full terminal signature binds SQL observations."""
+        return hashlib.sha256(
+            canonical(
+                self.model_dump(
+                    exclude={
+                        "intentHash": True,
+                        "approval": {"consumedAt", "afterRecordSha256"},
+                    }
+                )
+            )
+        ).hexdigest()
+
+
+class ActionObservationPlan(JournalModel):
+    """Reserve one finite source observation, never authoritative business-effect proof."""
+
+    kind: Literal["action_observed"]
+    intentHash: Digest
+    actionId: Uuid
+    claimId: Uuid
+    claimRecordHash: Digest
+    outcome: Literal["succeeded", "failed", "unknown"]
+    effectState: Literal["unknown", "confirmed_not_applied"]
+    responseStatus: int | None = Field(default=None, ge=100, le=599)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Only the sole claimed action can acquire an observation of this kind."""
+        if self.actionId != self.claimId or (
+            self.effectState == "confirmed_not_applied" and self.outcome != "failed"
+        ):
+            raise ValueError("journal_invalid_action_observation")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind all known proposed facts before the owning receipt mutation."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class ActionObservedCapsule(ActionObservationPlan):
+    """Retain actual source receipt metadata without response bytes or effect inference."""
+
+    receiptId: Uuid
+    observedAt: str = Field(min_length=20, max_length=40)
+    receiptSha256: Digest
+    resultSha256: Digest | None
+
+    @model_validator(mode="after")
+    def valid_observation(self) -> Self:
+        """Require an explicit original receipt instant, never a refreshed recovery clock."""
+        _utc_instant(self.observedAt)
+        return self
+
+    def transition_binding(self) -> str:
+        """Join the reservation; the signed terminal also binds every SQL observation."""
+        return hashlib.sha256(
+            canonical(
+                self.model_dump(
+                    exclude={
+                        "intentHash",
+                        "receiptId",
+                        "observedAt",
+                        "receiptSha256",
+                        "resultSha256",
+                    }
+                )
+            )
+        ).hexdigest()
+
+
+ActionClaimPlan = ActionClaimedCapsule | ApprovedActionClaimPlan
+ActionClaimCapsule = ActionClaimedCapsule | ApprovedActionClaimedCapsule
+
+
+def action_claim_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, action: str
+) -> str:
+    """Bind one stable action phase to its independently registered producer epoch."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-action-claim-v1",
+                    authority.model_dump(),
+                    stream,
+                    epoch,
+                    service,
+                    key,
+                    action,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def action_observation_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, action: str
+) -> str:
+    """Bind the separate observed-outcome phase to its independently registered producer epoch."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-action-observation-v1",
+                    authority.model_dump(),
+                    stream,
+                    epoch,
+                    service,
+                    key,
+                    action,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def _utc_instant(value: str) -> datetime:
+    """Require explicit UTC retention evidence, never local or inferred clocks."""
+    instant = datetime.fromisoformat(value)
+    if instant.utcoffset() != timedelta(0):
+        raise ValueError("journal_utc_required")
+    return instant
+
+
+class DeletionObligationCapsule(JournalModel):
+    """Retain only exact content identity, ancestry and already-permitted clocks."""
+
+    kind: Literal["content_expiry_obligated"]
+    intentHash: Digest
+    contentId: Uuid
+    contentSha256: Digest
+    metadataSha256: Digest
+    contentClass: Literal["input", "result", "knowledge"]
+    collectedAt: str = Field(min_length=20, max_length=40)
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+    sourceIds: list[Uuid] = Field(max_length=63)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject extending lifetimes, duplicate ancestry or ambiguous clocks."""
+        collected = _utc_instant(self.collectedAt)
+        original = _utc_instant(self.originalDeleteBy)
+        effective = _utc_instant(self.effectiveDeleteBy)
+        if original <= collected or effective > original:
+            raise ValueError("journal_invalid_retention_bound")
+        if self.sourceIds != sorted(set(self.sourceIds)) or self.contentId in self.sourceIds:
+            raise ValueError("journal_invalid_retention_ancestry")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind minimal permitted metadata without exposing original content."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class DeletionRemovalCapsule(JournalModel):
+    """Observe local logical removal separately from its obligation or remote erasure."""
+
+    kind: Literal["content_local_removed"]
+    intentHash: Digest
+    contentId: Uuid
+    obligationBindingSha256: Digest
+    deleteBy: str = Field(min_length=20, max_length=40)
+    removedAt: str = Field(min_length=20, max_length=40)
+    payloadBytesReclaimed: SafeInt
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject expiry removal preceding the bound it purports to satisfy."""
+        if _utc_instant(self.removedAt) < _utc_instant(self.deleteBy):
+            raise ValueError("journal_invalid_removal_clock")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact observed proof and the independently recorded obligation."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class AllocationIssueInputs(JournalModel):
+    """Pin the existing goal/requester/request identity and exact binding."""
+
+    goalId: Uuid
+    requestId: Uuid
+    operationId: Uuid
+    requesterAgentId: Uuid
+    recipientAgentId: Uuid
+    bindingSha256: Digest
+    acceptBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an explicit absolute UTC acceptance bound."""
+        _utc_instant(self.acceptBy)
+        return self
+
+    def stable_binding(self) -> str:
+        """Exclude generated allocation identity and issuance time from retry identity."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+class AllocationReplayFacts(JournalModel):
+    """Retain only the frozen control binding and named numeric inherited limits.
+
+    Descriptive limits metadata, schema bodies and arbitrary configuration values
+    never enter this object. The closed binding retains permitted contract references.
+    """
+
+    binding: dict[str, Any]
+    numericLimits: dict[str, Annotated[int, Field(ge=-MAX_SAFE, le=MAX_SAFE)]]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject unknown/missing control limits and oversized or untyped bindings."""
+        if (
+            set(self.numericLimits) != set(LIMITS)
+            or len(rfc8785.dumps(self.binding)) > 4096
+            or self.binding.get("scope") != "goal_plan"
+        ):
+            raise ValueError("journal_invalid_allocation_replay")
+        try:
+            validate_record("AllocationBinding", self.binding)
+        except ServiceFault:
+            raise ValueError("journal_invalid_allocation_replay") from None
+        for key in ("name", "version"):
+            value = self.binding["capabilityRef"][key]
+            # Match the frozen control catalogue's bounded identity strings;
+            # wire-schema minLength alone permits values its view would omit.
+            if not 1 <= len(value.encode()) <= 2048 or "\x00" in value:
+                raise ValueError("journal_invalid_allocation_replay")
+        return self
+
+
+class AllocationIssuePlan(JournalModel):
+    """Pin first issuance and exact source accounting/CAS snapshots before SQL."""
+
+    allocationId: Uuid
+    issuedAt: str = Field(min_length=20, max_length=40)
+    expiresAt: str = Field(min_length=20, max_length=40)
+    beforeGoalRevision: PositiveInt
+    afterGoalRevision: PositiveInt
+    beforeRequestsUsed: SafeInt
+    afterRequestsUsed: PositiveInt
+    unitsCharged: Annotated[int, Field(ge=1, le=1)]
+    reservationHeld: bool
+    inheritedLimitsSha256: Digest
+    depth: int = Field(ge=1, le=64)
+    allocationRecordSha256: Digest
+    policyRevision: SafeInt
+    limitsRevision: SafeInt
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Allow exactly one charged held unit; unknown peer outcomes never refund it."""
+        if (
+            self.afterGoalRevision != self.beforeGoalRevision + 1
+            or self.afterRequestsUsed != self.beforeRequestsUsed + 1
+            or self.reservationHeld is not True
+            or _utc_instant(self.issuedAt) >= _utc_instant(self.expiresAt)
+        ):
+            raise ValueError("journal_invalid_allocation_accounting")
+        return self
+
+
+class RecoverableAllocationIssuePlan(AllocationIssuePlan):
+    """Add reconstructible controls without changing historical plan serialization."""
+
+    replayFacts: AllocationReplayFacts
+
+
+AllocationPlan = RecoverableAllocationIssuePlan | AllocationIssuePlan
+
+
+class AllocationIssuedCapsule(AllocationIssuePlan):
+    """Retain exact issuance and cumulative delta without private/request JSON."""
+
+    kind: Literal["allocation_issued"]
+    intentHash: Digest
+    goalId: Uuid
+    requestId: Uuid
+    operationId: Uuid
+    requesterAgentId: Uuid
+    recipientAgentId: Uuid
+    bindingSha256: Digest
+
+    def transition_binding(self) -> str:
+        """Bind the full first issuance, excluding only its intent transport link."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class RecoverableAllocationIssuedCapsule(AllocationIssuedCapsule):
+    """Retain the same spent issuance with its independently pinned safe controls."""
+
+    replayFacts: AllocationReplayFacts
+
+
+def allocation_transaction_id(
+    authority: AuthorityRef, goal_id: str, requester_agent_id: str, request_id: str
+) -> str:
+    """Use the source unique key, never a new allocation UUID, clock or binding hash."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="goals", id=goal_id)
+    EntityRef(family="coordinator", id=requester_agent_id)
+    EntityRef(family="coordinator", id=request_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-allocation-issue-v1",
+                    authority.model_dump(),
+                    goal_id,
+                    requester_agent_id,
+                    request_id,
+                    "allocation_issue",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def allocation_capsule(
+    inputs: AllocationIssueInputs, plan: AllocationIssuePlan, intent_hash: str = "0" * 64
+) -> AllocationIssuedCapsule:
+    """Join stable request facts with independently pinned first issuance."""
+    if plan.expiresAt != inputs.acceptBy:
+        raise ValueError("journal_allocation_expiry_mismatch")
+    capsule_type = (
+        RecoverableAllocationIssuedCapsule
+        if isinstance(plan, RecoverableAllocationIssuePlan)
+        else AllocationIssuedCapsule
+    )
+    if isinstance(plan, RecoverableAllocationIssuePlan):
+        binding = plan.replayFacts.binding
+        if (
+            hashlib.sha256(rfc8785.dumps(binding)).hexdigest() != inputs.bindingSha256
+            or binding["rootGoalRef"]["goalId"] != inputs.goalId
+            or binding["rootGoalRef"]["agentId"] != inputs.requesterAgentId
+            or any(
+                binding[key] != getattr(inputs, key)
+                for key in ("requestId", "operationId", "requesterAgentId", "recipientAgentId")
+            )
+            or binding["acceptBy"] != inputs.acceptBy
+        ):
+            raise ValueError("journal_allocation_replay_mismatch")
+    return capsule_type(
+        **plan.model_dump(),
+        kind="allocation_issued",
+        intentHash=intent_hash,
+        **inputs.model_dump(exclude={"acceptBy"}),
+    )
+
+
+class AllocationClaimClosedCapsule(JournalModel):
+    """Close definite unclaimed expiry without refunding its first cumulative charge."""
+
+    kind: Literal["allocation_claim_closed"]
+    intentHash: Digest
+    goalId: Uuid
+    allocationId: Uuid
+    requesterAgentId: Uuid
+    requestId: Uuid
+    bindingSha256: Digest
+    beforeAllocationRevision: PositiveInt
+    afterAllocationRevision: PositiveInt
+    beforeRecordSha256: Digest
+    afterRecordSha256: Digest
+    expiresAt: str = Field(min_length=20, max_length=40)
+    closedAt: str = Field(min_length=20, max_length=40)
+    minimumRequestsUsed: PositiveInt
+    reason: Literal["acceptance_elapsed"]
+    reservationHeld: bool
+    unitsCharged: Annotated[int, Field(ge=1, le=1)]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Pin deterministic closure time and exactly one source record revision."""
+        _utc_instant(self.expiresAt)
+        if (
+            self.reservationHeld is not False
+            or self.closedAt != self.expiresAt
+            or self.afterAllocationRevision != self.beforeAllocationRevision + 1
+        ):
+            raise ValueError("journal_invalid_allocation_close")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind all closure facts except the intent transport link."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+def validate_allocation_close_issue(
+    closure: AllocationClaimClosedCapsule, issue: AllocationIssuedCapsule
+) -> None:
+    """Require this narrow closure to release only its unchanged captured first issuance."""
+    if (
+        closure.goalId != issue.goalId
+        or closure.allocationId != issue.allocationId
+        or closure.requesterAgentId != issue.requesterAgentId
+        or closure.requestId != issue.requestId
+        or closure.bindingSha256 != issue.bindingSha256
+        or closure.expiresAt != issue.expiresAt
+        or closure.minimumRequestsUsed != issue.afterRequestsUsed
+        or closure.beforeAllocationRevision != 1
+        or closure.beforeRecordSha256 != issue.allocationRecordSha256
+    ):
+        raise ValueError("journal_allocation_close_issue_mismatch")
+
+
+def allocation_close_transaction_id(authority: AuthorityRef, allocation_id: str) -> str:
+    """Retain one closure identity across retries without a clock or producer reset."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="request_allocations", id=allocation_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-allocation-close-v1",
+                    authority.model_dump(),
+                    allocation_id,
+                    "allocation_claim_close",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+class AllocationClaimCloseIntentRequest(JournalModel):
+    """Reserve the complete deterministic closure before changing source SQL."""
+
+    transactionId: TransactionId
+    capsule: AllocationClaimClosedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an unlinked capsule before its independently pinned first intent."""
+        if self.capsule.intentHash != "0" * 64:
+            raise ValueError("journal_invalid_allocation_close")
+        return self
+
+
+class AllocationClaimedCapsule(JournalModel):
+    """Pin first provider claim while retaining the original charge and reservation."""
+
+    kind: Literal["allocation_claimed"]
+    intentHash: Digest
+    goalId: Uuid
+    allocationId: Uuid
+    requesterAgentId: Uuid
+    requestId: Uuid
+    bindingSha256: Digest
+    claimedByAgentId: Uuid
+    beforeAllocationRevision: PositiveInt
+    afterAllocationRevision: PositiveInt
+    beforeRecordSha256: Digest
+    afterRecordSha256: Digest
+    expiresAt: str = Field(min_length=20, max_length=40)
+    claimedAt: str = Field(min_length=20, max_length=40)
+    minimumRequestsUsed: PositiveInt
+    reservationHeld: bool
+    unitsCharged: Annotated[int, Field(ge=1, le=1)]
+    inheritedLimitsSha256: Digest
+    policyRevision: SafeInt
+    limitsRevision: SafeInt
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require one held charged unit and a first claim before its absolute expiry."""
+        if (
+            self.reservationHeld is not True
+            or self.afterAllocationRevision != self.beforeAllocationRevision + 1
+            or _utc_instant(self.claimedAt) >= _utc_instant(self.expiresAt)
+        ):
+            raise ValueError("journal_invalid_allocation_claim")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the entire first plan except its intent transport link."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first plan despite later proposed clocks or policy snapshots.
+
+        Policy and limits revisions remain fully bound in the first plan. The
+        source must reject a stale plan, never replace it with a refreshed one.
+        """
+        return hashlib.sha256(
+            canonical(
+                self.model_dump(
+                    exclude={
+                        "intentHash",
+                        "claimedAt",
+                        "afterRecordSha256",
+                        "inheritedLimitsSha256",
+                        "numericLimits",
+                        "policyRevision",
+                        "limitsRevision",
+                    }
+                )
+            )
+        ).hexdigest()
+
+
+class RecoverableAllocationClaimedCapsule(AllocationClaimedCapsule):
+    """Retain the claimed numeric controls without descriptive profile metadata.
+
+    The full profile hash and source after-record hash still bind the original
+    claim. First-plan retry identity excludes these proposed limits, while its
+    transition binding and signed intent include every retained numeric value.
+    """
+
+    numericLimits: dict[str, Annotated[int, Field(ge=-MAX_SAFE, le=MAX_SAFE)]]
+
+    @model_validator(mode="after")
+    def numeric_controls(self) -> Self:
+        """Use exactly the frozen control catalogue, with no arbitrary numeric keys."""
+        if set(self.numericLimits) != set(LIMITS):
+            raise ValueError("journal_invalid_allocation_claim_limits")
+        return self
+
+
+AllocationClaimPlan = RecoverableAllocationClaimedCapsule | AllocationClaimedCapsule
+
+
+def allocation_claim_transaction_id(authority: AuthorityRef, allocation_id: str) -> str:
+    """Use one authority/allocation/claim identity independent of time and producer."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="request_allocations", id=allocation_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-allocation-claim-v1",
+                    authority.model_dump(),
+                    allocation_id,
+                    "allocation_claim",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def validate_allocation_claim_issue(
+    claim: AllocationClaimedCapsule, issue: AllocationIssuedCapsule
+) -> None:
+    """Require the exact unchanged captured first issuance and addressed provider."""
+    if (
+        claim.goalId != issue.goalId
+        or claim.allocationId != issue.allocationId
+        or claim.requesterAgentId != issue.requesterAgentId
+        or claim.requestId != issue.requestId
+        or claim.bindingSha256 != issue.bindingSha256
+        or claim.expiresAt != issue.expiresAt
+        or claim.claimedByAgentId != issue.recipientAgentId
+        or claim.minimumRequestsUsed != issue.afterRequestsUsed
+        or claim.beforeAllocationRevision != 1
+        or claim.beforeRecordSha256 != issue.allocationRecordSha256
+        or _utc_instant(claim.claimedAt) < _utc_instant(issue.issuedAt)
+    ):
+        raise ValueError("journal_allocation_claim_issue_mismatch")
+
+
+class AllocationClaimIntentRequest(JournalModel):
+    """Propose a full first claim without letting retry clocks replace it."""
+
+    transactionId: TransactionId
+    claim: AllocationClaimPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the first plan proposal to be unlinked."""
+        if self.claim.intentHash != "0" * 64:
+            raise ValueError("journal_invalid_allocation_claim")
+        return self
+
+
+class ObservationTaskRef(JournalModel):
+    """Retain only the addressed provider and task identity, never task content."""
+
+    agentId: Uuid
+    taskId: Uuid
+
+
+class ProviderAcceptedObservation(JournalModel):
+    """Retain the exact provider acceptance identity and its original observation clock."""
+
+    state: Literal["accepted"]
+    reportedByAgentId: Uuid
+    observedAt: str = Field(min_length=20, max_length=40)
+    taskRef: ObservationTaskRef
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an explicit UTC clock and a task belonging to the reporting provider."""
+        _utc_instant(self.observedAt)
+        if self.taskRef.agentId != self.reportedByAgentId:
+            raise ValueError("journal_invalid_observation_provider")
+        return self
+
+
+class ProviderNegativeObservation(JournalModel):
+    """Retain a definite negative decision without inventing a task or null fields."""
+
+    state: Literal["declined", "withdrawn", "expired"]
+    reportedByAgentId: Uuid
+    observedAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an explicit UTC clock for the original provider decision."""
+        _utc_instant(self.observedAt)
+        return self
+
+
+class AllocationObservedCapsule(JournalModel):
+    """Pin one first provider decision without refunding its cumulative charged unit."""
+
+    kind: Literal["allocation_observed"]
+    intentHash: Digest
+    goalId: Uuid
+    allocationId: Uuid
+    requesterAgentId: Uuid
+    requestId: Uuid
+    bindingSha256: Digest
+    beforeAllocationRevision: PositiveInt
+    afterAllocationRevision: PositiveInt
+    beforeRecordSha256: Digest
+    afterRecordSha256: Digest
+    acceptanceObservation: ProviderAcceptedObservation | ProviderNegativeObservation
+    minimumRequestsUsed: PositiveInt
+    reservationHeld: bool
+    continuationOpen: bool
+    unitsCharged: Annotated[int, Field(ge=1, le=1)]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Release only definite negative decisions and advance exactly one source revision."""
+        accepted = self.acceptanceObservation.state == "accepted"
+        if (
+            self.afterAllocationRevision != self.beforeAllocationRevision + 1
+            or self.reservationHeld is not accepted
+            or self.continuationOpen is not accepted
+        ):
+            raise ValueError("journal_invalid_allocation_observation")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact provider decision and source CAS snapshots except intent linkage."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Retain every fixed decision fact; no generated retry clock is permitted."""
+        return self.transition_binding()
+
+
+def allocation_observation_transaction_id(authority: AuthorityRef, allocation_id: str) -> str:
+    """Use one first-observation identity per authority/allocation and fixed phase."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="request_allocations", id=allocation_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-allocation-observation-v1",
+                    authority.model_dump(),
+                    allocation_id,
+                    "allocation_observation",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def validate_allocation_observation_parents(
+    observation: AllocationObservedCapsule,
+    issue: AllocationIssuedCapsule,
+    claim: AllocationClaimedCapsule,
+) -> None:
+    """Bind the decision to the exact captured issuance and unchanged claimed record."""
+    validate_allocation_claim_issue(claim, issue)
+    decision = observation.acceptanceObservation
+    if (
+        observation.goalId != issue.goalId
+        or observation.allocationId != issue.allocationId
+        or observation.requesterAgentId != issue.requesterAgentId
+        or observation.requestId != issue.requestId
+        or observation.bindingSha256 != issue.bindingSha256
+        or observation.minimumRequestsUsed != issue.afterRequestsUsed
+        or observation.beforeAllocationRevision != claim.afterAllocationRevision
+        or observation.beforeRecordSha256 != claim.afterRecordSha256
+        or decision.reportedByAgentId != issue.recipientAgentId
+        or _utc_instant(decision.observedAt) < _utc_instant(issue.issuedAt)
+        or (
+            decision.state == "accepted"
+            and _utc_instant(decision.observedAt) >= _utc_instant(issue.expiresAt)
+        )
+    ):
+        raise ValueError("journal_allocation_observation_parent_mismatch")
+
+
+class WorkerLaunchPlan(JournalModel):
+    """Pin initial job/session identities and exact authority before capacity leaves pending."""
+
+    providerAgentId: Uuid
+    taskRef: ObservationTaskRef
+    jobId: Uuid
+    attemptId: Uuid
+    sessionId: Uuid
+    resultId: Uuid
+    generation: Literal[1] = 1
+    beforeTaskRevision: PositiveInt
+    beforeTaskSha256: Digest
+    acceptedTermsSha256: Digest
+    inputSha256: Digest
+    inputProvenanceSha256: Digest
+    inputReferencesSha256: Digest
+    handlerSha256: Digest
+    handlerActivationId: Uuid
+    handlerActivationRevision: PositiveInt
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    inheritedLimitsSha256: Digest
+    acceptedAt: str = Field(min_length=20, max_length=40)
+    taskCompleteBy: str = Field(min_length=20, max_length=40)
+    inputCollectedAt: str = Field(min_length=20, max_length=40)
+    inputDeleteBy: str = Field(min_length=20, max_length=40)
+    completeBy: str = Field(min_length=20, max_length=40)
+    pendingReservationHeld: Literal[True] = True
+    recovery: LaunchRecoveryFacts | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Forbid widened original work/input windows or another agent's task."""
+        deadline = _utc_instant(self.completeBy)
+        if (
+            self.taskRef.agentId != self.providerAgentId
+            or len({self.jobId, self.attemptId, self.sessionId, self.resultId}) != 4
+            or not _utc_instant(self.acceptedAt) < deadline <= _utc_instant(self.taskCompleteBy)
+            or not _utc_instant(self.inputCollectedAt)
+            < deadline
+            <= _utc_instant(self.inputDeleteBy)
+        ):
+            raise ValueError("journal_invalid_worker_launch_plan")
+        if self.recovery is not None:
+            row = self.recovery.beforeTask
+            view = row["record"]
+            # Deferred input_sha256 hashes the delivery envelope; inputSha256
+            # hashes the worker value. Both are sealed, but they are distinct.
+            if (
+                row["task_id"] != self.taskRef.taskId
+                or view["taskRef"] != self.taskRef.model_dump()
+                or view["requesterAgentId"] != row["requester_id"]
+                or view["revision"] != self.beforeTaskRevision
+                or view["acceptedTerms"].get("requestId") != row["request_id"]
+                or view["acceptedTerms"].get("completeBy") != self.taskCompleteBy
+                or row["input_collected_at"] != self.inputCollectedAt
+                or row["input_delete_by"] != self.inputDeleteBy
+                or view["lifecycle"] != "open"
+                or view["progress"] not in {"waiting", "ready"}
+            ):
+                raise ValueError("journal_invalid_launch_recovery_facts")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind every first identity and source authority fact; contain no session secret."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover original generated IDs across an ambiguous reservation reply."""
+        return hashlib.sha256(
+            canonical(
+                self.model_dump(exclude={"jobId", "attemptId", "sessionId", "resultId", "recovery"})
+            )
+        ).hexdigest()
+
+
+class WorkerCapacity(JournalModel):
+    """Record actual bounded queue occupancy without treating it as a complete ledger."""
+
+    pending: SafeInt
+    running: SafeInt
+    returnReserved: SafeInt
+
+
+class WorkerLaunchClaimedCapsule(WorkerLaunchPlan):
+    """Observe one launch reservation, never assert process start or stopping."""
+
+    kind: Literal["worker_launch_claimed"]
+    intentHash: Digest
+    supervisorId: Uuid
+    coordinatorGeneration: PositiveInt
+    createdAt: str = Field(min_length=20, max_length=40)
+    initialJobState: Literal["starting"] = "starting"
+    initialSessionState: Literal["active"] = "active"
+    executionState: Literal["unknown"] = "unknown"
+    initialJobSha256: Digest
+    initialSessionSha256: Digest
+    afterTaskRevision: PositiveInt
+    afterTaskSha256: Digest
+    beforeCapacity: WorkerCapacity
+    afterCapacity: WorkerCapacity
+    controls: LaunchControlObservation | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def valid_claim(self) -> Self:
+        """Require one atomic pending-to-running transfer and the actual original clock."""
+        before, after = self.beforeCapacity, self.afterCapacity
+        if (
+            self.afterTaskRevision != self.beforeTaskRevision + 1
+            or not _utc_instant(self.acceptedAt)
+            <= _utc_instant(self.createdAt)
+            < _utc_instant(self.completeBy)
+            or after.pending != before.pending - 1
+            or after.running != before.running + 1
+            or after.returnReserved != before.returnReserved + 1
+        ):
+            raise ValueError("journal_invalid_worker_launch_claim")
+        if (self.controls is None) != (self.recovery is None):
+            raise ValueError("journal_invalid_launch_controls")
+        if self.controls is not None and self.recovery is not None:
+            controls = self.controls
+            expected = copy.deepcopy(self.recovery.beforeTask)
+            expected["record"].update(
+                progress="running",
+                waitReasons=[],
+                updatedAt=self.createdAt,
+                revision=self.afterTaskRevision,
+            )
+            expected["record"]["executionObservation"].update(
+                state="unknown", observedAt=self.createdAt
+            )
+            job, session = controls.job, controls.session
+            terms = expected["record"]["acceptedTerms"]
+            context = {
+                "kind": "task",
+                "taskRef": self.taskRef.model_dump(),
+                **{
+                    key: terms.get(key)
+                    for key in ("rootGoalRef", "requestId", "operationId", "completeBy")
+                },
+            }
+            expected_session = {
+                "sessionId": self.sessionId,
+                "agentId": self.providerAgentId,
+                "jobId": self.jobId,
+                "generation": 1,
+                "context": context,
+                "role": "capability",
+                "scopes": ["job:input:read", "job:result:write", "job:action:request"],
+                "issuedAt": self.createdAt,
+                "expiresAt": self.completeBy,
+                "state": "active",
+            }
+            if (
+                controls.afterTask != expected
+                or controls.afterCapacityRevision != controls.beforeCapacityRevision + 1
+                or hashlib.sha256(canonical(job)).hexdigest() != self.initialJobSha256
+                or hashlib.sha256(canonical(session)).hexdigest() != self.initialSessionSha256
+                or session != expected_session
+                or any(
+                    job.get(key) != value
+                    for key, value in {
+                        "jobId": self.jobId,
+                        "agentId": self.providerAgentId,
+                        "attemptId": self.attemptId,
+                        "generation": 1,
+                        "context": context,
+                        "role": "capability",
+                        "state": "starting",
+                        "createdAt": self.createdAt,
+                        "updatedAt": self.createdAt,
+                        "completeBy": self.completeBy,
+                        "contractRef": terms.get("capabilityRef"),
+                    }.items()
+                )
+                or hashlib.sha256(canonical(job["inputRefs"])).hexdigest()
+                != self.inputReferencesSha256
+                or len(canonical(self)) > 65536
+            ):
+                raise ValueError("journal_invalid_launch_controls")
+        return self
+
+    def plan(self) -> WorkerLaunchPlan:
+        """Project only the independently reserved first-launch facts."""
+        return WorkerLaunchPlan.model_validate(
+            self.model_dump(include=set(WorkerLaunchPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the intent; the signed terminal retains exact source observations."""
+        return self.plan().transition_binding()
+
+
+def worker_launch_transaction_id(authority: AuthorityRef, plan: WorkerLaunchPlan) -> str:
+    """Reserve only one first launch for an addressed provider task."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                ["mycelial-worker-launch-v1", authority.model_dump(), plan.taskRef.model_dump(), 1]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def worker_launch_entities(plan: WorkerLaunchPlan) -> list[EntityRef]:
+    """Keep aggregate capacity, task and stable job identity explicit."""
+    return [
+        EntityRef(family="work_capacity", id=plan.providerAgentId),
+        EntityRef(family="work_tasks", id=plan.taskRef.taskId),
+        EntityRef(family="worker_jobs", id=plan.jobId),
+    ]
+
+
+class WorkerSessionReplacementPlan(JournalModel):
+    """Pin exact active channel before-state and one replacement on the original job."""
+
+    providerAgentId: Uuid
+    taskRef: ObservationTaskRef
+    jobId: Uuid
+    attemptId: Uuid
+    resultId: Uuid
+    supervisorId: Uuid
+    coordinatorGeneration: PositiveInt
+    initialLaunchRecordHash: Digest
+    previousRecordHash: Digest
+    beforeGeneration: PositiveInt
+    afterGeneration: PositiveInt
+    previousSessionId: Uuid
+    nextSessionId: Uuid
+    beforeJobSha256: Digest
+    beforeSessionSha256: Digest
+    beforeJobState: Literal["starting", "running"]
+    jobCreatedAt: str = Field(min_length=20, max_length=40)
+    previousIssuedAt: str = Field(min_length=20, max_length=40)
+    expiresAt: str = Field(min_length=20, max_length=40)
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    inheritedLimitsSha256: Digest
+    capacityUnchanged: Literal[True] = True
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Advance once, fence the previous identity and keep its original authority end."""
+        if (
+            self.providerAgentId != self.taskRef.agentId
+            or self.afterGeneration != self.beforeGeneration + 1
+            or self.nextSessionId == self.previousSessionId
+            or not _utc_instant(self.jobCreatedAt)
+            <= _utc_instant(self.previousIssuedAt)
+            < _utc_instant(self.expiresAt)
+        ):
+            raise ValueError("journal_invalid_worker_session_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind original job, exact CAS and reserved next public identity, without credentials."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first next session ID across an ambiguous reservation reply."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"nextSessionId"}))).hexdigest()
+
+
+class WorkerSessionReplacedCapsule(WorkerSessionReplacementPlan):
+    """Observe an atomic old-channel fence and replacement, never process relaunch."""
+
+    kind: Literal["worker_session_replaced"]
+    intentHash: Digest
+    replacedAt: str = Field(min_length=20, max_length=40)
+    afterJobSha256: Digest
+    afterSessionSha256: Digest
+
+    @model_validator(mode="after")
+    def valid_replacement(self) -> Self:
+        """Keep the observed replacement within the original finite job/session lifetime."""
+        if (
+            not _utc_instant(self.previousIssuedAt)
+            <= _utc_instant(self.replacedAt)
+            < _utc_instant(self.expiresAt)
+        ):
+            raise ValueError("journal_invalid_worker_session_clock")
+        return self
+
+    def plan(self) -> WorkerSessionReplacementPlan:
+        """Project the exact independent reservation without observed after-fields."""
+        return WorkerSessionReplacementPlan.model_validate(
+            self.model_dump(include=set(WorkerSessionReplacementPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the original before-state while terminal signature seals actual observations."""
+        return self.plan().transition_binding()
+
+
+def worker_session_transaction_id(
+    authority: AuthorityRef, plan: WorkerSessionReplacementPlan
+) -> str:
+    """Keep one next-generation replacement identity per original job/source generation."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-worker-session-replacement-v1",
+                    authority.model_dump(),
+                    plan.jobId,
+                    plan.beforeGeneration,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def validate_worker_session_parent(
+    plan: WorkerSessionReplacementPlan,
+    initial: WorkerLaunchClaimedCapsule,
+    previous: WorkerSessionReplacedCapsule | None,
+    initial_hash: str,
+    previous_hash: str,
+) -> None:
+    """Reject substituted jobs, generation gaps, forks or refreshed original clocks."""
+    if (
+        plan.initialLaunchRecordHash != initial_hash
+        or plan.previousRecordHash != previous_hash
+        or plan.providerAgentId != initial.providerAgentId
+        or plan.taskRef != initial.taskRef
+        or plan.jobId != initial.jobId
+        or plan.attemptId != initial.attemptId
+        or plan.resultId != initial.resultId
+        or plan.supervisorId != initial.supervisorId
+        or plan.coordinatorGeneration != initial.coordinatorGeneration
+        or plan.jobCreatedAt != initial.createdAt
+        or plan.expiresAt != initial.completeBy
+        or plan.beforeGeneration != (previous.afterGeneration if previous is not None else 1)
+        or plan.previousSessionId
+        != (previous.nextSessionId if previous is not None else initial.sessionId)
+        or plan.previousIssuedAt
+        != (previous.replacedAt if previous is not None else initial.createdAt)
+        or plan.beforeSessionSha256
+        != (previous.afterSessionSha256 if previous is not None else initial.initialSessionSha256)
+    ):
+        raise ValueError("journal_worker_session_parent_mismatch")
+
+
+class TaskAcceptancePlan(JournalModel):
+    """Pin one server task and source acceptance CAS without retaining private terms."""
+
+    providerAgentId: Uuid
+    requesterAgentId: Uuid
+    requesterPrincipalId: Uuid
+    requestId: Uuid
+    taskRef: ObservationTaskRef
+    rootGoalAgentId: Uuid
+    rootGoalId: Uuid
+    allocationId: Uuid
+    operationId: Uuid
+    parentTaskRef: ObservationTaskRef | None
+    requestSha256: Digest
+    claimedAllocationSha256: Digest
+    acceptedTermsSha256: Digest
+    capabilitySha256: Digest
+    beforeDecisionRevision: PositiveInt
+    beforeDecisionSha256: Digest
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    inheritedLimitsSha256: Digest
+    receivedAt: str = Field(min_length=20, max_length=40)
+    acceptEndsAt: str = Field(min_length=20, max_length=40)
+    completeBy: str = Field(min_length=20, max_length=40)
+    authorization: Literal["policy_allow"] = "policy_allow"
+    pendingReservationHeld: Literal[True] = True
+    inputMode: Literal["inline", "deferred"]
+    inputRequired: bool
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the provider/task identity and original finite acceptance window exact."""
+        if self.taskRef.agentId != self.providerAgentId or not (
+            _utc_instant(self.receivedAt)
+            < _utc_instant(self.acceptEndsAt)
+            <= _utc_instant(self.completeBy)
+        ):
+            raise ValueError("journal_invalid_task_acceptance_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the complete first task identity and authority/source plan."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first task ID across source exit, never mint a replacement task."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"taskRef"}))).hexdigest()
+
+
+class TaskAcceptedCapsule(TaskAcceptancePlan):
+    """Retain the actual atomic provider acceptance and initial non-executing task."""
+
+    kind: Literal["task_accepted"]
+    intentHash: Digest
+    acceptedAt: str = Field(min_length=20, max_length=40)
+    afterDecisionRevision: PositiveInt
+    afterDecisionSha256: Digest
+    initialTaskSha256: Digest
+    initialTaskRevision: Literal[1] = 1
+    initialExecutionState: Literal["not_started"] = "not_started"
+    coordinatorGeneration: PositiveInt
+
+    @model_validator(mode="after")
+    def valid_acceptance(self) -> Self:
+        """Keep observed acceptance within its original window and increment exactly once."""
+        if self.afterDecisionRevision != self.beforeDecisionRevision + 1 or not (
+            _utc_instant(self.receivedAt)
+            <= _utc_instant(self.acceptedAt)
+            < _utc_instant(self.acceptEndsAt)
+        ):
+            raise ValueError("journal_invalid_task_acceptance")
+        return self
+
+    def plan(self) -> TaskAcceptancePlan:
+        """Project the exact reserved plan without source observation fields."""
+        return TaskAcceptancePlan.model_validate(
+            self.model_dump(include=set(TaskAcceptancePlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the reservation; the signed terminal retains actual acceptance observations."""
+        return self.plan().transition_binding()
+
+
+class ApprovedTaskAcceptancePlan(JournalModel):
+    """Freeze exact approval/task before-facts without changing signed policy-allow bytes.
+
+    The shared business fields deliberately remain independent of the existing
+    signed plan. Adding approval defaults to that old model would rewrite history.
+    """
+
+    providerAgentId: Uuid
+    requesterAgentId: Uuid
+    requesterPrincipalId: Uuid
+    requestId: Uuid
+    taskRef: ObservationTaskRef
+    rootGoalAgentId: Uuid
+    rootGoalId: Uuid
+    allocationId: Uuid
+    operationId: Uuid
+    parentTaskRef: ObservationTaskRef | None
+    requestSha256: Digest
+    claimedAllocationSha256: Digest
+    acceptedTermsSha256: Digest
+    capabilitySha256: Digest
+    beforeDecisionRevision: PositiveInt
+    beforeDecisionSha256: Digest
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    inheritedLimitsSha256: Digest
+    receivedAt: str = Field(min_length=20, max_length=40)
+    acceptEndsAt: str = Field(min_length=20, max_length=40)
+    completeBy: str = Field(min_length=20, max_length=40)
+    authorization: Literal["owner_approval"] = "owner_approval"
+    pendingReservationHeld: Literal[True] = True
+    inputMode: Literal["inline", "deferred"]
+    inputRequired: bool
+    approval: ApprovalConsumptionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep task identity and both original authority windows unchanged."""
+        if (
+            self.taskRef.agentId != self.providerAgentId
+            or not (
+                _utc_instant(self.receivedAt)
+                < _utc_instant(self.acceptEndsAt)
+                <= _utc_instant(self.completeBy)
+            )
+            or _utc_instant(self.approval.expiresAt) > _utc_instant(self.acceptEndsAt)
+        ):
+            raise ValueError("journal_invalid_approved_task_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind every first task and granted approval before-fact."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first task ID without replacing its exact original grant."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"taskRef"}))).hexdigest()
+
+
+class ApprovedTaskAcceptedCapsule(ApprovedTaskAcceptancePlan):
+    """Retain one atomic approval consumption/task acceptance, never another grant."""
+
+    kind: Literal["approved_task_accepted"]
+    intentHash: Digest
+    acceptedAt: str = Field(min_length=20, max_length=40)
+    afterDecisionRevision: PositiveInt
+    afterDecisionSha256: Digest
+    initialTaskSha256: Digest
+    initialTaskRevision: Literal[1] = 1
+    initialExecutionState: Literal["not_started"] = "not_started"
+    coordinatorGeneration: PositiveInt
+    approval: ApprovalConsumption
+
+    @model_validator(mode="after")
+    def valid_acceptance(self) -> Self:
+        """Validate actual source clocks without inventing their intra-transaction order."""
+        accepted = _utc_instant(self.acceptedAt)
+        if (
+            self.afterDecisionRevision != self.beforeDecisionRevision + 1
+            or not _utc_instant(self.receivedAt) <= accepted < _utc_instant(self.acceptEndsAt)
+            or not _utc_instant(self.approval.grantedAt)
+            <= accepted
+            < _utc_instant(self.approval.expiresAt)
+        ):
+            raise ValueError("journal_invalid_approved_task_acceptance")
+        return self
+
+    def plan(self) -> ApprovedTaskAcceptancePlan:
+        """Join the complete first task/grant plan without observed consumption fields."""
+        value = self.model_dump(include=set(ApprovedTaskAcceptancePlan.model_fields))
+        value["approval"] = self.approval.model_dump(
+            include=set(ApprovalConsumptionPlan.model_fields)
+        )
+        return ApprovedTaskAcceptancePlan.model_validate(value)
+
+    def transition_binding(self) -> str:
+        """Join the exact reservation while the signed terminal retains both observations."""
+        return self.plan().transition_binding()
+
+
+TaskAcceptancePlans = TaskAcceptancePlan | ApprovedTaskAcceptancePlan
+TaskAcceptedCapsules = TaskAcceptedCapsule | ApprovedTaskAcceptedCapsule
+
+
+def task_acceptance_entities(plan: TaskAcceptancePlans) -> list[EntityRef]:
+    """Keep combined consumption/task identities explicit in both custody and replay."""
+    task = EntityRef(family="work_tasks", id=plan.taskRef.taskId)
+    if isinstance(plan, ApprovedTaskAcceptancePlan):
+        return [EntityRef(family="approvals", id=plan.approval.approvalId), task]
+    return [task]
+
+
+def task_acceptance_scopes(plan: TaskAcceptancePlans) -> list[Literal["action", "child"]]:
+    """Require both registered action and child authority for combined acceptance."""
+    return ["action", "child"] if isinstance(plan, ApprovedTaskAcceptancePlan) else ["child"]
+
+
+def task_acceptance_transaction_id(authority: AuthorityRef, plan: TaskAcceptancePlans) -> str:
+    """Retain one acceptance identity per original addressed requester/request."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-task-acceptance-v1",
+                    authority.model_dump(),
+                    plan.requesterAgentId,
+                    plan.requestId,
+                ]
+            ).decode(),
+        )
+    )
+
+
+class AllocationTaskState(JournalModel):
+    """Retain only closed live-task safety facts and a digest, never task content."""
+
+    revision: PositiveInt
+    viewSha256: Digest
+    coreSha256: Digest
+    lifecycle: Literal["open", "completed", "failed", "cancelled", "expired"]
+    cancellationState: Literal["none", "requested", "confirmed", "unconfirmed"]
+    executionState: Literal["not_started", "running", "completed", "failed", "stopped", "unknown"]
+    childrenStopState: Literal["none", "confirmed", "unconfirmed"]
+    externalEffectState: Literal["none", "unknown", "confirmed_applied"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Preserve the TaskView contract's terminal stopping invariants."""
+        if self.lifecycle == "cancelled" and (
+            self.cancellationState != "confirmed"
+            or self.childrenStopState not in {"none", "confirmed"}
+            or self.executionState not in {"not_started", "stopped"}
+        ):
+            raise ValueError("journal_invalid_cancelled_task")
+        if self.lifecycle == "completed" and self.executionState != "completed":
+            raise ValueError("journal_invalid_completed_task")
+        return self
+
+    def continuation_open(self) -> bool:
+        """Close continuation on known stop intent independently of physical stopping."""
+        return self.lifecycle == "open" and self.cancellationState == "none"
+
+    def require_successor(self, current: AllocationTaskState) -> None:
+        """Reject task rollback/conflicts while allowing dynamic child/effect observations."""
+        if current.revision < self.revision or (
+            current.revision == self.revision
+            and (
+                current.coreSha256 != self.coreSha256
+                or (current.lifecycle, current.cancellationState, current.executionState)
+                != (self.lifecycle, self.cancellationState, self.executionState)
+            )
+        ):
+            raise ValueError("journal_task_revision_conflict")
+
+    def settled(self) -> bool:
+        """Use the owning framework rule; stopping never implies effect settlement."""
+        from mycelial.services.delegation import task_settled
+
+        return task_settled(
+            {
+                "lifecycle": self.lifecycle,
+                "cancellation": {
+                    "state": self.cancellationState,
+                    "childrenStopState": self.childrenStopState,
+                },
+                "executionObservation": {"state": self.executionState},
+                "externalEffectState": self.externalEffectState,
+            }
+        )
+
+
+class AllocationTaskReconciledCapsule(JournalModel):
+    """Close continuation/held capacity monotonically from a live accepted task."""
+
+    kind: Literal["allocation_task_reconciled"]
+    intentHash: Digest
+    goalId: Uuid
+    allocationId: Uuid
+    bindingSha256: Digest
+    taskRef: ObservationTaskRef
+    previousTransactionId: TransactionId
+    previousRecordHash: Digest
+    beforeAllocationRevision: PositiveInt
+    afterAllocationRevision: PositiveInt
+    beforeRecordSha256: Digest
+    afterRecordSha256: Digest
+    beforeReservationHeld: bool
+    beforeContinuationOpen: bool
+    reservationHeld: bool
+    continuationOpen: bool
+    minimumRequestsUsed: PositiveInt
+    unitsCharged: Annotated[int, Field(ge=1, le=1)]
+    taskState: AllocationTaskState
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Allow only proven monotonic closure, never a refund or reopening."""
+        if (
+            self.afterAllocationRevision != self.beforeAllocationRevision + 1
+            or self.reservationHeld != (self.beforeReservationHeld and not self.taskState.settled())
+            or self.continuationOpen
+            != (self.beforeContinuationOpen and self.taskState.continuation_open())
+            or (self.reservationHeld, self.continuationOpen)
+            == (self.beforeReservationHeld, self.beforeContinuationOpen)
+        ):
+            raise ValueError("journal_invalid_allocation_task_transition")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the complete first proof and source transition, excluding its receipt link."""
+        return hashlib.sha256(canonical(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Pin one source CAS and closure target across newer equivalent live observations."""
+        return hashlib.sha256(
+            canonical(self.model_dump(exclude={"intentHash", "taskState"}))
+        ).hexdigest()
+
+
+def allocation_task_transaction_id(
+    authority: AuthorityRef, capsule: AllocationTaskReconciledCapsule
+) -> str:
+    """Keep task reconciliation distinct by source revision and monotonic closure target."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-allocation-task-v1",
+                    authority.model_dump(),
+                    capsule.allocationId,
+                    capsule.beforeAllocationRevision,
+                    capsule.reservationHeld,
+                    capsule.continuationOpen,
+                ]
+            ).decode(),
+        )
+    )
+
+
+def validate_allocation_task_parent(
+    capsule: AllocationTaskReconciledCapsule,
+    parent: AllocationObservedCapsule | AllocationTaskReconciledCapsule,
+) -> None:
+    """Join unchanged task/accounting identity and the exact prior source state."""
+    if isinstance(parent, AllocationObservedCapsule):
+        if not isinstance(parent.acceptanceObservation, ProviderAcceptedObservation):
+            raise ValueError("journal_task_parent_not_accepted")
+        task = parent.acceptanceObservation.taskRef
+    else:
+        task = parent.taskRef
+        parent.taskState.require_successor(capsule.taskState)
+    if (
+        capsule.goalId != parent.goalId
+        or capsule.allocationId != parent.allocationId
+        or capsule.bindingSha256 != parent.bindingSha256
+        or capsule.taskRef != task
+        or capsule.minimumRequestsUsed != parent.minimumRequestsUsed
+        or capsule.beforeAllocationRevision != parent.afterAllocationRevision
+        or capsule.beforeRecordSha256 != parent.afterRecordSha256
+        or capsule.beforeReservationHeld != parent.reservationHeld
+        or capsule.beforeContinuationOpen != parent.continuationOpen
+    ):
+        raise ValueError("journal_allocation_task_parent_mismatch")
+
+
+class AllocationObservationIntentRequest(JournalModel):
+    """Reserve the exact first provider decision before its SQL mutation."""
+
+    transactionId: TransactionId
+    observation: AllocationObservedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an unlinked full decision proposal."""
+        if self.observation.intentHash != "0" * 64:
+            raise ValueError("journal_invalid_allocation_observation")
+        return self
+
+
+class OriginalRetentionFloor(JournalModel):
+    """Bound one covered original-content class without arbitrary configuration JSON."""
+
+    contentClass: Literal["input", "knowledge", "result"]
+    maximumSeconds: int = Field(ge=1, le=2147483647)
+
+
+class OriginalRetentionFloorCapsule(JournalModel):
+    """Retain a monotonic policy floor and its exact existing-collection revision boundary."""
+
+    kind: Literal["original_retention_floor"]
+    intentHash: Digest
+    operationId: Uuid
+    requestBindingSha256: Digest
+    beforeRetentionRevision: PositiveInt
+    afterRetentionRevision: PositiveInt
+    coveredThroughRetentionRevision: PositiveInt
+    floors: list[OriginalRetentionFloor] = Field(max_length=3)
+    family: Literal["original_collection"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject revision resets, uncovered future collections and ambiguous class floors."""
+        classes = [floor.contentClass for floor in self.floors]
+        if (
+            self.afterRetentionRevision != self.beforeRetentionRevision + 1
+            or self.coveredThroughRetentionRevision != self.beforeRetentionRevision
+            or classes != sorted(set(classes))
+        ):
+            raise ValueError("journal_invalid_retention_floor")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact revision-scoped floor, excluding only its intent transport link."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+def retention_floor_transaction_id(authority: AuthorityRef, operation_id: str) -> str:
+    """Keep one authority/operation identity across retries and producer/key changes."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="retention_policy", id=operation_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-original-retention-floor-v1",
+                    authority.model_dump(),
+                    operation_id,
+                    "original_retention_floor",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+class RetentionFloorIntentRequest(JournalModel):
+    """Reserve a closed floor before SQL without changing old generic intent wire bytes."""
+
+    transactionId: TransactionId
+    requestBindingSha256: Digest
+    capsule: OriginalRetentionFloorCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact stable request hash and a not-yet-linked full floor."""
+        if self.capsule.intentHash != "0" * 64 or (
+            self.requestBindingSha256 != self.capsule.requestBindingSha256
+        ):
+            raise ValueError("journal_invalid_retention_floor_intent")
+        return self
+
+
+class CheckpointDefinitionRef(JournalModel):
+    """Bound a public installed definition reference without retaining its schema."""
+
+    name: str = Field(min_length=1, max_length=128)
+    version: str = Field(min_length=1, max_length=64)
+    sha256: Digest
+
+
+class CheckpointArtifactRef(JournalModel):
+    """Name a prior action receipt, never its response bytes or external effect."""
+
+    ownerAgentId: Uuid
+    artifactId: Uuid
+
+
+class CheckpointStorage(JournalModel):
+    """Observe actual logical storage charges, without asserting complete accounting."""
+
+    controlBytes: SafeInt
+    payloadBytes: SafeInt
+
+
+class WorkerCheckpointPlan(JournalModel):
+    """Pin validated saved state, inherited bounds and an active original job CAS."""
+
+    providerAgentId: Uuid
+    taskRef: ObservationTaskRef
+    operationId: Uuid
+    jobId: Uuid
+    attemptId: Uuid
+    resultId: Uuid
+    sessionId: Uuid
+    generation: PositiveInt
+    supervisorId: Uuid
+    coordinatorGeneration: PositiveInt
+    initialLaunchRecordHash: Digest
+    previousRecordHash: Digest
+    beforeJobSha256: Digest
+    beforeSessionSha256: Digest
+    beforeTaskRevision: PositiveInt
+    beforeTaskSha256: Digest
+    jobCreatedAt: str = Field(min_length=20, max_length=40)
+    sessionIssuedAt: str = Field(min_length=20, max_length=40)
+    expiresAt: str = Field(min_length=20, max_length=40)
+    taskCompleteBy: str = Field(min_length=20, max_length=40)
+    checkpointId: Uuid
+    handlerRef: CheckpointDefinitionRef
+    handlerSha256: Digest
+    validatorRef: CheckpointDefinitionRef
+    stateSha256: Digest
+    stateBytes: PositiveInt
+    inputSha256: Digest
+    ledgerSha256: Digest
+    actionReceiptRefs: list[CheckpointArtifactRef] = Field(max_length=64)
+    sourceIds: list[Uuid] = Field(max_length=64)
+    createdAt: str = Field(min_length=20, max_length=40)
+    deleteBy: str = Field(min_length=20, max_length=40)
+    inputDeleteBy: str = Field(min_length=20, max_length=40)
+    policyActivationId: Uuid
+    policyRevision: PositiveInt
+    policySha256: Digest
+    retentionPolicyRevision: PositiveInt
+    inheritedLimitsSha256: Digest
+    validation: Literal["validated"] = "validated"
+    initialConsumed: Literal[False] = False
+    controlChargeBytes: Literal[32768] = 32768
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep original authority and content ceilings separate; no retry extends either."""
+        if (
+            self.taskRef.agentId != self.providerAgentId
+            or not _utc_instant(self.jobCreatedAt)
+            <= _utc_instant(self.sessionIssuedAt)
+            <= _utc_instant(self.createdAt)
+            < _utc_instant(self.expiresAt)
+            <= _utc_instant(self.taskCompleteBy)
+            or not _utc_instant(self.createdAt)
+            < _utc_instant(self.deleteBy)
+            <= _utc_instant(self.inputDeleteBy)
+            or (self.validatorRef.name, self.validatorRef.version)
+            != ("checkpoint-envelope-v1", "1")
+            or self.sourceIds != sorted(set(self.sourceIds))
+            or len({(ref.ownerAgentId, ref.artifactId) for ref in self.actionReceiptRefs})
+            != len(self.actionReceiptRefs)
+        ):
+            raise ValueError("journal_invalid_worker_checkpoint_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind exact source, identities and first clocks, never state bytes or schemas."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+    def stable_binding(self) -> str:
+        """Recover the first identity/time for the same unchanged state and source CAS."""
+        return hashlib.sha256(
+            canonical(self.model_dump(exclude={"checkpointId", "createdAt", "deleteBy"}))
+        ).hexdigest()
+
+
+class WorkerCheckpointCreatedCapsule(WorkerCheckpointPlan):
+    """Observe atomic checkpoint state retention and its one-time storage charge."""
+
+    kind: Literal["worker_checkpoint_created"]
+    intentHash: Digest
+    checkpointRecordSha256: Digest
+    beforeStorage: CheckpointStorage
+    afterStorage: CheckpointStorage
+    stateRetained: Literal[True] = True
+
+    @model_validator(mode="after")
+    def valid_creation(self) -> Self:
+        """Charge exactly the new state and immutable control/relay, with no refund."""
+        if (
+            self.afterStorage.controlBytes
+            != self.beforeStorage.controlBytes + self.controlChargeBytes
+            or self.afterStorage.payloadBytes != self.beforeStorage.payloadBytes + self.stateBytes
+        ):
+            raise ValueError("journal_invalid_worker_checkpoint_creation")
+        return self
+
+    def plan(self) -> WorkerCheckpointPlan:
+        """Project the exact independently reserved checkpoint creation facts."""
+        return WorkerCheckpointPlan.model_validate(
+            self.model_dump(include=set(WorkerCheckpointPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Keep the intent join while the terminal signature seals storage observations."""
+        return self.plan().transition_binding()
+
+
+def worker_checkpoint_transaction_id(authority: AuthorityRef, plan: WorkerCheckpointPlan) -> str:
+    """Keep identical saved state in one channel generation on its first retention clock."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-worker-checkpoint-v1",
+                    authority.model_dump(),
+                    plan.jobId,
+                    plan.generation,
+                    plan.stateSha256,
+                    plan.inputSha256,
+                    plan.validatorRef.sha256,
+                    plan.ledgerSha256,
+                ]
+            ).decode(),
+        )
+    )
+
+
+def worker_checkpoint_entities(plan: WorkerCheckpointPlan) -> list[EntityRef]:
+    """Bind new retained checkpoint and its storage charge to the original job."""
+    return [
+        EntityRef(family="storage_usage", id=plan.providerAgentId),
+        EntityRef(family="worker_jobs", id=plan.jobId),
+        EntityRef(family="worker_checkpoints", id=plan.checkpointId),
+    ]
+
+
+def validate_worker_checkpoint_parent(
+    plan: WorkerCheckpointPlan,
+    initial: WorkerLaunchClaimedCapsule,
+    previous: WorkerSessionReplacedCapsule | None,
+    initial_hash: str,
+    head_hash: str,
+) -> None:
+    """Join the original job and the last committed active channel at intent time."""
+    if (
+        (
+            plan.providerAgentId,
+            plan.taskRef,
+            plan.jobId,
+            plan.attemptId,
+            plan.resultId,
+            plan.supervisorId,
+            plan.coordinatorGeneration,
+            plan.jobCreatedAt,
+            plan.expiresAt,
+            plan.taskCompleteBy,
+            plan.handlerSha256,
+        )
+        != (
+            initial.providerAgentId,
+            initial.taskRef,
+            initial.jobId,
+            initial.attemptId,
+            initial.resultId,
+            initial.supervisorId,
+            initial.coordinatorGeneration,
+            initial.createdAt,
+            initial.completeBy,
+            initial.taskCompleteBy,
+            initial.handlerSha256,
+        )
+        or plan.initialLaunchRecordHash != initial_hash
+        or plan.previousRecordHash != head_hash
+        or plan.generation != (previous.afterGeneration if previous else 1)
+        or plan.sessionId != (previous.nextSessionId if previous else initial.sessionId)
+        or plan.sessionIssuedAt != (previous.replacedAt if previous else initial.createdAt)
+        or plan.beforeSessionSha256
+        != (previous.afterSessionSha256 if previous else initial.initialSessionSha256)
+    ):
+        raise ValueError("journal_invalid_worker_checkpoint_parent")
+
+
+class WorkerStopPlan(JournalModel):
+    """Pin the supervisor's actual stopped invocation before releasing its reservation."""
+
+    providerAgentId: Uuid
+    taskRef: ObservationTaskRef
+    jobId: Uuid
+    attemptId: Uuid
+    resultId: Uuid
+    sessionId: Uuid
+    generation: PositiveInt
+    supervisorId: Uuid
+    coordinatorGeneration: PositiveInt
+    initialLaunchRecordHash: Digest
+    previousRecordHash: Digest
+    beforeJobSha256: Digest
+    beforeSessionSha256: Digest
+    beforeTaskRevision: PositiveInt
+    beforeTaskSha256: Digest
+    jobCreatedAt: str = Field(min_length=20, max_length=40)
+    sessionIssuedAt: str = Field(min_length=20, max_length=40)
+    expiresAt: str = Field(min_length=20, max_length=40)
+    observedAt: str = Field(min_length=20, max_length=40)
+    stopEvidenceId: Uuid
+    workerInstanceId: str = Field(min_length=1, max_length=256)
+    executionState: Literal["completed", "failed", "stopped", "not_started"]
+    schemaState: Literal["absent", "passed", "failed", "pending"]
+    outputSha256: Digest | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Preserve original deadlines; late stopping never extends authority."""
+        if (
+            self.taskRef.agentId != self.providerAgentId
+            or not _utc_instant(self.jobCreatedAt)
+            <= _utc_instant(self.sessionIssuedAt)
+            < _utc_instant(self.expiresAt)
+            or _utc_instant(self.observedAt) < _utc_instant(self.sessionIssuedAt)
+            or (self.outputSha256 is not None) != (self.executionState == "completed")
+            or (self.executionState != "completed" and self.schemaState != "absent")
+        ):
+            raise ValueError("journal_invalid_worker_stop_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind safe stop facts and exact source CAS, never output bytes or credentials."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+class WorkerStoppedCapsule(WorkerStopPlan):
+    """Observe one atomic stop, channel revocation, task outcome and capacity release."""
+
+    kind: Literal["worker_stopped"]
+    intentHash: Digest
+    stopEvidenceSha256: Digest
+    stopRecordedAt: str = Field(min_length=20, max_length=40)
+    afterJobSha256: Digest
+    afterSessionSha256: Digest
+    afterTaskRevision: PositiveInt
+    afterTaskSha256: Digest
+    beforeCapacity: WorkerCapacity
+    afterCapacity: WorkerCapacity
+
+    @model_validator(mode="after")
+    def valid_stop(self) -> Self:
+        """Release exactly one running/return reservation, with no pending refund."""
+        before, after = self.beforeCapacity, self.afterCapacity
+        if (
+            self.afterTaskRevision <= self.beforeTaskRevision
+            or _utc_instant(self.stopRecordedAt) < _utc_instant(self.observedAt)
+            or after.pending != before.pending
+            or after.running != before.running - 1
+            or after.returnReserved != before.returnReserved - 1
+        ):
+            raise ValueError("journal_invalid_worker_stop")
+        return self
+
+    def plan(self) -> WorkerStopPlan:
+        """Project the exact independently retained proposal."""
+        return WorkerStopPlan.model_validate(
+            self.model_dump(include=set(WorkerStopPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the reserved stop; terminal signatures retain actual after-state hashes."""
+        return self.plan().transition_binding()
+
+
+class WorkerReturnPlan(WorkerStopPlan):
+    """Keep a stopped job's original accepted request and pending-place binding."""
+
+    requesterAgentId: Uuid
+    requestId: Uuid
+    taskCompleteBy: str = Field(min_length=20, max_length=40)
+    acceptedDecisionSha256: Digest
+    beforeRequestReservationHeld: Literal[False] = False
+    executionState: Literal["stopped"]
+    schemaState: Literal["absent"]
+    outputSha256: None
+
+    @model_validator(mode="after")
+    def valid_return_plan(self) -> Self:
+        """Forbid extending the original task while describing observed stopping."""
+        if _utc_instant(self.expiresAt) > _utc_instant(self.taskCompleteBy):
+            raise ValueError("journal_invalid_worker_return_plan")
+        return self
+
+
+class WorkerReturnedCapsule(WorkerReturnPlan):
+    """Transfer one genuine stopped invocation back to its reserved pending place."""
+
+    kind: Literal["worker_returned"]
+    intentHash: Digest
+    stopEvidenceSha256: Digest
+    stopRecordedAt: str = Field(min_length=20, max_length=40)
+    afterJobSha256: Digest
+    afterSessionSha256: Digest
+    afterTaskRevision: PositiveInt
+    afterTaskSha256: Digest
+    beforeCapacity: WorkerCapacity
+    afterCapacity: WorkerCapacity
+    returnPending: bool
+
+    @model_validator(mode="after")
+    def valid_return(self) -> Self:
+        """Retain the pending hold for open work; never repeat or refund a request."""
+        before, after = self.beforeCapacity, self.afterCapacity
+        if (
+            self.afterTaskRevision <= self.beforeTaskRevision
+            or _utc_instant(self.stopRecordedAt) < _utc_instant(self.observedAt)
+            or after.pending != before.pending + int(self.returnPending)
+            or after.running != before.running - 1
+            or after.returnReserved != before.returnReserved - 1
+        ):
+            raise ValueError("journal_invalid_worker_return")
+        return self
+
+    def plan(self) -> WorkerReturnPlan:
+        """Project only the independently retained stop/request facts."""
+        return WorkerReturnPlan.model_validate(
+            self.model_dump(include=set(WorkerReturnPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the exact return plan; the terminal signs actual source observations."""
+        return self.plan().transition_binding()
+
+
+class WorkerReconcileStopPlan(WorkerStopPlan):
+    """Bind trusted stopping to an already lost job and its original revoked channel."""
+
+    requesterAgentId: Uuid
+    requestId: Uuid
+    taskCompleteBy: str = Field(min_length=20, max_length=40)
+    acceptedDecisionSha256: Digest
+    beforeRequestReservationHeld: Literal[False] = False
+    beforeJobState: Literal["lost"]
+    beforeSessionState: Literal["revoked"]
+    beforeSessionRevokedAt: str = Field(min_length=20, max_length=40)
+    activeSessionSha256: Digest
+    reconcilingSupervisorId: Uuid
+    reconcilingCoordinatorGeneration: PositiveInt
+    recoveryDecisionId: Uuid
+    executionState: Literal["stopped", "not_started"]
+    schemaState: Literal["absent"]
+    outputSha256: None
+
+    @model_validator(mode="after")
+    def valid_reconcile_plan(self) -> Self:
+        """Preserve the first revocation and original clocks without inferring stopping."""
+        if _utc_instant(self.expiresAt) > _utc_instant(self.taskCompleteBy) or not _utc_instant(
+            self.sessionIssuedAt
+        ) <= _utc_instant(self.beforeSessionRevokedAt) <= _utc_instant(self.observedAt):
+            raise ValueError("journal_invalid_worker_reconciliation_plan")
+        return self
+
+    def stable_binding(self) -> str:
+        """Match unchanged source/stop facts while recovering the first observer's IDs.
+
+        The retained observer and its clock remain historical facts. A current
+        caller must separately hold its own live coordinator fence before SQL.
+        """
+        value = self.model_dump(
+            mode="json",
+            exclude={
+                "observedAt",
+                "stopEvidenceId",
+                "recoveryDecisionId",
+                "reconcilingSupervisorId",
+                "reconcilingCoordinatorGeneration",
+            },
+        )
+        return hashlib.sha256(canonical(value)).hexdigest()
+
+
+class WorkerStopReconciledCapsule(WorkerReconcileStopPlan):
+    """Observe original lost-job stopping, capacity transfer and conservative decision."""
+
+    kind: Literal["worker_stop_reconciled"]
+    intentHash: Digest
+    stopEvidenceSha256: Digest
+    stopRecordedAt: str = Field(min_length=20, max_length=40)
+    afterJobSha256: Digest
+    afterSessionSha256: Digest
+    afterTaskRevision: PositiveInt
+    afterTaskSha256: Digest
+    beforeCapacity: WorkerCapacity
+    afterCapacity: WorkerCapacity
+    returnPending: bool
+    recoveryDecisionSha256: Digest
+
+    @model_validator(mode="after")
+    def valid_reconciliation(self) -> Self:
+        """Release one observed stopped hold, preserving any still-open pending place."""
+        before, after = self.beforeCapacity, self.afterCapacity
+        if (
+            self.afterTaskRevision <= self.beforeTaskRevision
+            or _utc_instant(self.stopRecordedAt) < _utc_instant(self.observedAt)
+            or after.pending != before.pending + int(self.returnPending)
+            or after.running != before.running - 1
+            or after.returnReserved != before.returnReserved - 1
+        ):
+            raise ValueError("journal_invalid_worker_reconciliation")
+        return self
+
+    def plan(self) -> WorkerReconcileStopPlan:
+        """Project the independently reserved original-job reconciliation facts."""
+        return WorkerReconcileStopPlan.model_validate(
+            self.model_dump(include=set(WorkerReconcileStopPlan.model_fields))
+        )
+
+    def transition_binding(self) -> str:
+        """Join the reserved reconciliation while signing the actual after-state."""
+        return self.plan().transition_binding()
+
+
+WorkerStoppedCapsules = WorkerStoppedCapsule | WorkerReturnedCapsule | WorkerStopReconciledCapsule
+WorkerPendingReturnPlans = WorkerReturnPlan | WorkerReconcileStopPlan
+
+
+def worker_stop_transaction_id(authority: AuthorityRef, job_id: str) -> str:
+    """Retain at most one final outcome for one stable job, across producer restarts."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(["mycelial-worker-stop-v1", authority.model_dump(), job_id]).decode(
+                "utf-8"
+            ),
+        )
+    )
+
+
+def worker_stop_entities(plan: WorkerStopPlan) -> list[EntityRef]:
+    """Bind release of aggregate capacity to the exact task and original job."""
+    return [
+        EntityRef(family="work_capacity", id=plan.providerAgentId),
+        EntityRef(family="work_tasks", id=plan.taskRef.taskId),
+        EntityRef(family="worker_jobs", id=plan.jobId),
+    ]
+
+
+def validate_worker_stop_parent(
+    plan: WorkerStopPlan,
+    initial: WorkerLaunchClaimedCapsule,
+    previous: WorkerSessionReplacedCapsule | None,
+    initial_hash: str,
+    head_hash: str,
+) -> None:
+    """Require the original launch and the latest committed channel generation."""
+    if (
+        (
+            plan.providerAgentId,
+            plan.taskRef,
+            plan.jobId,
+            plan.attemptId,
+            plan.resultId,
+            plan.supervisorId,
+            plan.coordinatorGeneration,
+            plan.jobCreatedAt,
+            plan.expiresAt,
+        )
+        != (
+            initial.providerAgentId,
+            initial.taskRef,
+            initial.jobId,
+            initial.attemptId,
+            initial.resultId,
+            initial.supervisorId,
+            initial.coordinatorGeneration,
+            initial.createdAt,
+            initial.completeBy,
+        )
+        or (
+            isinstance(plan, WorkerPendingReturnPlans)
+            and plan.taskCompleteBy != initial.taskCompleteBy
+        )
+        or plan.initialLaunchRecordHash != initial_hash
+        or plan.previousRecordHash != head_hash
+        or plan.generation != (previous.afterGeneration if previous else 1)
+        or plan.sessionId != (previous.nextSessionId if previous else initial.sessionId)
+        or plan.sessionIssuedAt != (previous.replacedAt if previous else initial.createdAt)
+        or (
+            plan.activeSessionSha256
+            if isinstance(plan, WorkerReconcileStopPlan)
+            else plan.beforeSessionSha256
+        )
+        != (previous.afterSessionSha256 if previous else initial.initialSessionSha256)
+    ):
+        raise ValueError("journal_invalid_worker_stop_parent")
+
+
+TransitionCapsule = (
+    FenceCapsule
+    | IdentityRevokedCapsule
+    | MembershipChangedCapsule
+    | ActionClaimedCapsule
+    | ApprovedActionClaimedCapsule
+    | ActionObservedCapsule
+    | DeletionObligationCapsule
+    | DeletionRemovalCapsule
+    | RecoverableAllocationIssuedCapsule
+    | AllocationIssuedCapsule
+    | AllocationClaimClosedCapsule
+    | RecoverableAllocationClaimedCapsule
+    | AllocationClaimedCapsule
+    | AllocationObservedCapsule
+    | AllocationTaskReconciledCapsule
+    | WorkerSessionReplacedCapsule
+    | WorkerCheckpointCreatedCapsule
+    | WorkerStoppedCapsule
+    | WorkerReturnedCapsule
+    | WorkerStopReconciledCapsule
+    | WorkerLaunchClaimedCapsule
+    | TaskAcceptedCapsule
+    | ApprovedTaskAcceptedCapsule
+    | OriginalRetentionFloorCapsule
+)
+CAPSULE_SCOPES = {
+    "worker_checkpoint_created": ("session", "worker_checkpoints"),
+    "worker_stop_reconciled": ("session", "worker_jobs"),
+    "worker_returned": ("session", "worker_jobs"),
+    "worker_stopped": ("session", "worker_jobs"),
+    "worker_session_replaced": ("session", "worker_jobs"),
+    "worker_launch_claimed": ("session", "worker_jobs"),
+    "task_accepted": ("child", "work_tasks"),
+    "approved_task_accepted": ("child", "work_tasks"),
+    "coordinator_fenced": ("fencing", "coordinator"),
+    "identity_revoked": ("revocation", "identity_revocations"),
+    "membership_changed": ("revocation", "memberships"),
+    "action_claimed": ("action", "broker_actions"),
+    "approved_action_claimed": ("action", "broker_actions"),
+    "action_observed": ("action", "broker_actions"),
+    "content_expiry_obligated": ("deletion", "registered_content"),
+    "content_local_removed": ("deletion", "registered_content"),
+    "allocation_issued": ("accounting", "request_allocations"),
+    "allocation_claim_closed": ("accounting", "request_allocations"),
+    "allocation_claimed": ("accounting", "request_allocations"),
+    "allocation_observed": ("accounting", "request_allocations"),
+    "allocation_task_reconciled": ("accounting", "request_allocations"),
+    "file_collection_available": ("deletion", "registered_content"),
+    "original_retention_floor": ("deletion", "retention_policy"),
+}
+
+
+class CollectionPolicyRef(JournalModel):
+    """Retain a bounded policy identity without retaining its executable body."""
+
+    name: str = Field(min_length=1, max_length=256)
+    version: str = Field(min_length=1, max_length=256)
+    sha256: Digest
+
+
+class OriginalCollectionInputs(JournalModel):
+    """Pin retry-stable owner input independently of a newly proposed clock."""
+
+    originalOwnerId: Uuid
+    contentId: Uuid
+    contentSha256: Digest
+    classificationSha256: Digest
+    contentClass: Literal["input", "result", "knowledge"]
+    allowMinimalControl: bool
+    requiredDeleteBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an explicit absolute UTC deadline."""
+        _utc_instant(self.requiredDeleteBy)
+        return self
+
+    def stable_binding(self) -> str:
+        """Hash stable inputs; classificationSha256 covers raw UTF-8 label bytes."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+class OriginalCollectionPlan(JournalModel):
+    """Pin the first original collection clock and metadata without retaining content."""
+
+    contentId: Uuid
+    contentSha256: Digest
+    classificationSha256: Digest
+    contentClass: Literal["input", "result", "knowledge"]
+    collectedAt: str = Field(min_length=20, max_length=40)
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+    metadataSha256: Digest
+    policyRef: CollectionPolicyRef
+    policyRevision: PositiveInt
+    retentionPolicyRevision: PositiveInt
+    sourceIds: list[Uuid] = Field(max_length=0)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject derived lineage or a proposed nonpositive/extended first lifetime."""
+        if (
+            not _utc_instant(self.collectedAt)
+            < _utc_instant(self.effectiveDeleteBy)
+            <= (_utc_instant(self.originalDeleteBy))
+        ):
+            raise ValueError("journal_invalid_collection_clock")
+        return self
+
+    def obligation(self, intent_hash: str = "0" * 64) -> DeletionObligationCapsule:
+        """Build the exact full transition whose receipt binds the pinned plan."""
+        return DeletionObligationCapsule(
+            kind="content_expiry_obligated",
+            intentHash=intent_hash,
+            contentId=self.contentId,
+            contentSha256=self.contentSha256,
+            metadataSha256=self.metadataSha256,
+            contentClass=self.contentClass,
+            collectedAt=self.collectedAt,
+            originalDeleteBy=self.originalDeleteBy,
+            effectiveDeleteBy=self.effectiveDeleteBy,
+            sourceIds=self.sourceIds,
+        )
+
+
+def collection_transaction_id(authority: AuthorityRef, content_id: str) -> str:
+    """Derive one authority/content/phase identity, never a new identity for a retry."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=content_id)
+    binding = rfc8785.dumps(
+        [
+            "mycelial-original-collection-v1",
+            authority.model_dump(),
+            content_id,
+            "original_collection",
+        ]
+    )
+    return str(uuid5(NAMESPACE_URL, binding.decode("utf-8")))
+
+
+def collection_capsule(
+    inputs: OriginalCollectionInputs, plan: OriginalCollectionPlan, intent_hash: str = "0" * 64
+) -> DeletionObligationCapsule:
+    """Validate stable identity before building the full pinned transition."""
+    if any(
+        getattr(inputs, key) != getattr(plan, key)
+        for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
+    ) or _utc_instant(plan.originalDeleteBy) > _utc_instant(inputs.requiredDeleteBy):
+        raise ValueError("journal_collection_inputs_mismatch")
+    return plan.obligation(intent_hash)
+
+
+class FileCollectionInputs(OriginalCollectionInputs):
+    """Pin original file inputs without retaining media, context or content values."""
+
+    sizeBytes: SafeInt
+    mediaTypeSha256: Digest
+    contextSha256: Digest
+
+
+class FileCollectionPlan(OriginalCollectionPlan):
+    """Pin staging metadata before SQL reservation or any service-owned file copy."""
+
+    sizeBytes: SafeInt
+    mediaTypeSha256: Digest
+    contextSha256: Digest
+    manifestSha256: Digest
+    artifactBindingSha256: Digest
+
+
+def file_collection_transaction_id(authority: AuthorityRef, content_id: str) -> str:
+    """Keep one file collection identity independent of retry clocks and storage tokens."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=content_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-file-collection-v1",
+                    authority.model_dump(),
+                    content_id,
+                    "file_collection",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def file_collection_binding(inputs: FileCollectionInputs, plan: FileCollectionPlan) -> str:
+    """Bind every first-plan field and stable caller input, not a premature completion."""
+    collection_capsule(inputs, plan)
+    if (
+        any(
+            getattr(inputs, key) != getattr(plan, key)
+            for key in ("sizeBytes", "mediaTypeSha256", "contextSha256")
+        )
+        or plan.sourceIds
+    ):
+        raise ValueError("journal_file_inputs_mismatch")
+    return hashlib.sha256(
+        canonical({"inputs": inputs.model_dump(), "collectionPlan": plan.model_dump()})
+    ).hexdigest()
+
+
+class FileCollectionPlanRequest(JournalModel):
+    """Propose staging once while excluding generated clocks from retry identity."""
+
+    transactionId: TransactionId
+    inputs: FileCollectionInputs
+    proposal: FileCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require all immutable facts and retention bounds to match the proposed plan."""
+        file_collection_binding(self.inputs, self.proposal)
+        return self
+
+
+class FileCollectionPlanIntent(JournalModel):
+    """Retain the complete first file plan before staging or byte-copy side effects."""
+
+    kind: Literal["file_collection_planned"] = "file_collection_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    inputs: FileCollectionInputs
+    collectionPlan: FileCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind stable inputs and the entire first copy plan under its exact target."""
+        if (
+            self.bindingSha256 != file_collection_binding(self.inputs, self.collectionPlan)
+            or self.requestBindingSha256 != self.inputs.stable_binding()
+            or self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)]
+        ):
+            raise ValueError("journal_invalid_file_plan")
+        return self
+
+
+class FileCollectionCompletionCapsule(JournalModel):
+    """Attest verified fsync/publish and committed availability, never just staging.
+
+    The registered source signs the full completion facts. Its explicit plan
+    binding joins this later result to the earlier complete copy plan; it is not
+    a claim that a future available manifest was already known at reservation.
+    """
+
+    kind: Literal["file_collection_available"]
+    intentHash: Digest
+    planBindingSha256: Digest
+    contentId: Uuid
+    contentSha256: Digest
+    sizeBytes: SafeInt
+    metadataSha256: Digest
+    artifactBindingSha256: Digest
+    manifestSha256: Digest
+    availableAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require an explicit UTC completion clock."""
+        _utc_instant(self.availableAt)
+        return self
+
+    def transition_binding(self) -> str:
+        """Link to the full first plan; record signatures bind these completion facts."""
+        return self.planBindingSha256
+
+
+def validate_file_completion(
+    inputs: FileCollectionInputs,
+    plan: FileCollectionPlan,
+    completion: FileCollectionCompletionCapsule,
+    intent_hash: str,
+) -> None:
+    """Join actual availability evidence to every immutable planned file identity."""
+    if (
+        completion.intentHash != intent_hash
+        or completion.planBindingSha256 != file_collection_binding(inputs, plan)
+        or any(
+            getattr(completion, key) != getattr(plan, key)
+            for key in (
+                "contentId",
+                "contentSha256",
+                "sizeBytes",
+                "metadataSha256",
+                "artifactBindingSha256",
+            )
+        )
+        or not _utc_instant(plan.collectedAt)
+        <= _utc_instant(completion.availableAt)
+        < _utc_instant(plan.effectiveDeleteBy)
+    ):
+        raise ValueError("journal_file_completion_mismatch")
+
+
+class DerivedCollectionInputs(OriginalCollectionInputs):
+    """Bind ordered unique parent identities without retaining their content."""
+
+    sourceIds: list[Uuid] = Field(min_length=1, max_length=63)
+
+    @model_validator(mode="after")
+    def valid_sources(self) -> Self:
+        """Preserve source order and reject duplicate or self ancestry."""
+        if len(set(self.sourceIds)) != len(self.sourceIds) or self.contentId in self.sourceIds:
+            raise ValueError("journal_invalid_derived_sources")
+        return self
+
+
+class DerivedSourceBinding(JournalModel):
+    """Pin parent identity, first clocks and a monotonic current retention ceiling."""
+
+    contentId: Uuid
+    contentSha256: Digest
+    metadataSha256: Digest
+    collectedAt: str = Field(min_length=20, max_length=40)
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject extended first bounds while allowing known expired current metadata."""
+        if not _utc_instant(self.collectedAt) < _utc_instant(self.originalDeleteBy) or (
+            _utc_instant(self.effectiveDeleteBy) > _utc_instant(self.originalDeleteBy)
+        ):
+            raise ValueError("journal_invalid_derived_parent")
+        return self
+
+
+class DerivedCollectionPlan(OriginalCollectionPlan):
+    """Retain first derived metadata and exact bounded ancestry outside source storage."""
+
+    sourceIds: list[Uuid] = Field(min_length=1, max_length=63)
+    sourceBindings: list[DerivedSourceBinding] = Field(min_length=1, max_length=63)
+
+    @model_validator(mode="after")
+    def valid_sources(self) -> Self:
+        """Bound the child lifetime by every parent's first and current lifetime."""
+        identifiers = [value.contentId for value in self.sourceBindings]
+        if self.sourceIds != sorted(set(identifiers)) or len(identifiers) != len(set(identifiers)):
+            raise ValueError("journal_invalid_derived_sources")
+        if self.contentId in identifiers or any(
+            _utc_instant(self.collectedAt) < _utc_instant(parent.collectedAt)
+            or _utc_instant(self.originalDeleteBy) > _utc_instant(parent.effectiveDeleteBy)
+            for parent in self.sourceBindings
+        ):
+            raise ValueError("journal_invalid_derived_bound")
+        return self
+
+
+def derived_collection_transaction_id(authority: AuthorityRef, content_id: str) -> str:
+    """Pin the target and derived phase without a new identity after source rollback."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=content_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-derived-collection-v1",
+                    authority.model_dump(),
+                    content_id,
+                    "derived_collection",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def derived_collection_capsule(
+    inputs: DerivedCollectionInputs, plan: DerivedCollectionPlan, intent_hash: str = "0" * 64
+) -> DeletionObligationCapsule:
+    """Join exact stable child facts with its pinned ordered-parent first plan."""
+    if (
+        any(
+            getattr(inputs, key) != getattr(plan, key)
+            for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
+        )
+        or _utc_instant(plan.originalDeleteBy) > _utc_instant(inputs.requiredDeleteBy)
+        or ([source.contentId for source in plan.sourceBindings] != inputs.sourceIds)
+    ):
+        raise ValueError("journal_derived_inputs_mismatch")
+    return plan.obligation(intent_hash)
+
+
+def validate_derived_parent(
+    binding: DerivedSourceBinding,
+    parent: OriginalCollectionPlan,
+    floors: tuple[OriginalRetentionFloorCapsule, ...] = (),
+) -> None:
+    """Authenticate parent first facts and every captured monotonic original floor."""
+    if (
+        any(
+            getattr(binding, key) != getattr(parent, key)
+            for key in (
+                "contentId",
+                "contentSha256",
+                "metadataSha256",
+                "collectedAt",
+                "originalDeleteBy",
+            )
+        )
+        or parent.sourceIds
+    ):
+        raise ValueError("journal_derived_parent_mismatch")
+    collected = _utc_instant(parent.collectedAt)
+    deadline = _utc_instant(parent.effectiveDeleteBy)
+    # The current floor contract covers original inline collections. File
+    # parents still bind their original ceiling and the source's shorter bound.
+    applicable_floors = () if isinstance(parent, FileCollectionPlan) else floors
+    for capsule in applicable_floors:
+        if parent.retentionPolicyRevision <= capsule.coveredThroughRetentionRevision:
+            for floor in capsule.floors:
+                if floor.contentClass == parent.contentClass and (
+                    floor.maximumSeconds < (deadline - collected).total_seconds()
+                ):
+                    deadline = collected + timedelta(seconds=floor.maximumSeconds)
+    if _utc_instant(binding.effectiveDeleteBy) > deadline:
+        raise ValueError("journal_derived_parent_extended")
+
+
+class CollectionPlanRequest(JournalModel):
+    """Propose a first plan without making its clock part of retry identity."""
+
+    transactionId: TransactionId
+    inputs: OriginalCollectionInputs
+    proposal: OriginalCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require stable content identity; temporal admission belongs after first-plan lookup."""
+        if any(
+            getattr(self.inputs, key) != getattr(self.proposal, key)
+            for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
+        ):
+            raise ValueError("journal_collection_inputs_mismatch")
+        return self
+
+
+class CollectionPlanIntent(JournalModel):
+    """Retain the first plan inside its signed durable intent, never a sidecar."""
+
+    kind: Literal["original_collection_planned"] = "original_collection_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    inputs: OriginalCollectionInputs
+    collectionPlan: OriginalCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind stable input and full first-plan hashes without modifying generic intents."""
+        capsule = collection_capsule(self.inputs, self.collectionPlan)
+        if self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)] or (
+            self.requestBindingSha256 != self.inputs.stable_binding()
+            or self.bindingSha256 != capsule.transition_binding()
+        ):
+            raise ValueError("journal_invalid_collection_plan")
+        return self
+
+
+class DerivedCollectionPlanRequest(JournalModel):
+    """Propose a first plan without making its clock part of retry identity."""
+
+    transactionId: TransactionId
+    inputs: DerivedCollectionInputs
+    proposal: DerivedCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require stable content identity; temporal admission belongs after first-plan lookup."""
+        if any(
+            getattr(self.inputs, key) != getattr(self.proposal, key)
+            for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
+        ):
+            raise ValueError("journal_collection_inputs_mismatch")
+        derived_collection_capsule(self.inputs, self.proposal)
+        return self
+
+
+class DerivedCollectionPlanIntent(JournalModel):
+    """Retain the first plan inside its signed durable intent, never a sidecar."""
+
+    kind: Literal["derived_collection_planned"] = "derived_collection_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    inputs: DerivedCollectionInputs
+    collectionPlan: DerivedCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind stable input and full first-plan hashes without modifying generic intents."""
+        capsule = derived_collection_capsule(self.inputs, self.collectionPlan)
+        if self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)] or (
+            self.requestBindingSha256 != self.inputs.stable_binding()
+            or self.bindingSha256 != capsule.transition_binding()
+        ):
+            raise ValueError("journal_invalid_collection_plan")
+        return self
+
+
+class AllocationPlanRequest(JournalModel):
+    """Propose an issuance without making a fresh UUID/time a new retry identity."""
+
+    transactionId: TransactionId
+    inputs: AllocationIssueInputs
+    proposal: AllocationPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the proposed acceptance deadline bound to the exact request."""
+        allocation_capsule(self.inputs, self.proposal)
+        return self
+
+
+class AllocationPlanIntent(JournalModel):
+    """Pin the first allocation inside independently durable signed custody."""
+
+    kind: Literal["allocation_planned"] = "allocation_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=2, max_length=2)
+    inputs: AllocationIssueInputs
+    allocationPlan: AllocationPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind both entities and both stable/full hashes without generic input maps."""
+        capsule = allocation_capsule(self.inputs, self.allocationPlan)
+        if (
+            self.entities
+            != [
+                EntityRef(family="goals", id=self.inputs.goalId),
+                EntityRef(family="request_allocations", id=self.allocationPlan.allocationId),
+            ]
+            or self.requestBindingSha256 != self.inputs.stable_binding()
+            or (self.bindingSha256 != capsule.transition_binding())
+        ):
+            raise ValueError("journal_invalid_allocation_plan")
+        return self
+
+
+class OriginalRetentionFloorIntent(JournalModel):
+    """Keep the complete first floor in its signed intent before covered SQL mutation."""
+
+    kind: Literal["original_retention_floor_planned"] = "original_retention_floor_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    floor: OriginalRetentionFloorCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject linked proposals, changed request identity and arbitrary entity families."""
+        if (
+            self.floor.intentHash != "0" * 64
+            or self.requestBindingSha256 != self.floor.requestBindingSha256
+            or self.bindingSha256 != self.floor.transition_binding()
+            or self.entities[0].family != "retention_policy"
+        ):
+            raise ValueError("journal_invalid_retention_floor_intent")
+        return self
+
+
+class AllocationClaimCloseIntent(JournalModel):
+    """Pin a complete closure under accounting authority without generic plan maps."""
+
+    kind: Literal["allocation_claim_close_planned"] = "allocation_claim_close_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=2, max_length=2)
+    closure: AllocationClaimClosedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require full unlinked facts, their exact binding and both fixed entities."""
+        if (
+            self.closure.intentHash != "0" * 64
+            or (self.bindingSha256 != self.closure.transition_binding())
+            or self.entities
+            != [
+                EntityRef(family="goals", id=self.closure.goalId),
+                EntityRef(family="request_allocations", id=self.closure.allocationId),
+            ]
+        ):
+            raise ValueError("journal_invalid_allocation_close_intent")
+        return self
+
+
+class AllocationClaimIntent(JournalModel):
+    """Keep the complete first claim signed before the covered SQL mutation."""
+
+    kind: Literal["allocation_claim_planned"] = "allocation_claim_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=2, max_length=2)
+    claim: AllocationClaimPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind stable business facts separately from the complete first plan."""
+        if (
+            self.claim.intentHash != "0" * 64
+            or self.bindingSha256 != self.claim.transition_binding()
+            or self.requestBindingSha256 != self.claim.stable_binding()
+            or self.entities
+            != [
+                EntityRef(family="goals", id=self.claim.goalId),
+                EntityRef(family="request_allocations", id=self.claim.allocationId),
+            ]
+        ):
+            raise ValueError("journal_invalid_allocation_claim_intent")
+        return self
+
+
+CAPSULE_TYPES = (
+    FenceCapsule,
+    IdentityRevokedCapsule,
+    MembershipChangedCapsule,
+    ActionClaimedCapsule,
+    ApprovedActionClaimedCapsule,
+    ActionObservedCapsule,
+    DeletionObligationCapsule,
+    DeletionRemovalCapsule,
+    AllocationIssuedCapsule,
+    AllocationClaimClosedCapsule,
+    AllocationClaimedCapsule,
+    AllocationObservedCapsule,
+    AllocationTaskReconciledCapsule,
+    WorkerSessionReplacedCapsule,
+    WorkerCheckpointCreatedCapsule,
+    WorkerStoppedCapsule,
+    WorkerReturnedCapsule,
+    WorkerStopReconciledCapsule,
+    WorkerLaunchClaimedCapsule,
+    TaskAcceptedCapsule,
+    ApprovedTaskAcceptedCapsule,
+    OriginalRetentionFloorCapsule,
+    FileCollectionCompletionCapsule,
+)
+
+
+class AllocationObservationIntent(JournalModel):
+    """Keep the complete provider observation independently durable before source SQL."""
+
+    kind: Literal["allocation_observation_planned"] = "allocation_observation_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=2, max_length=2)
+    observation: AllocationObservedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require exact typed decision binding and both accounting entities."""
+        if (
+            self.observation.intentHash != "0" * 64
+            or self.bindingSha256 != self.observation.transition_binding()
+            or self.entities
+            != [
+                EntityRef(family="goals", id=self.observation.goalId),
+                EntityRef(family="request_allocations", id=self.observation.allocationId),
+            ]
+        ):
+            raise ValueError("journal_invalid_allocation_observation_intent")
+        return self
+
+
+class AllocationTaskIntent(JournalModel):
+    """Pin a typed task safety transition without changing historical intent bytes."""
+
+    kind: Literal["allocation_task_planned"] = "allocation_task_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=2, max_length=2)
+    reconciliation: AllocationTaskReconciledCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the complete proposal, stable CAS and both accounting entities."""
+        value = self.reconciliation
+        if (
+            value.intentHash != "0" * 64
+            or self.bindingSha256 != value.transition_binding()
+            or self.requestBindingSha256 != value.stable_binding()
+            or self.entities
+            != [
+                EntityRef(family="goals", id=value.goalId),
+                EntityRef(family="request_allocations", id=value.allocationId),
+            ]
+        ):
+            raise ValueError("journal_invalid_allocation_task_intent")
+        return self
+
+
+class WorkerCheckpointIntent(JournalModel):
+    """Reserve validated checkpoint metadata before payload/control retention."""
+
+    kind: Literal["worker_checkpoint_planned"] = "worker_checkpoint_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["accounting", "deletion", "session"]] = Field(min_length=3, max_length=3)
+    entities: list[EntityRef] = Field(min_length=3, max_length=3)
+    checkpoint: WorkerCheckpointPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact plan, immutable retry binding and ordered scopes/entities."""
+        if (
+            self.bindingSha256 != self.checkpoint.transition_binding()
+            or self.requestBindingSha256 != self.checkpoint.stable_binding()
+            or self.scopes != ["accounting", "deletion", "session"]
+            or self.entities != worker_checkpoint_entities(self.checkpoint)
+        ):
+            raise ValueError("journal_invalid_worker_checkpoint_intent")
+        return self
+
+
+class WorkerStopIntent(JournalModel):
+    """Retain a closed supervisor stop plan before its task/capacity mutation."""
+
+    kind: Literal["worker_stop_planned"] = "worker_stop_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting", "child", "session"]] = Field(min_length=3, max_length=3)
+    entities: list[EntityRef] = Field(min_length=3, max_length=3)
+    stopping: WorkerStopPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact stop and its three ordered scope/entity bindings."""
+        if (
+            self.bindingSha256 != self.stopping.transition_binding()
+            or self.scopes != ["accounting", "child", "session"]
+            or self.entities != worker_stop_entities(self.stopping)
+        ):
+            raise ValueError("journal_invalid_worker_stop_intent")
+        return self
+
+
+class WorkerReturnIntent(JournalModel):
+    """Retain a closed supervisor stop plan before its task/capacity mutation."""
+
+    kind: Literal["worker_return_planned"] = "worker_return_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting", "child", "session"]] = Field(min_length=3, max_length=3)
+    entities: list[EntityRef] = Field(min_length=3, max_length=3)
+    stopping: WorkerReturnPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact stop and its three ordered scope/entity bindings."""
+        if (
+            self.bindingSha256 != self.stopping.transition_binding()
+            or self.scopes != ["accounting", "child", "session"]
+            or self.entities != worker_stop_entities(self.stopping)
+        ):
+            raise ValueError("journal_invalid_worker_return_intent")
+        return self
+
+
+class WorkerReconcileStopIntent(JournalModel):
+    """Retain the exact trusted lost-job stop before releasing any reservation."""
+
+    kind: Literal["worker_reconcile_stop_planned"] = "worker_reconcile_stop_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["accounting", "child", "session"]] = Field(min_length=3, max_length=3)
+    entities: list[EntityRef] = Field(min_length=3, max_length=3)
+    stopping: WorkerReconcileStopPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require exact original-job plan and ordered scope/entity bindings."""
+        if (
+            self.bindingSha256 != self.stopping.transition_binding()
+            or self.scopes != ["accounting", "child", "session"]
+            or self.entities != worker_stop_entities(self.stopping)
+        ):
+            raise ValueError("journal_invalid_worker_reconciliation_intent")
+        return self
+
+
+WorkerStopIntents = WorkerStopIntent | WorkerReturnIntent | WorkerReconcileStopIntent
+
+
+class WorkerSessionReplacementIntent(JournalModel):
+    """Retain the first provider replacement plan before its owning SQL transaction."""
+
+    kind: Literal["worker_session_replacement_planned"] = "worker_session_replacement_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["session"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    replacement: WorkerSessionReplacementPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind both stable request facts and the exact first task identity."""
+        if (
+            self.bindingSha256 != self.replacement.transition_binding()
+            or self.requestBindingSha256 != self.replacement.stable_binding()
+            or self.scopes != ["session"]
+            or self.entities != [EntityRef(family="worker_jobs", id=self.replacement.jobId)]
+        ):
+            raise ValueError("journal_invalid_worker_session_replacement_intent")
+        return self
+
+
+class WorkerLaunchIntent(JournalModel):
+    """Retain the first provider launch plan before its owning SQL transaction."""
+
+    kind: Literal["worker_launch_planned"] = "worker_launch_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["accounting", "session"]] = Field(min_length=2, max_length=2)
+    entities: list[EntityRef] = Field(min_length=3, max_length=3)
+    launch: WorkerLaunchPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind both stable request facts and the exact first task identity."""
+        if (
+            self.bindingSha256 != self.launch.transition_binding()
+            or self.requestBindingSha256 != self.launch.stable_binding()
+            or self.scopes != ["accounting", "session"]
+            or self.entities != worker_launch_entities(self.launch)
+        ):
+            raise ValueError("journal_invalid_worker_launch_intent")
+        return self
+
+
+class TaskAcceptanceIntent(JournalModel):
+    """Retain the first provider acceptance plan before its owning SQL transaction."""
+
+    kind: Literal["task_acceptance_planned"] = "task_acceptance_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["action", "child"]] = Field(min_length=1, max_length=2)
+    entities: list[EntityRef] = Field(min_length=1, max_length=2)
+    acceptance: TaskAcceptancePlans
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind both stable request facts and the exact first task identity."""
+        if (
+            self.bindingSha256 != self.acceptance.transition_binding()
+            or self.requestBindingSha256 != self.acceptance.stable_binding()
+            or self.scopes != task_acceptance_scopes(self.acceptance)
+            or self.entities != task_acceptance_entities(self.acceptance)
+        ):
+            raise ValueError("journal_invalid_task_acceptance_intent")
+        return self
+
+
+class JournalRecord(JournalModel):
+    """Chain a custody append to its verified producer and exact transaction."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    sequence: PositiveInt
+    previousHash: Digest
+    keyId: KeyId
+    transactionId: TransactionId | None
+    producerServiceId: Uuid | None
+    producerKeyId: KeyId | None
+    phase: Literal["epoch_open", "intent", "commit"]
+    scopes: list[Scope] = Field(max_length=8)
+    entities: list[EntityRef] = Field(max_length=64)
+    bindingSha256: Digest
+    data: (
+        EpochOpenData
+        | IntentRequest
+        | TransitionCapsule
+        | CollectionPlanIntent
+        | DerivedCollectionPlanIntent
+        | FileCollectionPlanIntent
+        | FileCollectionCompletionCapsule
+        | AllocationPlanIntent
+        | OriginalRetentionFloorIntent
+        | AllocationClaimCloseIntent
+        | AllocationClaimIntent
+        | AllocationObservationIntent
+        | AllocationTaskIntent
+        | WorkerSessionReplacementIntent
+        | WorkerCheckpointIntent
+        | WorkerStopIntent
+        | WorkerReturnIntent
+        | WorkerReconcileStopIntent
+        | WorkerLaunchIntent
+        | TaskAcceptanceIntent
+    )
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject inconsistent phase, data, producer and transaction identities."""
+        if self.scopes != sorted(set(self.scopes)):
+            raise ValueError("journal_scopes_not_canonical")
+        if self.phase == "epoch_open":
+            if (
+                not isinstance(self.data, EpochOpenData)
+                or self.transactionId is not None
+                or self.producerServiceId is not None
+                or self.producerKeyId is not None
+                or self.scopes
+                or self.entities
+            ):
+                raise ValueError("journal_invalid_epoch_open")
+        elif (
+            self.transactionId is None
+            or self.producerServiceId is None
+            or self.producerKeyId is None
+        ):
+            raise ValueError("journal_missing_producer")
+        elif self.phase == "intent" and (
+            not isinstance(
+                self.data,
+                (
+                    IntentRequest,
+                    CollectionPlanIntent,
+                    DerivedCollectionPlanIntent,
+                    FileCollectionPlanIntent,
+                    AllocationPlanIntent,
+                    OriginalRetentionFloorIntent,
+                    AllocationClaimCloseIntent,
+                    AllocationClaimIntent,
+                    AllocationObservationIntent,
+                    AllocationTaskIntent,
+                    WorkerSessionReplacementIntent,
+                    WorkerCheckpointIntent,
+                    WorkerStopIntent,
+                    WorkerReturnIntent,
+                    WorkerReconcileStopIntent,
+                    WorkerLaunchIntent,
+                    TaskAcceptanceIntent,
+                ),
+            )
+            or self.data.transactionId != self.transactionId
+            or self.data.bindingSha256 != self.bindingSha256
+            or self.data.scopes != self.scopes
+            or self.data.entities != self.entities
+        ):
+            raise ValueError("journal_invalid_intent")
+        elif self.phase == "intent" and isinstance(self.data, CollectionPlanIntent):
+            if self.transactionId != collection_transaction_id(
+                self.authorityRef, self.data.inputs.contentId
+            ):
+                raise ValueError("journal_invalid_collection_transaction")
+        elif self.phase == "intent" and isinstance(self.data, DerivedCollectionPlanIntent):
+            if self.transactionId != derived_collection_transaction_id(
+                self.authorityRef, self.data.inputs.contentId
+            ):
+                raise ValueError("journal_invalid_derived_transaction")
+        elif self.phase == "intent" and isinstance(self.data, FileCollectionPlanIntent):
+            if self.transactionId != file_collection_transaction_id(
+                self.authorityRef, self.data.inputs.contentId
+            ):
+                raise ValueError("journal_invalid_file_transaction")
+        elif self.phase == "intent" and isinstance(self.data, AllocationPlanIntent):
+            inputs = self.data.inputs
+            if self.transactionId != allocation_transaction_id(
+                self.authorityRef, inputs.goalId, inputs.requesterAgentId, inputs.requestId
+            ):
+                raise ValueError("journal_invalid_allocation_transaction")
+        elif self.phase == "intent" and isinstance(self.data, OriginalRetentionFloorIntent):
+            if self.transactionId != retention_floor_transaction_id(
+                self.authorityRef, self.data.floor.operationId
+            ) or self.entities != [EntityRef(family="retention_policy", id=self.authorityRef.id)]:
+                raise ValueError("journal_invalid_retention_floor_transaction")
+        elif self.phase == "intent" and isinstance(self.data, AllocationClaimCloseIntent):
+            if self.transactionId != allocation_close_transaction_id(
+                self.authorityRef, self.data.closure.allocationId
+            ):
+                raise ValueError("journal_invalid_allocation_close_transaction")
+        elif self.phase == "intent" and isinstance(self.data, AllocationClaimIntent):
+            if self.transactionId != allocation_claim_transaction_id(
+                self.authorityRef, self.data.claim.allocationId
+            ):
+                raise ValueError("journal_invalid_allocation_claim_transaction")
+        elif self.phase == "intent" and isinstance(self.data, AllocationObservationIntent):
+            if self.transactionId != allocation_observation_transaction_id(
+                self.authorityRef, self.data.observation.allocationId
+            ):
+                raise ValueError("journal_invalid_allocation_observation_transaction")
+        elif self.phase == "intent" and isinstance(self.data, AllocationTaskIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.transactionId
+                != allocation_task_transaction_id(self.authorityRef, self.data.reconciliation)
+            ):
+                raise ValueError("journal_invalid_allocation_task_transaction")
+        elif self.phase == "intent" and isinstance(self.data, WorkerCheckpointIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.checkpoint.providerAgentId
+                or self.transactionId
+                != worker_checkpoint_transaction_id(self.authorityRef, self.data.checkpoint)
+            ):
+                raise ValueError("journal_invalid_worker_checkpoint_intent")
+        elif self.phase == "intent" and isinstance(self.data, WorkerStopIntents):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.stopping.providerAgentId
+                or self.transactionId
+                != worker_stop_transaction_id(self.authorityRef, self.data.stopping.jobId)
+            ):
+                raise ValueError("journal_invalid_worker_stop_transaction")
+        elif self.phase == "intent" and isinstance(self.data, WorkerSessionReplacementIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.replacement.providerAgentId
+                or self.transactionId
+                != worker_session_transaction_id(self.authorityRef, self.data.replacement)
+            ):
+                raise ValueError("journal_invalid_worker_session_transaction")
+        elif self.phase == "intent" and isinstance(self.data, WorkerLaunchIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.launch.providerAgentId
+                or self.transactionId
+                != worker_launch_transaction_id(self.authorityRef, self.data.launch)
+            ):
+                raise ValueError("journal_invalid_worker_launch_transaction")
+        elif self.phase == "intent" and isinstance(self.data, TaskAcceptanceIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.acceptance.providerAgentId
+                or self.transactionId
+                != task_acceptance_transaction_id(self.authorityRef, self.data.acceptance)
+            ):
+                raise ValueError("journal_invalid_task_acceptance_transaction")
+        elif self.phase == "commit":
+            if not isinstance(self.data, CAPSULE_TYPES):
+                raise ValueError("journal_invalid_commit")
+            scope, family = CAPSULE_SCOPES[self.data.kind]
+            if isinstance(self.data, WorkerCheckpointCreatedCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities != worker_checkpoint_entities(self.data.plan())
+                or self.transactionId
+                != worker_checkpoint_transaction_id(self.authorityRef, self.data.plan())
+            ):
+                raise ValueError("journal_invalid_worker_checkpoint_transaction")
+            if isinstance(self.data, WorkerStoppedCapsules) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities != worker_stop_entities(self.data.plan())
+                or self.transactionId
+                != worker_stop_transaction_id(self.authorityRef, self.data.jobId)
+            ):
+                raise ValueError("journal_invalid_worker_stop_transaction")
+            if isinstance(self.data, WorkerSessionReplacedCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities != [EntityRef(family="worker_jobs", id=self.data.jobId)]
+                or self.transactionId
+                != worker_session_transaction_id(self.authorityRef, self.data.plan())
+            ):
+                raise ValueError("journal_invalid_worker_session_transaction")
+            if isinstance(self.data, WorkerLaunchClaimedCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities != worker_launch_entities(self.data.plan())
+                or self.transactionId
+                != worker_launch_transaction_id(self.authorityRef, self.data.plan())
+            ):
+                raise ValueError("journal_invalid_worker_launch_transaction")
+            if isinstance(self.data, TaskAcceptedCapsules) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities != task_acceptance_entities(self.data.plan())
+                or self.transactionId
+                != task_acceptance_transaction_id(self.authorityRef, self.data.plan())
+            ):
+                raise ValueError("journal_invalid_task_acceptance_transaction")
+            if isinstance(self.data, MembershipChangedCapsule):
+                if (
+                    self.authorityRef.kind != "network"
+                    or self.entities != [EntityRef(family="memberships", id=self.data.agentId)]
+                    or self.producerServiceId is None
+                    or self.producerKeyId is None
+                    or self.transactionId
+                    != membership_change_transaction_id(
+                        self.authorityRef,
+                        self.streamId,
+                        self.epoch,
+                        self.producerServiceId,
+                        self.producerKeyId,
+                        self.data.actorPrincipalId,
+                        self.data.commandId,
+                    )
+                ):
+                    raise ValueError("journal_invalid_membership_transaction")
+            if isinstance(
+                self.data,
+                (ActionClaimedCapsule, ApprovedActionClaimedCapsule, ActionObservedCapsule),
+            ) and self.entities != [EntityRef(family="broker_actions", id=self.data.actionId)]:
+                raise ValueError("journal_action_entity_mismatch")
+            if isinstance(
+                self.data,
+                (
+                    DeletionObligationCapsule,
+                    DeletionRemovalCapsule,
+                    FileCollectionCompletionCapsule,
+                ),
+            ) and (len(self.entities) != 1 or self.entities[0].id != self.data.contentId):
+                raise ValueError("journal_deletion_entity_mismatch")
+            if isinstance(
+                self.data,
+                (
+                    AllocationIssuedCapsule,
+                    AllocationClaimClosedCapsule,
+                    AllocationClaimedCapsule,
+                    AllocationObservedCapsule,
+                    AllocationTaskReconciledCapsule,
+                ),
+            ) and self.entities != [
+                EntityRef(family="goals", id=self.data.goalId),
+                EntityRef(family="request_allocations", id=self.data.allocationId),
+            ]:
+                raise ValueError("journal_allocation_entity_mismatch")
+            if isinstance(self.data, OriginalRetentionFloorCapsule) and self.entities != [
+                EntityRef(family="retention_policy", id=self.authorityRef.id)
+            ]:
+                raise ValueError("journal_retention_floor_entity_mismatch")
+            if (
+                self.scopes
+                != (
+                    ["accounting", "session"]
+                    if isinstance(self.data, WorkerLaunchClaimedCapsule)
+                    else task_acceptance_scopes(self.data.plan())
+                    if isinstance(self.data, TaskAcceptedCapsules)
+                    else ["accounting", "deletion", "session"]
+                    if isinstance(self.data, WorkerCheckpointCreatedCapsule)
+                    else ["accounting", "child", "session"]
+                    if isinstance(self.data, WorkerStoppedCapsules)
+                    else [scope]
+                )
+                or not self.entities
+                or (
+                    not isinstance(
+                        self.data,
+                        (
+                            AllocationIssuedCapsule,
+                            AllocationClaimClosedCapsule,
+                            AllocationClaimedCapsule,
+                            AllocationObservedCapsule,
+                            AllocationTaskReconciledCapsule,
+                            ApprovedTaskAcceptedCapsule,
+                            WorkerLaunchClaimedCapsule,
+                            WorkerCheckpointCreatedCapsule,
+                            WorkerStoppedCapsule,
+                            WorkerReturnedCapsule,
+                            WorkerStopReconciledCapsule,
+                        ),
+                    )
+                    and any(entity.family != family for entity in self.entities)
+                )
+            ):
+                raise ValueError("journal_scope_family_mismatch")
+        if self.scopes == ["action"]:
+            if (
+                self.producerServiceId is None
+                or self.producerKeyId is None
+                or len(self.entities) != 1
+            ):
+                raise ValueError("journal_invalid_action_transaction")
+            arguments = (
+                self.authorityRef,
+                self.streamId,
+                self.epoch,
+                self.producerServiceId,
+                self.producerKeyId,
+                self.entities[0].id,
+            )
+            claim_transaction = action_claim_transaction_id(*arguments)
+            observation_transaction = action_observation_transaction_id(*arguments)
+            # Generic intents bind the capsule digest, while the terminal's
+            # closed type also pins its phase-specific transaction namespace.
+            if isinstance(self.data, ActionObservedCapsule):
+                permitted = {observation_transaction}
+            elif self.phase == "commit":
+                permitted = {claim_transaction}
+            else:
+                permitted = {claim_transaction, observation_transaction}
+            if self.transactionId not in permitted:
+                raise ValueError("journal_invalid_action_transaction")
+        if len(canonical(self)) > MAX_CAPSULE:
+            raise ValueError("journal_record_too_large")
+        return self
+
+
+def validate_derived_parent_record(
+    binding: DerivedSourceBinding,
+    parent: JournalRecord,
+    child: JournalRecord,
+    floors: tuple[OriginalRetentionFloorCapsule, ...] = (),
+) -> None:
+    """Join authenticated parent/child provenance and their permitted retention bounds.
+
+    Callers authenticate both records and establish earlier committed parent
+    custody, applicable floors and absence of prior removal. This pure check
+    neither traverses a ledger nor asserts source completeness or permission.
+    """
+    original, derived = parent.data, child.data
+    if (
+        not isinstance(original, (CollectionPlanIntent, FileCollectionPlanIntent))
+        or not isinstance(derived, DerivedCollectionPlanIntent)
+        or parent.producerServiceId != child.producerServiceId
+        or parent.producerKeyId != child.producerKeyId
+        or original.inputs.originalOwnerId != derived.inputs.originalOwnerId
+        or original.inputs.classificationSha256 != derived.inputs.classificationSha256
+    ):
+        raise ValueError("journal_derived_parent_provenance_mismatch")
+    validate_derived_parent(binding, original.collectionPlan, floors)
+
+
+def validate_allocation_observation_records(
+    observation: AllocationObservedCapsule,
+    issue: JournalRecord,
+    claim: JournalRecord,
+    child: JournalRecord,
+) -> None:
+    """Validate already authenticated original source pins and complete parent facts."""
+    if (
+        not isinstance(issue.data, AllocationIssuedCapsule)
+        or not isinstance(claim.data, AllocationClaimedCapsule)
+        or issue.producerServiceId != child.producerServiceId
+        or issue.producerKeyId != child.producerKeyId
+        or claim.producerServiceId != child.producerServiceId
+        or claim.producerKeyId != child.producerKeyId
+    ):
+        raise ValueError("journal_allocation_observation_provenance_mismatch")
+    validate_allocation_observation_parents(observation, issue.data, claim.data)
+
+
+class SignedRecord(JournalModel):
+    """Retain the signed record and its domain-separated canonical chain hash."""
+
+    record: JournalRecord
+    signature: str
+    recordHash: Digest
+
+
+class AppendReceipt(JournalModel):
+    """Authenticate durable custody; a receipt grants no business permission."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    transactionId: TransactionId
+    phase: Literal["intent", "commit"]
+    sequence: PositiveInt
+    recordHash: Digest
+    bindingSha256: Digest
+    keyId: KeyId
+    signature: str = ""
+
+
+class TransactionState(JournalModel):
+    """Keep unresolved custody explicit across caller and server restarts."""
+
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require exact matching terminal evidence for committed transactions."""
+        if self.intentReceipt.phase != "intent" or (
+            (self.state == "pending") != (self.terminalReceipt is None)
+        ):
+            raise ValueError("journal_invalid_transaction_state")
+        terminal = self.terminalReceipt
+        if terminal is not None and (
+            terminal.phase != "commit"
+            or terminal.transactionId != self.intentReceipt.transactionId
+            or terminal.bindingSha256 != self.intentReceipt.bindingSha256
+            or terminal.authorityRef != self.intentReceipt.authorityRef
+            or terminal.streamId != self.intentReceipt.streamId
+            or terminal.epoch != self.intentReceipt.epoch
+            or terminal.sequence <= self.intentReceipt.sequence
+        ):
+            raise ValueError("journal_invalid_terminal_receipt")
+        return self
+
+
+class ReservedWorkerCheckpoint(JournalModel):
+    """Return the first immutable checkpoint identity and original retention clocks."""
+
+    kind: Literal["worker_checkpoint_reserved"] = "worker_checkpoint_reserved"
+    intentReceipt: AppendReceipt
+    checkpoint: WorkerCheckpointPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Authenticate exact authority, original plan and deterministic transaction."""
+        plan, receipt = self.checkpoint, self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.authorityRef.kind != "agent"
+            or receipt.authorityRef.id != plan.providerAgentId
+            or receipt.transactionId != worker_checkpoint_transaction_id(receipt.authorityRef, plan)
+            or receipt.bindingSha256 != plan.transition_binding()
+        ):
+            raise ValueError("journal_invalid_worker_checkpoint_receipt")
+        return self
+
+
+class ReservedWorkerReconciledStop(JournalModel):
+    """Return the first immutable trusted stop plan after a lost reservation reply."""
+
+    kind: Literal["worker_reconciled_stop_reserved"] = "worker_reconciled_stop_reserved"
+    intentReceipt: AppendReceipt
+    reconciliation: WorkerReconcileStopPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the authentic receipt to the exact original plan and stable job."""
+        value, receipt = self.reconciliation, self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.authorityRef.kind != "agent"
+            or receipt.authorityRef.id != value.providerAgentId
+            or receipt.transactionId
+            != worker_stop_transaction_id(receipt.authorityRef, value.jobId)
+            or receipt.bindingSha256 != value.transition_binding()
+        ):
+            raise ValueError("journal_invalid_worker_reconciliation_receipt")
+        return self
+
+
+class ReservedWorkerSessionReplacement(JournalModel):
+    """Return the first immutable replacement plan and its authentic reservation."""
+
+    kind: Literal["worker_session_replacement_reserved"] = "worker_session_replacement_reserved"
+    intentReceipt: AppendReceipt
+    replacement: WorkerSessionReplacementPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind exact provider identity, first task and deterministic transaction."""
+        value, receipt = self.replacement, self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.authorityRef.kind != "agent"
+            or receipt.authorityRef.id != value.providerAgentId
+            or receipt.transactionId != worker_session_transaction_id(receipt.authorityRef, value)
+            or receipt.bindingSha256 != value.transition_binding()
+        ):
+            raise ValueError("journal_invalid_worker_session_replacement_receipt")
+        return self
+
+
+class WorkerSessionReplacementTransactionState(JournalModel):
+    """Expose the exact provider plan/outcome without making it execution authority."""
+
+    kind: Literal["worker_session_replacement_transaction"] = (
+        "worker_session_replacement_transaction"
+    )
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    replacement: WorkerSessionReplacementPlan
+    capsule: WorkerSessionReplacedCapsule | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Authenticate receipt shapes and join committed observations to the first plan."""
+        ReservedWorkerSessionReplacement(
+            intentReceipt=self.intentReceipt, replacement=self.replacement
+        )
+        TransactionState(
+            state=self.state, intentReceipt=self.intentReceipt, terminalReceipt=self.terminalReceipt
+        )
+        if (self.state == "committed") != (self.capsule is not None) or (
+            self.capsule is not None
+            and (
+                self.capsule.plan() != self.replacement
+                or self.capsule.intentHash != self.intentReceipt.recordHash
+            )
+        ):
+            raise ValueError("journal_invalid_worker_session_replacement_state")
+        return self
+
+
+class ReservedWorkerLaunch(JournalModel):
+    """Return the first immutable launch plan and its authentic reservation."""
+
+    kind: Literal["worker_launch_reserved"] = "worker_launch_reserved"
+    intentReceipt: AppendReceipt
+    launch: WorkerLaunchPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind exact provider identity, first task and deterministic transaction."""
+        value, receipt = self.launch, self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.authorityRef.kind != "agent"
+            or receipt.authorityRef.id != value.providerAgentId
+            or receipt.transactionId != worker_launch_transaction_id(receipt.authorityRef, value)
+            or receipt.bindingSha256 != value.transition_binding()
+        ):
+            raise ValueError("journal_invalid_worker_launch_receipt")
+        return self
+
+
+class WorkerLaunchTransactionState(JournalModel):
+    """Expose the exact provider plan/outcome without making it execution authority."""
+
+    kind: Literal["worker_launch_transaction"] = "worker_launch_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    launch: WorkerLaunchPlan
+    capsule: WorkerLaunchClaimedCapsule | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Authenticate receipt shapes and join committed observations to the first plan."""
+        ReservedWorkerLaunch(intentReceipt=self.intentReceipt, launch=self.launch)
+        TransactionState(
+            state=self.state, intentReceipt=self.intentReceipt, terminalReceipt=self.terminalReceipt
+        )
+        if (self.state == "committed") != (self.capsule is not None) or (
+            self.capsule is not None
+            and (
+                self.capsule.plan() != self.launch
+                or self.capsule.intentHash != self.intentReceipt.recordHash
+            )
+        ):
+            raise ValueError("journal_invalid_worker_launch_state")
+        return self
+
+
+class ReservedTaskAcceptance(JournalModel):
+    """Return the first immutable acceptance plan and its authentic reservation."""
+
+    kind: Literal["task_acceptance_reserved"] = "task_acceptance_reserved"
+    intentReceipt: AppendReceipt
+    acceptance: TaskAcceptancePlans
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind exact provider identity, first task and deterministic transaction."""
+        value, receipt = self.acceptance, self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.authorityRef.kind != "agent"
+            or receipt.authorityRef.id != value.providerAgentId
+            or receipt.transactionId != task_acceptance_transaction_id(receipt.authorityRef, value)
+            or receipt.bindingSha256 != value.transition_binding()
+        ):
+            raise ValueError("journal_invalid_task_acceptance_receipt")
+        return self
+
+
+class TaskAcceptanceTransactionState(JournalModel):
+    """Expose the exact provider plan/outcome without making it execution authority."""
+
+    kind: Literal["task_acceptance_transaction"] = "task_acceptance_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    acceptance: TaskAcceptancePlans
+    capsule: TaskAcceptedCapsules | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Authenticate receipt shapes and join committed observations to the first plan."""
+        ReservedTaskAcceptance(intentReceipt=self.intentReceipt, acceptance=self.acceptance)
+        TransactionState(
+            state=self.state, intentReceipt=self.intentReceipt, terminalReceipt=self.terminalReceipt
+        )
+        if (self.state == "committed") != (self.capsule is not None) or (
+            self.capsule is not None
+            and (
+                self.capsule.plan() != self.acceptance
+                or self.capsule.intentHash != self.intentReceipt.recordHash
+            )
+        ):
+            raise ValueError("journal_invalid_task_acceptance_state")
+        return self
+
+
+class ReservedAllocationTask(JournalModel):
+    """Return the first complete task safety transition and its independent receipt."""
+
+    kind: Literal["allocation_task_reserved"] = "allocation_task_reserved"
+    intentReceipt: AppendReceipt
+    reconciliation: AllocationTaskReconciledCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the exact source CAS, target, transaction and full first proof."""
+        receipt, value = self.intentReceipt, self.reconciliation
+        if (
+            value.intentHash != "0" * 64
+            or receipt.phase != "intent"
+            or receipt.bindingSha256 != value.transition_binding()
+            or receipt.transactionId != allocation_task_transaction_id(receipt.authorityRef, value)
+        ):
+            raise ValueError("journal_invalid_allocation_task_receipt")
+        return self
+
+
+class AllocationTaskTransactionState(JournalModel):
+    """Expose exact task reconciliation state without changing older wire results."""
+
+    kind: Literal["allocation_task_transaction"] = "allocation_task_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    reconciliation: AllocationTaskReconciledCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require matching authenticated receipt shapes and the exact first plan."""
+        TransactionState(
+            state=self.state, intentReceipt=self.intentReceipt, terminalReceipt=self.terminalReceipt
+        )
+        ReservedAllocationTask(intentReceipt=self.intentReceipt, reconciliation=self.reconciliation)
+        return self
+
+
+class ReservedCollectionPlan(JournalModel):
+    """Return the first plan and independently durable receipt, never a fresh clock."""
+
+    kind: Literal["original_collection_reserved"] = "original_collection_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    collectionPlan: OriginalCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the receipt to bind the exact returned first transition."""
+        if (
+            self.intentReceipt.phase != "intent"
+            or self.intentReceipt.bindingSha256
+            != (self.collectionPlan.obligation().transition_binding())
+            or self.intentReceipt.transactionId
+            != collection_transaction_id(
+                self.intentReceipt.authorityRef, self.collectionPlan.contentId
+            )
+        ):
+            raise ValueError("journal_invalid_collection_receipt")
+        return self
+
+
+class CollectionTransactionState(JournalModel):
+    """Expose collection state without changing historical generic state serialization."""
+
+    kind: Literal["original_collection_transaction"] = "original_collection_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    collectionPlan: OriginalCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Retain exact generic lifecycle checks and the full first-plan binding."""
+        TransactionState.model_validate(
+            self.model_dump(exclude={"kind", "requestBindingSha256", "collectionPlan"})
+        )
+        ReservedCollectionPlan(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            collectionPlan=self.collectionPlan,
+        )
+        return self
+
+
+class ReservedDerivedCollectionPlan(JournalModel):
+    """Return the first plan and independently durable receipt, never a fresh clock."""
+
+    kind: Literal["derived_collection_reserved"] = "derived_collection_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    collectionPlan: DerivedCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the receipt to bind the exact returned first transition."""
+        if (
+            self.intentReceipt.phase != "intent"
+            or self.intentReceipt.bindingSha256
+            != (self.collectionPlan.obligation().transition_binding())
+            or self.intentReceipt.transactionId
+            != derived_collection_transaction_id(
+                self.intentReceipt.authorityRef, self.collectionPlan.contentId
+            )
+        ):
+            raise ValueError("journal_invalid_collection_receipt")
+        return self
+
+
+class DerivedCollectionTransactionState(JournalModel):
+    """Expose collection state without changing historical generic state serialization."""
+
+    kind: Literal["derived_collection_transaction"] = "derived_collection_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    collectionPlan: DerivedCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Retain exact generic lifecycle checks and the full first-plan binding."""
+        TransactionState.model_validate(
+            self.model_dump(exclude={"kind", "requestBindingSha256", "collectionPlan"})
+        )
+        ReservedDerivedCollectionPlan(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            collectionPlan=self.collectionPlan,
+        )
+        return self
+
+
+class ReservedFileCollectionPlan(JournalModel):
+    """Return the exact first copy plan and inputs required to verify its binding."""
+
+    kind: Literal["file_collection_reserved"] = "file_collection_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    inputs: FileCollectionInputs
+    collectionPlan: FileCollectionPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require full first-plan, stable-input and target identity receipt bindings."""
+        receipt = self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.bindingSha256 != file_collection_binding(self.inputs, self.collectionPlan)
+            or self.requestBindingSha256 != self.inputs.stable_binding()
+            or receipt.transactionId
+            != file_collection_transaction_id(receipt.authorityRef, self.inputs.contentId)
+        ):
+            raise ValueError("journal_invalid_file_receipt")
+        return self
+
+
+class FileCollectionTransactionState(JournalModel):
+    """Expose pending copy versus completed availability without changing old wire states."""
+
+    kind: Literal["file_collection_transaction"] = "file_collection_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    inputs: FileCollectionInputs
+    collectionPlan: FileCollectionPlan
+    completion: FileCollectionCompletionCapsule | None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require completed state to contain exact linked post-publication evidence."""
+        TransactionState.model_validate(
+            self.model_dump(
+                exclude={"kind", "requestBindingSha256", "inputs", "collectionPlan", "completion"}
+            )
+        )
+        ReservedFileCollectionPlan(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            inputs=self.inputs,
+            collectionPlan=self.collectionPlan,
+        )
+        if (self.state == "pending") != (self.completion is None):
+            raise ValueError("journal_invalid_file_completion_state")
+        if self.completion is not None:
+            validate_file_completion(
+                self.inputs, self.collectionPlan, self.completion, self.intentReceipt.recordHash
+            )
+        return self
+
+
+class ReservedAllocationPlan(JournalModel):
+    """Return first issuance and its receipt with enough typed facts to verify it."""
+
+    kind: Literal["allocation_reserved"] = "allocation_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    inputs: AllocationIssueInputs
+    allocationPlan: AllocationPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require exact stable identity and complete pinned transition binding."""
+        receipt = self.intentReceipt
+        if (
+            receipt.phase != "intent"
+            or receipt.bindingSha256
+            != allocation_capsule(self.inputs, self.allocationPlan).transition_binding()
+            or self.requestBindingSha256 != self.inputs.stable_binding()
+            or receipt.transactionId
+            != allocation_transaction_id(
+                receipt.authorityRef,
+                self.inputs.goalId,
+                self.inputs.requesterAgentId,
+                self.inputs.requestId,
+            )
+        ):
+            raise ValueError("journal_invalid_allocation_receipt")
+        return self
+
+
+class AllocationTransactionState(JournalModel):
+    """Expose planned accounting state without altering any historical generic state."""
+
+    kind: Literal["allocation_transaction"] = "allocation_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    inputs: AllocationIssueInputs
+    allocationPlan: AllocationPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Preserve old lifecycle checks and authenticate the entire pinned accounting delta."""
+        TransactionState.model_validate(
+            self.model_dump(exclude={"kind", "requestBindingSha256", "inputs", "allocationPlan"})
+        )
+        ReservedAllocationPlan(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            inputs=self.inputs,
+            allocationPlan=self.allocationPlan,
+        )
+        return self
+
+
+class ReservedAllocationClaim(JournalModel):
+    """Return the independently pinned first claim and its exact receipt."""
+
+    kind: Literal["allocation_claim_reserved"] = "allocation_claim_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    claim: AllocationClaimPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require both retry identity and full first-plan receipt binding."""
+        receipt = self.intentReceipt
+        if (
+            self.claim.intentHash != "0" * 64
+            or receipt.phase != "intent"
+            or receipt.bindingSha256 != self.claim.transition_binding()
+            or self.requestBindingSha256 != self.claim.stable_binding()
+            or receipt.transactionId
+            != allocation_claim_transaction_id(receipt.authorityRef, self.claim.allocationId)
+        ):
+            raise ValueError("journal_invalid_allocation_claim_receipt")
+        return self
+
+
+class AllocationClaimTransactionState(JournalModel):
+    """Expose first claim state without changing historical transaction wire shapes."""
+
+    kind: Literal["allocation_claim_transaction"] = "allocation_claim_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    claim: AllocationClaimPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Retain lifecycle checks and the full first-plan receipt binding."""
+        TransactionState.model_validate(
+            self.model_dump(exclude={"kind", "requestBindingSha256", "claim"})
+        )
+        ReservedAllocationClaim(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            claim=self.claim,
+        )
+        return self
+
+
+class ReservedAllocationObservation(JournalModel):
+    """Return the exact first decision and its independent intent receipt."""
+
+    kind: Literal["allocation_observation_reserved"] = "allocation_observation_reserved"
+    intentReceipt: AppendReceipt
+    observation: AllocationObservedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require full decision binding and stable first-observation transaction identity."""
+        receipt = self.intentReceipt
+        if (
+            self.observation.intentHash != "0" * 64
+            or receipt.phase != "intent"
+            or receipt.bindingSha256 != self.observation.transition_binding()
+            or receipt.transactionId
+            != allocation_observation_transaction_id(
+                receipt.authorityRef, self.observation.allocationId
+            )
+        ):
+            raise ValueError("journal_invalid_observation_receipt")
+        return self
+
+
+class AllocationObservationTransactionState(JournalModel):
+    """Expose exact first decision without extending historical serialized state shapes."""
+
+    kind: Literal["allocation_observation_transaction"] = "allocation_observation_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    observation: AllocationObservedCapsule
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Preserve lifecycle checks and bind the complete first decision."""
+        TransactionState.model_validate(self.model_dump(exclude={"kind", "observation"}))
+        ReservedAllocationObservation(
+            intentReceipt=self.intentReceipt, observation=self.observation
+        )
+        return self
+
+
+class JournalCheckpoint(JournalModel):
+    """Attest a challenged mechanical prefix, with no unqualified capture coverage."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    keyId: KeyId
+    checkpointRevision: PositiveInt
+    headSequence: SafeInt
+    headHash: Digest
+    completeThrough: SafeInt
+    coverageScopes: list[Scope] = Field(max_length=0)
+    baselineHash: Digest | None = None
+    stateRoot: None = None
+    unresolvedCount: SafeInt
+    previousCheckpointHash: Digest
+    challenge: Digest
+    issuedAt: str = Field(min_length=20, max_length=40)
+    signature: str = ""
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require coherent completeness and explicit UTC issuance."""
+        if self.completeThrough > self.headSequence or self.unresolvedCount > self.headSequence:
+            raise ValueError("journal_invalid_completeness")
+        if datetime.fromisoformat(self.issuedAt).utcoffset() != timedelta(0):
+            raise ValueError("journal_timezone_required")
+        return self
+
+
+class RecordPage(JournalModel):
+    """Bound a signed chain fragment without asserting capture coverage or completeness.
+
+    The predecessor is authenticated current custody metadata. A resumed suffix
+    is not a trusted genesis or baseline; recovery must join its previously
+    validated prefix and reconcile the independent fresh checkpoint separately.
+    """
+
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    afterSequence: SafeInt
+    previousHash: Digest
+    headSequence: SafeInt
+    headHash: Digest
+    records: list[SignedRecord] = Field(max_length=64)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject skipped sequences, nonprogress and inconsistent chain endpoints."""
+        if self.afterSequence > self.headSequence:
+            raise ValueError("journal_invalid_cursor")
+        if self.afterSequence == 0 and self.previousHash != "0" * 64:
+            raise ValueError("journal_invalid_predecessor")
+        sequence, previous = self.afterSequence, self.previousHash
+        for signed in self.records:
+            record = signed.record
+            if (
+                record.sequence != sequence + 1
+                or record.previousHash != previous
+                or record.authorityRef != self.authorityRef
+                or record.streamId != self.streamId
+                or record.epoch != self.epoch
+            ):
+                raise ValueError("journal_invalid_record_page")
+            sequence, previous = record.sequence, signed.recordHash
+        if (
+            sequence > self.headSequence
+            or (sequence == self.headSequence and previous != self.headHash)
+            or (not self.records and self.afterSequence < self.headSequence)
+        ):
+            raise ValueError("journal_invalid_page_head")
+        return self
+
+
+class RpcRequest(JournalModel):
+    """Select a fixed operation without caller-asserted UIDs or raw payloads."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt = Field(description="Protected client minimum registry revision")
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
+    intent: (
+        IntentRequest
+        | AllocationTaskIntent
+        | TaskAcceptanceIntent
+        | WorkerLaunchIntent
+        | WorkerSessionReplacementIntent
+        | WorkerCheckpointIntent
+        | WorkerStopIntent
+        | WorkerReturnIntent
+        | WorkerReconcileStopIntent
+        | None
+    ) = None
+    receipt: AppendReceipt | None = None
+    capsule: TransitionCapsule | None = None
+    transactionId: TransactionId | None = None
+    challenge: Digest | None = None
+    afterSequence: SafeInt | None = None
+    limit: Annotated[int, Field(ge=1, le=64)] | None = None
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject unrelated or missing operation fields."""
+        selected = {
+            name
+            for name in (
+                "intent",
+                "receipt",
+                "capsule",
+                "transactionId",
+                "challenge",
+                "afterSequence",
+                "limit",
+            )
+            if getattr(self, name) is not None
+        }
+        expected = {
+            "reserve": {"intent"},
+            "commit": {"receipt", "capsule"},
+            "transaction": {"transactionId"},
+            "checkpoint": {"challenge"},
+            "records": {"afterSequence", "limit"},
+        }
+        if selected != expected[self.operation]:
+            raise ValueError("journal_invalid_operation_fields")
+        return self
+
+
+class SignedRequest(JournalModel):
+    """Bind a request to the independently registered producer/reader key."""
+
+    request: RpcRequest
+    signature: str
+
+
+class ReadBaselineRpcRequest(JournalModel):
+    """Keep baseline ranges separate from historical signed request layouts."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["baseline_chunk"]
+    baselineHash: Digest
+    offset: SafeInt
+    limit: int = Field(ge=1, le=262144)
+
+
+class SignedBaselineReadRequest(JournalModel):
+    """Bind the exact range and baseline identity to its registered reader."""
+
+    request: ReadBaselineRpcRequest
+    signature: str
+
+
+class ReserveCollectionPlanRpcRequest(JournalModel):
+    """Keep collection wire fields distinct from all historical generic request bytes."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_collection_plan"]
+    collectionRequest: CollectionPlanRequest
+
+
+class SignedCollectionPlanRequest(JournalModel):
+    """Authenticate only the closed first-collection operation with its producer key."""
+
+    request: ReserveCollectionPlanRpcRequest
+    signature: str
+
+
+class ReserveDerivedCollectionPlanRpcRequest(JournalModel):
+    """Keep collection wire fields distinct from all historical generic request bytes."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_derived_collection_plan"]
+    collectionRequest: DerivedCollectionPlanRequest
+
+
+class SignedDerivedCollectionPlanRequest(JournalModel):
+    """Authenticate only the closed first-collection operation with its producer key."""
+
+    request: ReserveDerivedCollectionPlanRpcRequest
+    signature: str
+
+
+class ReserveAllocationPlanRpcRequest(JournalModel):
+    """Keep accounting wire fields separate from every existing signed request shape."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_allocation_plan"]
+    allocationRequest: AllocationPlanRequest
+
+
+class SignedAllocationPlanRequest(JournalModel):
+    """Authenticate the closed accounting reservation under its registered producer."""
+
+    request: ReserveAllocationPlanRpcRequest
+    signature: str
+
+
+class ReserveRetentionFloorRpcRequest(JournalModel):
+    """Select only the closed retention-floor operation without changing old request fields."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_retention_floor"]
+    floorRequest: RetentionFloorIntentRequest
+
+
+class SignedRetentionFloorRequest(JournalModel):
+    """Authenticate the exact floor proposal using its current registered producer key."""
+
+    request: ReserveRetentionFloorRpcRequest
+    signature: str
+
+
+class ReserveAllocationCloseRpcRequest(JournalModel):
+    """Select only closed allocation expiry, preserving historical request fields."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_allocation_close"]
+    closeRequest: AllocationClaimCloseIntentRequest
+
+
+class SignedAllocationCloseRequest(JournalModel):
+    """Authenticate the complete closure request under its current producer key."""
+
+    request: ReserveAllocationCloseRpcRequest
+    signature: str
+
+
+class ReserveAllocationClaimRpcRequest(JournalModel):
+    """Select only the first-claim operation without extending historical requests."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_allocation_claim"]
+    claimRequest: AllocationClaimIntentRequest
+
+
+class SignedAllocationClaimRequest(JournalModel):
+    """Authenticate one closed first-claim proposal under current producer authority."""
+
+    request: ReserveAllocationClaimRpcRequest
+    signature: str
+
+
+class ReserveFileCollectionPlanRpcRequest(JournalModel):
+    """Select first file planning without extending historical generic request fields."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_file_collection_plan"]
+    collectionRequest: FileCollectionPlanRequest
+
+
+class SignedFileCollectionPlanRequest(JournalModel):
+    """Authenticate the closed first file plan with its current registered source."""
+
+    request: ReserveFileCollectionPlanRpcRequest
+    signature: str
+
+
+class CommitFileCollectionRpcRequest(JournalModel):
+    """Commit only typed availability facts after the source fsync and available SQL."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["commit_file_collection"]
+    receipt: AppendReceipt
+    completion: FileCollectionCompletionCapsule
+
+
+class SignedFileCollectionCommitRequest(JournalModel):
+    """Authenticate post-publication completion separately from old generic commits."""
+
+    request: CommitFileCollectionRpcRequest
+    signature: str
+
+
+class ReserveAllocationObservationRpcRequest(JournalModel):
+    """Select only first provider observation without changing old signed request fields."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["reserve_allocation_observation"]
+    observationRequest: AllocationObservationIntentRequest
+
+
+class SignedAllocationObservationRequest(JournalModel):
+    """Authenticate the exact closed provider observation under current source identity."""
+
+    request: ReserveAllocationObservationRpcRequest
+    signature: str
+
+
+class RpcResponse(JournalModel):
+    """Authenticate a finite result/error to its exact canonical request hash."""
+
+    version: Version = 1
+    requestHash: Digest
+    keyId: KeyId
+    result: (
+        AppendReceipt
+        | TransactionState
+        | JournalCheckpoint
+        | RecordPage
+        | BaselineChunk
+        | ReservedCollectionPlan
+        | CollectionTransactionState
+        | ReservedDerivedCollectionPlan
+        | ReservedFileCollectionPlan
+        | FileCollectionTransactionState
+        | DerivedCollectionTransactionState
+        | ReservedAllocationPlan
+        | AllocationTransactionState
+        | ReservedAllocationClaim
+        | ReservedAllocationObservation
+        | ReservedAllocationTask
+        | ReservedWorkerSessionReplacement
+        | ReservedWorkerReconciledStop
+        | ReservedWorkerCheckpoint
+        | ReservedWorkerLaunch
+        | ReservedTaskAcceptance
+        | AllocationObservationTransactionState
+        | AllocationTaskTransactionState
+        | WorkerSessionReplacementTransactionState
+        | WorkerLaunchTransactionState
+        | TaskAcceptanceTransactionState
+        | AllocationClaimTransactionState
+        | None
+    ) = None
+    error: ErrorCode | None = None
+    signature: str = ""
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require exactly one typed result or fixed error."""
+        if (self.result is None) == (self.error is None):
+            raise ValueError("journal_invalid_response")
+        return self
+
+
+def canonical(value: BaseModel | dict[str, Any]) -> bytes:
+    """Canonicalize a validated model or explicit internal projection, including nulls."""
+    return rfc8785.dumps(value.model_dump(mode="json") if isinstance(value, BaseModel) else value)
+
+
+def unsigned(value: BaseModel) -> dict[str, Any]:
+    """Keep signature bytes outside their own signing payload."""
+    return value.model_dump(mode="json", exclude={"signature"})
+
+
+def digest(domain: bytes, value: BaseModel | dict[str, Any]) -> str:
+    """Hash exactly the domain-separated canonical bytes authenticated by signatures."""
+    return hashlib.sha256(domain + canonical(value)).hexdigest()
+
+
+def sign(key: Ed25519PrivateKey, domain: bytes, value: BaseModel | dict[str, Any]) -> str:
+    """Sign a journal-specific payload using an independently provisioned key."""
+    return base64.b64encode(key.sign(domain + canonical(value))).decode("ascii")
+
+
+def _public_key(value: str) -> Ed25519PublicKey:
+    content = base64.b64decode(value, validate=True)
+    if len(content) != 32 or base64.b64encode(content).decode("ascii") != value:
+        raise ValueError("journal_invalid_public_key")
+    return Ed25519PublicKey.from_public_bytes(content)
+
+
+def verify(
+    public_key: str, domain: bytes, value: BaseModel | dict[str, Any], signature: str
+) -> None:
+    """Deny wrong-key/domain/encoding signatures without backend exception details."""
+    try:
+        encoded = base64.b64decode(signature, validate=True)
+        if len(encoded) != 64 or base64.b64encode(encoded).decode("ascii") != signature:
+            raise ValueError
+        _public_key(public_key).verify(encoded, domain + canonical(value))
+    except InvalidSignature, ValueError, TypeError:
+        raise ServiceFault("journal_identity_mismatch", 403) from None
+
+
+def protected_json(path: Path, limit: int = MAX_FRAME) -> dict[str, Any]:
+    """Read absolute integrity-protected configuration with duplicate-key rejection."""
+    if not path.is_absolute():
+        raise ServiceFault("journal_invalid_request", 400)
+    return decode_body(_read_file(path, limit, private=False, integrity=True))
+
+
+def read_private_key(path: Path) -> Ed25519PrivateKey:
+    """Load only a current-UID-private canonical raw Ed25519 key."""
+    try:
+        if not path.is_absolute():
+            raise ValueError
+        content = _read_file(path, 256, private=True)
+        raw = base64.b64decode(content, validate=True)
+        if len(raw) != 32 or base64.b64encode(raw) != content:
+            raise ValueError
+        return Ed25519PrivateKey.from_private_bytes(raw)
+    except ValueError, TypeError:
+        raise ServiceFault("journal_identity_mismatch", 403) from None
+
+
+def secure_directory(path: Path) -> int:
+    """Anchor a private current-UID directory without following its final component."""
+    descriptor = -1
+    try:
+        if not path.is_absolute():
+            raise ValueError
+        descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        info = os.fstat(descriptor)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise ValueError
+        return descriptor
+    except OSError, ValueError:
+        if descriptor >= 0:
+            os.close(descriptor)
+        raise ServiceFault("journal_unavailable") from None
+
+
+def _receive(sock: socket.socket, count: int, deadline: float) -> bytes:
+    result = bytearray()
+    while len(result) < count:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("journal_frame_deadline")
+        sock.settimeout(remaining)
+        chunk = sock.recv(count - len(result))
+        if not chunk:
+            raise ServiceFault("journal_unavailable")
+        result.extend(chunk)
+    return bytes(result)
+
+
+def recv_frame(sock: socket.socket) -> dict[str, Any]:
+    """Bound one whole header/body receive, including pre-authentication fragments.
+
+    An inactivity timeout can be renewed indefinitely by a slow socket-group
+    peer. Both frame parts therefore share one monotonic deadline. Restore the
+    caller's timeout afterward so a following send does not inherit a nearly
+    exhausted receive budget. A caller without a timeout still gets a ceiling.
+    """
+    original_timeout = sock.gettimeout()
+    budget = (
+        MAX_FRAME_SECONDS if original_timeout is None else min(original_timeout, MAX_FRAME_SECONDS)
+    )
+    deadline = time.monotonic() + budget
+    try:
+        size = struct.unpack("!I", _receive(sock, 4, deadline))[0]
+        if not 1 <= size <= MAX_FRAME:
+            raise ServiceFault("journal_invalid_request", 400)
+        return decode_body(_receive(sock, size, deadline))
+    finally:
+        sock.settimeout(original_timeout)
+
+
+def send_frame(sock: socket.socket, value: BaseModel | dict[str, Any]) -> None:
+    """Send one bounded canonical frame; each connection carries one operation."""
+    content = canonical(value)
+    if not 1 <= len(content) <= MAX_FRAME:
+        raise ServiceFault("journal_invalid_request", 400)
+    sock.sendall(struct.pack("!I", len(content)) + content)
+
+
+def peer_credentials(sock: socket.socket) -> tuple[int, int, int]:
+    """Read the actual Linux peer credentials; unsupported platforms fail closed."""
+    option = getattr(socket, "SO_PEERCRED", None)
+    if type(option) is not int:
+        raise ServiceFault("journal_unavailable")
+    pid, uid, gid = struct.unpack(
+        "3i", sock.getsockopt(socket.SOL_SOCKET, option, struct.calcsize("3i"))
+    )
+    return pid, uid, gid
+
+
+def _profile(path: Path) -> ClientProfile:
+    try:
+        profile = ClientProfile.model_validate(protected_json(path, 65536))
+        if profile.custodianUid == os.getuid():
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return profile
+    except ValueError, ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+
+
+def _registered_key(keys: list[KeyRegistration], identifier: str) -> KeyRegistration:
+    key = next((value for value in keys if value.keyId == identifier), None)
+    if key is None or key.state != "active":
+        raise ServiceFault("journal_identity_mismatch", 403)
+    return key
+
+
+def verify_append_receipt(profile: ClientProfile, receipt: AppendReceipt) -> None:
+    """Authenticate fresh or retained custody receipts against protected profile keys."""
+    if (
+        receipt.authorityRef != profile.authorityRef
+        or receipt.streamId != profile.streamId
+        or receipt.epoch != profile.epoch
+    ):
+        raise ServiceFault("journal_identity_mismatch", 403)
+    key = _registered_key(profile.recordKeys, receipt.keyId)
+    verify(key.publicKey, RECEIPT_DOMAIN, unsigned(receipt), receipt.signature)
+
+
+def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) -> None:
+    """Verify a complete bounded page before exposing even its first record."""
+    if (
+        request.operation != "records"
+        or request.afterSequence is None
+        or request.limit is None
+        or page.afterSequence != request.afterSequence
+        or len(page.records) > request.limit
+        or page.authorityRef != profile.authorityRef
+        or page.streamId != profile.streamId
+        or page.epoch != profile.epoch
+        or page.headSequence < profile.minimumHeadSequence
+    ):
+        raise ServiceFault("journal_identity_mismatch", 403)
+    if page.afterSequence == profile.minimumHeadSequence and (
+        page.previousHash != profile.minimumHeadHash
+    ):
+        raise ServiceFault("journal_identity_mismatch", 403)
+    for signed in page.records:
+        record = signed.record
+        # Historical keys authenticate only records inside this current,
+        # active-key authenticated page, never fresh custody responses or use.
+        key = next((key for key in profile.recordKeys if key.keyId == record.keyId), None)
+        if key is None or signed.recordHash != digest(RECORD_DOMAIN, record):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        verify(key.publicKey, RECORD_DOMAIN, record, signed.signature)
+        if record.sequence == profile.minimumHeadSequence and signed.recordHash != (
+            profile.minimumHeadHash
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        if isinstance(record.data, EpochOpenData):
+            if record.sequence != 1 or record.bindingSha256 != digest(RECORD_DOMAIN, record.data):
+                raise ServiceFault("journal_identity_mismatch", 403)
+        elif isinstance(record.data, CAPSULE_TYPES):
+            if record.data.transition_binding() != record.bindingSha256:
+                raise ServiceFault("journal_identity_mismatch", 403)
+        if record.phase != "epoch_open":
+            if not record.entities:
+                raise ServiceFault("journal_identity_mismatch", 403)
+            for entity in record.entities:
+                if entity.family == "memberships":
+                    if profile.authorityRef.kind != "network":
+                        raise ServiceFault("journal_identity_mismatch", 403)
+                elif (
+                    entity.family
+                    not in {
+                        "registered_content",
+                        "goals",
+                        "request_allocations",
+                        "broker_actions",
+                        "work_tasks",
+                        "approvals",
+                        "work_capacity",
+                        "worker_jobs",
+                        "worker_checkpoints",
+                    }
+                    and entity.id != profile.authorityRef.id
+                ):
+                    raise ServiceFault("journal_identity_mismatch", 403)
+
+
+def verify_checkpoint(
+    profile_file: Path, value: dict[str, Any], *, challenge: str
+) -> JournalCheckpoint:
+    """Verify pinned custody and the caller's fresh, unguessable recovery challenge.
+
+    An archive-selected/repeated old challenge is never current evidence. Empty
+    coverage remains empty even when the mechanical prefix happens to be complete.
+    """
+    try:
+        profile = _profile(profile_file)
+        checkpoint = JournalCheckpoint.model_validate(value)
+        key = _registered_key(profile.checkpointKeys, checkpoint.keyId)
+        verify(key.publicKey, CHECKPOINT_DOMAIN, unsigned(checkpoint), checkpoint.signature)
+        if checkpoint.challenge != challenge:
+            raise ServiceFault("journal_checkpoint_challenge_mismatch", 403)
+        if (
+            checkpoint.authorityRef != profile.authorityRef
+            or checkpoint.streamId != profile.streamId
+            or checkpoint.epoch != profile.epoch
+            or checkpoint.checkpointRevision < profile.minimumCheckpointRevision
+            or checkpoint.headSequence < profile.minimumHeadSequence
+            or (
+                checkpoint.headSequence == profile.minimumHeadSequence
+                and checkpoint.headHash != profile.minimumHeadHash
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return checkpoint
+    except ValueError, ValidationError:
+        raise ServiceFault("journal_invalid_request", 400) from None
+
+
+class JournalClient:
+    """Expose fixed authenticated custody operations without persistent transport."""
+
+    def __init__(self, profile_file: Path) -> None:
+        """Load public trust and defer private signing-key reads until a call."""
+        _profile(profile_file)
+        self.profile_file = profile_file.resolve()
+        self._closed = False
+
+    def __enter__(self) -> JournalClient:
+        """Own a bounded lifetime, never a source DB or archive credential."""
+        if self._closed:
+            raise ServiceFault("journal_unavailable")
+        return self
+
+    def __exit__(
+        self,
+        exception_type: type[BaseException] | None,
+        exception: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        """Prevent reusing a completed client lifetime."""
+        self._closed = True
+
+    def _rpc(
+        self, operation: str, **fields: Any
+    ) -> (
+        AppendReceipt
+        | TransactionState
+        | JournalCheckpoint
+        | RecordPage
+        | BaselineChunk
+        | ReservedCollectionPlan
+        | CollectionTransactionState
+        | ReservedDerivedCollectionPlan
+        | ReservedFileCollectionPlan
+        | FileCollectionTransactionState
+        | DerivedCollectionTransactionState
+        | ReservedAllocationPlan
+        | AllocationTransactionState
+        | ReservedAllocationClaim
+        | ReservedAllocationObservation
+        | ReservedAllocationTask
+        | ReservedWorkerSessionReplacement
+        | ReservedWorkerReconciledStop
+        | ReservedWorkerCheckpoint
+        | ReservedWorkerLaunch
+        | ReservedTaskAcceptance
+        | AllocationObservationTransactionState
+        | AllocationTaskTransactionState
+        | WorkerSessionReplacementTransactionState
+        | WorkerLaunchTransactionState
+        | TaskAcceptanceTransactionState
+        | AllocationClaimTransactionState
+    ):
+        if self._closed:
+            raise ServiceFault("journal_unavailable")
+        try:
+            profile = _profile(self.profile_file)
+            value = {
+                "version": 1,
+                "authorityRef": profile.authorityRef.model_dump(),
+                "streamId": profile.streamId,
+                "epoch": profile.epoch,
+                "registryRevision": profile.registryRevision,
+                "serviceId": profile.serviceId,
+                "keyId": profile.keyId,
+                "operation": operation,
+                **fields,
+            }
+            request: (
+                RpcRequest
+                | ReadBaselineRpcRequest
+                | ReserveCollectionPlanRpcRequest
+                | ReserveDerivedCollectionPlanRpcRequest
+                | ReserveFileCollectionPlanRpcRequest
+                | CommitFileCollectionRpcRequest
+                | ReserveAllocationPlanRpcRequest
+                | ReserveRetentionFloorRpcRequest
+                | ReserveAllocationCloseRpcRequest
+                | ReserveAllocationClaimRpcRequest
+                | ReserveAllocationObservationRpcRequest
+            )
+            if operation == "baseline_chunk":
+                request = ReadBaselineRpcRequest.model_validate(value)
+            elif operation == "reserve_collection_plan":
+                request = ReserveCollectionPlanRpcRequest.model_validate(value)
+            elif operation == "reserve_derived_collection_plan":
+                request = ReserveDerivedCollectionPlanRpcRequest.model_validate(value)
+            elif operation == "reserve_file_collection_plan":
+                request = ReserveFileCollectionPlanRpcRequest.model_validate(value)
+            elif operation == "commit_file_collection":
+                request = CommitFileCollectionRpcRequest.model_validate(value)
+            elif operation == "reserve_allocation_plan":
+                request = ReserveAllocationPlanRpcRequest.model_validate(value)
+            elif operation == "reserve_retention_floor":
+                request = ReserveRetentionFloorRpcRequest.model_validate(value)
+            elif operation == "reserve_allocation_close":
+                request = ReserveAllocationCloseRpcRequest.model_validate(value)
+            elif operation == "reserve_allocation_claim":
+                request = ReserveAllocationClaimRpcRequest.model_validate(value)
+            elif operation == "reserve_allocation_observation":
+                request = ReserveAllocationObservationRpcRequest.model_validate(value)
+            else:
+                request = RpcRequest.model_validate(value)
+            parent = os.stat(Path(profile.socketPath).parent, follow_symlinks=False)
+            endpoint = os.stat(profile.socketPath, follow_symlinks=False)
+            if (
+                not stat.S_ISDIR(parent.st_mode)
+                or parent.st_uid != profile.custodianUid
+                or stat.S_IMODE(parent.st_mode) & 0o022
+                or not stat.S_ISSOCK(endpoint.st_mode)
+                or endpoint.st_uid != profile.custodianUid
+            ):
+                raise ServiceFault("journal_identity_mismatch", 403)
+            key = read_private_key(Path(profile.signingKeyFile))
+            envelope: (
+                SignedRequest
+                | SignedBaselineReadRequest
+                | SignedCollectionPlanRequest
+                | SignedDerivedCollectionPlanRequest
+                | SignedFileCollectionPlanRequest
+                | SignedFileCollectionCommitRequest
+                | SignedAllocationPlanRequest
+                | SignedRetentionFloorRequest
+                | SignedAllocationCloseRequest
+                | SignedAllocationClaimRequest
+                | SignedAllocationObservationRequest
+            )
+            if isinstance(request, ReadBaselineRpcRequest):
+                envelope = SignedBaselineReadRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveCollectionPlanRpcRequest):
+                envelope = SignedCollectionPlanRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveDerivedCollectionPlanRpcRequest):
+                envelope = SignedDerivedCollectionPlanRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveFileCollectionPlanRpcRequest):
+                envelope = SignedFileCollectionPlanRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, CommitFileCollectionRpcRequest):
+                envelope = SignedFileCollectionCommitRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveAllocationPlanRpcRequest):
+                envelope = SignedAllocationPlanRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveRetentionFloorRpcRequest):
+                envelope = SignedRetentionFloorRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveAllocationCloseRpcRequest):
+                envelope = SignedAllocationCloseRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveAllocationClaimRpcRequest):
+                envelope = SignedAllocationClaimRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveAllocationObservationRpcRequest):
+                envelope = SignedAllocationObservationRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            else:
+                envelope = SignedRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.settimeout(5)
+                connection.connect(profile.socketPath)
+                _, uid, _ = peer_credentials(connection)
+                if uid != profile.custodianUid:
+                    raise ServiceFault("journal_identity_mismatch", 403)
+                send_frame(connection, envelope)
+                response = RpcResponse.model_validate(recv_frame(connection))
+            response_key = _registered_key(profile.recordKeys, response.keyId)
+            verify(response_key.publicKey, RESPONSE_DOMAIN, unsigned(response), response.signature)
+            if response.requestHash != digest(REQUEST_DOMAIN, request):
+                raise ServiceFault("journal_identity_mismatch", 403)
+            if response.error is not None:
+                status = 409 if response.error == "journal_conflict" else 403
+                if response.error in {"journal_unavailable", "journal_capacity_exceeded"}:
+                    status = 503
+                raise ServiceFault(response.error, status)
+            result = response.result
+            if isinstance(result, AppendReceipt):
+                verify_append_receipt(profile, result)
+            elif isinstance(
+                result,
+                (
+                    TransactionState,
+                    CollectionTransactionState,
+                    DerivedCollectionTransactionState,
+                    FileCollectionTransactionState,
+                    AllocationTransactionState,
+                    AllocationClaimTransactionState,
+                    AllocationObservationTransactionState,
+                    AllocationTaskTransactionState,
+                    WorkerSessionReplacementTransactionState,
+                    WorkerLaunchTransactionState,
+                    TaskAcceptanceTransactionState,
+                ),
+            ):
+                verify_append_receipt(profile, result.intentReceipt)
+                if result.terminalReceipt is not None:
+                    verify_append_receipt(profile, result.terminalReceipt)
+            elif isinstance(
+                result,
+                (
+                    ReservedCollectionPlan,
+                    ReservedDerivedCollectionPlan,
+                    ReservedFileCollectionPlan,
+                    ReservedAllocationPlan,
+                    ReservedAllocationClaim,
+                    ReservedAllocationObservation,
+                    ReservedAllocationTask,
+                    ReservedWorkerSessionReplacement,
+                    ReservedWorkerReconciledStop,
+                    ReservedWorkerCheckpoint,
+                    ReservedWorkerLaunch,
+                    ReservedTaskAcceptance,
+                    WorkerSessionReplacementTransactionState,
+                    WorkerLaunchTransactionState,
+                    TaskAcceptanceTransactionState,
+                ),
+            ):
+                verify_append_receipt(profile, result.intentReceipt)
+            elif isinstance(result, JournalCheckpoint):
+                if not isinstance(request, RpcRequest):
+                    raise ServiceFault("journal_identity_mismatch", 403)
+                verify_checkpoint(
+                    self.profile_file, result.model_dump(), challenge=request.challenge or ""
+                )
+            elif isinstance(result, RecordPage):
+                if not isinstance(request, RpcRequest):
+                    raise ServiceFault("journal_identity_mismatch", 403)
+                _record_page(profile, request, result)
+            if isinstance(result, BaselineChunk) and (
+                not isinstance(request, ReadBaselineRpcRequest)
+                or result.baseline.fileSha256 != request.baselineHash
+                or result.offset != request.offset
+                or len(result.content()) > request.limit
+                or result.baseline.manifest.authorityRef != profile.authorityRef
+                or result.baseline.manifest.streamId != profile.streamId
+                or result.baseline.manifest.epoch != profile.epoch
+            ):
+                raise ServiceFault("journal_identity_mismatch", 403)
+            if result is None:
+                raise ServiceFault("journal_unavailable")
+            return result
+        except OSError:
+            raise ServiceFault("journal_unavailable") from None
+        except ValueError, TypeError, ValidationError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+
+    def reserve_intent(self, request: IntentRequest) -> AppendReceipt:
+        """Obtain independent intent custody before covered source mutation."""
+        request = IntentRequest.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or (
+                result.transactionId != request.transactionId
+                or result.bindingSha256 != request.bindingSha256
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_worker_checkpoint(
+        self, request: WorkerCheckpointIntent
+    ) -> ReservedWorkerCheckpoint:
+        """Recover the same saved-state identity and first clocks across ambiguous replies."""
+        request = WorkerCheckpointIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedWorkerCheckpoint) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.checkpoint.stable_binding() != request.requestBindingSha256
+        ):
+            raise ServiceFault("journal_invalid_response")
+        return result
+
+    def reserve_worker_stop(self, request: WorkerStopIntent) -> AppendReceipt:
+        """Retain the exact supervisor stop outside its source SQL transaction."""
+        request = WorkerStopIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, AppendReceipt) or (
+            result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
+            or result.phase != "intent"
+        ):
+            raise ServiceFault("journal_invalid_response")
+        return result
+
+    def reserve_worker_return(self, request: WorkerReturnIntent) -> AppendReceipt:
+        """Retain the exact supervisor stop outside its source SQL transaction."""
+        request = WorkerReturnIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, AppendReceipt) or (
+            result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
+            or result.phase != "intent"
+        ):
+            raise ServiceFault("journal_invalid_response")
+        return result
+
+    def reserve_worker_reconcile_stop(
+        self, request: WorkerReconcileStopIntent
+    ) -> ReservedWorkerReconciledStop:
+        """Recover the first exact lost-job observation without making replacement IDs."""
+        request = WorkerReconcileStopIntent.model_validate(request.model_dump())
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedWorkerReconciledStop) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.reconciliation.stable_binding() != request.stopping.stable_binding()
+        ):
+            raise ServiceFault("journal_invalid_response")
+        return result
+
+    def reserve_worker_session_replacement(
+        self, request: WorkerSessionReplacementIntent
+    ) -> ReservedWorkerSessionReplacement:
+        """Pin or recover one original provider task before accepting work."""
+        request = WorkerSessionReplacementIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != worker_session_transaction_id(
+            profile.authorityRef, request.replacement
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedWorkerSessionReplacement) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.replacement.stable_binding() != request.requestBindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_worker_launch(self, request: WorkerLaunchIntent) -> ReservedWorkerLaunch:
+        """Pin or recover one original provider task before accepting work."""
+        request = WorkerLaunchIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != worker_launch_transaction_id(
+            profile.authorityRef, request.launch
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedWorkerLaunch) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.launch.stable_binding() != request.requestBindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_task_acceptance(self, request: TaskAcceptanceIntent) -> ReservedTaskAcceptance:
+        """Pin or recover one original provider task before accepting work."""
+        request = TaskAcceptanceIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != task_acceptance_transaction_id(
+            profile.authorityRef, request.acceptance
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedTaskAcceptance) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.acceptance.stable_binding() != request.requestBindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_task_reconciliation(self, request: AllocationTaskIntent) -> ReservedAllocationTask:
+        """Recover the exact first source CAS and proof before changing held task authority."""
+        request = AllocationTaskIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != allocation_task_transaction_id(
+            profile.authorityRef, request.reconciliation
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if not isinstance(result, ReservedAllocationTask) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.reconciliation.stable_binding() != request.requestBindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_collection_plan(self, request: CollectionPlanRequest) -> ReservedCollectionPlan:
+        """Pin or recover the first plan before SQL, excluding proposal time from retry identity."""
+        request = CollectionPlanRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != collection_transaction_id(
+            profile.authorityRef, request.inputs.contentId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_collection_plan", collectionRequest=request.model_dump())
+        if not isinstance(result, ReservedCollectionPlan) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.requestBindingSha256 != request.inputs.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        capsule = collection_capsule(request.inputs, result.collectionPlan)
+        if result.intentReceipt.bindingSha256 != capsule.transition_binding():
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_derived_collection_plan(
+        self, request: DerivedCollectionPlanRequest
+    ) -> ReservedDerivedCollectionPlan:
+        """Pin or recover the first plan before SQL, excluding proposal time from retry identity."""
+        request = DerivedCollectionPlanRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != derived_collection_transaction_id(
+            profile.authorityRef, request.inputs.contentId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc(
+            "reserve_derived_collection_plan", collectionRequest=request.model_dump()
+        )
+        if not isinstance(result, ReservedDerivedCollectionPlan) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.requestBindingSha256 != request.inputs.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        capsule = derived_collection_capsule(request.inputs, result.collectionPlan)
+        if result.intentReceipt.bindingSha256 != capsule.transition_binding():
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_file_collection_plan(
+        self, request: FileCollectionPlanRequest
+    ) -> ReservedFileCollectionPlan:
+        """Recover the exact first copy plan before staging SQL and byte-copy effects."""
+        request = FileCollectionPlanRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != file_collection_transaction_id(
+            profile.authorityRef, request.inputs.contentId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_file_collection_plan", collectionRequest=request.model_dump())
+        if not isinstance(result, ReservedFileCollectionPlan) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.inputs != request.inputs
+            or result.requestBindingSha256 != request.inputs.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def commit_file_collection(
+        self, receipt: AppendReceipt, completion: FileCollectionCompletionCapsule
+    ) -> AppendReceipt:
+        """Retain verified published availability before returning any readable success."""
+        receipt = AppendReceipt.model_validate(receipt.model_dump())
+        completion = FileCollectionCompletionCapsule.model_validate(completion.model_dump())
+        if completion.intentHash != receipt.recordHash or (
+            completion.planBindingSha256 != receipt.bindingSha256
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc(
+            "commit_file_collection",
+            receipt=receipt.model_dump(),
+            completion=completion.model_dump(),
+        )
+        if not isinstance(result, AppendReceipt) or (
+            result.phase != "commit"
+            or result.transactionId != receipt.transactionId
+            or result.bindingSha256 != receipt.bindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_allocation_plan(self, request: AllocationPlanRequest) -> ReservedAllocationPlan:
+        """Recover the first issuance identity before an exact source accounting mutation."""
+        request = AllocationPlanRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        inputs = request.inputs
+        if request.transactionId != allocation_transaction_id(
+            profile.authorityRef, inputs.goalId, inputs.requesterAgentId, inputs.requestId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_allocation_plan", allocationRequest=request.model_dump())
+        if not isinstance(result, ReservedAllocationPlan) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.inputs != inputs
+            or result.requestBindingSha256 != inputs.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_retention_floor(self, request: RetentionFloorIntentRequest) -> AppendReceipt:
+        """Retain the exact revision-scoped floor before acknowledging covered SQL changes."""
+        request = RetentionFloorIntentRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != retention_floor_transaction_id(
+            profile.authorityRef, request.capsule.operationId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_retention_floor", floorRequest=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or (
+                result.transactionId != request.transactionId
+                or result.bindingSha256 != request.capsule.transition_binding()
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_allocation_close(self, request: AllocationClaimCloseIntentRequest) -> AppendReceipt:
+        """Retain exact first closure before releasing a definite unclaimed reservation."""
+        request = AllocationClaimCloseIntentRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != allocation_close_transaction_id(
+            profile.authorityRef, request.capsule.allocationId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_allocation_close", closeRequest=request.model_dump())
+        if not isinstance(result, AppendReceipt) or (
+            result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.capsule.transition_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_allocation_claim(
+        self, request: AllocationClaimIntentRequest
+    ) -> ReservedAllocationClaim:
+        """Recover the first claim plan instead of refreshing its time on retry."""
+        request = AllocationClaimIntentRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != allocation_claim_transaction_id(
+            profile.authorityRef, request.claim.allocationId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve_allocation_claim", claimRequest=request.model_dump())
+        if not isinstance(result, ReservedAllocationClaim) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.requestBindingSha256 != request.claim.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_allocation_observation(
+        self, request: AllocationObservationIntentRequest
+    ) -> ReservedAllocationObservation:
+        """Retain one exact provider decision before SQL or held-capacity reuse."""
+        request = AllocationObservationIntentRequest.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != allocation_observation_transaction_id(
+            profile.authorityRef, request.observation.allocationId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc(
+            "reserve_allocation_observation", observationRequest=request.model_dump()
+        )
+        if not isinstance(result, ReservedAllocationObservation) or (
+            result.intentReceipt.transactionId != request.transactionId
+            or result.observation != request.observation
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def commit_intent(self, receipt: AppendReceipt, capsule: TransitionCapsule) -> AppendReceipt:
+        """Publish typed terminal evidence before dependent success or external effects."""
+        receipt = AppendReceipt.model_validate(receipt.model_dump())
+        if not isinstance(capsule, CAPSULE_TYPES):
+            raise ServiceFault("journal_invalid_request", 400)
+        capsule = type(capsule).model_validate(capsule.model_dump())
+        result = self._rpc("commit", receipt=receipt.model_dump(), capsule=capsule.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "commit"
+            or (
+                result.transactionId != receipt.transactionId
+                or result.bindingSha256 != receipt.bindingSha256
+                or result.sequence <= receipt.sequence
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def read_transaction(
+        self, transaction_id: str
+    ) -> (
+        TransactionState
+        | CollectionTransactionState
+        | DerivedCollectionTransactionState
+        | FileCollectionTransactionState
+        | AllocationTransactionState
+        | AllocationClaimTransactionState
+        | AllocationObservationTransactionState
+        | AllocationTaskTransactionState
+        | WorkerSessionReplacementTransactionState
+        | WorkerLaunchTransactionState
+        | TaskAcceptanceTransactionState
+    ):
+        """Recover an existing receipt without repeating a business mutation."""
+        result = self._rpc("transaction", transactionId=transaction_id)
+        if (
+            not isinstance(
+                result,
+                (
+                    TransactionState,
+                    CollectionTransactionState,
+                    DerivedCollectionTransactionState,
+                    FileCollectionTransactionState,
+                    AllocationTransactionState,
+                    AllocationClaimTransactionState,
+                    AllocationObservationTransactionState,
+                    AllocationTaskTransactionState,
+                    WorkerSessionReplacementTransactionState,
+                    WorkerLaunchTransactionState,
+                    TaskAcceptanceTransactionState,
+                ),
+            )
+            or result.intentReceipt.transactionId != transaction_id
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def read_checkpoint(self, challenge: str) -> JournalCheckpoint:
+        """Challenge current custody without inferring source capture coverage."""
+        result = self._rpc("checkpoint", challenge=challenge)
+        if not isinstance(result, JournalCheckpoint):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def read_baseline_chunk(
+        self, baseline_hash: str, *, offset: int = 0, limit: int = 262144
+    ) -> BaselineChunk:
+        """Read one authenticated bounded range; only a complete hash-joined file is a baseline."""
+        result = self._rpc("baseline_chunk", baselineHash=baseline_hash, offset=offset, limit=limit)
+        if not isinstance(result, BaselineChunk):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def iter_records(self, *, after_sequence: int = 0, limit: int = 64) -> Iterator[SignedRecord]:
+        """Yield one verified page, at most limit records; never automatically drain a tail.
+
+        Resume explicitly from the last consumed sequence. Join the previously
+        validated chain and fresh independent checkpoint before using recovery
+        evidence; this fragment asserts no baseline, coverage or readiness.
+        """
+        result = self._rpc("records", afterSequence=after_sequence, limit=limit)
+        if not isinstance(result, RecordPage):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        yield from result.records

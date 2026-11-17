@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items / 2 deselected / 1 selected
+
+tests/integration/test_recovery_accounting_postgres.py::test_committed_issuance_denies_provider_claim_until_independent_publication[accounting-publication-outage] PASSED [100%]
+
+----- generated xml file: /tmp/31-accounting-publication-claim-barrier.xml -----
+================== 1 passed, 2 deselected in 93.72s (0:01:33) ==================

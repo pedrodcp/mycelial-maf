@@ -237,7 +237,10 @@ def bootstrap(
 
 
 def configure_retention(connection: Connection, settings: ServiceSettings) -> None:
-    """Apply cleanup policy using the separately privileged operator, never runtime DDL."""
+    """Apply bootstrap/legacy periods; enrolled changes require the outer operator adapter."""
+    from mycelial.services.recovery_retention_floor import require_retention_operation
+
+    require_retention_operation(connection, settings)
     connection.execute(
         text(
             "UPDATE control.retention_policy SET input_seconds=:input,result_seconds=:result,"
@@ -252,6 +255,19 @@ def configure_retention(connection: Connection, settings: ServiceSettings) -> No
             "configuration": settings.configuration_retention_seconds,
         },
     )
+
+
+def reconfigure_retention(
+    engine: Engine,
+    settings: ServiceSettings,
+    *,
+    operation_id: UUID,
+    journal_profile: Path,
+) -> dict[str, Any]:
+    """Own independently published original-content floors and restrictive failure handling."""
+    from mycelial.services.recovery_retention_floor import reconfigure_retention as captured
+
+    return captured(engine, settings, operation_id=operation_id, journal_profile=journal_profile)
 
 
 def grant_runtime(connection: Connection, runtime_role: str) -> None:
@@ -280,6 +296,51 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT SELECT,INSERT,UPDATE ON control.inbox,control.outbox,"
         f"control.delivery_publishers TO {role}",
         f"GRANT SELECT,UPDATE ON control.delivery_usage,control.coordinator TO {role}",
+        "GRANT SELECT,INSERT ON control.recovery_capture_enrollment,"
+        f"control.recovery_journal_outbox TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_journal_outbox TO {role}",
+        "GRANT SELECT ON control.recovery_revocation_enrollment,"
+        f"control.recovery_revocation_outbox TO {role}",
+        "GRANT SELECT,INSERT ON control.recovery_deletion_enrollment,"
+        f"control.recovery_deletion_publications TO {role}",
+        "GRANT SELECT,INSERT ON control.recovery_collection_enrollment,"
+        f"control.recovery_collection_outbox TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_collection_outbox TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_derived_collection_outbox TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_derived_collection_outbox TO {role}",
+        "GRANT SELECT,INSERT ON control.recovery_accounting_enrollment,"
+        f"control.recovery_accounting_outbox TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_accounting_outbox TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_allocation_closures TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_closures TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_allocation_claims TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_claims TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_allocation_observations TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_observations TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_work_enrollment TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_worker_checkpoints TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_worker_checkpoints TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_worker_stops TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_worker_stops TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_worker_sessions TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_worker_sessions TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_worker_launches TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_worker_launches TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_work_acceptances TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_work_acceptances TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_allocation_tasks TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_allocation_tasks TO {role}",
+        "GRANT SELECT,INSERT ON control.recovery_action_enrollment,"
+        f"control.recovery_action_claims TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_action_claims TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_action_observations TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_action_observations TO {role}",
+        "GRANT SELECT,INSERT ON control.recovery_file_collection_enrollment,"
+        f"control.recovery_file_collection_outbox TO {role}",
+        "GRANT UPDATE(completion,terminal_receipt) "
+        f"ON control.recovery_file_collection_outbox TO {role}",
+        "REVOKE ALL ON control.recovery_retention_floor_enrollment,"
+        f"control.recovery_retention_floor_operations FROM {role}",
         f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
         f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",
@@ -360,6 +421,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
             f"GRANT SELECT,INSERT ON control.network_configuration_commands TO {role}",
             "GRANT EXECUTE ON FUNCTION "
             f"control.cleanup_expired_network_configurations(integer) TO {role}",
+            "GRANT SELECT,INSERT ON control.recovery_membership_enrollment,"
+            f"control.recovery_membership_changes TO {role}",
+            f"GRANT UPDATE(terminal_receipt) ON control.recovery_membership_changes TO {role}",
+            f"GRANT EXECUTE ON FUNCTION control.membership_relay_record(jsonb) TO {role}",
             f"GRANT SELECT ON control.membership_receivers TO {role}",
             f"GRANT SELECT,INSERT,UPDATE ON control.membership_change_events TO {role}",
             "GRANT SELECT,INSERT ON payload.membership_change_events,"
@@ -372,6 +437,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         # Re-provisioned agent roles may retain the earlier common grants.
         # Column privileges are separate and require an explicit revocation.
         statements += (
+            "REVOKE ALL ON control.recovery_membership_enrollment,"
+            f"control.recovery_membership_changes FROM {role}",
+            f"REVOKE UPDATE(terminal_receipt) ON control.recovery_membership_changes FROM {role}",
+            f"REVOKE EXECUTE ON FUNCTION control.membership_relay_record(jsonb) FROM {role}",
             f"REVOKE SELECT,INSERT ON control.network_configuration_retention FROM {role}",
             f"REVOKE UPDATE(effective_delete_by) ON control.network_configuration_retention "
             f"FROM {role}",
@@ -586,25 +655,51 @@ def register_membership_publisher(
         raise ServiceFault("operator_publisher_registration_failed") from None
 
 
-def revoke_identity(engine: Engine, issuer: str, kind: str, reference: str, reason: str) -> None:
+def revoke_identity(
+    engine: Engine,
+    issuer: str,
+    kind: str,
+    reference: str,
+    reason: str,
+    *,
+    recovery_journal_profile: Path | None = None,
+) -> None:
     """Append an irreversible scoped denial; runtime roles cannot revoke or un-revoke trust.
 
     Issuer signing keys use kid, clients use registered client_id, and DPoP keys
     use the public JWK thumbprint. Rotation uses a new reference and preserves
     the separately registered principal; a directory write cannot alter these rows.
+    A separately registered revocation producer may retain independent custody.
+    Once enrolled, omitting that protected profile cannot bypass its barrier.
     """
     if (
-        kind not in {"issuer", "client", "proof", "client_key"}
+        type(kind) is not str
+        or kind not in {"issuer", "client", "proof", "client_key"}
+        or type(issuer) is not str
         or not 1 <= len(issuer) <= 2048
+        or "\x00" in issuer
+        or type(reference) is not str
         or not 1 <= len(reference) <= 256
+        or "\x00" in reference
+        or type(reason) is not str
         or not 1 <= len(reason) <= 64
         or not reason.isascii()
         or not all(c.isalnum() or c == "_" for c in reason)
     ):
         raise ServiceFault("invalid_identity_revocation")
     try:
+        from mycelial.services.recovery_revocation import (
+            require_revocation_profile,
+            revoke_captured,
+        )
+
+        if recovery_journal_profile is not None:
+            revoke_captured(engine, issuer, kind, reference, reason, recovery_journal_profile)
+            return
         with engine.begin() as connection:
+            require_schema(connection, runtime=False)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            require_revocation_profile(connection)
             if (
                 connection.execute(
                     text("SELECT EXISTS(SELECT 1 FROM control.principals WHERE issuer=:issuer)"),

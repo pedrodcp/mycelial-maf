@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="16.832" timestamp="2026-11-17T11:36:03.488551+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_membership_postgres" name="test_membership_replay_preserves_revisions_and_uncertain_later_removal" time="15.448"><failure message="mycelial.services.settings.ServiceFault: backup_network_identity_mismatch">tests/integration/test_restore_membership_postgres.py:170: in test_membership_replay_preserves_revisions_and_uncertain_later_removal
+    archive = create_snapshot_archive(
+tools/restore_snapshot_fixture.py:111: in create_snapshot_archive
+    created = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:179: in create_backup
+    raise ServiceFault("backup_network_identity_mismatch")
+E   mycelial.services.settings.ServiceFault: backup_network_identity_mismatch</failure></testcase></testsuite></testsuites>

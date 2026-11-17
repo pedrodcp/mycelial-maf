@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="103.551" timestamp="2026-11-16T12:36:28.097683+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_provider_acceptance_postgres" name="test_provider_acceptance_retains_original_task_before_acknowledgement[work_environment0]" time="102.206"><failure message="AssertionError: acknowledged provider acceptance has no independent task evidence&#10;assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_provider_acceptance_postgres.py:62: in test_provider_acceptance_retains_original_task_before_acknowledgement
+    assert len(commits) == 1, "acknowledged provider acceptance has no independent task evidence"
+E   AssertionError: acknowledged provider acceptance has no independent task evidence
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,314 @@
+"""Replay confirmed allocation controls without refunding cumulative request usage.
+
+The baseline is an observed cut, not an empty ledger. Missing creation facts,
+unclassified limit changes or an unjoinable goal revision block replacement;
+falling back to the baseline could erase already projected confirmed charges.
+Pending intents stay separate uncertain reservations; no absent terminal proves
+rollback, unused allowance, stopped work or permission to dispatch.
+"""
+
+from __future__ import annotations
+
+import copy
+import time
+from collections.abc import Callable, Iterator
+from typing import Any
+
+from mycelial.services.recovery_journal import (
+    AllocationClaimClosedCapsule,
+    AllocationClaimedCapsule,
+    AllocationIssuedCapsule,
+    AllocationObservedCapsule,
+    AllocationTaskReconciledCapsule,
+    RecoverableAllocationClaimedCapsule,
+    RecoverableAllocationIssuedCapsule,
+    SignedRecord,
+)
+from mycelial.services.restore_replay import RecoverySnapshot
+from mycelial.services.settings import ServiceFault
+
+ALLOCATION_DELTA_TYPES = (
+    AllocationClaimedCapsule,
+    AllocationClaimClosedCapsule,
+    AllocationObservedCapsule,
+    AllocationTaskReconciledCapsule,
+)
+ALLOCATION_CAPSULE_TYPES = (AllocationIssuedCapsule, *ALLOCATION_DELTA_TYPES)
+
+
+class _Deferred(Exception):
+    """A valid history requires more retained facts before replacement may proceed."""
+
+
+def _conflict() -> ServiceFault:
+    return ServiceFault("restore_projection_conflict", 409)
+
+
+def _initial(issue: RecoverableAllocationIssuedCapsule) -> dict[str, Any]:
+    """Recreate the frozen source SQL first control record, excluding private limits metadata."""
+    return {
+        "allocation_id": issue.allocationId,
+        "goal_id": issue.goalId,
+        "requester_id": issue.requesterAgentId,
+        "request_id": issue.requestId,
+        "binding_sha256": issue.bindingSha256,
+        "reservation_held": True,
+        "continuation_open": False,
+        "record": {
+            "allocationId": issue.allocationId,
+            "authorityAgentId": issue.requesterAgentId,
+            "binding": copy.deepcopy(issue.replayFacts.binding),
+            "revision": 1,
+            "unitsCharged": 1,
+            "state": "issued",
+            "issuedAt": issue.issuedAt,
+            "expiresAt": issue.expiresAt,
+            "acceptanceObservation": {"state": "unknown"},
+            "inheritedLimits": dict(issue.replayFacts.numericLimits),
+            "depth": issue.depth,
+        },
+    }
+
+
+def _allocation(
+    history: list[SignedRecord],
+    baseline: dict[str, Any] | None,
+    intents: dict[str, int],
+    cut: int,
+    guard: Callable[[], None],
+) -> dict[str, Any]:
+    """Join one full-prefix first plan, exact source hashes and a baseline revision anchor."""
+    first = history[0].record
+    issue = first.data
+    if not isinstance(issue, RecoverableAllocationIssuedCapsule):
+        raise _Deferred()
+    if baseline is None and intents.get(str(first.transactionId), 0) <= cut:
+        # A delayed terminal is insufficient to resurrect an omitted older row.
+        raise _Deferred()
+    if baseline is not None and (
+        not isinstance(baseline.get("record"), dict)
+        or type(baseline["record"].get("revision")) is not int
+    ):
+        raise _Deferred()
+    row = _initial(issue)
+    source_hash = issue.allocationRecordSha256
+    anchored = baseline is None
+
+    def anchor() -> None:
+        nonlocal anchored
+        if baseline is not None and baseline["record"]["revision"] == row["record"]["revision"]:
+            if baseline != row:
+                raise _conflict()
+            anchored = True
+
+    anchor()
+    for signed in history[1:]:
+        guard()
+        capsule = signed.record.data
+        if not isinstance(capsule, ALLOCATION_DELTA_TYPES):
+            raise _conflict()
+        record = row["record"]
+        if (
+            capsule.goalId != issue.goalId
+            or capsule.bindingSha256 != issue.bindingSha256
+            or capsule.beforeAllocationRevision != record["revision"]
+            or capsule.beforeRecordSha256 != source_hash
+            or capsule.minimumRequestsUsed != issue.afterRequestsUsed
+        ):
+            raise _conflict()
+        if isinstance(capsule, AllocationClaimedCapsule):
+            if isinstance(capsule, RecoverableAllocationClaimedCapsule):
+                record["inheritedLimits"] = dict(capsule.numericLimits)
+            elif capsule.inheritedLimitsSha256 != issue.inheritedLimitsSha256:
+                # The original claim capsule has only the full-profile hash.
+                # Changed numeric limits need their own retained typed facts.
+                raise _Deferred()
+            record.update(
+                state="claimed",
+                claimedAt=capsule.claimedAt,
+                claimedByAgentId=capsule.claimedByAgentId,
+            )
+            row["reservation_held"] = capsule.reservationHeld
+        elif isinstance(capsule, AllocationClaimClosedCapsule):
+            record.update(claimClosedAt=capsule.closedAt, closeReason=capsule.reason)
+            row.update(reservation_held=False, continuation_open=False)
+        elif isinstance(capsule, AllocationObservedCapsule):
+            record["acceptanceObservation"] = capsule.acceptanceObservation.model_dump(mode="json")
+            row.update(
+                reservation_held=capsule.reservationHeld, continuation_open=capsule.continuationOpen
+            )
+        else:
+            if (row["reservation_held"], row["continuation_open"]) != (
+                capsule.beforeReservationHeld,
+                capsule.beforeContinuationOpen,
+            ):
+                raise _conflict()
+            row.update(
+                reservation_held=capsule.reservationHeld, continuation_open=capsule.continuationOpen
+            )
+        record["revision"] = capsule.afterAllocationRevision
+        source_hash = capsule.afterRecordSha256
+        anchor()
+    if not anchored:
+        # A newer observed baseline state may depend on an unterminated or
+        # unsupported mutation. Preserve it instead of rewinding the record.
+        raise _Deferred()
+    return row
+
+
+class AllocationReplay:
+    """Prepare bounded coherent per-goal accounting replacements outside target SQL."""
+
+    def __init__(self, snapshot: RecoverySnapshot) -> None:
+        """Join actual baseline rows to authenticated full-prefix allocation histories."""
+        self._goals: dict[str, dict[str, Any]] = {}
+        self._allocations: dict[str, dict[str, Any]] = {}
+        self._new: set[str] = set()
+        deadline = time.monotonic() + 300
+
+        def guard() -> None:
+            if time.monotonic() >= deadline:
+                raise ServiceFault("restore_projection_limit")
+
+        affected: set[str] = set()
+        suffix_issues: dict[str, list[AllocationIssuedCapsule]] = {}
+        for signed in snapshot.suffix:
+            guard()
+            data = signed.record.data
+            if signed.record.phase == "commit" and isinstance(data, ALLOCATION_CAPSULE_TYPES):
+                affected.add(data.goalId)
+                if isinstance(data, AllocationIssuedCapsule):
+                    suffix_issues.setdefault(data.goalId, []).append(data)
+        if not affected:
+            return
+        authority = snapshot.journal.checkpoint.authorityRef
+        if authority.kind != "agent":
+            raise _conflict()
+        baseline = snapshot.baseline.baseline
+        goals: dict[str, dict[str, Any]] = {}
+        allocations: dict[str, dict[str, Any]] = {}
+        instance: dict[str, Any] = {}
+        for family, row in baseline.iter_records():
+            guard()
+            if family == "goals":
+                goals[row["goal_id"]] = row
+            elif family == "request_allocations":
+                allocations[row["allocation_id"]] = row
+            elif family == "instance":
+                instance = row
+        intents: dict[str, int] = {}
+        histories: dict[str, list[SignedRecord]] = {}
+        owners: dict[str, str] = {}
+        active_allocations: set[str] = set()
+        cut = baseline.manifest.headSequence
+        for signed in snapshot.journal.records:
+            guard()
+            journal_record, data = signed.record, signed.record.data
+            if journal_record.phase == "intent":
+                intents[str(journal_record.transactionId)] = journal_record.sequence
+            elif journal_record.phase == "commit" and isinstance(data, ALLOCATION_CAPSULE_TYPES):
+                prior = owners.setdefault(data.allocationId, data.goalId)
+                if prior != data.goalId:
+                    raise _conflict()
+                if data.goalId in affected:
+                    histories.setdefault(data.allocationId, []).append(signed)
+                    if journal_record.sequence > cut:
+                        active_allocations.add(data.allocationId)
+        by_goal: dict[str, list[str]] = {}
+        for allocation in active_allocations:
+            by_goal.setdefault(owners[allocation], []).append(allocation)
+        for goal_id in sorted(affected):
+            guard()
+            try:
+                if goal_id not in goals:
+                    raise _Deferred()
+                goal = copy.deepcopy(goals[goal_id])
+                record = goal.get("record")
+                if (
+                    not isinstance(record, dict)
+                    or not isinstance(record.get("workBudget"), dict)
+                    or type(record["workBudget"].get("requestsUsed")) is not int
+                    or type(record.get("revision")) is not int
+                    or not isinstance(record.get("updatedAt"), str)
+                    or not isinstance(record.get("goalRef"), dict)
+                    or not isinstance(record.get("ownerId"), str)
+                    or not isinstance(record.get("lifecycle"), str)
+                ):
+                    raise _Deferred()
+                if goal["record"]["goalRef"] != {
+                    "agentId": authority.id,
+                    "goalId": goal_id,
+                } or goal["record"]["ownerId"] != instance.get("owner_id"):
+                    raise _conflict()
+                spent: set[int] = set()
+                for issue in sorted(
+                    suffix_issues.get(goal_id, []), key=lambda cap: cap.afterRequestsUsed
+                ):
+                    guard()
+                    if issue.afterRequestsUsed in spent:
+                        raise _conflict()
+                    spent.add(issue.afterRequestsUsed)
+                    record, budget = goal["record"], goal["record"]["workBudget"]
+                    if issue.afterRequestsUsed <= budget["requestsUsed"]:
+                        if record["revision"] < issue.afterGoalRevision:
+                            raise _conflict()
+                        if (
+                            isinstance(issue, RecoverableAllocationIssuedCapsule)
+                            and record["revision"] == issue.afterGoalRevision
+                            and record["updatedAt"] != issue.issuedAt
+                        ):
+                            raise _conflict()
+                        continue
+                    if (
+                        not isinstance(issue, RecoverableAllocationIssuedCapsule)
+                        or budget["requestsUsed"] != issue.beforeRequestsUsed
+                        or record["revision"] != issue.beforeGoalRevision
+                    ):
+                        raise _Deferred()
+                    if (
+                        record["lifecycle"] not in {"active", "blocked"}
+                        or goal["scope_closed_at"] is not None
+                    ):
+                        raise _conflict()
+                    budget["requestsUsed"] = issue.afterRequestsUsed
+                    record.update(revision=issue.afterGoalRevision, updatedAt=issue.issuedAt)
+                prepared: dict[str, dict[str, Any]] = {}
+                for allocation in by_goal.get(goal_id, []):
+                    guard()
+                    creation = histories[allocation][0].record.data
+                    if not isinstance(creation, RecoverableAllocationIssuedCapsule):
+                        raise _Deferred()
+                    if (
+                        goal["record"]["workBudget"]["requestsUsed"] < creation.afterRequestsUsed
+                        or goal["record"]["revision"] < creation.afterGoalRevision
+                    ):
+                        raise _conflict()
+                    row = _allocation(
+                        histories[allocation], allocations.get(allocation), intents, cut, guard
+                    )
+                    if row["record"]["authorityAgentId"] != authority.id or row["record"][
+                        "binding"
+                    ]["networkId"] != instance.get("network_id"):
+                        raise _conflict()
+                    prepared[allocation] = row
+            except _Deferred:
+                # Refuse the complete replacement before target SQL. Publishing
+                # baseline fallbacks here could rewind a prior valid projection's
+                # known usage and drop its held allocation/tombstone records.
+                raise ServiceFault("restore_allocation_replay_incomplete", 409) from None
+            self._goals[goal_id] = goal
+            self._allocations.update(prepared)
+            self._new.update(allocation for allocation in prepared if allocation not in allocations)
+
+    def project(self, family: str, row: dict[str, Any]) -> dict[str, Any]:
+        """Replace only fully joined known controls; usage never decreases."""
+        if family == "goals":
+            return self._goals.get(row["goal_id"], row)
+        if family == "request_allocations":
+            return self._allocations.get(row["allocation_id"], row)
+        return row
+
+    def additions(self) -> Iterator[tuple[str, dict[str, Any]]]:
+        """Yield confirmed post-baseline creations, never proposed or uncertain records."""
+        for allocation in sorted(self._new):
+            yield "request_allocations", self._allocations[allocation]

@@ -1,0 +1,3068 @@
+"""Retain typed recovery evidence independently of producers and source databases.
+
+This custodian attests durable journal mechanics only. It has no source database
+connection, capture baseline or permission to enable restored business authority.
+An unanchored suffix is preserved and rejected, never inferred to be a rollback.
+"""
+
+from __future__ import annotations
+
+import base64
+import fcntl
+import hashlib
+import os
+import re
+import socket
+import stat
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal, cast, get_args
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+
+from mycelial.services.recovery_baseline import FencedBaseline, read_fenced_baseline
+from mycelial.services.recovery_journal import (
+    CAPSULE_TYPES,
+    CHECKPOINT_DOMAIN,
+    CHECKPOINT_RESERVE,
+    MAX_FRAME,
+    MAX_SAFE,
+    RECEIPT_DOMAIN,
+    RECORD_DOMAIN,
+    REQUEST_DOMAIN,
+    RESPONSE_DOMAIN,
+    TERMINAL_RESERVE,
+    AllocationClaimClosedCapsule,
+    AllocationClaimCloseIntent,
+    AllocationClaimedCapsule,
+    AllocationClaimIntent,
+    AllocationClaimTransactionState,
+    AllocationIssuedCapsule,
+    AllocationObservationIntent,
+    AllocationObservationTransactionState,
+    AllocationObservedCapsule,
+    AllocationPlanIntent,
+    AllocationTaskIntent,
+    AllocationTaskReconciledCapsule,
+    AllocationTaskTransactionState,
+    AllocationTransactionState,
+    AppendReceipt,
+    ApprovedTaskAcceptancePlan,
+    AuthorityRegistration,
+    BaselineChunk,
+    CollectionPlanIntent,
+    CollectionTransactionState,
+    CommitFileCollectionRpcRequest,
+    CustodianSettings,
+    DeletionRemovalCapsule,
+    DerivedCollectionPlanIntent,
+    DerivedCollectionTransactionState,
+    EntityRef,
+    EpochOpenData,
+    ErrorCode,
+    FileCollectionCompletionCapsule,
+    FileCollectionPlanIntent,
+    FileCollectionTransactionState,
+    IntentRequest,
+    JournalCheckpoint,
+    JournalRecord,
+    OperatorRegistry,
+    OriginalRetentionFloorCapsule,
+    OriginalRetentionFloorIntent,
+    ReadBaselineRpcRequest,
+    RecordPage,
+    ReserveAllocationClaimRpcRequest,
+    ReserveAllocationCloseRpcRequest,
+    ReserveAllocationObservationRpcRequest,
+    ReserveAllocationPlanRpcRequest,
+    ReserveCollectionPlanRpcRequest,
+    ReservedAllocationClaim,
+    ReservedAllocationObservation,
+    ReservedAllocationPlan,
+    ReservedAllocationTask,
+    ReservedCollectionPlan,
+    ReservedDerivedCollectionPlan,
+    ReserveDerivedCollectionPlanRpcRequest,
+    ReservedFileCollectionPlan,
+    ReservedTaskAcceptance,
+    ReservedWorkerCheckpoint,
+    ReservedWorkerLaunch,
+    ReservedWorkerReconciledStop,
+    ReservedWorkerSessionReplacement,
+    ReserveFileCollectionPlanRpcRequest,
+    ReserveRetentionFloorRpcRequest,
+    RpcRequest,
+    RpcResponse,
+    Scope,
+    SignedAllocationClaimRequest,
+    SignedAllocationCloseRequest,
+    SignedAllocationObservationRequest,
+    SignedAllocationPlanRequest,
+    SignedBaselineReadRequest,
+    SignedCollectionPlanRequest,
+    SignedDerivedCollectionPlanRequest,
+    SignedFileCollectionCommitRequest,
+    SignedFileCollectionPlanRequest,
+    SignedRecord,
+    SignedRequest,
+    SignedRetentionFloorRequest,
+    SourceRegistration,
+    TaskAcceptanceIntent,
+    TaskAcceptanceTransactionState,
+    TaskAcceptedCapsules,
+    TransactionState,
+    TransitionCapsule,
+    WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointIntent,
+    WorkerCheckpointPlan,
+    WorkerLaunchClaimedCapsule,
+    WorkerLaunchIntent,
+    WorkerLaunchTransactionState,
+    WorkerReconcileStopIntent,
+    WorkerReturnIntent,
+    WorkerSessionReplacedCapsule,
+    WorkerSessionReplacementIntent,
+    WorkerSessionReplacementPlan,
+    WorkerSessionReplacementTransactionState,
+    WorkerStopIntent,
+    WorkerStopIntents,
+    WorkerStoppedCapsules,
+    WorkerStopPlan,
+    allocation_capsule,
+    allocation_claim_transaction_id,
+    allocation_close_transaction_id,
+    allocation_observation_transaction_id,
+    allocation_task_transaction_id,
+    allocation_transaction_id,
+    canonical,
+    collection_capsule,
+    collection_transaction_id,
+    derived_collection_capsule,
+    derived_collection_transaction_id,
+    digest,
+    file_collection_binding,
+    file_collection_transaction_id,
+    peer_credentials,
+    protected_json,
+    read_private_key,
+    recv_frame,
+    retention_floor_transaction_id,
+    secure_directory,
+    send_frame,
+    sign,
+    task_acceptance_transaction_id,
+    validate_allocation_claim_issue,
+    validate_allocation_close_issue,
+    validate_allocation_observation_records,
+    validate_allocation_task_parent,
+    validate_derived_parent_record,
+    validate_file_completion,
+    validate_worker_checkpoint_parent,
+    validate_worker_session_parent,
+    validate_worker_stop_parent,
+    verify,
+    worker_checkpoint_transaction_id,
+    worker_launch_transaction_id,
+    worker_session_transaction_id,
+    worker_stop_transaction_id,
+)
+from mycelial.services.settings import ServiceFault
+
+ZERO_HASH = "0" * 64
+MAX_RECORDS = 100000
+MAX_FILES = 100000
+_REQUESTS = TypeAdapter(
+    SignedRequest
+    | SignedBaselineReadRequest
+    | SignedCollectionPlanRequest
+    | SignedDerivedCollectionPlanRequest
+    | SignedFileCollectionPlanRequest
+    | SignedFileCollectionCommitRequest
+    | SignedAllocationPlanRequest
+    | SignedRetentionFloorRequest
+    | SignedAllocationCloseRequest
+    | SignedAllocationClaimRequest
+    | SignedAllocationObservationRequest
+)
+
+
+class _Closed(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+
+class _StoredEntry(_Closed):
+    signed: SignedRecord
+    receipt: AppendReceipt | None = None
+
+
+class _Anchor(_Closed):
+    version: Literal[1] = 1
+    streamId: str
+    epoch: int = Field(ge=1, le=MAX_SAFE)
+    headSequence: int = Field(ge=0, le=MAX_SAFE)
+    headHash: str
+    checkpointRevision: int = Field(default=0, ge=0, le=MAX_SAFE)
+    checkpointHash: str = ZERO_HASH
+    checkpoint: JournalCheckpoint | None = None
+
+
+class _RegisteredFloor(_Closed):
+    authorityKind: Literal["agent", "network", "identity"]
+    authorityId: str
+    streamId: str
+    epoch: int = Field(ge=1, le=MAX_SAFE)
+    baselineSha256: str | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class _RegistryFloor(_Closed):
+    version: Literal[1] = 1
+    registryRevision: int = Field(ge=1, le=MAX_SAFE)
+    registrySha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    authorities: list[_RegisteredFloor] = Field(max_length=1024)
+
+
+@dataclass
+class _Transaction:
+    intent: _StoredEntry
+    terminal: _StoredEntry | None = None
+
+
+@dataclass
+class _Ledger:
+    registration: AuthorityRegistration
+    anchor: _Anchor
+    entries: list[_StoredEntry]
+    transactions: dict[str, _Transaction]
+    segments: list[str]
+    scopes: set[Scope] = field(default_factory=set)
+
+    @property
+    def unresolved(self) -> int:
+        return sum(transaction.terminal is None for transaction in self.transactions.values())
+
+
+def _unsigned(model: BaseModel) -> dict[str, Any]:
+    return model.model_dump(mode="json", exclude={"signature"})
+
+
+class JournalCustodian:
+    """Serve bounded authenticated Unix requests with independently anchored receipts."""
+
+    def __init__(self, config: CustodianSettings) -> None:
+        """Require separate private custody, an external anchor and operator key registration."""
+        self.config = CustodianSettings.model_validate(config.model_dump())
+        if os.getuid() != self.config.custodianUid or os.getuid() == 0:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        storage, anchors = Path(config.storageDirectory), Path(config.anchorDirectory)
+        if (
+            storage.resolve() == anchors.resolve()
+            or storage.resolve().is_relative_to(anchors.resolve())
+            or anchors.resolve().is_relative_to(storage.resolve())
+        ):
+            raise ServiceFault("journal_unavailable")
+        self.storage = secure_directory(storage)
+        self.anchors = secure_directory(anchors)
+        self.baseline_storage = (
+            secure_directory(Path(config.baselineDirectory)) if config.baselineDirectory else None
+        )
+        self._baseline_cache: dict[str, tuple[tuple[int, ...], FencedBaseline]] = {}
+        self._closed = False
+        self._poisoned = False
+        self._listener: socket.socket | None = None
+        self._socket_identity: tuple[int, int] | None = None
+        self._ledgers: dict[tuple[str, int], _Ledger] = {}
+        self.record_key = read_private_key(Path(config.recordKeyFile))
+        self.checkpoint_key = read_private_key(Path(config.checkpointKeyFile))
+        if self.record_key.public_key().public_bytes_raw() == (
+            self.checkpoint_key.public_key().public_bytes_raw()
+        ):
+            raise ServiceFault("journal_unavailable")
+        self.lock = os.open(
+            ".custodian.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600, dir_fd=self.storage
+        )
+        self._regular(self.lock)
+        try:
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ServiceFault("journal_unavailable") from None
+        self._floor: _RegistryFloor | None = None
+        self._registry()
+
+    def _regular(self, descriptor: int) -> os.stat_result:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != self.config.custodianUid
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+        ):
+            raise ServiceFault("journal_unavailable")
+        return info
+
+    def _read_owned(self, directory: int, name: str, limit: int) -> bytes | None:
+        try:
+            descriptor = os.open(
+                name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+            )
+        except FileNotFoundError:
+            return None
+        try:
+            info = self._regular(descriptor)
+            if info.st_size > limit:
+                raise ServiceFault("journal_unavailable")
+            with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                value = stream.read(limit + 1)
+            if len(value) > limit:
+                raise ServiceFault("journal_unavailable")
+            return value
+        finally:
+            os.close(descriptor)
+
+    def _atomic(self, directory: int, name: str, model: BaseModel, limit: int) -> None:
+        content = canonical(model)
+        if len(content) > limit:
+            raise ServiceFault("journal_capacity_exceeded")
+        existing = self._read_owned(directory, name, limit)
+        del existing
+        temporary = f".{uuid4()}.part"
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+            os.fsync(directory)
+        except BaseException:
+            self._poisoned = True
+            raise
+        finally:
+            try:
+                os.unlink(temporary, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+
+    def _usage(self) -> int:
+        total, count = 0, 0
+        for directory in (self.storage, self.anchors):
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    count += 1
+                    if count > MAX_FILES:
+                        raise ServiceFault("journal_capacity_exceeded")
+                    descriptor = os.open(
+                        entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory
+                    )
+                    try:
+                        total += self._regular(descriptor).st_size
+                    finally:
+                        os.close(descriptor)
+        return total
+
+    def _capacity(
+        self, additional: int, pending_delta: int = 0, *, additional_records: int = 0
+    ) -> None:
+        pending = sum(ledger.unresolved for ledger in self._ledgers.values()) + pending_delta
+        records = sum(len(ledger.entries) for ledger in self._ledgers.values())
+        if (
+            pending < 0
+            or records + additional_records + pending > MAX_RECORDS
+            or (
+                self._usage() + additional + pending * TERMINAL_RESERVE + CHECKPOINT_RESERVE
+                > self.config.totalBytes
+            )
+        ):
+            raise ServiceFault("journal_capacity_exceeded")
+
+    def _registry(self) -> OperatorRegistry:
+        """Recheck live revocation/epoch/revision configuration on every RPC."""
+        if self._usage() > self.config.totalBytes:
+            raise ServiceFault("journal_capacity_exceeded")
+        registry = OperatorRegistry.model_validate(protected_json(Path(self.config.registryFile)))
+        registry_hash = hashlib.sha256(
+            b"mycelial-recovery-journal-registry-v1\x00" + canonical(registry)
+        ).hexdigest()
+        floors = [
+            _RegisteredFloor(
+                authorityKind=registration.authorityRef.kind,
+                authorityId=registration.authorityRef.id,
+                streamId=registration.streamId,
+                epoch=registration.activeEpoch,
+                baselineSha256=registration.baseline.fileSha256 if registration.baseline else None,
+            )
+            for registration in registry.authorities
+        ]
+        floors.sort(key=lambda value: (value.authorityKind, value.authorityId))
+        if len({(value.authorityKind, value.authorityId) for value in floors}) != len(floors):
+            raise ServiceFault("journal_unavailable")
+        if self._floor is None:
+            raw = self._read_owned(self.anchors, "registry-floor.json", MAX_FRAME)
+            if raw is not None:
+                self._floor = _RegistryFloor.model_validate_json(raw)
+            elif self._usage() > os.fstat(self.lock).st_size:
+                # An absent independent anchor cannot bless surviving old storage.
+                raise ServiceFault("journal_unavailable")
+        if self._floor is not None:
+            if registry.registryRevision < self._floor.registryRevision:
+                raise ServiceFault("journal_unavailable")
+            prior = {
+                (value.authorityKind, value.authorityId): value for value in self._floor.authorities
+            }
+            current = {(value.authorityKind, value.authorityId): value for value in floors}
+            if any(
+                identity not in current
+                or current[identity].streamId != value.streamId
+                or current[identity].epoch != value.epoch
+                or (
+                    value.baselineSha256 is not None
+                    and current[identity].baselineSha256 != value.baselineSha256
+                )
+                for identity, value in prior.items()
+            ):
+                # Epoch rollover/removal needs protected linkage, not a new genesis.
+                raise ServiceFault("journal_epoch_mismatch", 403)
+            if registry.registryRevision == self._floor.registryRevision and floors != (
+                self._floor.authorities
+            ):
+                raise ServiceFault("journal_unavailable")
+            if registry.registryRevision == self._floor.registryRevision and registry_hash != (
+                self._floor.registrySha256
+            ):
+                raise ServiceFault("journal_unavailable")
+        for registration in registry.authorities:
+            if any(source.uid in {0, self.config.custodianUid} for source in registration.sources):
+                raise ServiceFault("journal_identity_mismatch", 403)
+            self._private_keys_registered(registration)
+            if registration.baseline is not None:
+                baseline = self._registered_baseline(registration)
+                prior_baseline = (
+                    next(
+                        (
+                            floor.baselineSha256
+                            for floor in self._floor.authorities
+                            if floor.authorityId == registration.authorityRef.id
+                            and floor.authorityKind == registration.authorityRef.kind
+                        ),
+                        None,
+                    )
+                    if self._floor
+                    else None
+                )
+                if prior_baseline is None:
+                    raw = self._read_owned(
+                        self.anchors,
+                        self._prefix(registration) + ".anchor.json",
+                        CHECKPOINT_RESERVE,
+                    )
+                    if raw is None:
+                        raise ServiceFault("journal_unavailable")
+                    anchor = _Anchor.model_validate_json(raw)
+                    if (
+                        baseline.manifest.headSequence != anchor.headSequence
+                        or baseline.manifest.headHash != anchor.headHash
+                        or baseline.manifest.checkpointRevision > anchor.checkpointRevision
+                    ):
+                        raise ServiceFault("journal_unavailable")
+        updated = _RegistryFloor(
+            registryRevision=registry.registryRevision,
+            registrySha256=registry_hash,
+            authorities=floors,
+        )
+        if updated != self._floor:
+            self._atomic(self.anchors, "registry-floor.json", updated, MAX_FRAME)
+            self._floor = updated
+        for registration in registry.authorities:
+            key = (registration.streamId, registration.activeEpoch)
+            if key not in self._ledgers:
+                self._load(registration, registry.registryRevision)
+            self._ledgers[key].registration = registration
+            self._registration_floor(self._ledgers[key])
+            self._validate_baseline_head(self._ledgers[key])
+        self._capacity(0)
+        return registry
+
+    def _registered_baseline(self, registration: AuthorityRegistration) -> FencedBaseline:
+        """Validate exact operator-pinned bytes under a separate finite storage budget."""
+        pinned = registration.baseline
+        if pinned is None or self.baseline_storage is None or self.config.baselineDirectory is None:
+            raise ServiceFault("journal_unavailable")
+        total, files = 0, 0
+        with os.scandir(self.baseline_storage) as entries:
+            for entry in entries:
+                files += 1
+                if (
+                    files > 1024
+                    or re.fullmatch(r"[0-9a-f]{64}\.baseline\.jsonl", entry.name) is None
+                ):
+                    raise ServiceFault("journal_capacity_exceeded")
+                descriptor = os.open(
+                    entry.name,
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    dir_fd=self.baseline_storage,
+                )
+                try:
+                    total += self._regular(descriptor).st_size
+                finally:
+                    os.close(descriptor)
+        if total > self.config.baselineBytes:
+            raise ServiceFault("journal_capacity_exceeded")
+        name = pinned.fileSha256 + ".baseline.jsonl"
+        descriptor = os.open(
+            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.baseline_storage
+        )
+        try:
+            info = self._regular(descriptor)
+            identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        finally:
+            os.close(descriptor)
+        cached = self._baseline_cache.get(pinned.fileSha256)
+        if cached is None or cached[0] != identity:
+            baseline = read_fenced_baseline(Path(self.config.baselineDirectory) / name)
+            if len(self._baseline_cache) >= 1024:
+                self._baseline_cache.clear()
+            self._baseline_cache[pinned.fileSha256] = (identity, baseline)
+        else:
+            baseline = cached[1]
+        # The file cache authenticates bytes, not newly supplied registration
+        # metadata. Check every live registry revision before advancing its floor.
+        if (
+            baseline.file_sha256 != pinned.fileSha256
+            or baseline.manifest != pinned.manifest
+            or info.st_size != pinned.fileBytes
+        ):
+            raise ServiceFault("journal_unavailable")
+        return baseline
+
+    def _validate_baseline_head(self, ledger: _Ledger) -> None:
+        """Join the baseline to retained history without discarding unresolved intents."""
+        if ledger.registration.baseline is None:
+            return
+        manifest = self._registered_baseline(ledger.registration).manifest
+        if (
+            not 1 <= manifest.headSequence <= ledger.anchor.headSequence
+            or ledger.entries[manifest.headSequence - 1].signed.recordHash != manifest.headHash
+        ):
+            raise ServiceFault("journal_unavailable")
+
+    def _private_keys_registered(self, registration: AuthorityRegistration) -> None:
+        for key_id, private, keys in (
+            (self.config.recordKeyId, self.record_key, registration.recordKeys),
+            (self.config.checkpointKeyId, self.checkpoint_key, registration.checkpointKeys),
+        ):
+            expected = base64.b64encode(private.public_key().public_bytes_raw()).decode()
+            if not any(
+                key.keyId == key_id and key.publicKey == expected and key.state == "active"
+                for key in keys
+            ):
+                raise ServiceFault("journal_unavailable")
+
+    @staticmethod
+    def _prefix(registration: AuthorityRegistration) -> str:
+        return f"{registration.streamId}.{registration.activeEpoch}"
+
+    def _anchor_name(self, ledger: _Ledger) -> str:
+        return self._prefix(ledger.registration) + ".anchor.json"
+
+    def _verify_entry(self, ledger: _Ledger, entry: _StoredEntry) -> None:
+        signed, record = entry.signed, entry.signed.record
+        expected_sequence = len(ledger.entries) + 1
+        previous = ledger.entries[-1].signed.recordHash if ledger.entries else ZERO_HASH
+        registration = ledger.registration
+        if (
+            record.authorityRef != registration.authorityRef
+            or record.streamId != registration.streamId
+            or record.epoch != registration.activeEpoch
+            or record.sequence != expected_sequence
+            or record.previousHash != previous
+            or signed.recordHash != digest(RECORD_DOMAIN, record)
+        ):
+            raise ServiceFault("journal_unavailable")
+        key = next((key for key in registration.recordKeys if key.keyId == record.keyId), None)
+        if key is None:
+            raise ServiceFault("journal_unavailable")
+        # Revoked historical keys authenticate only this exact externally anchored
+        # prefix. Fresh appends require an active separately registered private key.
+        verify(key.publicKey, RECORD_DOMAIN, record, signed.signature)
+        if record.phase == "epoch_open":
+            if (
+                expected_sequence != 1
+                or not isinstance(record.data, EpochOpenData)
+                or entry.receipt
+            ):
+                raise ServiceFault("journal_unavailable")
+            return
+        receipt = entry.receipt
+        if receipt is None or record.transactionId is None:
+            raise ServiceFault("journal_unavailable")
+        verify(key.publicKey, RECEIPT_DOMAIN, _unsigned(receipt), receipt.signature)
+        if (
+            receipt.authorityRef != record.authorityRef
+            or receipt.streamId != record.streamId
+            or receipt.epoch != record.epoch
+            or receipt.phase != record.phase
+            or receipt.sequence != record.sequence
+            or receipt.recordHash != signed.recordHash
+            or receipt.bindingSha256 != record.bindingSha256
+            or receipt.keyId != record.keyId
+            or receipt.transactionId != record.transactionId
+        ):
+            raise ServiceFault("journal_unavailable")
+        if record.phase == "intent":
+            if (
+                not isinstance(
+                    record.data,
+                    (
+                        IntentRequest,
+                        CollectionPlanIntent,
+                        DerivedCollectionPlanIntent,
+                        FileCollectionPlanIntent,
+                        AllocationPlanIntent,
+                        OriginalRetentionFloorIntent,
+                        AllocationClaimCloseIntent,
+                        AllocationClaimIntent,
+                        AllocationObservationIntent,
+                        AllocationTaskIntent,
+                        WorkerSessionReplacementIntent,
+                        WorkerCheckpointIntent,
+                        WorkerStopIntent,
+                        WorkerReturnIntent,
+                        WorkerReconcileStopIntent,
+                        WorkerLaunchIntent,
+                        TaskAcceptanceIntent,
+                    ),
+                )
+                or record.data.transactionId != record.transactionId
+                or record.data.bindingSha256 != record.bindingSha256
+                or record.data.scopes != record.scopes
+                or record.data.entities != record.entities
+                or record.transactionId in ledger.transactions
+            ):
+                raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, CollectionPlanIntent) and record.transactionId != (
+                collection_transaction_id(record.authorityRef, record.data.inputs.contentId)
+            ):
+                raise ServiceFault("journal_unavailable")
+            if isinstance(
+                record.data, AllocationPlanIntent
+            ) and record.transactionId != allocation_transaction_id(
+                record.authorityRef,
+                record.data.inputs.goalId,
+                record.data.inputs.requesterAgentId,
+                record.data.inputs.requestId,
+            ):
+                raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, OriginalRetentionFloorIntent) and (
+                record.transactionId
+                != retention_floor_transaction_id(
+                    record.authorityRef, record.data.floor.operationId
+                )
+                or record.entities
+                != [EntityRef(family="retention_policy", id=record.authorityRef.id)]
+            ):
+                raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, AllocationClaimCloseIntent):
+                if record.transactionId != allocation_close_transaction_id(
+                    record.authorityRef, record.data.closure.allocationId
+                ):
+                    raise ServiceFault("journal_unavailable")
+                self._closure_issue(ledger, record.data.closure, record)
+            if isinstance(record.data, AllocationClaimIntent):
+                if record.transactionId != allocation_claim_transaction_id(
+                    record.authorityRef, record.data.claim.allocationId
+                ):
+                    raise ServiceFault("journal_unavailable")
+                self._claim_issue(ledger, record.data.claim, record)
+            if isinstance(record.data, DerivedCollectionPlanIntent):
+                if record.transactionId != derived_collection_transaction_id(
+                    record.authorityRef, record.data.inputs.contentId
+                ):
+                    raise ServiceFault("journal_unavailable")
+                self._derived_parents(ledger, record.data, record)
+            if isinstance(record.data, FileCollectionPlanIntent):
+                if record.transactionId != file_collection_transaction_id(
+                    record.authorityRef, record.data.inputs.contentId
+                ):
+                    raise ServiceFault("journal_unavailable")
+            if isinstance(
+                record.data,
+                (CollectionPlanIntent, DerivedCollectionPlanIntent, FileCollectionPlanIntent),
+            ):
+                self._collection_target(ledger, record)
+            if isinstance(record.data, AllocationObservationIntent):
+                if record.transactionId != allocation_observation_transaction_id(
+                    record.authorityRef, record.data.observation.allocationId
+                ):
+                    raise ServiceFault("journal_unavailable")
+                self._observation_parents(ledger, record)
+            if isinstance(record.data, WorkerCheckpointIntent):
+                self._checkpoint_parent(
+                    ledger,
+                    record.data.checkpoint,
+                    record.producerServiceId,
+                    record.producerKeyId,
+                    record.sequence,
+                )
+            if isinstance(record.data, WorkerStopIntents):
+                self._stop_parent(
+                    ledger, record.data.stopping, record.producerServiceId, record.producerKeyId
+                )
+            if isinstance(record.data, WorkerSessionReplacementIntent):
+                self._session_parent(
+                    ledger, record.data.replacement, record.producerServiceId, record.producerKeyId
+                )
+                self._session_target(ledger, record.data)
+            if isinstance(record.data, WorkerLaunchIntent):
+                self._launch_target(ledger, record.data)
+            if isinstance(record.data, TaskAcceptanceIntent):
+                self._acceptance_target(ledger, record.data)
+            if isinstance(record.data, AllocationTaskIntent):
+                self._task_parent(ledger, record.data.reconciliation, record)
+            return
+        if record.phase != "commit" or not isinstance(record.data, CAPSULE_TYPES):
+            raise ServiceFault("journal_unavailable")
+        transaction = ledger.transactions.get(record.transactionId)
+        if transaction is None or transaction.terminal is not None:
+            raise ServiceFault("journal_unavailable")
+        intent = transaction.intent.signed
+        if (
+            record.data.intentHash != intent.recordHash
+            or record.data.transition_binding() != intent.record.bindingSha256
+            or record.bindingSha256 != intent.record.bindingSha256
+            or record.scopes != intent.record.scopes
+            or record.entities != intent.record.entities
+            or record.producerServiceId != intent.record.producerServiceId
+            or record.producerKeyId != intent.record.producerKeyId
+        ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, WorkerCheckpointIntent):
+            if not isinstance(record.data, WorkerCheckpointCreatedCapsule) or (
+                record.data.plan() != intent.record.data.checkpoint
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._checkpoint_parent(
+                ledger,
+                record.data.plan(),
+                record.producerServiceId,
+                record.producerKeyId,
+                intent.record.sequence,
+            )
+        elif isinstance(record.data, WorkerCheckpointCreatedCapsule):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, WorkerStopIntents):
+            if (
+                not isinstance(record.data, WorkerStoppedCapsules)
+                or record.data.plan() != intent.record.data.stopping
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._stop_parent(
+                ledger, record.data.plan(), record.producerServiceId, record.producerKeyId
+            )
+        elif isinstance(record.data, WorkerStoppedCapsules):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, WorkerSessionReplacementIntent):
+            if not isinstance(record.data, WorkerSessionReplacedCapsule) or (
+                record.data.plan() != intent.record.data.replacement
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._session_parent(
+                ledger, record.data.plan(), record.producerServiceId, record.producerKeyId
+            )
+        elif isinstance(record.data, WorkerSessionReplacedCapsule):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, WorkerLaunchIntent):
+            if not isinstance(record.data, WorkerLaunchClaimedCapsule) or (
+                record.data.plan() != intent.record.data.launch
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, WorkerLaunchClaimedCapsule):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, TaskAcceptanceIntent):
+            if not isinstance(record.data, TaskAcceptedCapsules) or (
+                record.data.plan() != intent.record.data.acceptance
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, TaskAcceptedCapsules):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, AllocationTaskIntent):
+            if record.data != intent.record.data.reconciliation.model_copy(
+                update={"intentHash": intent.recordHash}
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._task_parent(ledger, intent.record.data.reconciliation, record)
+        elif isinstance(record.data, AllocationTaskReconciledCapsule):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, CollectionPlanIntent):
+            planned = intent.record.data
+            if record.data != collection_capsule(
+                planned.inputs, planned.collectionPlan, intent.recordHash
+            ):
+                raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, AllocationPlanIntent):
+            allocation = intent.record.data
+            if record.data != allocation_capsule(
+                allocation.inputs, allocation.allocationPlan, intent.recordHash
+            ):
+                raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, OriginalRetentionFloorIntent) and record.data != (
+            intent.record.data.floor.model_copy(update={"intentHash": intent.recordHash})
+        ):
+            raise ServiceFault("journal_unavailable")
+
+        if isinstance(intent.record.data, AllocationClaimCloseIntent):
+            if record.data != intent.record.data.closure.model_copy(
+                update={"intentHash": intent.recordHash}
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, AllocationClaimClosedCapsule):
+            raise ServiceFault("journal_unavailable")
+
+        if isinstance(intent.record.data, AllocationClaimIntent):
+            if record.data != intent.record.data.claim.model_copy(
+                update={"intentHash": intent.recordHash}
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, AllocationClaimedCapsule):
+            raise ServiceFault("journal_unavailable")
+
+        if isinstance(intent.record.data, DerivedCollectionPlanIntent):
+            planned_derived = intent.record.data
+            if record.data != derived_collection_capsule(
+                planned_derived.inputs, planned_derived.collectionPlan, intent.recordHash
+            ):
+                raise ServiceFault("journal_unavailable")
+
+        if isinstance(intent.record.data, FileCollectionPlanIntent):
+            planned_file = intent.record.data
+            if not isinstance(record.data, FileCollectionCompletionCapsule):
+                raise ServiceFault("journal_unavailable")
+            try:
+                validate_file_completion(
+                    planned_file.inputs, planned_file.collectionPlan, record.data, intent.recordHash
+                )
+            except ValueError:
+                raise ServiceFault("journal_unavailable") from None
+        elif isinstance(record.data, FileCollectionCompletionCapsule):
+            raise ServiceFault("journal_unavailable")
+
+        if isinstance(intent.record.data, AllocationObservationIntent):
+            if record.data != intent.record.data.observation.model_copy(
+                update={"intentHash": intent.recordHash}
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif record.data.kind == "allocation_observed":
+            raise ServiceFault("journal_unavailable")
+
+    @staticmethod
+    def _observation_parents(ledger: _Ledger, record: JournalRecord) -> None:
+        """Require committed typed issue and claim before a first observed decision."""
+        planned = record.data
+        if not isinstance(planned, AllocationObservationIntent):
+            raise ServiceFault("journal_unavailable")
+        observation = planned.observation
+        issue = ledger.transactions.get(
+            allocation_transaction_id(
+                record.authorityRef,
+                observation.goalId,
+                observation.requesterAgentId,
+                observation.requestId,
+            )
+        )
+        claim = ledger.transactions.get(
+            allocation_claim_transaction_id(record.authorityRef, observation.allocationId)
+        )
+        if (
+            issue is None
+            or issue.terminal is None
+            or claim is None
+            or claim.terminal is None
+            or not isinstance(issue.intent.signed.record.data, AllocationPlanIntent)
+            or not isinstance(claim.intent.signed.record.data, AllocationClaimIntent)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_allocation_observation_records(
+                observation, issue.terminal.signed.record, claim.terminal.signed.record, record
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _task_parent(
+        ledger: _Ledger, capsule: AllocationTaskReconciledCapsule, record: JournalRecord
+    ) -> None:
+        """Require the current committed task-accounting head, not a historical fork."""
+        heads = [
+            transaction.terminal.signed
+            for transaction in ledger.transactions.values()
+            if transaction.terminal is not None
+            and isinstance(
+                transaction.terminal.signed.record.data,
+                (AllocationObservedCapsule, AllocationTaskReconciledCapsule),
+            )
+            and transaction.terminal.signed.record.data.allocationId == capsule.allocationId
+        ]
+        if not heads:
+            raise ServiceFault("journal_conflict", 409)
+        parent = max(heads, key=lambda item: item.record.sequence)
+        data = parent.record.data
+        if (
+            not isinstance(data, (AllocationObservedCapsule, AllocationTaskReconciledCapsule))
+            or parent.recordHash != capsule.previousRecordHash
+            or parent.record.transactionId != capsule.previousTransactionId
+            or parent.record.producerServiceId != record.producerServiceId
+            or parent.record.producerKeyId != record.producerKeyId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_allocation_task_parent(capsule, data)
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _collection_target(ledger: _Ledger, record: JournalRecord) -> None:
+        """Deny switching phase to manufacture a fresh first clock for the same target."""
+        if not isinstance(
+            record.data,
+            (CollectionPlanIntent, DerivedCollectionPlanIntent, FileCollectionPlanIntent),
+        ):
+            raise ServiceFault("journal_unavailable")
+        target = record.data.inputs.contentId
+        identifiers = (
+            collection_transaction_id(record.authorityRef, target),
+            derived_collection_transaction_id(record.authorityRef, target),
+            file_collection_transaction_id(record.authorityRef, target),
+        )
+        if any(identifier in ledger.transactions for identifier in identifiers):
+            raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _derived_parents(
+        ledger: _Ledger, planned: DerivedCollectionPlanIntent, record: JournalRecord
+    ) -> None:
+        """Require committed captured local originals and every earlier signed policy floor."""
+        floors = tuple(
+            value.terminal.signed.record.data
+            for value in ledger.transactions.values()
+            if value.terminal is not None
+            and isinstance(value.terminal.signed.record.data, OriginalRetentionFloorCapsule)
+        )
+        removed = {
+            value.terminal.signed.record.data.contentId
+            for value in ledger.transactions.values()
+            if value.terminal is not None
+            and isinstance(value.terminal.signed.record.data, DeletionRemovalCapsule)
+        }
+        for binding in planned.collectionPlan.sourceBindings:
+            parent = ledger.transactions.get(
+                collection_transaction_id(record.authorityRef, binding.contentId)
+            ) or ledger.transactions.get(
+                file_collection_transaction_id(record.authorityRef, binding.contentId)
+            )
+            if parent is None or parent.terminal is None or binding.contentId in removed:
+                raise ServiceFault("journal_conflict", 409)
+            try:
+                validate_derived_parent_record(binding, parent.intent.signed.record, record, floors)
+            except ValueError:
+                raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _claim_issue(
+        ledger: _Ledger, claim: AllocationClaimedCapsule, record: JournalRecord
+    ) -> None:
+        """Require committed first issuance, exact provider and original producer pins."""
+        if (
+            allocation_close_transaction_id(record.authorityRef, claim.allocationId)
+            in ledger.transactions
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        transaction = ledger.transactions.get(
+            allocation_transaction_id(
+                record.authorityRef, claim.goalId, claim.requesterAgentId, claim.requestId
+            )
+        )
+        if transaction is None or transaction.terminal is None:
+            raise ServiceFault("journal_conflict", 409)
+        issue_record = transaction.terminal.signed.record
+        if not isinstance(issue_record.data, AllocationIssuedCapsule) or (
+            issue_record.producerServiceId != record.producerServiceId
+            or issue_record.producerKeyId != record.producerKeyId
+            or not isinstance(transaction.intent.signed.record.data, AllocationPlanIntent)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_allocation_claim_issue(claim, issue_record.data)
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _closure_issue(
+        ledger: _Ledger, closure: AllocationClaimClosedCapsule, record: JournalRecord
+    ) -> None:
+        """Require an earlier committed first issuance by the same pinned producer."""
+        if (
+            allocation_claim_transaction_id(record.authorityRef, closure.allocationId)
+            in ledger.transactions
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        transaction = ledger.transactions.get(
+            allocation_transaction_id(
+                record.authorityRef, closure.goalId, closure.requesterAgentId, closure.requestId
+            )
+        )
+        if transaction is None or transaction.terminal is None:
+            raise ServiceFault("journal_conflict", 409)
+        issue_record = transaction.terminal.signed.record
+        if not isinstance(issue_record.data, AllocationIssuedCapsule) or (
+            issue_record.producerServiceId != record.producerServiceId
+            or issue_record.producerKeyId != record.producerKeyId
+            or not isinstance(transaction.intent.signed.record.data, AllocationPlanIntent)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_allocation_close_issue(closure, issue_record.data)
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _remember(ledger: _Ledger, entry: _StoredEntry) -> None:
+        record = entry.signed.record
+        ledger.entries.append(entry)
+        ledger.scopes.update(record.scopes)
+        if record.phase == "intent" and record.transactionId is not None:
+            ledger.transactions[record.transactionId] = _Transaction(entry)
+        elif record.phase == "commit" and record.transactionId is not None:
+            ledger.transactions[record.transactionId].terminal = entry
+
+    def _load(self, registration: AuthorityRegistration, registry_revision: int) -> None:
+        prefix = self._prefix(registration)
+        raw = self._read_owned(self.anchors, prefix + ".anchor.json", CHECKPOINT_RESERVE)
+        anchor = (
+            _Anchor.model_validate_json(raw)
+            if raw is not None
+            else _Anchor(
+                streamId=registration.streamId,
+                epoch=registration.activeEpoch,
+                headSequence=0,
+                headHash=ZERO_HASH,
+            )
+        )
+        ledger = _Ledger(registration, anchor, [], {}, [])
+        pattern = re.compile(re.escape(prefix) + r"\.([0-9]{8})\.jsonl")
+        numbered: list[tuple[int, str]] = []
+        with os.scandir(self.storage) as entries:
+            count = 0
+            for entry in entries:
+                count += 1
+                if count > MAX_FILES:
+                    raise ServiceFault("journal_capacity_exceeded")
+                match = pattern.fullmatch(entry.name)
+                if match:
+                    numbered.append((int(match[1]), entry.name))
+        numbered.sort()
+        if [index for index, _ in numbered] != list(range(1, len(numbered) + 1)):
+            raise ServiceFault("journal_unavailable")
+        if raw is None and numbered:
+            raise ServiceFault("journal_unavailable")
+        loaded_records = sum(len(item.entries) for item in self._ledgers.values())
+        for _, name in numbered:
+            descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.storage)
+            try:
+                if self._regular(descriptor).st_size > self.config.segmentBytes:
+                    raise ServiceFault("journal_unavailable")
+                with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                    while line := stream.readline(MAX_FRAME + 1):
+                        if not line.endswith(b"\n") or len(line) > MAX_FRAME:
+                            raise ServiceFault("journal_unavailable")
+                        if loaded_records + len(ledger.entries) >= MAX_RECORDS:
+                            raise ServiceFault("journal_capacity_exceeded")
+                        stored = _StoredEntry.model_validate_json(line)
+                        if canonical(stored) + b"\n" != line:
+                            raise ServiceFault("journal_unavailable")
+                        self._verify_entry(ledger, stored)
+                        self._remember(ledger, stored)
+            finally:
+                os.close(descriptor)
+            ledger.segments.append(name)
+        actual_sequence = len(ledger.entries)
+        actual_hash = ledger.entries[-1].signed.recordHash if ledger.entries else ZERO_HASH
+        if (
+            anchor.streamId != registration.streamId
+            or anchor.epoch != registration.activeEpoch
+            or anchor.headSequence != actual_sequence
+            or anchor.headHash != actual_hash
+        ):
+            raise ServiceFault("journal_unavailable")
+        self._ledgers[(registration.streamId, registration.activeEpoch)] = ledger
+        if raw is None:
+            data = EpochOpenData(registryRevision=registry_revision)
+            genesis = JournalRecord(
+                authorityRef=registration.authorityRef,
+                streamId=registration.streamId,
+                epoch=registration.activeEpoch,
+                sequence=1,
+                previousHash=ZERO_HASH,
+                keyId=self.config.recordKeyId,
+                transactionId=None,
+                producerServiceId=None,
+                producerKeyId=None,
+                phase="epoch_open",
+                scopes=[],
+                entities=[],
+                bindingSha256=digest(RECORD_DOMAIN, data),
+                data=data,
+            )
+            self._append(ledger, self._entry(genesis), pending_delta=0)
+        self._validate_checkpoint(ledger)
+
+    def _registration_floor(self, ledger: _Ledger) -> None:
+        registration, anchor = ledger.registration, ledger.anchor
+        floor = registration.minimumHeadSequence
+        if anchor.headSequence < floor or anchor.checkpointRevision < (
+            registration.minimumCheckpointRevision
+        ):
+            raise ServiceFault("journal_unavailable")
+        hash_at_floor = ZERO_HASH if floor == 0 else ledger.entries[floor - 1].signed.recordHash
+        if hash_at_floor != registration.minimumHeadHash:
+            raise ServiceFault("journal_unavailable")
+
+    def _entry(self, record: JournalRecord) -> _StoredEntry:
+        signed = SignedRecord(
+            record=record,
+            signature=sign(self.record_key, RECORD_DOMAIN, record),
+            recordHash=digest(RECORD_DOMAIN, record),
+        )
+        receipt = None
+        if record.phase != "epoch_open":
+            if record.transactionId is None:
+                raise ServiceFault("journal_unavailable")
+            receipt = AppendReceipt(
+                authorityRef=record.authorityRef,
+                streamId=record.streamId,
+                epoch=record.epoch,
+                transactionId=record.transactionId,
+                phase=record.phase,
+                sequence=record.sequence,
+                recordHash=signed.recordHash,
+                bindingSha256=record.bindingSha256,
+                keyId=record.keyId,
+                signature="",
+            )
+            receipt = receipt.model_copy(
+                update={"signature": sign(self.record_key, RECEIPT_DOMAIN, _unsigned(receipt))}
+            )
+        return _StoredEntry(signed=signed, receipt=receipt)
+
+    def _append(self, ledger: _Ledger, entry: _StoredEntry, *, pending_delta: int) -> None:
+        if self._poisoned:
+            raise ServiceFault("journal_unavailable")
+        self._verify_entry(ledger, entry)
+        content = canonical(entry) + b"\n"
+        if len(content) > min(MAX_FRAME, self.config.segmentBytes):
+            raise ServiceFault("journal_capacity_exceeded")
+        # Each unresolved intent keeps both terminal bytes and one terminal
+        # record slot. Fresh intents cannot book out an accepted intent's close.
+        self._capacity(len(content), pending_delta, additional_records=1)
+        filename = ledger.segments[-1] if ledger.segments else ""
+        if filename:
+            info = os.stat(filename, dir_fd=self.storage, follow_symlinks=False)
+            if info.st_size + len(content) > self.config.segmentBytes:
+                filename = ""
+        new_file = not filename
+        if new_file:
+            index = len(ledger.segments) + 1
+            if index > 99999999:
+                raise ServiceFault("journal_capacity_exceeded")
+            filename = self._prefix(ledger.registration) + f".{index:08}.jsonl"
+        flags = os.O_WRONLY | os.O_APPEND | os.O_NOFOLLOW
+        if new_file:
+            flags |= os.O_CREAT | os.O_EXCL
+        descriptor = os.open(filename, flags, 0o600, dir_fd=self.storage)
+        try:
+            self._regular(descriptor)
+            with os.fdopen(descriptor, "ab", closefd=False) as stream:
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.fsync(self.storage)
+            updated = ledger.anchor.model_copy(
+                update={
+                    "headSequence": entry.signed.record.sequence,
+                    "headHash": entry.signed.recordHash,
+                }
+            )
+            self._atomic(self.anchors, self._anchor_name(ledger), updated, CHECKPOINT_RESERVE)
+            ledger.anchor = updated
+            if new_file:
+                ledger.segments.append(filename)
+            self._remember(ledger, entry)
+        except BaseException:
+            # Preserve every uncertain byte. No subsequent ACK may adopt a tail
+            # whose independently retained head was not durably advanced.
+            self._poisoned = True
+            raise
+        finally:
+            os.close(descriptor)
+
+    @staticmethod
+    def _complete_at(ledger: _Ledger, head: int) -> tuple[int, int]:
+        transactions = [
+            value
+            for value in ledger.transactions.values()
+            if value.intent.signed.record.sequence <= head
+        ]
+        unresolved = [
+            value
+            for value in transactions
+            if value.terminal is None or value.terminal.signed.record.sequence > head
+        ]
+        cut = min((value.intent.signed.record.sequence for value in unresolved), default=head + 1)
+        for transaction in reversed(transactions):
+            sequence = transaction.intent.signed.record.sequence
+            terminal = transaction.terminal
+            if sequence < cut and (terminal is None or terminal.signed.record.sequence >= cut):
+                cut = sequence
+        return cut - 1, len(unresolved)
+
+    def _validate_checkpoint(self, ledger: _Ledger) -> None:
+        anchor, checkpoint = ledger.anchor, ledger.anchor.checkpoint
+        if checkpoint is None:
+            if anchor.checkpointRevision != 0 or anchor.checkpointHash != ZERO_HASH:
+                raise ServiceFault("journal_unavailable")
+            return
+        registration = ledger.registration
+        key = next(
+            (key for key in registration.checkpointKeys if key.keyId == checkpoint.keyId), None
+        )
+        if key is None:
+            raise ServiceFault("journal_unavailable")
+        verify(key.publicKey, CHECKPOINT_DOMAIN, _unsigned(checkpoint), checkpoint.signature)
+        if not 1 <= checkpoint.headSequence <= anchor.headSequence:
+            raise ServiceFault("journal_unavailable")
+        complete, unresolved = self._complete_at(ledger, checkpoint.headSequence)
+        if (
+            checkpoint.authorityRef != registration.authorityRef
+            or checkpoint.streamId != registration.streamId
+            or checkpoint.epoch != registration.activeEpoch
+            or checkpoint.headHash != ledger.entries[checkpoint.headSequence - 1].signed.recordHash
+            or checkpoint.checkpointRevision != anchor.checkpointRevision
+            or digest(CHECKPOINT_DOMAIN, _unsigned(checkpoint)) != anchor.checkpointHash
+            or checkpoint.completeThrough != complete
+            or checkpoint.unresolvedCount != unresolved
+            or (
+                checkpoint.baselineHash is not None
+                and (
+                    registration.baseline is None
+                    or checkpoint.baselineHash != registration.baseline.fileSha256
+                )
+            )
+        ):
+            raise ServiceFault("journal_unavailable")
+
+    def _checkpoint(self, ledger: _Ledger, challenge: str) -> JournalCheckpoint:
+        complete, unresolved = self._complete_at(ledger, ledger.anchor.headSequence)
+        if ledger.anchor.checkpointRevision >= MAX_SAFE:
+            raise ServiceFault("journal_capacity_exceeded")
+        # The invariant already reserves this bounded atomic-anchor workspace;
+        # do not demand a second unreserved checkpoint allocation at a full spool.
+        self._capacity(0)
+        checkpoint = JournalCheckpoint(
+            authorityRef=ledger.registration.authorityRef,
+            streamId=ledger.registration.streamId,
+            epoch=ledger.registration.activeEpoch,
+            keyId=self.config.checkpointKeyId,
+            checkpointRevision=ledger.anchor.checkpointRevision + 1,
+            headSequence=ledger.anchor.headSequence,
+            headHash=ledger.anchor.headHash,
+            completeThrough=complete,
+            coverageScopes=[],
+            baselineHash=ledger.registration.baseline.fileSha256
+            if ledger.registration.baseline
+            else None,
+            stateRoot=None,
+            unresolvedCount=unresolved,
+            previousCheckpointHash=ledger.anchor.checkpointHash,
+            challenge=challenge,
+            issuedAt=datetime.now(UTC).isoformat(),
+            signature="",
+        )
+        checkpoint = checkpoint.model_copy(
+            update={
+                "signature": sign(self.checkpoint_key, CHECKPOINT_DOMAIN, _unsigned(checkpoint))
+            }
+        )
+        updated = ledger.anchor.model_copy(
+            update={
+                "checkpointRevision": checkpoint.checkpointRevision,
+                "checkpointHash": digest(CHECKPOINT_DOMAIN, _unsigned(checkpoint)),
+                "checkpoint": checkpoint,
+            }
+        )
+        self._atomic(self.anchors, self._anchor_name(ledger), updated, CHECKPOINT_RESERVE)
+        ledger.anchor = updated
+        return checkpoint
+
+    def _record(
+        self,
+        ledger: _Ledger,
+        request: RpcRequest
+        | ReserveCollectionPlanRpcRequest
+        | ReserveDerivedCollectionPlanRpcRequest
+        | ReserveFileCollectionPlanRpcRequest
+        | CommitFileCollectionRpcRequest
+        | ReserveAllocationPlanRpcRequest
+        | ReserveRetentionFloorRpcRequest
+        | ReserveAllocationCloseRpcRequest
+        | ReserveAllocationClaimRpcRequest
+        | ReserveAllocationObservationRpcRequest,
+        data: IntentRequest
+        | CollectionPlanIntent
+        | DerivedCollectionPlanIntent
+        | FileCollectionPlanIntent
+        | AllocationPlanIntent
+        | OriginalRetentionFloorIntent
+        | AllocationClaimCloseIntent
+        | AllocationClaimIntent
+        | AllocationObservationIntent
+        | AllocationTaskIntent
+        | WorkerSessionReplacementIntent
+        | WorkerCheckpointIntent
+        | WorkerStopIntent
+        | WorkerReturnIntent
+        | WorkerReconcileStopIntent
+        | WorkerLaunchIntent
+        | TaskAcceptanceIntent
+        | TransitionCapsule
+        | FileCollectionCompletionCapsule,
+    ) -> JournalRecord:
+        if ledger.anchor.headSequence >= MAX_SAFE:
+            raise ServiceFault("journal_capacity_exceeded")
+        intent = (
+            data
+            if isinstance(
+                data,
+                (
+                    IntentRequest,
+                    CollectionPlanIntent,
+                    DerivedCollectionPlanIntent,
+                    FileCollectionPlanIntent,
+                    AllocationPlanIntent,
+                    OriginalRetentionFloorIntent,
+                    AllocationClaimCloseIntent,
+                    AllocationClaimIntent,
+                    AllocationObservationIntent,
+                    AllocationTaskIntent,
+                    WorkerSessionReplacementIntent,
+                    WorkerCheckpointIntent,
+                    WorkerStopIntent,
+                    WorkerReturnIntent,
+                    WorkerReconcileStopIntent,
+                    WorkerLaunchIntent,
+                    TaskAcceptanceIntent,
+                ),
+            )
+            else None
+        )
+        if isinstance(data, CAPSULE_TYPES):
+            if (
+                not isinstance(request, (RpcRequest, CommitFileCollectionRpcRequest))
+                or request.receipt is None
+            ):
+                raise ServiceFault("journal_invalid_request", 400)
+            transaction = ledger.transactions[request.receipt.transactionId]
+            stored_intent = transaction.intent.signed.record.data
+            if not isinstance(
+                stored_intent,
+                (
+                    IntentRequest,
+                    CollectionPlanIntent,
+                    DerivedCollectionPlanIntent,
+                    FileCollectionPlanIntent,
+                    AllocationPlanIntent,
+                    OriginalRetentionFloorIntent,
+                    AllocationClaimCloseIntent,
+                    AllocationClaimIntent,
+                    AllocationObservationIntent,
+                    AllocationTaskIntent,
+                    WorkerSessionReplacementIntent,
+                    WorkerCheckpointIntent,
+                    WorkerStopIntent,
+                    WorkerReturnIntent,
+                    WorkerReconcileStopIntent,
+                    WorkerLaunchIntent,
+                    TaskAcceptanceIntent,
+                ),
+            ):
+                raise ServiceFault("journal_unavailable")
+            intent = stored_intent
+        if intent is None:
+            raise ServiceFault("journal_invalid_request", 400)
+        return JournalRecord(
+            authorityRef=ledger.registration.authorityRef,
+            streamId=ledger.registration.streamId,
+            epoch=ledger.registration.activeEpoch,
+            sequence=ledger.anchor.headSequence + 1,
+            previousHash=ledger.anchor.headHash,
+            keyId=self.config.recordKeyId,
+            transactionId=intent.transactionId,
+            producerServiceId=request.serviceId,
+            producerKeyId=request.keyId,
+            phase="intent"
+            if isinstance(
+                data,
+                (
+                    IntentRequest,
+                    CollectionPlanIntent,
+                    DerivedCollectionPlanIntent,
+                    FileCollectionPlanIntent,
+                    AllocationPlanIntent,
+                    OriginalRetentionFloorIntent,
+                    AllocationClaimCloseIntent,
+                    AllocationClaimIntent,
+                    AllocationObservationIntent,
+                    AllocationTaskIntent,
+                    WorkerSessionReplacementIntent,
+                    WorkerCheckpointIntent,
+                    WorkerStopIntent,
+                    WorkerReturnIntent,
+                    WorkerReconcileStopIntent,
+                    WorkerLaunchIntent,
+                    TaskAcceptanceIntent,
+                ),
+            )
+            else "commit",
+            scopes=[scope for scope in intent.scopes],
+            entities=intent.entities,
+            bindingSha256=intent.bindingSha256,
+            data=data,
+        )
+
+    @staticmethod
+    def _owner(transaction: _Transaction, source: SourceRegistration) -> None:
+        record = transaction.intent.signed.record
+        if any(scope not in source.scopes for scope in record.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if source.role != "reader" and (
+            record.producerServiceId != source.serviceId or record.producerKeyId != source.keyId
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+
+    def _execute(
+        self,
+        request: RpcRequest
+        | ReadBaselineRpcRequest
+        | ReserveCollectionPlanRpcRequest
+        | ReserveDerivedCollectionPlanRpcRequest
+        | ReserveFileCollectionPlanRpcRequest
+        | CommitFileCollectionRpcRequest
+        | ReserveAllocationPlanRpcRequest
+        | ReserveRetentionFloorRpcRequest
+        | ReserveAllocationCloseRpcRequest
+        | ReserveAllocationClaimRpcRequest
+        | ReserveAllocationObservationRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> (
+        AppendReceipt
+        | TransactionState
+        | JournalCheckpoint
+        | RecordPage
+        | BaselineChunk
+        | ReservedCollectionPlan
+        | CollectionTransactionState
+        | ReservedDerivedCollectionPlan
+        | ReservedFileCollectionPlan
+        | FileCollectionTransactionState
+        | DerivedCollectionTransactionState
+        | ReservedAllocationPlan
+        | AllocationTransactionState
+        | ReservedAllocationClaim
+        | ReservedAllocationObservation
+        | ReservedAllocationTask
+        | ReservedWorkerSessionReplacement
+        | ReservedWorkerReconciledStop
+        | ReservedWorkerCheckpoint
+        | ReservedWorkerLaunch
+        | ReservedTaskAcceptance
+        | WorkerSessionReplacementTransactionState
+        | WorkerLaunchTransactionState
+        | TaskAcceptanceTransactionState
+        | AllocationObservationTransactionState
+        | AllocationTaskTransactionState
+        | AllocationClaimTransactionState
+    ):
+        if self._poisoned:
+            raise ServiceFault("journal_unavailable")
+        if isinstance(request, ReadBaselineRpcRequest):
+            return self._baseline_chunk(request, source, ledger)
+        if isinstance(request, ReserveCollectionPlanRpcRequest):
+            return self._reserve_collection_plan(request, source, ledger)
+        if isinstance(request, ReserveDerivedCollectionPlanRpcRequest):
+            return self._reserve_derived_collection_plan(request, source, ledger)
+        if isinstance(request, ReserveFileCollectionPlanRpcRequest):
+            return self._reserve_file_collection_plan(request, source, ledger)
+        if isinstance(request, CommitFileCollectionRpcRequest):
+            return self._commit_file_collection(request, source, ledger)
+        if isinstance(request, ReserveAllocationPlanRpcRequest):
+            return self._reserve_allocation_plan(request, source, ledger)
+        if isinstance(request, ReserveRetentionFloorRpcRequest):
+            return self._reserve_retention_floor(request, source, ledger)
+        if isinstance(request, ReserveAllocationCloseRpcRequest):
+            return self._reserve_allocation_close(request, source, ledger)
+        if isinstance(request, ReserveAllocationClaimRpcRequest):
+            return self._reserve_allocation_claim(request, source, ledger)
+        if isinstance(request, ReserveAllocationObservationRpcRequest):
+            return self._reserve_allocation_observation(request, source, ledger)
+        if request.operation == "records":
+            return self._records(request, source, ledger)
+        if request.operation == "checkpoint":
+            if not ledger.scopes.issubset(set(source.scopes)):
+                raise ServiceFault("journal_forbidden", 403)
+            if request.challenge is None:
+                raise ServiceFault("journal_invalid_request", 400)
+            return self._checkpoint(ledger, request.challenge)
+        if request.operation == "transaction":
+            transaction = ledger.transactions.get(request.transactionId or "")
+            if transaction is None:
+                raise ServiceFault("journal_not_found", 404)
+            self._owner(transaction, source)
+            receipt = transaction.intent.receipt
+            if receipt is None:
+                raise ServiceFault("journal_unavailable")
+            if isinstance(transaction.intent.signed.record.data, CollectionPlanIntent):
+                planned = transaction.intent.signed.record.data
+                return CollectionTransactionState(
+                    kind="original_collection_transaction",
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    requestBindingSha256=planned.requestBindingSha256,
+                    collectionPlan=planned.collectionPlan,
+                )
+            if isinstance(transaction.intent.signed.record.data, DerivedCollectionPlanIntent):
+                derived = transaction.intent.signed.record.data
+                return DerivedCollectionTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    requestBindingSha256=derived.requestBindingSha256,
+                    collectionPlan=derived.collectionPlan,
+                )
+            if isinstance(transaction.intent.signed.record.data, FileCollectionPlanIntent):
+                file_plan = transaction.intent.signed.record.data
+                completion = (
+                    transaction.terminal.signed.record.data if transaction.terminal else None
+                )
+                if completion is not None and not isinstance(
+                    completion, FileCollectionCompletionCapsule
+                ):
+                    raise ServiceFault("journal_unavailable")
+                return FileCollectionTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    requestBindingSha256=file_plan.requestBindingSha256,
+                    inputs=file_plan.inputs,
+                    collectionPlan=file_plan.collectionPlan,
+                    completion=completion,
+                )
+            if isinstance(transaction.intent.signed.record.data, AllocationPlanIntent):
+                allocation = transaction.intent.signed.record.data
+                return AllocationTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    requestBindingSha256=allocation.requestBindingSha256,
+                    inputs=allocation.inputs,
+                    allocationPlan=allocation.allocationPlan,
+                )
+            if isinstance(transaction.intent.signed.record.data, AllocationClaimIntent):
+                claim = transaction.intent.signed.record.data
+                return AllocationClaimTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    requestBindingSha256=claim.requestBindingSha256,
+                    claim=claim.claim,
+                )
+            if isinstance(transaction.intent.signed.record.data, AllocationObservationIntent):
+                observed = transaction.intent.signed.record.data
+                return AllocationObservationTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    observation=observed.observation,
+                )
+            if isinstance(transaction.intent.signed.record.data, WorkerSessionReplacementIntent):
+                replacement_observed = (
+                    transaction.terminal.signed.record.data if transaction.terminal else None
+                )
+                if replacement_observed is not None and not isinstance(
+                    replacement_observed, WorkerSessionReplacedCapsule
+                ):
+                    raise ServiceFault("journal_unavailable")
+                return WorkerSessionReplacementTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    replacement=transaction.intent.signed.record.data.replacement,
+                    capsule=replacement_observed,
+                )
+            if isinstance(transaction.intent.signed.record.data, WorkerLaunchIntent):
+                launch_observed = (
+                    transaction.terminal.signed.record.data if transaction.terminal else None
+                )
+                if launch_observed is not None and not isinstance(
+                    launch_observed, WorkerLaunchClaimedCapsule
+                ):
+                    raise ServiceFault("journal_unavailable")
+                return WorkerLaunchTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    launch=transaction.intent.signed.record.data.launch,
+                    capsule=launch_observed,
+                )
+            if isinstance(transaction.intent.signed.record.data, TaskAcceptanceIntent):
+                acceptance_observed = (
+                    transaction.terminal.signed.record.data if transaction.terminal else None
+                )
+                if acceptance_observed is not None and not isinstance(
+                    acceptance_observed, TaskAcceptedCapsules
+                ):
+                    raise ServiceFault("journal_unavailable")
+                return TaskAcceptanceTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    acceptance=transaction.intent.signed.record.data.acceptance,
+                    capsule=acceptance_observed,
+                )
+            if isinstance(transaction.intent.signed.record.data, AllocationTaskIntent):
+                return AllocationTaskTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    reconciliation=transaction.intent.signed.record.data.reconciliation,
+                )
+            return TransactionState(
+                state="committed" if transaction.terminal else "pending",
+                intentReceipt=receipt,
+                terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+            )
+        if source.role != "producer":
+            raise ServiceFault("journal_forbidden", 403)
+        if request.operation == "reserve":
+            intent = request.intent
+            if intent is None:
+                raise ServiceFault("journal_invalid_request", 400)
+            if isinstance(intent, WorkerCheckpointIntent):
+                return self._reserve_checkpoint(request, intent, source, ledger)
+            if isinstance(intent, WorkerStopIntents):
+                return self._reserve_stop(request, intent, source, ledger)
+            if isinstance(intent, WorkerSessionReplacementIntent):
+                return self._reserve_session(request, intent, source, ledger)
+            if isinstance(intent, WorkerLaunchIntent):
+                return self._reserve_launch(request, intent, source, ledger)
+            if isinstance(intent, TaskAcceptanceIntent):
+                return self._reserve_acceptance(request, intent, source, ledger)
+            if isinstance(intent, AllocationTaskIntent):
+                return self._reserve_task(request, intent, source, ledger)
+            for entity in intent.entities:
+                if entity.family == "memberships":
+                    if request.authorityRef.kind != "network":
+                        raise ServiceFault("journal_identity_mismatch", 403)
+                elif entity.family not in {"registered_content", "broker_actions"} and (
+                    entity.id != request.authorityRef.id
+                ):
+                    raise ServiceFault("journal_invalid_request", 400)
+            if any(scope not in source.scopes for scope in intent.scopes):
+                raise ServiceFault("journal_forbidden", 403)
+            existing = ledger.transactions.get(intent.transactionId)
+            if existing is not None:
+                self._owner(existing, source)
+                if existing.intent.signed.record.data != intent:
+                    raise ServiceFault("journal_conflict", 409)
+                if existing.intent.receipt is None:
+                    raise ServiceFault("journal_unavailable")
+                return existing.intent.receipt
+            entry = self._entry(self._record(ledger, request, intent))
+            self._append(ledger, entry, pending_delta=1)
+        elif request.operation == "commit":
+            receipt, capsule = request.receipt, request.capsule
+            if receipt is None or capsule is None:
+                raise ServiceFault("journal_invalid_request", 400)
+            transaction = ledger.transactions.get(receipt.transactionId)
+            if transaction is None:
+                raise ServiceFault("journal_not_found", 404)
+            self._owner(transaction, source)
+            if receipt != transaction.intent.receipt:
+                raise ServiceFault("journal_conflict", 409)
+            if transaction.terminal is not None:
+                if transaction.terminal.signed.record.data != capsule:
+                    raise ServiceFault("journal_conflict", 409)
+                if transaction.terminal.receipt is None:
+                    raise ServiceFault("journal_unavailable")
+                return transaction.terminal.receipt
+            if (
+                capsule.intentHash != receipt.recordHash
+                or capsule.transition_binding() != receipt.bindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(transaction.intent.signed.record.data, FileCollectionPlanIntent):
+                # File availability is accepted only by its distinct typed RPC.
+                raise ServiceFault("journal_invalid_request", 400)
+            planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, WorkerCheckpointIntent):
+                if not isinstance(capsule, WorkerCheckpointCreatedCapsule) or (
+                    capsule.plan() != planned_commit.checkpoint
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._checkpoint_parent(
+                    ledger,
+                    capsule.plan(),
+                    source.serviceId,
+                    source.keyId,
+                    transaction.intent.signed.record.sequence,
+                )
+            elif isinstance(capsule, WorkerCheckpointCreatedCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, WorkerStopIntents):
+                if (
+                    not isinstance(capsule, WorkerStoppedCapsules)
+                    or capsule.plan() != planned_commit.stopping
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._stop_parent(ledger, capsule.plan(), source.serviceId, source.keyId)
+            elif isinstance(capsule, WorkerStoppedCapsules):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, WorkerSessionReplacementIntent):
+                if not isinstance(capsule, WorkerSessionReplacedCapsule) or (
+                    capsule.plan() != planned_commit.replacement
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._session_parent(ledger, capsule.plan(), source.serviceId, source.keyId)
+            elif isinstance(capsule, WorkerSessionReplacedCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, WorkerLaunchIntent):
+                if not isinstance(capsule, WorkerLaunchClaimedCapsule) or (
+                    capsule.plan() != planned_commit.launch
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, WorkerLaunchClaimedCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, TaskAcceptanceIntent):
+                if not isinstance(capsule, TaskAcceptedCapsules) or (
+                    capsule.plan() != planned_commit.acceptance
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, TaskAcceptedCapsules):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, AllocationTaskIntent):
+                if capsule != planned_commit.reconciliation.model_copy(
+                    update={"intentHash": transaction.intent.signed.recordHash}
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._task_parent(
+                    ledger, planned_commit.reconciliation, transaction.intent.signed.record
+                )
+            elif isinstance(capsule, AllocationTaskReconciledCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, CollectionPlanIntent) and capsule != collection_capsule(
+                planned_commit.inputs,
+                planned_commit.collectionPlan,
+                transaction.intent.signed.recordHash,
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, AllocationPlanIntent) and capsule != allocation_capsule(
+                planned_commit.inputs,
+                planned_commit.allocationPlan,
+                transaction.intent.signed.recordHash,
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, OriginalRetentionFloorIntent) and capsule != (
+                planned_commit.floor.model_copy(
+                    update={"intentHash": transaction.intent.signed.recordHash}
+                )
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, AllocationClaimCloseIntent):
+                if capsule != planned_commit.closure.model_copy(
+                    update={"intentHash": transaction.intent.signed.recordHash}
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, AllocationClaimClosedCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, AllocationClaimIntent):
+                if capsule != planned_commit.claim.model_copy(
+                    update={"intentHash": transaction.intent.signed.recordHash}
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, AllocationClaimedCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, DerivedCollectionPlanIntent) and capsule != (
+                derived_collection_capsule(
+                    planned_commit.inputs,
+                    planned_commit.collectionPlan,
+                    transaction.intent.signed.recordHash,
+                )
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, AllocationObservationIntent):
+                if capsule != planned_commit.observation.model_copy(
+                    update={"intentHash": transaction.intent.signed.recordHash}
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif capsule.kind == "allocation_observed":
+                raise ServiceFault("journal_conflict", 409)
+            entry = self._entry(self._record(ledger, request, capsule))
+            self._append(ledger, entry, pending_delta=-1)
+        else:
+            raise ServiceFault("journal_invalid_request", 400)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return entry.receipt
+
+    @staticmethod
+    def _launch_target(ledger: _Ledger, intent: WorkerLaunchIntent) -> None:
+        """Never bind a first job/session identity to different task launch intents."""
+        value = intent.launch
+        identities = {value.jobId, value.attemptId, value.sessionId, value.resultId}
+        for transaction in ledger.transactions.values():
+            prior = transaction.intent.signed.record.data
+            if (
+                isinstance(prior, WorkerSessionReplacementIntent)
+                and prior.replacement.nextSessionId in identities
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if (
+                not isinstance(prior, WorkerLaunchIntent)
+                or prior.transactionId == intent.transactionId
+            ):
+                continue
+            other = prior.launch
+            if value.taskRef == other.taskRef or identities.intersection(
+                {other.jobId, other.attemptId, other.sessionId, other.resultId}
+            ):
+                raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _checkpoint_parent(
+        ledger: _Ledger,
+        plan: WorkerCheckpointPlan,
+        service_id: str | None,
+        key_id: str | None,
+        before_sequence: int | None = None,
+    ) -> None:
+        """Validate the latest channel at reservation time, including historical publication."""
+        cut = before_sequence if before_sequence is not None else ledger.anchor.headSequence + 1
+        if any(
+            isinstance(t.intent.signed.record.data, WorkerStopIntents)
+            and t.intent.signed.record.data.stopping.jobId == plan.jobId
+            and t.intent.signed.record.sequence < cut
+            for t in ledger.transactions.values()
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        initials = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and t.terminal.signed.record.sequence < cut
+            and isinstance(t.terminal.signed.record.data, WorkerLaunchClaimedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        previous = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and t.terminal.signed.record.sequence < cut
+            and isinstance(t.terminal.signed.record.data, WorkerSessionReplacedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        if len(initials) != 1:
+            raise ServiceFault("journal_conflict", 409)
+        initial = initials[0]
+        head = max(previous, key=lambda item: item.record.sequence) if previous else initial
+        if (initial.record.producerServiceId, initial.record.producerKeyId) != (service_id, key_id):
+            raise ServiceFault("journal_conflict", 409)
+        if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+            raise ServiceFault("journal_conflict", 409)
+        prior = (
+            head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+        )
+        try:
+            validate_worker_checkpoint_parent(
+                plan, initial.record.data, prior, initial.recordHash, head.recordHash
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    def _reserve_checkpoint(
+        self,
+        request: RpcRequest,
+        intent: WorkerCheckpointIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedWorkerCheckpoint:
+        """Retain the first checkpoint ID and original bounds across ambiguous replies."""
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.checkpoint.providerAgentId
+            or intent.transactionId
+            != worker_checkpoint_transaction_id(request.authorityRef, intent.checkpoint)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, WorkerCheckpointIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedWorkerCheckpoint(
+                intentReceipt=existing.intent.receipt, checkpoint=prior.checkpoint
+            )
+        self._checkpoint_parent(ledger, intent.checkpoint, source.serviceId, source.keyId)
+        if any(
+            isinstance(t.intent.signed.record.data, WorkerCheckpointIntent)
+            and t.intent.signed.record.data.checkpoint.checkpointId
+            == intent.checkpoint.checkpointId
+            for t in ledger.transactions.values()
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedWorkerCheckpoint(intentReceipt=entry.receipt, checkpoint=intent.checkpoint)
+
+    @staticmethod
+    def _stop_parent(
+        ledger: _Ledger,
+        plan: WorkerStopPlan,
+        service_id: str | None,
+        key_id: str | None,
+    ) -> None:
+        """Join the last committed generation and the original supervisor/job claim."""
+        initials = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerLaunchClaimedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        previous = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerSessionReplacedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        if len(initials) != 1:
+            raise ServiceFault("journal_conflict", 409)
+        initial = initials[0]
+        head = max(previous, key=lambda value: value.record.sequence) if previous else initial
+        if (initial.record.producerServiceId, initial.record.producerKeyId) != (service_id, key_id):
+            raise ServiceFault("journal_conflict", 409)
+        if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+            raise ServiceFault("journal_conflict", 409)
+        prior = (
+            head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+        )
+        try:
+            validate_worker_stop_parent(
+                plan, initial.record.data, prior, initial.recordHash, head.recordHash
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _session_parent(
+        ledger: _Ledger,
+        plan: WorkerSessionReplacementPlan,
+        service_id: str | None,
+        key_id: str | None,
+    ) -> None:
+        """Join the last committed generation and the original supervisor/job claim."""
+        if any(
+            isinstance(t.intent.signed.record.data, WorkerStopIntents)
+            and t.intent.signed.record.data.stopping.jobId == plan.jobId
+            for t in ledger.transactions.values()
+        ):
+            raise ServiceFault("journal_conflict", 409)
+
+        initials = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerLaunchClaimedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        previous = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerSessionReplacedCapsule)
+            and t.terminal.signed.record.data.jobId == plan.jobId
+        ]
+        if len(initials) != 1:
+            raise ServiceFault("journal_conflict", 409)
+        initial = initials[0]
+        head = max(previous, key=lambda value: value.record.sequence) if previous else initial
+        if (initial.record.producerServiceId, initial.record.producerKeyId) != (service_id, key_id):
+            raise ServiceFault("journal_conflict", 409)
+        if not isinstance(initial.record.data, WorkerLaunchClaimedCapsule):
+            raise ServiceFault("journal_conflict", 409)
+        prior = (
+            head.record.data if isinstance(head.record.data, WorkerSessionReplacedCapsule) else None
+        )
+        try:
+            validate_worker_session_parent(
+                plan, initial.record.data, prior, initial.recordHash, head.recordHash
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _session_target(ledger: _Ledger, intent: WorkerSessionReplacementIntent) -> None:
+        """Reserve each public channel identity once, including unresolved reservations."""
+        target = intent.replacement.nextSessionId
+        for transaction in ledger.transactions.values():
+            prior = transaction.intent.signed.record.data
+            if isinstance(prior, WorkerLaunchIntent) and target in {
+                prior.launch.jobId,
+                prior.launch.attemptId,
+                prior.launch.sessionId,
+                prior.launch.resultId,
+            }:
+                raise ServiceFault("journal_conflict", 409)
+            if (
+                isinstance(prior, WorkerSessionReplacementIntent)
+                and prior.transactionId != intent.transactionId
+                and prior.replacement.nextSessionId == target
+            ):
+                raise ServiceFault("journal_conflict", 409)
+
+    def _reserve_stop(
+        self,
+        request: RpcRequest,
+        intent: WorkerStopIntents,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> AppendReceipt | ReservedWorkerReconciledStop:
+        """Reserve one exact genuine supervisor outcome before task/capacity release."""
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.stopping.providerAgentId
+            or intent.transactionId
+            != worker_stop_transaction_id(request.authorityRef, intent.stopping.jobId)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if isinstance(intent, WorkerReconcileStopIntent):
+                if (
+                    not isinstance(prior, WorkerReconcileStopIntent)
+                    or prior.stopping.stable_binding() != intent.stopping.stable_binding()
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                if existing.intent.receipt is None:
+                    raise ServiceFault("journal_unavailable")
+                return ReservedWorkerReconciledStop(
+                    intentReceipt=existing.intent.receipt, reconciliation=prior.stopping
+                )
+            if prior != intent:
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return existing.intent.receipt
+        self._stop_parent(ledger, intent.stopping, source.serviceId, source.keyId)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent, WorkerReconcileStopIntent):
+            return ReservedWorkerReconciledStop(
+                intentReceipt=entry.receipt, reconciliation=intent.stopping
+            )
+        return entry.receipt
+
+    def _reserve_session(
+        self,
+        request: RpcRequest,
+        intent: WorkerSessionReplacementIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedWorkerSessionReplacement:
+        """Retain one first task identity across duplicate proposals and source loss."""
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.replacement.providerAgentId
+            or intent.transactionId
+            != worker_session_transaction_id(request.authorityRef, intent.replacement)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, WorkerSessionReplacementIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedWorkerSessionReplacement(
+                intentReceipt=existing.intent.receipt, replacement=prior.replacement
+            )
+        self._session_parent(ledger, intent.replacement, source.serviceId, source.keyId)
+        self._session_target(ledger, intent)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedWorkerSessionReplacement(
+            intentReceipt=entry.receipt, replacement=intent.replacement
+        )
+
+    def _reserve_launch(
+        self,
+        request: RpcRequest,
+        intent: WorkerLaunchIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedWorkerLaunch:
+        """Retain one first task identity across duplicate proposals and source loss."""
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.launch.providerAgentId
+            or intent.transactionId
+            != worker_launch_transaction_id(request.authorityRef, intent.launch)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, WorkerLaunchIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedWorkerLaunch(intentReceipt=existing.intent.receipt, launch=prior.launch)
+        self._launch_target(ledger, intent)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedWorkerLaunch(intentReceipt=entry.receipt, launch=intent.launch)
+
+    @staticmethod
+    def _acceptance_target(ledger: _Ledger, intent: TaskAcceptanceIntent) -> None:
+        """Bind each task ID to only one original acceptance intent."""
+        for transaction in ledger.transactions.values():
+            prior = transaction.intent.signed.record.data
+            if (
+                isinstance(prior, TaskAcceptanceIntent)
+                and prior.transactionId != intent.transactionId
+                and (
+                    prior.acceptance.taskRef == intent.acceptance.taskRef
+                    or (
+                        isinstance(prior.acceptance, ApprovedTaskAcceptancePlan)
+                        and isinstance(intent.acceptance, ApprovedTaskAcceptancePlan)
+                        and prior.acceptance.approval.approvalId
+                        == intent.acceptance.approval.approvalId
+                    )
+                )
+            ):
+                raise ServiceFault("journal_conflict", 409)
+
+    def _reserve_acceptance(
+        self,
+        request: RpcRequest,
+        intent: TaskAcceptanceIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedTaskAcceptance:
+        """Retain one first task identity across duplicate proposals and source loss."""
+        if source.role != "producer" or not set(intent.scopes) <= set(source.scopes):
+            raise ServiceFault("journal_forbidden", 403)
+        if (
+            request.authorityRef.kind != "agent"
+            or request.authorityRef.id != intent.acceptance.providerAgentId
+            or intent.transactionId
+            != task_acceptance_transaction_id(request.authorityRef, intent.acceptance)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, TaskAcceptanceIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedTaskAcceptance(
+                intentReceipt=existing.intent.receipt, acceptance=prior.acceptance
+            )
+        self._acceptance_target(ledger, intent)
+        entry = self._entry(self._record(ledger, request, intent))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedTaskAcceptance(intentReceipt=entry.receipt, acceptance=intent.acceptance)
+
+    def _reserve_task(
+        self,
+        request: RpcRequest,
+        intent: AllocationTaskIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedAllocationTask:
+        """Pin the first complete proof for an exact source CAS and closure target."""
+        if (
+            source.role != "producer"
+            or "accounting" not in source.scopes
+            or request.authorityRef.kind != "agent"
+        ):
+            raise ServiceFault("journal_forbidden", 403)
+        if intent.transactionId != allocation_task_transaction_id(
+            request.authorityRef, intent.reconciliation
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, AllocationTaskIntent) or (
+                prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedAllocationTask(
+                intentReceipt=existing.intent.receipt, reconciliation=prior.reconciliation
+            )
+        record = self._record(ledger, request, intent)
+        self._task_parent(ledger, intent.reconciliation, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedAllocationTask(
+            intentReceipt=entry.receipt, reconciliation=intent.reconciliation
+        )
+
+    def _reserve_collection_plan(
+        self,
+        request: ReserveCollectionPlanRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedCollectionPlan:
+        """Pin the first plan and its intent together before any covered source write.
+
+        A later proposal is never an instruction to refresh the first collection
+        clock. Only exact stable inputs may recover that same independently
+        durable plan, including when its deadline has subsequently expired.
+        """
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        collection = request.collectionRequest
+        if collection.transactionId != collection_transaction_id(
+            request.authorityRef, collection.inputs.contentId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        stable_binding = collection.inputs.stable_binding()
+        existing = ledger.transactions.get(collection.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if (
+                not isinstance(prior, CollectionPlanIntent)
+                or prior.inputs != collection.inputs
+                or prior.requestBindingSha256 != stable_binding
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            receipt = existing.intent.receipt
+            if receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedCollectionPlan(
+                kind="original_collection_reserved",
+                intentReceipt=receipt,
+                requestBindingSha256=prior.requestBindingSha256,
+                collectionPlan=prior.collectionPlan,
+            )
+
+        # Do not perform this temporal admission check before looking up a
+        # durable first plan. An expired prior plan remains retrievable evidence;
+        # a new intent with an already-expired proposal grants no useful custody.
+        now = datetime.now(UTC)
+        proposal = collection.proposal
+        if (
+            datetime.fromisoformat(proposal.collectedAt) > now
+            or min(
+                datetime.fromisoformat(proposal.originalDeleteBy),
+                datetime.fromisoformat(proposal.effectiveDeleteBy),
+                datetime.fromisoformat(collection.inputs.requiredDeleteBy),
+            )
+            <= now
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        try:
+            capsule = collection_capsule(collection.inputs, proposal)
+        except ValueError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        planned = CollectionPlanIntent(
+            kind="original_collection_planned",
+            transactionId=collection.transactionId,
+            bindingSha256=capsule.transition_binding(),
+            requestBindingSha256=stable_binding,
+            scopes=["deletion"],
+            entities=[EntityRef(family="registered_content", id=collection.inputs.contentId)],
+            inputs=collection.inputs,
+            collectionPlan=proposal,
+        )
+        record = self._record(ledger, request, planned)
+        self._collection_target(ledger, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedCollectionPlan(
+            kind="original_collection_reserved",
+            intentReceipt=entry.receipt,
+            requestBindingSha256=stable_binding,
+            collectionPlan=proposal,
+        )
+
+    def _reserve_file_collection_plan(
+        self,
+        request: ReserveFileCollectionPlanRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedFileCollectionPlan:
+        """Pin the first plan and its intent together before any covered source write.
+
+        A later proposal is never an instruction to refresh the first collection
+        clock. Only exact stable inputs may recover that same independently
+        durable plan, including when its deadline has subsequently expired.
+        """
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        collection = request.collectionRequest
+        if collection.transactionId != file_collection_transaction_id(
+            request.authorityRef, collection.inputs.contentId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        stable_binding = collection.inputs.stable_binding()
+        existing = ledger.transactions.get(collection.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if (
+                not isinstance(prior, FileCollectionPlanIntent)
+                or prior.inputs != collection.inputs
+                or prior.requestBindingSha256 != stable_binding
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            receipt = existing.intent.receipt
+            if receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedFileCollectionPlan(
+                kind="file_collection_reserved",
+                intentReceipt=receipt,
+                requestBindingSha256=prior.requestBindingSha256,
+                inputs=prior.inputs,
+                collectionPlan=prior.collectionPlan,
+            )
+
+        # Do not perform this temporal admission check before looking up a
+        # durable first plan. An expired prior plan remains retrievable evidence;
+        # a new intent with an already-expired proposal grants no useful custody.
+        now = datetime.now(UTC)
+        proposal = collection.proposal
+        if (
+            datetime.fromisoformat(proposal.collectedAt) > now
+            or min(
+                datetime.fromisoformat(proposal.originalDeleteBy),
+                datetime.fromisoformat(proposal.effectiveDeleteBy),
+                datetime.fromisoformat(collection.inputs.requiredDeleteBy),
+            )
+            <= now
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        try:
+            capsule = file_collection_binding(collection.inputs, proposal)
+        except ValueError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        planned = FileCollectionPlanIntent(
+            kind="file_collection_planned",
+            transactionId=collection.transactionId,
+            bindingSha256=capsule,
+            requestBindingSha256=stable_binding,
+            scopes=["deletion"],
+            entities=[EntityRef(family="registered_content", id=collection.inputs.contentId)],
+            inputs=collection.inputs,
+            collectionPlan=proposal,
+        )
+        record = self._record(ledger, request, planned)
+        self._collection_target(ledger, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedFileCollectionPlan(
+            kind="file_collection_reserved",
+            intentReceipt=entry.receipt,
+            requestBindingSha256=stable_binding,
+            inputs=collection.inputs,
+            collectionPlan=proposal,
+        )
+
+    def _reserve_derived_collection_plan(
+        self,
+        request: ReserveDerivedCollectionPlanRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedDerivedCollectionPlan:
+        """Pin the first plan and its intent together before any covered source write.
+
+        A later proposal is never an instruction to refresh the first collection
+        clock. Only exact stable inputs may recover that same independently
+        durable plan, including when its deadline has subsequently expired.
+        """
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        collection = request.collectionRequest
+        if collection.transactionId != derived_collection_transaction_id(
+            request.authorityRef, collection.inputs.contentId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        stable_binding = collection.inputs.stable_binding()
+        existing = ledger.transactions.get(collection.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if (
+                not isinstance(prior, DerivedCollectionPlanIntent)
+                or prior.inputs != collection.inputs
+                or prior.requestBindingSha256 != stable_binding
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            receipt = existing.intent.receipt
+            if receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedDerivedCollectionPlan(
+                kind="derived_collection_reserved",
+                intentReceipt=receipt,
+                requestBindingSha256=prior.requestBindingSha256,
+                collectionPlan=prior.collectionPlan,
+            )
+
+        # Do not perform this temporal admission check before looking up a
+        # durable first plan. An expired prior plan remains retrievable evidence;
+        # a new intent with an already-expired proposal grants no useful custody.
+        now = datetime.now(UTC)
+        proposal = collection.proposal
+        if (
+            datetime.fromisoformat(proposal.collectedAt) > now
+            or min(
+                datetime.fromisoformat(proposal.originalDeleteBy),
+                datetime.fromisoformat(proposal.effectiveDeleteBy),
+                datetime.fromisoformat(collection.inputs.requiredDeleteBy),
+            )
+            <= now
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        try:
+            capsule = derived_collection_capsule(collection.inputs, proposal)
+        except ValueError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        planned = DerivedCollectionPlanIntent(
+            kind="derived_collection_planned",
+            transactionId=collection.transactionId,
+            bindingSha256=capsule.transition_binding(),
+            requestBindingSha256=stable_binding,
+            scopes=["deletion"],
+            entities=[EntityRef(family="registered_content", id=collection.inputs.contentId)],
+            inputs=collection.inputs,
+            collectionPlan=proposal,
+        )
+        record = self._record(ledger, request, planned)
+        self._collection_target(ledger, record)
+        self._derived_parents(ledger, planned, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedDerivedCollectionPlan(
+            kind="derived_collection_reserved",
+            intentReceipt=entry.receipt,
+            requestBindingSha256=stable_binding,
+            collectionPlan=proposal,
+        )
+
+    def _reserve_allocation_plan(
+        self,
+        request: ReserveAllocationPlanRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedAllocationPlan:
+        """Pin first issuance before SQL without granting a new unit on an exact retry."""
+        if source.role != "producer" or "accounting" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        allocation = request.allocationRequest
+        inputs, proposal = allocation.inputs, allocation.proposal
+        if allocation.transactionId != allocation_transaction_id(
+            request.authorityRef, inputs.goalId, inputs.requesterAgentId, inputs.requestId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        stable_binding = inputs.stable_binding()
+        existing = ledger.transactions.get(allocation.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if (
+                not isinstance(prior, AllocationPlanIntent)
+                or prior.inputs != inputs
+                or prior.requestBindingSha256 != stable_binding
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedAllocationPlan(
+                intentReceipt=existing.intent.receipt,
+                requestBindingSha256=prior.requestBindingSha256,
+                inputs=prior.inputs,
+                allocationPlan=prior.allocationPlan,
+            )
+        now = datetime.now(UTC)
+        if (
+            datetime.fromisoformat(proposal.issuedAt) > now
+            or datetime.fromisoformat(inputs.acceptBy) <= now
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        try:
+            capsule = allocation_capsule(inputs, proposal)
+        except ValueError:
+            raise ServiceFault("journal_invalid_request", 400) from None
+        planned = AllocationPlanIntent(
+            transactionId=allocation.transactionId,
+            bindingSha256=capsule.transition_binding(),
+            requestBindingSha256=stable_binding,
+            scopes=["accounting"],
+            entities=[
+                EntityRef(family="goals", id=inputs.goalId),
+                EntityRef(family="request_allocations", id=proposal.allocationId),
+            ],
+            inputs=inputs,
+            allocationPlan=proposal,
+        )
+        entry = self._entry(self._record(ledger, request, planned))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedAllocationPlan(
+            intentReceipt=entry.receipt,
+            requestBindingSha256=stable_binding,
+            inputs=inputs,
+            allocationPlan=proposal,
+        )
+
+    def _reserve_retention_floor(
+        self,
+        request: ReserveRetentionFloorRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> AppendReceipt:
+        """Retain one exact revision-scoped floor before the covered policy SQL commit."""
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        floor_request = request.floorRequest
+        if floor_request.transactionId != retention_floor_transaction_id(
+            request.authorityRef, floor_request.capsule.operationId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        planned = OriginalRetentionFloorIntent(
+            transactionId=floor_request.transactionId,
+            bindingSha256=floor_request.capsule.transition_binding(),
+            requestBindingSha256=floor_request.requestBindingSha256,
+            scopes=["deletion"],
+            entities=[EntityRef(family="retention_policy", id=request.authorityRef.id)],
+            floor=floor_request.capsule,
+        )
+        existing = ledger.transactions.get(planned.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            if existing.intent.signed.record.data != planned:
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return existing.intent.receipt
+        entry = self._entry(self._record(ledger, request, planned))
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return entry.receipt
+
+    def _reserve_allocation_close(
+        self, request: ReserveAllocationCloseRpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> AppendReceipt:
+        """Reserve exact closure with terminal space before source reservation release."""
+        if source.role != "producer" or "accounting" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        close = request.closeRequest
+        if close.transactionId != allocation_close_transaction_id(
+            request.authorityRef, close.capsule.allocationId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        planned = AllocationClaimCloseIntent(
+            transactionId=close.transactionId,
+            bindingSha256=close.capsule.transition_binding(),
+            scopes=["accounting"],
+            entities=[
+                EntityRef(family="goals", id=close.capsule.goalId),
+                EntityRef(family="request_allocations", id=close.capsule.allocationId),
+            ],
+            closure=close.capsule,
+        )
+        existing = ledger.transactions.get(planned.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            if existing.intent.signed.record.data != planned:
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return existing.intent.receipt
+        record = self._record(ledger, request, planned)
+        self._closure_issue(ledger, close.capsule, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return entry.receipt
+
+    def _reserve_allocation_claim(
+        self, request: ReserveAllocationClaimRpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> ReservedAllocationClaim:
+        """Pin the first exact provider claim before SQL without refreshing retry time."""
+        if source.role != "producer" or "accounting" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        claim_request = request.claimRequest
+        proposal = claim_request.claim
+        if claim_request.transactionId != allocation_claim_transaction_id(
+            request.authorityRef, proposal.allocationId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        stable_binding = proposal.stable_binding()
+        existing = ledger.transactions.get(claim_request.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if not isinstance(prior, AllocationClaimIntent) or (
+                prior.requestBindingSha256 != stable_binding
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedAllocationClaim(
+                intentReceipt=existing.intent.receipt,
+                requestBindingSha256=prior.requestBindingSha256,
+                claim=prior.claim,
+            )
+        # A retry recovers history above; a fresh intent cannot invent a claim
+        # after its bound or promise a future claim time.
+        now = datetime.now(UTC)
+        if datetime.fromisoformat(proposal.claimedAt) > now or (
+            datetime.fromisoformat(proposal.expiresAt) <= now
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        planned = AllocationClaimIntent(
+            transactionId=claim_request.transactionId,
+            bindingSha256=proposal.transition_binding(),
+            requestBindingSha256=stable_binding,
+            scopes=["accounting"],
+            entities=[
+                EntityRef(family="goals", id=proposal.goalId),
+                EntityRef(family="request_allocations", id=proposal.allocationId),
+            ],
+            claim=proposal,
+        )
+        record = self._record(ledger, request, planned)
+        self._claim_issue(ledger, proposal, record)
+        # An already committed definite closure cannot become a claimed reservation.
+        closed = ledger.transactions.get(
+            allocation_close_transaction_id(request.authorityRef, proposal.allocationId)
+        )
+        if closed is not None:
+            raise ServiceFault("journal_conflict", 409)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedAllocationClaim(
+            intentReceipt=entry.receipt, requestBindingSha256=stable_binding, claim=proposal
+        )
+
+    def _commit_file_collection(
+        self, request: CommitFileCollectionRpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> AppendReceipt:
+        """Accept availability only after the source's verified durable completion fact."""
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        receipt, completion = request.receipt, request.completion
+        transaction = ledger.transactions.get(receipt.transactionId)
+        if transaction is None:
+            raise ServiceFault("journal_not_found", 404)
+        self._owner(transaction, source)
+        planned = transaction.intent.signed.record.data
+        if (
+            not isinstance(planned, FileCollectionPlanIntent)
+            or receipt != transaction.intent.receipt
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_file_completion(
+                planned.inputs,
+                planned.collectionPlan,
+                completion,
+                transaction.intent.signed.recordHash,
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+        if transaction.terminal is not None:
+            if transaction.terminal.signed.record.data != completion:
+                raise ServiceFault("journal_conflict", 409)
+            if transaction.terminal.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return transaction.terminal.receipt
+        if datetime.fromisoformat(completion.availableAt) > datetime.now(UTC):
+            raise ServiceFault("journal_invalid_request", 400)
+        entry = self._entry(self._record(ledger, request, completion))
+        self._append(ledger, entry, pending_delta=-1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return entry.receipt
+
+    def _reserve_allocation_observation(
+        self,
+        request: ReserveAllocationObservationRpcRequest,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedAllocationObservation:
+        """Retain one exact first provider decision before source mutation or slot reuse."""
+        if source.role != "producer" or "accounting" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        proposed = request.observationRequest
+        observation = proposed.observation
+        if proposed.transactionId != allocation_observation_transaction_id(
+            request.authorityRef, observation.allocationId
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        planned = AllocationObservationIntent(
+            transactionId=proposed.transactionId,
+            bindingSha256=observation.transition_binding(),
+            scopes=["accounting"],
+            entities=[
+                EntityRef(family="goals", id=observation.goalId),
+                EntityRef(family="request_allocations", id=observation.allocationId),
+            ],
+            observation=observation,
+        )
+        existing = ledger.transactions.get(planned.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            if existing.intent.signed.record.data != planned:
+                raise ServiceFault("journal_conflict", 409)
+            if existing.intent.receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedAllocationObservation(
+                intentReceipt=existing.intent.receipt, observation=observation
+            )
+        if datetime.fromisoformat(observation.acceptanceObservation.observedAt) > datetime.now(UTC):
+            raise ServiceFault("journal_invalid_request", 400)
+        record = self._record(ledger, request, planned)
+        self._observation_parents(ledger, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedAllocationObservation(intentReceipt=entry.receipt, observation=observation)
+
+    def _baseline_chunk(
+        self, request: ReadBaselineRpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> BaselineChunk:
+        """Disclose control state only to an active reader registered for every scope."""
+        if source.role != "reader" or not set(get_args(Scope)).issubset(set(source.scopes)):
+            raise ServiceFault("journal_forbidden", 403)
+        pinned = ledger.registration.baseline
+        if pinned is None or pinned.fileSha256 != request.baselineHash:
+            raise ServiceFault("journal_not_found", 404)
+        baseline = self._registered_baseline(ledger.registration)
+        if request.offset > pinned.fileBytes:
+            raise ServiceFault("journal_invalid_request", 400)
+        value = baseline.read_chunk(request.offset, request.limit)
+        return BaselineChunk(
+            baseline=pinned,
+            offset=request.offset,
+            data=base64.b64encode(value).decode("ascii"),
+            eof=request.offset + len(value) == pinned.fileBytes,
+        )
+
+    def _records(
+        self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> RecordPage:
+        """Read one bounded contiguous page under current whole-stream reader authority.
+
+        Never filter inaccessible records into a misleading gap-free suffix.
+        The cached scope union is rebuilt only from verified signed records and
+        compared with the freshly registered reader on every request.
+        """
+        if source.role != "reader" or not ledger.scopes.issubset(set(source.scopes)):
+            raise ServiceFault("journal_forbidden", 403)
+        after, limit = request.afterSequence, request.limit
+        if after is None or limit is None or after > ledger.anchor.headSequence:
+            raise ServiceFault("journal_invalid_request", 400)
+        previous = ZERO_HASH if after == 0 else ledger.entries[after - 1].signed.recordHash
+
+        def page(records: list[SignedRecord]) -> RecordPage:
+            return RecordPage(
+                authorityRef=ledger.registration.authorityRef,
+                streamId=ledger.registration.streamId,
+                epoch=ledger.registration.activeEpoch,
+                afterSequence=after,
+                previousHash=previous,
+                headSequence=ledger.anchor.headSequence,
+                headHash=ledger.anchor.headHash,
+                records=records,
+            )
+
+        if after == ledger.anchor.headSequence:
+            return page([])
+        selected: list[SignedRecord] = []
+        result: RecordPage | None = None
+        for entry in ledger.entries[after : after + limit]:
+            candidate = page([*selected, entry.signed])
+            # Ed25519 signatures have exactly 88 canonical base64 characters.
+            # Measure the full response envelope, not just its records: future
+            # large accepted capsules must remain readable under MAX_FRAME.
+            envelope = RpcResponse(
+                requestHash=digest(REQUEST_DOMAIN, request),
+                keyId=self.config.recordKeyId,
+                result=candidate,
+                signature="A" * 88,
+            )
+            if len(canonical(envelope)) > MAX_FRAME:
+                break
+            selected.append(entry.signed)
+            result = candidate
+        if result is None:
+            raise ServiceFault("journal_capacity_exceeded")
+        return result
+
+    def _authorize(
+        self,
+        signed: SignedRequest
+        | SignedBaselineReadRequest
+        | SignedCollectionPlanRequest
+        | SignedDerivedCollectionPlanRequest
+        | SignedFileCollectionPlanRequest
+        | SignedFileCollectionCommitRequest
+        | SignedAllocationPlanRequest
+        | SignedRetentionFloorRequest
+        | SignedAllocationCloseRequest
+        | SignedAllocationClaimRequest
+        | SignedAllocationObservationRequest,
+        peer_uid: int,
+        registry: OperatorRegistry,
+    ) -> tuple[SourceRegistration, _Ledger]:
+        request = signed.request
+        registration = next(
+            (
+                registration
+                for registration in registry.authorities
+                if registration.authorityRef == request.authorityRef
+            ),
+            None,
+        )
+        if registration is None:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        if request.streamId != registration.streamId or request.epoch != registration.activeEpoch:
+            raise ServiceFault("journal_epoch_mismatch", 403)
+        # Client profiles pin a minimum, not an exact global revision. Identity,
+        # key, UID and scopes still come from the current live registry below.
+        if request.registryRevision > registry.registryRevision:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        source = next(
+            (
+                source
+                for source in registration.sources
+                if source.serviceId == request.serviceId
+                and source.keyId == request.keyId
+                and source.uid == peer_uid
+                and source.state == "active"
+            ),
+            None,
+        )
+        if source is None:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        verify(source.publicKey, REQUEST_DOMAIN, request, signed.signature)
+        return source, self._ledgers[(registration.streamId, registration.activeEpoch)]
+
+    def _handle(self, connection: socket.socket) -> None:
+        _, peer_uid, _ = peer_credentials(connection)
+        connection.settimeout(self.config.requestSeconds)
+        signed = _REQUESTS.validate_python(recv_frame(connection))
+        request_hash = digest(REQUEST_DOMAIN, signed.request)
+        result: (
+            AppendReceipt
+            | TransactionState
+            | JournalCheckpoint
+            | RecordPage
+            | BaselineChunk
+            | ReservedCollectionPlan
+            | CollectionTransactionState
+            | ReservedDerivedCollectionPlan
+            | ReservedFileCollectionPlan
+            | FileCollectionTransactionState
+            | DerivedCollectionTransactionState
+            | ReservedAllocationPlan
+            | AllocationTransactionState
+            | ReservedAllocationClaim
+            | ReservedAllocationObservation
+            | ReservedAllocationTask
+            | ReservedWorkerSessionReplacement
+            | ReservedWorkerReconciledStop
+            | ReservedWorkerCheckpoint
+            | ReservedWorkerLaunch
+            | ReservedTaskAcceptance
+            | WorkerSessionReplacementTransactionState
+            | WorkerLaunchTransactionState
+            | TaskAcceptanceTransactionState
+            | AllocationObservationTransactionState
+            | AllocationTaskTransactionState
+            | AllocationClaimTransactionState
+            | None
+        ) = None
+        error: ErrorCode | None = None
+        try:
+            registry = self._registry()
+            source, ledger = self._authorize(signed, peer_uid, registry)
+            result = self._execute(signed.request, source, ledger)
+        except ServiceFault as fault:
+            error = (
+                cast(ErrorCode, fault.code)
+                if fault.code in get_args(ErrorCode)
+                else "journal_unavailable"
+            )
+        response = RpcResponse(
+            requestHash=request_hash,
+            keyId=self.config.recordKeyId,
+            result=result,
+            error=error,
+            signature="",
+        )
+        response = response.model_copy(
+            update={"signature": sign(self.record_key, RESPONSE_DOMAIN, _unsigned(response))}
+        )
+        send_frame(connection, response)
+
+    def serve_forever(self) -> None:
+        """Serve one bounded request at a time; never create unbounded worker threads."""
+        path = Path(self.config.socketPath)
+        if not path.is_absolute() or path.resolve() != path:
+            raise ServiceFault("journal_unavailable")
+        parent = path.parent.stat()
+        if (
+            parent.st_uid != self.config.custodianUid
+            or parent.st_gid != self.config.socketGroup
+            or (stat.S_IMODE(parent.st_mode) != 0o750)
+        ):
+            raise ServiceFault("journal_unavailable")
+        try:
+            existing = path.lstat()
+        except FileNotFoundError:
+            existing = None
+        if existing is not None:
+            if not stat.S_ISSOCK(existing.st_mode) or existing.st_uid != self.config.custodianUid:
+                raise ServiceFault("journal_unavailable")
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as probe:
+                probe.settimeout(self.config.requestSeconds)
+                try:
+                    probe.connect(str(path))
+                except ConnectionRefusedError:
+                    pass
+                else:
+                    raise ServiceFault("journal_unavailable")
+            path.unlink()
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self._listener = listener
+        listener.bind(str(path))
+        os.chmod(path, 0o660)
+        info = path.lstat()
+        if info.st_gid != self.config.socketGroup:
+            raise ServiceFault("journal_unavailable")
+        self._socket_identity = (info.st_dev, info.st_ino)
+        listener.listen(self.config.maximumConnections)
+        listener.settimeout(0.5)
+        try:
+            while not self._closed:
+                try:
+                    connection, _ = listener.accept()
+                except TimeoutError:
+                    continue
+                except OSError:
+                    if self._closed:
+                        break
+                    raise
+                with connection:
+                    try:
+                        self._handle(connection)
+                    except OSError, ServiceFault, ValidationError, ValueError:
+                        # No received content or private failure text is logged.
+                        # A malformed/readiness probe receives no trusted success.
+                        continue
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        """Release custody descriptors without deleting any record, anchor or obligation."""
+        if self._closed:
+            return
+        self._closed = True
+        if self._listener is not None:
+            self._listener.close()
+        path = Path(self.config.socketPath)
+        try:
+            info = path.lstat()
+            if self._socket_identity == (info.st_dev, info.st_ino):
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        os.close(self.lock)
+        os.close(self.storage)
+        os.close(self.anchors)
+        if self.baseline_storage is not None:
+            os.close(self.baseline_storage)

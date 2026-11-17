@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="8.747" timestamp="2026-11-13T12:33:49.145062+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_capture_postgres" name="test_first_fence_intent_prevents_profile_omission_before_sql" time="8.357"><failure message="AssertionError: assert {'acquired': ...fenced': True} == {'error': 'jo...eneration': 0}&#10;  &#10;  Differing items:&#10;  {'generation': 1} != {'generation': 0}&#10;  Left contains 3 more items:&#10;  {'acquired': True,&#10;   'fenced': True,&#10;   'holder': '5eb6e6f0-8ca0-409e-b868-98381501c562'}...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_capture_postgres.py:367: in test_first_fence_intent_prevents_profile_omission_before_sql
+    assert omitted == {"error": "journal_profile_required", "generation": 0}
+E   AssertionError: assert {'acquired': ...fenced': True} == {'error': 'jo...eneration': 0}
+E     
+E     Differing items:
+E     {'generation': 1} != {'generation': 0}
+E     Left contains 3 more items:
+E     {'acquired': True,
+E      'fenced': True,
+E      'holder': '5eb6e6f0-8ca0-409e-b868-98381501c562'}...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

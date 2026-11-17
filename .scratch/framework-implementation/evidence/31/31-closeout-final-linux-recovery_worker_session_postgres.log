@@ -1,0 +1,33 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_recovery_worker_session_postgres.py::test_replacing_worker_session_retains_original_job_and_revokes_old_channel[work_environment0] PASSED [ 16%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[twice-work_environment0] PASSED [ 33%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[concurrent-work_environment1] FAILED [ 50%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[pause_before_terminal-work_environment0] PASSED [ 66%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[before_terminal-work_environment1] PASSED [ 83%]
+tests/integration/test_recovery_worker_session_postgres.py::test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[after_terminal-work_environment2] PASSED [100%]
+
+=================================== FAILURES ===================================
+_ test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[concurrent-work_environment1] _
+tests/integration/test_recovery_worker_session_postgres.py:175: in test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation
+    _, task = prepared_session_driver(e, mode)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_recovery_worker_session_postgres.py:68: in prepared_session_driver
+    message, permission = request_with_disclosure(
+tests/integration/test_work_postgres.py:918: in request_with_disclosure
+    receipt = e.preflight.offer(
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_client.py:134: in offer
+    record = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden
+- generated xml file: /tmp/31-closeout-final-linux-recovery_worker_session_postgres.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_worker_session_postgres.py::test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[concurrent-work_environment1] - mycelial.services.settings.ServiceFault: forbidden
+=================== 1 failed, 5 passed in 1075.07s (0:17:55) ===================

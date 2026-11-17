@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections _
+tests/integration/test_recovery_baseline_postgres.py:129: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    assert fetch_baseline_as(journal, "producer").get("error") == "journal_forbidden"
+E   AssertionError: assert 'baseline_reader_not_installed' == 'journal_forbidden'
+E
+E     - journal_forbidden
+E     + baseline_reader_not_installed
+-------------- generated xml file: /tmp/31-baseline-read-red.xml ---------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections - AssertionError: assert 'baseline_reader_not_installed' == 'journal_forbidden'
+
+  - journal_forbidden
+  + baseline_reader_not_installed
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 14.71s ==============================

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="4" time="544.355" timestamp="2026-11-16T14:29:09.196192+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_launch_postgres" name="test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0]" time="161.539" /><testcase classname="tests.integration.test_recovery_worker_launch_postgres" name="test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_after_intent-work_environment0]" time="131.026" /><testcase classname="tests.integration.test_recovery_worker_launch_postgres" name="test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_before_terminal-work_environment1]" time="140.695" /><testcase classname="tests.integration.test_recovery_worker_launch_postgres" name="test_worker_launch_barrier_and_source_loss_never_replay_execution[before_terminal-work_environment2]" time="108.805"><failure message="mycelial.services.settings.ServiceFault: temporarily_unavailable">tests/integration/test_recovery_worker_launch_postgres.py:173: in test_worker_launch_barrier_and_source_loss_never_replay_execution
+    decision = decided(e, UUID(message["payload"]["requestId"]))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_work_postgres.py:907: in decided
+    result = e.client.request(request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:89: in request
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</failure></testcase></testsuite></testsuites>

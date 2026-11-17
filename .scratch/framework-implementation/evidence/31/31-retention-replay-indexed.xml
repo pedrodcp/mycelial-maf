@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="6.774" timestamp="2026-11-17T10:57:03.538297+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_baseline_postgres" name="test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections" time="5.399"><failure message="RuntimeError: fixture_postgres_disk_pressure_80">tests/integration/test_recovery_baseline_postgres.py:60: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    settings, migrator = source.provision(
+tools/service_fixture.py:336: in provision
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:350: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</failure></testcase></testsuite></testsuites>

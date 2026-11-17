@@ -135,14 +135,20 @@ class MembershipPublisher:
 
     def poll(self) -> bool:
         """Publish at most one due event; unknown sends retain the same identity for retry."""
+        from mycelial.services.recovery_membership import (
+            MembershipCapture,
+            require_membership_event_publication,
+        )
+
         claim = uuid4()
         try:
+            MembershipCapture(self.store).publish_one_pending()
             with self.store.pools.control.begin() as connection:
                 require_schema(connection, runtime=True)
                 row = (
                     connection.execute(
                         text(
-                            "SELECT e.event_id,e.agent_id,p.body,e.body_sha256,"
+                            "SELECT e.event_id,e.agent_id,e.revision,p.body,e.body_sha256,"
                             "r.control_origin FROM "
                             "control.membership_change_events e JOIN "
                             "control.membership_receivers r "
@@ -203,6 +209,14 @@ class MembershipPublisher:
                         trust.client_id,
                         trust.proof_thumbprint,
                         assertion=self.session.assertion_key.thumbprint(),
+                    )
+                    require_membership_event_publication(
+                        self.store,
+                        connection,
+                        row["event_id"],
+                        row["agent_id"],
+                        row["revision"],
+                        row["body_sha256"],
                     )
                     accepted = connection.execute(
                         text(

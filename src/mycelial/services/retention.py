@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import rfc8785
+from pydantic import ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -244,16 +245,18 @@ class RetentionStore:
             and operator_configuration is not None
             and local_configuration >= operator_configuration
         )
-        return configuration_matches and (
-            row["input_seconds"],
-            row["result_seconds"],
-            row["knowledge_seconds"],
-            row["history_seconds"],
-        ) == (
-            settings.input_retention_seconds,
-            settings.result_retention_seconds,
-            settings.knowledge_retention_seconds,
-            settings.history_retention_seconds,
+        # A stricter committed DB ceiling already applies to retained content.
+        # An older, longer runtime profile must not block its mandatory cleanup,
+        # including when independent custody is unavailable. A shorter file still
+        # needs privileged synchronization to persist its floor before removal.
+        return configuration_matches and all(
+            row[column] <= getattr(settings, setting)
+            for column, setting in (
+                ("input_seconds", "input_retention_seconds"),
+                ("result_seconds", "result_retention_seconds"),
+                ("knowledge_seconds", "knowledge_retention_seconds"),
+                ("history_seconds", "history_retention_seconds"),
+            )
         )
 
     def _observe(
@@ -396,6 +399,53 @@ class RetentionStore:
         return cleaned, failures
 
     def poll(self) -> dict[str, Any]:
+        """Perform due cleanup without any custody RPC, then report local evidence gaps."""
+        from mycelial.services.recovery_deletion import DeletionCapture
+
+        # Neither transport nor a broken profile can delay already-required
+        # deletion. Publication runs in a separate bounded maintenance task.
+        result = self._poll_local()
+        try:
+            capture_pending = DeletionCapture(self.store).pending()
+        except ServiceFault, SQLAlchemyError, ValidationError:
+            capture_pending = True
+        if capture_pending:
+            self._capture_fault()
+            raise ServiceFault("journal_capture_pending")
+        return result
+
+    def publish_recovery(self) -> dict[str, bool]:
+        """Retry observed removal evidence separately, without blocking cleanup polls."""
+        from mycelial.services.recovery_deletion import DeletionCapture
+
+        capture = DeletionCapture(self.store)
+        try:
+            capture.publish_removals()
+            pending = capture.pending()
+        except ServiceFault, SQLAlchemyError, ValidationError:
+            self._capture_fault()
+            raise ServiceFault("journal_capture_pending") from None
+        if pending:
+            self._capture_fault()
+        # A later local poll recomputes overall health; publishing must not clear
+        # an unrelated cleanup, provenance or policy failure.
+        return {"pending": pending}
+
+    def _capture_fault(self) -> None:
+        """Retain owner-visible pending evidence without changing deletion outcomes."""
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                self.goals.lock(connection)
+                connection.execute(
+                    text(
+                        "UPDATE control.retention_health SET state='cleanup_failed',"
+                        "failures=greatest(failures,1) WHERE singleton"
+                    )
+                )
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def _poll_local(self) -> dict[str, Any]:
         """Clean a fixed batch and retain independent no-replay and removal evidence."""
         try:
             with self.store.pools.ordinary.begin() as connection:

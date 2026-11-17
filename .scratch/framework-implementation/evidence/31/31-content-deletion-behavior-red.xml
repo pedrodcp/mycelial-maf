@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="52.708" timestamp="2026-11-13T09:41:30.994100+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_deletion_postgres" name="test_inline_expiry_captures_obligation_and_observed_local_completion" time="51.813"><failure message="assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_deletion_postgres.py:161: in test_inline_expiry_captures_obligation_and_observed_local_completion
+    assert len(obligations) == len(completions) == 1
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

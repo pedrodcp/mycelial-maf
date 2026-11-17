@@ -1,0 +1,17 @@
+{
+  "at": "2026-11-17T16:41:24.460394+00:00",
+  "runnerPid": 3163119,
+  "action": "SIGSTOP own scheduler only; active pytest children continue",
+  "children": [
+    {
+      "pid": 3335616,
+      "args": ".venv/bin/python -m pytest tests/integration/test_recovery_worker_return_postgres.py -vv --tb=short --no-showlocals --junitxml=/tmp/31-closeout-final-linux-recovery_worker_return_postgres.xml"
+    },
+    {
+      "pid": 3336203,
+      "args": ".venv/bin/python -m pytest tests/integration/test_recovery_capture_postgres.py -vv --tb=short --no-showlocals --junitxml=/tmp/31-closeout-final-linux-recovery_capture_postgres.xml"
+    }
+  ],
+  "resumedAt": "2026-11-17T16:44:15.440175+00:00",
+  "reason": "Completed worker module tracebacks inspected; preserve initial failures and run isolated diagnostics after full cohort. No test or application changes."
+}

@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items / 2 deselected / 1 selected
+
+tests/integration/test_restore_accounting_postgres.py::test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits] _
+tests/integration/test_restore_accounting_postgres.py:411: in test_allocation_replay_preserves_spent_units_and_pending_reservations
+    assert client.snapshot().get("error") == "restore_projection_unavailable"
+E   AssertionError: assert 'restore_allocation_replay_incomplete' == 'restore_projection_unavailable'
+E
+E     - restore_projection_unavailable
+E     + restore_allocation_replay_incomplete
+--------------- generated xml file: /tmp/31-claim-replay-red.xml ---------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_accounting_postgres.py::test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits] - AssertionError: assert 'restore_allocation_replay_incomplete' == 'restore_projection_unavailable'
+
+  - restore_projection_unavailable
+  + restore_allocation_replay_incomplete
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+================= 1 failed, 2 deselected in 127.29s (0:02:07) ==================

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="127.291" timestamp="2026-11-17T13:04:01.045449+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_accounting_postgres" name="test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits]" time="125.794"><failure message="AssertionError: assert 'restore_allocation_replay_incomplete' == 'restore_projection_unavailable'&#10;  &#10;  - restore_projection_unavailable&#10;  + restore_allocation_replay_incomplete">tests/integration/test_restore_accounting_postgres.py:411: in test_allocation_replay_preserves_spent_units_and_pending_reservations
+    assert client.snapshot().get("error") == "restore_projection_unavailable"
+E   AssertionError: assert 'restore_allocation_replay_incomplete' == 'restore_projection_unavailable'
+E
+E     - restore_projection_unavailable
+E     + restore_allocation_replay_incomplete</failure></testcase></testsuite></testsuites>

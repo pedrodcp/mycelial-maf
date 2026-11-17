@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="22.112" timestamp="2026-11-17T18:21:00.980275+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_capture_postgres" name="test_committed_source_replays_exact_terminal_after_custody_failure[True-True]" time="21.535"><failure message="KeyError: 'acquired'">tests/integration/test_recovery_capture_postgres.py:267: in test_committed_source_replays_exact_terminal_after_custody_failure
+    assert previous["acquired"] is True and previous["generation"] == 2
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'acquired'</failure></testcase></testsuite></testsuites>

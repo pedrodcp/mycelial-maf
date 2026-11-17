@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="95.722" timestamp="2026-11-17T14:28:31.492904+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_checkpoints_postgres" name="test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation]" time="93.926"><failure message="mycelial.services.settings.ServiceFault: forbidden">tests/integration/test_restore_checkpoints_postgres.py:140: in test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state
+    settings, task = prepared_session_driver(
+tests/integration/test_recovery_worker_session_postgres.py:68: in prepared_session_driver
+    message, permission = request_with_disclosure(
+tests/integration/test_work_postgres.py:892: in request_with_disclosure
+    unit = e.units.allocate(allocation_binding(message))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:70: in allocate
+    return self._request(binding, None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:49: in _request
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,28 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_revocation_postgres.py::test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry _
+tests/integration/test_recovery_revocation_postgres.py:111: in test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry
+    assert omitted == {"error": "journal_profile_required"}
+E   AssertionError: assert {'revoked': True} == {'error': 'jo...ile_required'}
+E     
+E     Left contains 1 more item:
+E     {'revoked': True}
+E     Right contains 1 more item:
+E     {'error': 'journal_profile_required'}
+E     
+E     Full diff: (-: missing in left side, +: extra in left side)...
+E     
+E     ...Full output truncated, use '-vv' to show
+------- generated xml file: /tmp/31-revocation-first-enrollment-red.xml --------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_revocation_postgres.py::test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry
+============================== 1 failed in 14.26s ==============================

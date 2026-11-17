@@ -1,0 +1,770 @@
+# Restore control records into quarantine
+
+Ticket31 closes on conservative restore: all uncovered scopes remain quarantined
+and fresh work stays denied. Finished capture/inspection guards remain enabled;
+they grant no complete scope coverage. Complete capture is tracked in
+[41–48](../.scratch/framework-implementation/31-source-coverage.md), qualified epoch/
+latest-state/live reconciliation in [49](../.scratch/framework-implementation/issues/49-recovery-epoch-linkage-and-reconciliation.md),
+and positive proven-safe enablement in [50](../.scratch/framework-implementation/issues/50-proven-safe-restore-reenablement.md).
+The A55/A77/A82 mappings are partial component evidence, not acceptance pass claims.
+
+The operator restores to a fresh, separately provisioned private PostgreSQL
+database. Use a database-owner import identity and a different read-only identity.
+Keep the protected restore profile, target marker, decryption identity and trusted
+backup-signer registry outside the archive directory. The profile chooses the
+target; an archive cannot choose connection settings, executable paths or keys.
+
+```sh
+mycelial backup restore --quarantine --config /protected/restore.toml --backup-id UUID
+mycelial backup restore-status --config /protected/restore.toml
+mycelial backup restore-inspect --config /protected/restore.toml --family work_capacity
+```
+
+The import checks signatures, ciphertext and decrypted-content checksums, absolute
+expiry, supported schema and the closed control record catalogue. SQL commits
+only after the whole stream authenticates. Configuration bodies are unavailable
+until current original-owner permission and recovery evidence permit their use;
+excluded private payloads do not reappear. The target contains passive quarantine
+tables and does not start ordinary service writers, dispatch or egress.
+
+Status and bounded control inspection need only the reader database credentials
+and the independently published target marker. They do not need the archive,
+decryption identity or import password. A matching marker and committed metadata
+recover status after a lost success reply. A marker without matching committed
+metadata is an uncertain import attempt: it proves neither success nor rollback.
+Do not delete the marker to infer a safe retry or reuse an occupied target.
+
+# Independently retained recovery evidence
+
+Journal producers and read-only recovery clients authenticate with distinct
+operator-registered identities. The Unix kernel peer UID and separately pinned
+Ed25519 keys must both match. The custodian owns independent private storage and
+an independently retained latest anchor; producers and readers cannot edit either.
+Backup signing and decryption identities grant no journal or fencing authority.
+
+The custodian signs bounded typed records and challenge-bound completeness
+checkpoints. It acknowledges an intent only after reserving terminal space and
+fsyncing its record and anchor. A full spool denies new work without evicting
+unresolved intents or consuming the space reserved for their terminal records.
+Exact retries recover the same receipts. Changed bindings conflict. An expired
+lease or failed call cannot convert an ambiguous transaction into a definite abort.
+
+A contiguous signed prefix proves custody mechanics. Source capture coverage,
+trusted baseline and current reconciliation are separate requirements. Until those
+requirements are satisfied, checkpoints advertise no coverage and restored work
+stays quarantined. Missing latest usage, action, child or deletion history cannot
+prove unused allowance, non-execution or stopped work. Unknown effects retain
+reservations and tombstones. Current membership, identity and original-owner
+permissions still require their own authenticated checks.
+
+The local Linux compatibility tests are component evidence. They do not establish
+the reference-host workload, sandbox or release gates, or promise a deadline for
+resuming uncertain external work.
+
+## Inline expiry observation slice
+
+With an explicitly configured recovery producer, the retention SDK publishes
+bounded inline-content expiry obligations and observed local removal separately.
+Records contain immutable content/metadata digests, original/effective clocks,
+local ancestry and actual reclaimed-byte counts; private payload values are
+excluded. A removal record is local logical evidence, not remote or physical
+erasure. Source-local publication markers are deliberately excluded from backups.
+
+The cleanup SDK `poll()` performs no custody RPC. It commits required cleanup
+before checking local publication progress or reporting a profile failure. Pending
+evidence sets retention status to `cleanup_failed` and returns the fixed SDK
+fault `journal_capture_pending`. The separate `publish_recovery()` SDK publishes
+at most 64 actual SQL removal proofs per call; a fixed server task runs it
+independently of cleanup, so stalled custody cannot delay the next cleanup batch.
+A subsequent cleanup poll recomputes health after successful publication.
+
+An obligation reconstructed after removal is evidence from retained authoritative
+bounds and an actual SQL removal proof. It does not prove that independent
+intent existed before removal. This observation slice grants no completeness
+coverage. Once enrolled, removing or substituting the producer profile is an
+explicit capture failure. This SDK slice does not establish
+capture coverage for other deletion paths or content families. Journal checkpoints
+continue advertising empty coverage and restored work remains quarantined.
+
+## First-original collection capture
+
+With a configured recovery producer, original-content registration independently
+reserves its first collection plan before committing payload SQL. Retrying the
+same owner, content, classification, content class, consent and absolute deadline
+recovers the first plan. It preserves the first clocks, policy revisions and
+metadata digest; retrying cannot extend retention. A changed binding conflicts.
+
+The source rechecks current owner, policy and pinned producer after custody I/O.
+Content remains unavailable until its committed plan has a matching independent
+terminal receipt. Enrollment survives rollback of the content transaction, so
+omitting the producer profile after a crash cannot silently bypass capture.
+The expiry publisher reuses an exact verified completed obligation and separately
+records observed removal. Legacy, task, file and other derivation variants still
+need their own evidence; this slice grants no completeness.
+
+## Derived inline content
+
+Derivation from committed captured local originals retains a separate first plan
+before payload SQL. It binds each parent's exact identity, digests, first clocks
+and inherited bound, and preserves request order plus canonical ancestry. Retry
+keeps the first derived metadata and clock. Live parent and policy checks run
+again after custody I/O; expired or changed evidence cannot refresh a lifetime.
+Payload, lineage and relay commit together, and terminal custody precedes a
+readable result. New-recipient permission still requires its original-owner flow.
+Task, file and transitive-source variants remain uncovered.
+
+## First owner-original files
+
+An enrolled file producer pins the first owner-original plan independently before
+staging SQL or copying bytes. Staging and its bounded relay commit together;
+checksum verification, file fsync and durable publication precede the atomic
+availability/completion transaction. Only its independently durable terminal
+permits acknowledgement and content reads. A receiving reservation alone never
+attests availability.
+
+If publication fails after availability commits, retain the file, physical quota
+and immutable completion for exact retry. Mandatory expiry cleanup continues
+without custody RPCs. The completion survives payload removal and may finish
+historical publication later; that grants no current read or recreated copy.
+File floors/removal capture and broader provenance families remain incomplete.
+No source completeness or fresh restored authority is granted by this slice.
+
+## Current denials in quarantine
+
+The protected operator SDK applies current independent evidence with
+`restore_denials.apply_restore_denials(settings, journal_profile=Path(...))`.
+Supply the existing marker-bound restore settings and a separately registered
+journal reader profile. The journal reader needs the whole epoch's actual scopes;
+backup signing and decryption credentials confer no journal authority.
+
+The operation challenges current custody and verifies a bounded complete chain
+from genesis to that checkpoint, including signed intent/terminal relationships.
+It pins the reader profile, stream and epoch and persists monotonically accepted
+head/hash/checkpoint floors in separate quarantine tables. A missing prefix,
+different authority, changed profile or rollback fails closed. Reads are bounded
+to 100,000 records, 128 MiB of encoded records and 120 seconds. Source capture
+coverage and a trusted baseline remain separate requirements.
+
+`inspect_restore_denials(settings, ...)` exposes bounded committed evidence.
+`inspect_effective_restore(settings, family, ...)` applies local session and lease
+invalidation to the inspection view. Every restored worker session is unusable
+and every coordinator holder is cleared. Job lifecycle, capacity holds, spent
+accounting and uncertain action claims remain preserved. Existing raw inspection
+continues exposing the immutable imported DTOs.
+
+Local invalidation persists before custody I/O. A custody failure preserves
+previously accepted denials and effective inspection. This step grants no source
+completeness, content rehydration or fresh-work authority; readiness, dispatch and
+egress remain disabled for all scopes.
+
+## Captured request units and provider claims
+
+With an enrolled accounting producer, root goal-plan issuance retains its first
+allocation identity and clock independently before source SQL. Its cumulative
+charge and source relay commit together; independent terminal publication precedes
+acknowledgement. A definite, unchanged initial unclaimed unit can close after its
+acceptance window, with the closure published before reusing its outstanding slot.
+The spent unit and original identity remain retained.
+
+Provider claims likewise pin the first claim clock and exact record fingerprint,
+then publish their terminal before acknowledgement. A pending claim blocks fresh
+consumers; an exact retry reuses the original claim without a second charge.
+Finishing a historical publication after expiry grants no fresh admission.
+Unknown acceptance remains held. Legacy/changed records and other accounting
+transitions need their own complete evidence; no source coverage is granted here.
+
+First provider observations on unchanged captured root claims likewise retain
+their exact decision and before/after revisions before source SQL. Terminal
+publication precedes acknowledgement or reuse by allocation/planning consumers.
+The existing provider callback uses its provider claim scope. Live reconciliation
+of negative provider decisions instead queries the configured provider and rechecks
+the requesting peer and current membership under the source locks after external
+I/O. An absent provider record does not release capacity. Cumulative request usage
+is unchanged by a negative decision; restart retries the same observation.
+Root-side accepted-task lifecycle reconciliation is described below; inherited
+accounting and complete owning capture remain pending.
+
+## Independently retained broker claims
+
+The first policy-allowed broker claim, without an owner approval, reserves an
+independent action intent before source SQL. Its claim and immutable relay commit
+together; terminal publication precedes HTTPS and successful claim acknowledgement.
+The capsule contains bounded identities and digests, not action keys, parameters,
+paths or credentials. The action's existing random UUID also identifies its sole
+irreversible claim; this identifier grants no permission to send it.
+
+Permanent source enrollment prevents omission of the custody profile. The owning
+claim lock rechecks enrollment after live membership I/O, including callers that
+started before another producer enrolled the source. A pending terminal blocks
+duplicate execution acknowledgement and sending. Approved read-only `inspect`
+continues reporting uncertain state. Its historical `dispatchedAt` field records
+the local claim clock and does not prove an HTTP send or business effect.
+
+An exact `execute` retry can publish an already committed relay outside SQL,
+then recheck the caller's current context before returning publication-gated
+status. This progress needs only retained control evidence, even after original
+parameter expiry. It never repeats the claim or HTTPS, changes the original claim
+clock, or refunds accounting. Concurrent retries join the same independent receipt,
+including after process loss between independent commit and the local marker.
+
+An owner-approved claim follows the same custody ordering. Its independent
+reservation binds the exact granted record, revision, original effective expiry
+and action/policy hashes. The owning SQL transaction consumes that grant exactly
+once together with the claim and immutable relay. The terminal retains the actual
+consumption clock and after-record hash; these observations cannot be substituted
+for an owner grant. Current grant validity is checked again under the claim lock
+and immediately before HTTPS.
+
+An exact `resume_approval` retry can complete only the retained claim's pending
+publication, then reauthenticate its caller. Concurrent retries cannot consume
+again, renew the grant, or send HTTPS. A failure after consumption but before
+publication leaves the effect unknown and its claim spent, including when no
+send occurred. Unknown outcomes remain explicit.
+
+Claimed-action outcome receipts now have a separate independent observation
+barrier. Its reservation binds the known finite outcome/effect/status and the
+original published claim hash. The owning SQL transaction chooses the actual
+receipt ID, observation clock and receipt/result digests, retaining its immutable
+relay atomically. The full terminal signs those observations before receipt
+acknowledgement; execution/resume retries can publish the exact retained receipt
+after payload expiry without repeating HTTPS. HTTP success keeps the business
+effect unknown. Historical legacy claims with uncaptured receipts gain no invented
+outcome history. The final receipt lock also rechecks enrollment after preparation.
+
+This partial claim path supplies no action-scope completeness or trusted recovery
+baseline. Proposal/grant lifecycle capture, authoritative outcomes and complete
+effect-ledger reconciliation remain pending; restored work remains quarantined.
+
+For an unchanged first available owner-original file, existing generic deletion
+obligation/completion records bind the original file plan's content/metadata hashes,
+ancestry and clocks. File namespace disappearance is observed separately from SQL
+provenance removal: the generic reclaimed-byte field counts provenance metadata,
+not file length. Read-only storage failures preserve reservations and cleanup health;
+paused custody does not delay mandatory local cleanup. Source loss after unlink but
+before SQL commit preserves the reservation until retry finalizes actual proof.
+These checks qualify that bounded path; they add no new wire type or scope coverage.
+
+## Original retention floors
+
+The separately privileged operator SDK `operator.reconfigure_retention(...)`
+accepts a stable operation UUID and a dedicated deletion-scoped journal producer.
+It binds all five proposed periods and the actual authority/owner, independently
+retains the original-content floor before covered SQL, and publishes its terminal
+before acknowledging success. Exact retries preserve the operation. A later
+increase preserves shortened existing deadlines. An enrolled policy update needs
+the exact operation row bound to its real SQL transaction.
+
+Custody unavailability still applies restrictive local changes and reports
+`journal_capture_gap`. That gap remains explicit after restart; subsequent
+publication cannot invent pre-mutation intent. Cleanup accepts stricter committed
+DB periods under an older, longer runtime file. A shorter local file still needs
+privileged synchronization. Current floor evidence covers captured originals;
+task, file, derived, history and configuration coverage remain pending.
+
+
+## Independently retained network membership changes
+
+Network membership management can now retain exact revisioned changes through
+independent custody. A typed intent precedes source SQL; the membership revision,
+command and event commit with one immutable local relay. Independent terminal
+publication precedes successful acknowledgement and fresh approved status,
+directory or configuration-provider use. Private reasons remain in expiring
+source history; journals retain only closed identities, states, clocks and hashes.
+Source-local intent and terminal receipts undergo protected-key verification.
+A non-NULL or well-shaped local marker alone is insufficient evidence.
+
+Permanent enrollment binds the actual network database role, protected profile
+and OS UID. Uncaptured pre-enrollment approvals have no invented history and fail
+closed after enrollment. Runtime SQL cannot rewind a member to a historical
+published approval or reuse its command/event. Captured changes must move forward
+through the owning lifecycle with the relay bound to the prior revision/state.
+
+An exact command retry recovers publication without repeating management changes.
+Concurrent retries join the same terminal, including source death after independent
+commit. Historical command replay after suspension/removal does not reapprove the
+member. Covered event publication also waits for its terminal; notifications never
+replace authenticated live membership queries. This bounded capture family grants
+no revocation-scope completeness, capture baseline or restored fresh-work authority.
+
+
+Coordinator fresh-use barriers also authenticate all retained fencing receipts,
+including older generations. A newer genuine receipt cannot hide an older
+malformed local terminal. Verification is bounded to the existing 1,024-relay
+budget and checks signatures, transaction/capsule bindings and exact requested
+generation. Invalid evidence denies use after lease expiry; it does not become
+an abort, stopping proof or permission to discard the older independent intent.
+
+
+Membership approved-use and new management-plan guards verify the affected
+member's entire retained receipt history, bounded by the existing 4,096-relay
+budget. Newer authentic revisions cannot hide an older pending or malformed
+terminal. This verifies retained evidence integrity and does not establish a
+pre-enrollment baseline or complete revocation capture.
+
+
+First original inline content-use guards authenticate retained collection receipt
+pairs and the exact independently pinned plan before selecting private bytes.
+Non-NULL local progress alone cannot release content after a source crash.
+Mandatory expiry/removal stays separate and remains usable during custody faults.
+
+
+The supported inline-derived family likewise authenticates retained receipt pairs
+and its deterministic derived-content transaction. A readable parent does not
+replace the child's independent terminal; parent ancestry and inherited expiry
+checks remain required.
+
+
+First-file manifest and stream access also authenticate the saved receipt pair
+and validate retained availability completion against the pinned copy plan and
+intent. Invalid local progress cannot allocate a stream or expose the file, and
+required local expiry remains independent of custody availability.
+
+
+Broker claim publication guards authenticate both retained receipt signatures and
+the exact claim/action transaction before execution-call acknowledgement or
+dependent use. Outcome capture also authenticates its prerequisite claim before
+using that terminal's record hash. An unsigned local marker grants no new send,
+consumption or acknowledgement; uncertain read-only inspection remains separate.
+
+
+Outcome acknowledgement similarly verifies its retained receipt pair, exact
+observation transaction, authenticated prerequisite claim and original stored
+receipt/status/result digests. This authenticates an observation; HTTP success
+still grants no authoritative business-effect conclusion or repeat permission.
+
+
+Allocation observation guards authenticate both retained receipt signatures and
+the exact typed decision/transaction pair before exposing released capacity.
+Admission and capacity inspection check the goal's full retained observation
+history within its existing 4,096-record budget. A later valid observation cannot
+hide an older invalid terminal. Planner release checks retain occupied steps when
+publication or its protected verification profile is unavailable; this uncertainty
+does not prevent required expiry. These checks establish no complete accounting
+coverage or authority to resume restored work.
+
+
+The first captured unclaimed-allocation closure family also authenticates both
+retained receipts, the exact closure capsule and deterministic transaction before
+its released slots can support new allocation authority. Its full per-goal history
+is checked within the existing 4,096-closure budget. Local progress cannot replace
+independent terminal custody, and the original elapsed window and cumulative
+charge are preserved.
+
+
+Live allocation reconciliation can retain the addressed provider's first accepted
+task observation while that task is open and uncancelled. It verifies the real
+request/task identities and accepted terms through the configured authenticated
+peer, then uses the existing independent observation capture and publication
+barrier. The exact task reference and original acceptance clock survive retries.
+The request unit stays spent and reserved. After that acceptance is captured,
+separately typed task reconciliation can close continuation and later release the
+hold. Each transition binds the exact previous independently committed receipt,
+source revision/hash, task identity and authenticated provider safety facts. The
+existing stopping/settlement rule determines release: unknown child stopping or
+external effects retain the hold. Cumulative request usage never decreases.
+Task revisions cannot roll back or change core facts at the same revision; child
+and external-effect observations may advance independently at that revision.
+Independent intent precedes SQL, and authenticated terminal publication precedes
+acknowledgement or slot reuse. Pending or malformed local progress denies reuse.
+These are root-side observations, not capture coverage of provider acceptance,
+worker sessions or the authoritative effect adapter. Legacy/missing prerequisites
+remain unavailable. Schema49 classifies the bounded immutable source relays as
+excluded progress; it does not add them to control archives or declare a complete
+accounting scope.
+
+
+A provider configured with a journal can now independently capture its first
+policy-allowed acceptance. Custody pins one original server task ID and exact
+request, terms, allocation-claim, policy and limit bindings before SQL. Admission
+then repeats the online claim/disclosure and final authority checks; the actual
+acceptance, task and immutable relay commit together. Signed terminal publication
+precedes request/task acknowledgement, task input or continuation/worker use, and
+owner task/result reads. A bounded publisher retries source progress without
+accepting again or changing the original clocks. Cold restart establishes outgoing
+token trust through the protected client before the existing locked scope check.
+
+The new provider enrollment is permanent and actual-database bound. Missing or
+substituted profiles, absent capture for a legacy task and pending/malformed
+publication deny fresh use. Required stopping/expiry runs independently of the
+fresh-use gate. Schema 50 classifies enrollment/relays as excluded source progress.
+Owner-approved acceptance uses a separate combined plan and observed capsule,
+preserving the signed policy-allowed format. Custody requires both action and
+child producer scopes and pins the exact grant before-state and first task. The
+owning transaction consumes the grant once and commits acceptance, task and
+immutable relay together. Historical publication verifies the original consumed
+grant/claim/hash; later grant expiry cannot cause another consumption or task.
+Schema51 adds an immutable unique grant association and excludes that source
+progress from restored authority. Provider lifecycle/session, negative-decision,
+complete child capture and positive restored work remain pending. A retained acceptance is not a complete
+execution, stopping or external-effect ledger.
+
+
+First capability-worker launch now reserves its original job, attempt, session and
+result identities in independent custody before source mutation. The safe plan
+binds exact task/input/handler/policy/limit facts and original deadlines. The source
+repeats ordinary admission and atomically commits job/session issuance, task state,
+queue transfer and immutable relay. Signed terminal publication precedes channel
+authority or process execution. Task/owner reads and dependent channel/continuation
+guards authenticate that publication. Tokens and authentication verifiers are not
+journal data.
+
+Publication retry never creates a token, job or process. Restart revokes old
+sessions independently, retains unknown execution and held running/return capacity,
+and can publish the original claim as historical evidence. It cannot infer that a
+missing process never ran or release capacity from absence. Schema52 excludes
+launch progress from restored authority. This initial family does not capture
+worker stop/outcome/revocation, other roles or later generations. Captured checkpoint continuation remains unavailable until its owning capture is
+implemented. Complete evidence coverage, qualified capture epochs and positive restored work remain
+pending.
+
+
+Installed supervisor session replacement now extends a captured launch through an
+exact generation chain. Independent reservation pins the old source CAS and first
+next public identity; current channel/live authority checks repeat before the
+atomic verifier/generation/immutable-relay transaction. Signed terminal publication
+precedes returning the replacement token. The old token is fenced, while the
+original job identity, expiry and capacity holds stay fixed. Neither the token nor
+its verifier is recovery data.
+
+Custody and replay join each replacement to the original launch and last committed
+generation. Source use verifies the full bounded receipt history plus the current
+source and latest observed hashes. An older pending or malformed row cannot be
+hidden behind a later valid generation. Historical publication can follow actual
+source loss/session revocation without reissuing credentials or running a process.
+Schema53 excludes these progress rows from restored authority. The separate
+bounded completion family below does not complete session coverage.
+
+Installed capability-worker completion now reserves its genuine supervisor stop
+observation independently before changing task outcome or releasing running and
+return capacity. The plan binds the original launch, latest committed channel,
+exact source job/session/task metadata and actual process outcome. The owning SQL
+transaction repeats that CAS and atomically revokes the channel, records the stop,
+saves permitted result content and retains an immutable publication relay with
+the capacity release. Custody receives safe identities and digests, never output
+bytes, channel credentials or private outcome reasons.
+
+Completion reads and aggregate capacity reuse require authenticated publication.
+Owner cancellation remains a safety operation: its command transaction commits
+before its returned TaskView passes the same publication barrier. Exact command
+retries also pass that barrier. Historical publication after source loss neither
+runs the worker nor releases capacity again. A reservation/CAS failure retains
+uncertainty and the original hold; stopping evidence never proves an external
+business effect absent. Schema54 excludes stop progress from restored authority.
+
+Installed capability-worker return-to-pending now uses a separate typed return
+plan and observation while preserving the existing signed finish format. It binds
+the original accepted request, deadline, launch and latest channel to the actual
+supervisor stop. Independent reservation precedes SQL; the owning transaction
+rechecks source authority, revokes the channel, records stopping, advances expiry
+and transfers one running/return hold back to pending only while the task remains
+open. An elapsed original deadline releases those holds without creating a new
+pending reservation. Signed publication gates acknowledgement and capacity reuse.
+
+A concurrent owner cancellation invalidates the reserved source CAS. The channel
+is revoked conservatively and unknown running/return holds remain; no confirmed
+stopping or settlement is invented. Historical publication after source loss
+uses the same original return intent and neither replays code nor retains a
+business result from the discarded execution. Return and finish share a stable
+job transaction identity, so they cannot independently finalize the same job.
+Schema55 keeps the immutable source progress excluded from restored authority.
+
+Trusted installed reconciliation of an original lost job now has its own typed
+plan and observation. It authenticates the historical launch/latest session while
+retaining the actual revoked source state and first revocation clock. Independent
+intent precedes the repeated source CAS. Stop evidence, conditional pending
+transfer, conservative recovery decision and immutable relay commit together;
+publication precedes acknowledgement and reuse. Unknown effects are not resolved
+by a local supervisor stop, and the decision still waits for further evidence.
+
+After a lost reservation reply, custody returns the original authenticated plan
+and receipt. The first observation identities/clock/observer stay historical;
+the SQL caller must separately pass its current coordinator fence and exact source
+checks. Changed source is denied. Neither retry nor historical publication runs
+code or repeats a capacity release. Schema56 keeps this progress excluded from
+restored execution authority.
+
+Checkpoint creation now reserves a typed plan before saving validated state. The
+plan binds the original launch and current session, handler and validator, input
+and action ledger, current policy, original retention bounds and actual storage
+charge. State bytes stay in the source payload store; independent custody keeps
+only bounded metadata and hashes. The immutable source relay commits with the
+checkpoint, and independent publication must finish before acknowledgement.
+Schema57 excludes the relay from restored authority. This creation record is
+not supervisor stopping evidence and does not authorize checkpoint continuation.
+Component checks cover lost replies, actual custody failure, source exits on
+both sides of publication, concurrent retries, owner cancellation and expiry of
+the independently observed original session deadline. Source loss preserves
+unknown execution and the full running/return holds. Retained-state cleanup,
+checkpoint continuation and broader recovery qualification remain pending.
+
+Other stopping/revocation paths, checkpoint continuation and
+other roles/generations still need their own capture. Full source coverage,
+qualified epoch activation/latest-state replay and live reconciled restored work remain
+pending. These component records do not enable fresh work after restore.
+
+The operator SDK now captures a fenced control baseline with
+`recovery_baseline.capture_fenced_baseline`. It takes separate protected cluster
+operator and read-only exporter profiles, an independently read checkpoint and
+a private output directory. The operator connection must use a maintenance
+database on the same cluster; the SDK verifies the actual exporter backend and
+source authority before disabling source connections. Existing connections are
+terminated, prepared transactions cause rejection, and the snapshot starts only
+after this fence. The source remains offline on success or failure. This is not
+evidence that physical workers or external effects stopped.
+
+Registration uses the custodian's protected operator configuration, not a runtime
+RPC or backup signing key. Provision a separate mode0700 baselineDirectory with
+an explicit positive baselineBytes budget. Copy the captured mode0600 file there
+as `<fileSha256>.baseline.jsonl`; register its exact fileSha256, fileBytes and
+manifest in the authority's baseline field and increase registryRevision. The
+first registration must match the retained head exactly. Existing registered
+baselines cannot be removed or replaced in the same epoch. Quiescence and
+protected registration belong to the operator; head mismatches fail closed.
+
+`restore_baseline.fetch_current_baseline` obtains a fresh challenged checkpoint,
+requires an active reader with all eight scopes, fetches authenticated bounded
+ranges and validates the entire control artifact before publishing a private
+local copy. Private configuration/work bodies are excluded. Partial downloads
+are not accepted. The original database and capture file are not needed after
+independent registration.
+
+Baseline capture and post-loss retrieval are implemented. Qualified source epoch
+activation, complete mutation coverage, baseline-plus-suffix replay, a current
+state root and live reconciliation still gate fresh restored work.
+
+
+The operator SDK `restore_replay.read_recovery_snapshot(profile, directory)`
+joins this registered baseline to a later freshly challenged journal checkpoint.
+It accepts optional previously accepted head sequence/hash and checkpoint-revision
+floors. The verified history must contain both the baseline's exact cut and the
+checkpoint used to fetch its bytes; a later checkpoint cannot replace either
+with a shorter prefix, fork, different stream/epoch or different baseline.
+
+The returned `RecoverySnapshot` retains the full verified journal, its suffix
+after the baseline, intents pending at the baseline and intents still pending at
+the later head. Keeping both pending sets matters: a real source transaction may
+commit before baseline capture but publish its independent terminal afterward.
+An unrelated unresolved intent must remain unknown. A suffix alone cannot
+recover that context. Acquisition uses bounded SDK reads and holds no database
+transaction. These are authenticated replay inputs; quarantine state projection,
+complete owning capture and current live reconciliation are still required
+before any restored operation can run.
+
+
+`restore_projection.apply_restore_snapshot(settings, journal_profile=profile,
+directory=staging)` materializes these inputs into separate passive projection
+tables in an existing marker-bound quarantine target. The authenticated archive
+rows remain unchanged. Local credential invalidation is durable before custody
+acquisition; accepted-prefix checks serialize publication. Baseline records,
+projection root and provenance publish in one target transaction. A failure
+preserves the previous projection. The root uses a projection-specific hash
+domain and is not the custodian's missing latest-state root.
+
+The current projector replays coordinator fencing, irreversible identity
+denials, retained-content obligations, revision-scoped original retention floors
+and observed local removal proofs. An exact coordinator generation/holder already present at the baseline
+means its source SQL preceded capture and only its independent terminal followed;
+that delta is not applied twice. Identity revocations form an additive union of
+exact `(issuer, kind, reference)` keys. An existing baseline row keeps its original
+known `recorded_at`, including when the matching terminal follows the baseline.
+A denial known only from the current capsule uses `recorded_at: null`: that
+capsule carries no original SQL timestamp, and a local observation clock must
+not be substituted. Exact retries cannot erase, duplicate or refresh a denial. A conflicting
+generation rejects projection. Saved coordinator leases and worker sessions are
+revoked locally using the same sanitizer as effective archive inspection; job
+state, reservations and uncertain outcomes are not released. Other terminal
+types remain retained in the verified journal and are counted as
+`deferredTransitions`. `projectionComplete` remains false and all eight evidence
+scopes remain missing, including when that count is zero.
+
+`restore_projection_status(settings)` and
+`inspect_restore_projection(settings, family, limit=25, cursor=None)` need only
+the separate target reader credentials. They require no archive/decryption key,
+source connection or custody access. Pages carry `projectionRoot`; cursors bind
+to that root and a different root is rejected. Each page joins its records and
+root in one PostgreSQL statement snapshot. `matchesAcceptedJournalHead` compares
+the projection to locally accepted evidence; it does not establish complete
+source capture or current live authority. Remaining terminal projection, qualified
+capture epochs/coverage and live reconciliation are required before safe work
+can leave quarantine.
+
+
+Materialized projection output is independently limited to100,000 records,
+128MiB of canonical frames and1MiB per frame. Adding journal-derived identities
+cannot exceed these limits by relying only on the separate baseline/input caps;
+an excess aborts the replacement and leaves prior rows/root intact. A real later
+denial can change the projection root. If publication fails at SQL COMMIT, status
+retains the old projection and reports `matchesAcceptedJournalHead: false` once
+newer evidence is accepted. Successful retry publishes the new root; an old valid
+cursor is then rejected. This local head match still grants no source coverage
+or execution authority.
+
+
+Retention replay preserves `collected_at`, metadata digests and frozen ancestry;
+`retained_contents.delete_by` may only become earlier. A post-baseline original
+floor is applied only when its coverage includes the matching committed original
+collection revision. Later policy increases cannot renew that ceiling. Every
+known ancestor's local ceiling also constrains descendants. Unknown collection
+revisions and unsupported post-baseline ledgers remain deferred; conflicting metadata
+or missing required ancestry rejects publication and preserves the previous view.
+Preparation validates the bounded baseline/history before target SQL locks and
+has its own300-second guard.
+
+A `retention_removals` addition requires an independently committed observation
+whose content, obligation-binding hash and deadline agree with a committed
+obligation. Missing restored bytes and expiry alone create no completion row.
+These rows describe observed source-local removal, not remote erasure or freed
+target capacity. `storage_usage` remains conservatively held pending current
+accounting reconciliation. The real fixture verifies shorter bounds before any
+completion proof, observed proof after source cleanup, no renewal on policy
+increase, and no partial proof or quota change escaping a failed replacement.
+
+Confirmed inline original and derived creations can add `origin_contents` and
+`retained_contents` controls when their first intent follows the registered
+baseline cut. A terminal after the cut with an older intent is insufficient to
+recreate a missing row: its SQL might already have preceded the baseline.
+Reconstruction checks the baseline owner, rejects duplicate/colliding first
+creations, preserves the first effective deadline and applies known restrictive
+history and flat ancestry. Initial revision and consent describe historical
+creation only; later consent changes and latest storage accounting still require
+capture and reconciliation. Neither payloads nor fresh authority are restored.
+Unterminated plans remain pending and create no control rows. A derived item's
+own eligible original-family floor remains deferred.
+
+Confirmed first file plans also reconstruct origin and retention controls.
+Post-baseline completions add historical artifact availability, size, content
+digest, binding and the full byte reservation. Local storage locators and staging
+or current artifact SQL deadlines omitted from signed evidence are `null` under
+the frozen nullable control DTO; they are never regenerated. Known baseline file
+controls keep their original fields, including an already committed source whose
+terminal arrives after the baseline. Missing file bytes stay unavailable, and
+pending completions supply no confirmed row or inferred rollback. Latest storage,
+stream and artifact lifecycle accounting still require complete reconciliation.
+
+Captured inline derivation can use a completed local original file as a parent.
+It checks authenticated metadata and current lifetime through the existing
+description boundary; it never treats a file as inline bytes. Source, custody
+and restore bind the original owner/classification, producer and exact first
+parent facts. An earlier committed file completion is required. The current
+original-inline floor contract does not certify a file family's own floor;
+such floors remain deferred while descendants inherit known ancestor bounds.
+
+Network membership replay joins confirmed changes to an exact baseline control
+record. It verifies owner/principal/network identity, redundant row fields,
+canonical record hashes and a contiguous revision/state/clock chain. A baseline
+already containing the observed SQL after-state anchors that transition without
+applying it twice; later confirmed transitions advance the passive record. The
+source contract's control-record byte length is preserved/recomputed without
+refunding aggregate storage usage. Missing enrollment rows leave their changes
+deferred. A pending terminal never supplies its proposed outcome. Restored
+`approved` is historical state and grants no current membership or dispatch
+permission. Command/event reconstruction, local conflict/blocked floors, complete
+capture coverage and fresh live verification remain required.
+
+New root allocation issuance retains a recoverable plan variant containing its
+exact closed `AllocationBinding` and only the frozen catalogue's named numeric
+inherited limits. Contract names/versions obey the control identity byte/NUL
+bounds; descriptive limits metadata and configuration bodies are excluded. These
+facts are independently pinned with the first intent and rechecked under the
+owning SQL CAS. For this variant, the source stores `issuedAt` as the goal's
+logical `updatedAt` value; this is the chosen transition clock, not a PostgreSQL
+commit-time observation. Original expiry, one-unit charge and held reservation
+semantics are unchanged.
+
+Legacy plan/capsule types keep their canonical signed shape. Exact retry returns
+the retained first variant rather than upgrading or replacing historical facts.
+An old record does not retrospectively gain omitted reconstruction metadata.
+Upgrade custody/readers before enabling new producers: an older parser rejects
+the new variant before the source may mutate allocation/accounting SQL. The
+variant supplies replay inputs; allocation projection, complete source coverage
+and live reconciliation are still required before restored work can resume.
+
+Allocation projection joins complete retained recoverable first-issuance facts to
+confirmed claim/closure/observation/task-settlement deltas and a matching baseline
+revision. First bindings, issue/expiry clocks and charged units remain fixed.
+Goal usage advances through exact counter/revision CAS steps and never refunds a
+spent unit. An observed expiry closure or authenticated negative provider
+observation may close its reservation; absence, elapsed time alone and unknown
+stopping/effects cannot. New recoverable claims retain the frozen catalogue's
+named numeric controls in their independently signed first plan. Source SQL
+repeats those facts alongside its full-profile hash and revision CAS; projection
+uses the confirmed numeric values. Descriptive profile metadata remains excluded.
+Legacy claims whose full inherited-limit hash is unchanged can reuse the first
+numeric controls. Legacy changed-limit claims, missing creation facts and
+unjoinable goal histories remain incomplete. Such input rejects the entire
+replacement before target SQL
+with `restore_allocation_replay_incomplete`, preserving any earlier known usage,
+held records and root. Accepted evidence can still advance independently;
+`matchesAcceptedJournalHead: false` exposes the older view.
+
+Projected counters describe confirmed history. They are not an admission permit
+or a complete remaining balance when intents or other accounting are missing.
+`inspect_restore_uncertainty(settings, limit=25, cursor=None)` reads retained
+pending-intent tombstones using only target reader credentials. It returns the
+proposed IDs/deltas inside their original signed intent with `sourceOutcome:
+unknown`; neither commit nor rollback is inferred. A single PostgreSQL statement
+binds each page to the accepted head, anti-joins known terminal transactions and
+limits response size. Cursors bind to that accepted head and reject a later
+prefix. Pending evidence survives failed projection replacement and remains
+inspectable without custody, source, writer or archive-decryption credentials.
+Full capture coverage and live reconciliation remain required before work resumes.
+
+Broker action replay preserves confirmed claims and atomic approval consumption.
+It joins immutable IDs/digests and full retained receipt-parent links to the
+baseline. SQL already present at the baseline with a delayed terminal applies
+once. Later first intents can add omitted action controls; an older intent with
+a late terminal cannot resurrect a row absent from the baseline. Claimed time is
+kept when known and remains `null` when omitted from signed evidence. The earlier
+action-creation clock never substitutes for dispatch time.
+
+Granted baseline approvals validate the signed before and reconstructed after
+hashes; already consumed baseline approvals validate the signed after hash.
+When proposal/grant history is absent, a confirmed consumption
+still produces spent control state. Known binding/creation metadata is preserved;
+unknown binding, grantor and original creation/expiry fields stay `null`. The
+capsule's effective approval ceiling is not a reconstructed original grant
+expiry. No grant is renewed or made reusable. Contradictions or unjoinable
+required history reject replacement before target SQL and preserve the earlier
+view; accepted evidence remains durable separately.
+
+Observed receipts reconstruct their exact safe source metadata and verify its
+digest. Parent claim hash, producer/key and commit-before-observation ordering
+must match. HTTP success retains `effectState: unknown` and uncertain action
+state; it does not prove an external effect. Original claim and result digests
+survive without action bodies or response values. Pending intents stay unknown,
+and source loss or recovery never resends an operation. Complete action/approval
+capture, authoritative effect reconciliation and current live authority checks
+remain required before restored work can resume.
+
+Confirmed checkpoint creations also reconstruct historical validated metadata:
+the exact safe checkpoint record and its task/job/input/ledger/validator/source
+bindings. No saved state bytes are restored. Known baseline consumption and
+stricter or unknown deadlines remain unchanged. An omitted row requires a first
+intent after the baseline cut; older missing controls cannot be resurrected by a
+late terminal. SQL already present in the baseline is never charged twice.
+
+Each genuinely new checkpoint keeps its control and saved-state byte charge.
+The storage hold also preserves the maximum source aggregate observed for new
+checkpoints, without refunding lost payloads. This conservative hold does not
+establish a complete latest ledger or available capacity. Checkpoint validation
+does not prove worker stopping, release running reservations, or permit
+continuation. Unsupported worker transitions remain deferred and restored work
+remains disabled.
+
+New first-launch journal plans also retain the frozen safe task before-state.
+Their terminals bind the corresponding safe task/job/session records and actual
+capacity revision transfer. Private inputs/validation records/configuration
+bodies and the session token/verifier are excluded. Strict custody and readers
+must be upgraded before producers emit these fields. Existing first plans and
+signed historical bytes remain unchanged on retry; missing legacy facts are
+never fabricated. Deferred delivery-envelope hashes remain distinct from worker
+input-value hashes.
+
+Passive replay can join these confirmed launches to exact baseline task,
+request-reservation and capacity state. It keeps running/return reservations and
+the original job identity, while revoking every restored session. Incompatible
+or missing before-state refuses replacement and preserves the previous view.
+Worker and checkpoint storage holds compose unique new charges before applying
+aggregate floors. These controls are historical evidence, not permission to
+execute or proof of remaining capacity. Later worker transitions, complete
+capture/ledgers and current live reconciliation remain required.

@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_recovery_action_outcome_postgres.py::test_observed_action_receipt_has_independent_custody_before_acknowledgement PASSED [ 25%]
+tests/integration/test_recovery_action_outcome_postgres.py::test_observed_receipt_retry_preserves_effect_and_clock_after_real_fault[outcome-custody-outage-outage] PASSED [ 50%]
+tests/integration/test_recovery_action_outcome_postgres.py::test_observed_receipt_retry_preserves_effect_and_clock_after_real_fault[outcome-lost-marker-lost-marker] PASSED [ 75%]
+tests/integration/test_recovery_action_outcome_postgres.py::test_legacy_receipt_cannot_commit_after_concurrent_source_enrollment[outcome-enrollment-race] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-recovery_action_outcome_postgres.xml -
+======================== 4 passed in 511.12s (0:08:31) =========================

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="79.938" timestamp="2026-11-13T11:32:42.133168+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accounting_postgres" name="test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance" time="78.435"><failure message="AssertionError: missing unique independently committed accounting issuance&#10;assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_accounting_postgres.py:167: in test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance
+    assert len(commits) == 1, "missing unique independently committed accounting issuance"
+E   AssertionError: missing unique independently committed accounting issuance
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

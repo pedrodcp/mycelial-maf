@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_restore_membership_postgres.py::test_membership_replay_preserves_revisions_and_uncertain_later_removal FAILED [ 50%]
+
+=================================== FAILURES ===================================
+____ test_membership_replay_preserves_revisions_and_uncertain_later_removal ____
+tests/integration/test_restore_membership_postgres.py:300: in test_membership_replay_preserves_revisions_and_uncertain_later_removal
+    persisted = client.inspect_snapshot()
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/restore_overlay_fixture.py:125: in inspect_snapshot
+    return self._call("snapshot-inspect")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/restore_overlay_fixture.py:170: in _call
+    raise RuntimeError("restore_overlay_fixture_call_failed")
+E   RuntimeError: restore_overlay_fixture_call_failed
+----------- generated xml file: /tmp/31-membership-replay-green.xml ------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_membership_postgres.py::test_membership_replay_preserves_revisions_and_uncertain_later_removal - RuntimeError: restore_overlay_fixture_call_failed
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 47.90s ==============================

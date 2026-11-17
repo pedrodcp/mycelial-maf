@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_worker_launch_postgres.py::test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0] ERROR [100%]
+
+==================================== ERRORS ====================================
+_ ERROR at setup of test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0] _
+tests/integration/test_work_postgres.py:696: in work_environment
+    candidate_limit: int = configuration["candidates"] if isinstance(configuration, dict) else 3
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'candidates'
+-------------- generated xml file: /tmp/31-worker-launch-red.xml ---------------
+=========================== short test summary info ============================
+ERROR tests/integration/test_recovery_worker_launch_postgres.py::test_first_worker_launch_retains_job_session_and_capacity_before_execution[work_environment0] - KeyError: 'candidates'
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 error in 70.95s (0:01:10) ==========================

@@ -1,0 +1,20 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure[True-True] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_committed_source_replays_exact_terminal_after_custody_failure[True-True] _
+tests/integration/test_recovery_capture_postgres.py:267: in test_committed_source_replays_exact_terminal_after_custody_failure
+    assert previous["acquired"] is True and previous["generation"] == 2
+           ^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'acquired'
+-- generated xml file: /tmp/31-closeout-serial-recovery_capture_postgres.xml ---
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure[True-True] - KeyError: 'acquired'
+============================== 1 failed in 22.11s ==============================

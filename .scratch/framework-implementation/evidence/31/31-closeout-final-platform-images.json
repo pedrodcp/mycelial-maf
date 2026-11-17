@@ -1,0 +1,11 @@
+{
+  "machine": "aarch64",
+  "imageArchitecture": "arm64",
+  "kernel": "6.8.0-149-generic",
+  "python": "Python 3.14.7",
+  "fixtureImageSelection": "Committed docs/toolchain/images.lock.json via tools.identity_fixture.pinned_image",
+  "fixtureImages": {
+    "postgres:17.11-bookworm": "docker.io/library/postgres:17.11-bookworm@sha256:9da3effe923ca751b92343f54bb9a90674895c52975e0bd10efd568d6be49b21",
+    "quay.io/keycloak/keycloak:26.8.1": "quay.io/keycloak/keycloak:26.8.1@sha256:e1c1331f4a3e826016bdee2193335ed21685f0fd075c70bcb4d8fa7eeba9e1b4"
+  }
+}

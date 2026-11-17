@@ -1,0 +1,9 @@
+{
+  "argv": [
+    ".venv/bin/python",
+    "docs/contracts/v1/verify_spec.py"
+  ],
+  "seconds": 3.901,
+  "exitCode": 0,
+  "scope": "Final closeout ticket/design/inventory/map, evidence index, strict JSON, local links and documented contracts."
+}

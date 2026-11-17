@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_restore_membership_postgres.py::test_membership_replay_preserves_revisions_and_uncertain_later_removal FAILED [100%]
+
+=================================== FAILURES ===================================
+____ test_membership_replay_preserves_revisions_and_uncertain_later_removal ____
+tests/integration/test_restore_membership_postgres.py:170: in test_membership_replay_preserves_revisions_and_uncertain_later_removal
+    archive = create_snapshot_archive(
+tools/restore_snapshot_fixture.py:111: in create_snapshot_archive
+    created = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:179: in create_backup
+    raise ServiceFault("backup_network_identity_mismatch")
+E   mycelial.services.settings.ServiceFault: backup_network_identity_mismatch
+------- generated xml file: /tmp/31-membership-replay-corrected-red.xml --------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_membership_postgres.py::test_membership_replay_preserves_revisions_and_uncertain_later_removal - mycelial.services.settings.ServiceFault: backup_network_identity_mismatch
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 16.83s ==============================

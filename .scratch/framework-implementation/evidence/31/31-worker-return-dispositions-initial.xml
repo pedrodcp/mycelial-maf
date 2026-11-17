@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="235.423" timestamp="2026-11-16T17:24:32.103814+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_return_postgres" name="test_returned_worker_retains_pending_capacity_and_cannot_replay[return_pending-work_environment0]" time="144.340" /><testcase classname="tests.integration.test_recovery_worker_return_postgres" name="test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0]" time="89.190"><failure message="mycelial.services.settings.ServiceFault: invalid_request">tests/integration/test_recovery_worker_return_postgres.py:78: in test_returned_worker_retains_pending_capacity_and_cannot_replay
+    settings, task_id = prepared_session_driver(
+tests/integration/test_recovery_worker_session_postgres.py:65: in prepared_session_driver
+    message, permission = request_with_disclosure(
+tests/integration/test_work_postgres.py:863: in request_with_disclosure
+    unit = e.units.allocate(allocation_binding(message))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:70: in allocate
+    return self._request(binding, None)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/allocation_client.py:49: in _request
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase></testsuite></testsuites>

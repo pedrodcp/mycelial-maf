@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="131.173" timestamp="2026-11-16T16:15:36.768601+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_stop_postgres" name="test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0]" time="129.830"><failure message="Failed: DID NOT RAISE ServiceFault">tests/integration/test_recovery_worker_stop_postgres.py:179: in test_pending_stop_publication_blocks_completion_and_capacity_reuse
+    with pytest.raises(ServiceFault) as command_pending:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault</failure></testcase></testsuite></testsuites>

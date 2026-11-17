@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="59.426" timestamp="2026-11-16T10:43:31.551327+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accounting_receipts_postgres" name="test_unsigned_issuance_marker_cannot_authorize_provider_claim" time="58.437"><failure message="mycelial.services.settings.ServiceFault: invalid_request">tests/integration/test_recovery_accounting_receipts_postgres.py:75: in test_unsigned_issuance_marker_cannot_authorize_provider_claim
+    goal = goals.submit(
+.venv/lib/python3.14/site-packages/mycelial/services/goals.py:241: in submit
+    validate_record("GoalSubmission", body)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase></testsuite></testsuites>

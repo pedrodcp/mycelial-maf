@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="14.714" timestamp="2026-11-17T09:11:05.887776+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_baseline_postgres" name="test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections" time="14.209"><failure message="AssertionError: assert 'baseline_reader_not_installed' == 'journal_forbidden'&#10;  &#10;  - journal_forbidden&#10;  + baseline_reader_not_installed">tests/integration/test_recovery_baseline_postgres.py:129: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    assert fetch_baseline_as(journal, "producer").get("error") == "journal_forbidden"
+E   AssertionError: assert 'baseline_reader_not_installed' == 'journal_forbidden'
+E
+E     - journal_forbidden
+E     + baseline_reader_not_installed</failure></testcase></testsuite></testsuites>

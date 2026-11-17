@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 10 items
+
+tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[online] PASSED [ 10%]
+tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[custody-outage] PASSED [ 20%]
+tests/integration/test_recovery_journal_custody.py::test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart PASSED [ 30%]
+tests/integration/test_recovery_journal_custody.py::test_full_custodian_preserves_reserved_terminal_capacity_across_restart PASSED [ 40%]
+tests/integration/test_recovery_journal_custody.py::test_current_anchor_rejects_valid_older_signed_segments_after_operator_rollback PASSED [ 50%]
+tests/integration/test_recovery_journal_custody.py::test_live_registry_revokes_exact_producer_without_losing_pending_obligations PASSED [ 60%]
+tests/integration/test_recovery_journal_records.py::test_reader_resumes_bounded_signed_record_pages_after_custodian_restart PASSED [ 70%]
+tests/integration/test_recovery_capture_postgres.py::test_coordinator_acquire_requires_independent_intent_and_terminal_custody PASSED [ 80%]
+tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure PASSED [ 90%]
+tests/integration/test_recovery_revocation_postgres.py::test_operator_revocation_requires_scoped_independent_custody_and_keeps_exact_retry PASSED [100%]
+
+-------- generated xml file: /tmp/31-deletion-recovery-regressions.xml ---------
+======================== 10 passed in 398.23s (0:06:38) ========================

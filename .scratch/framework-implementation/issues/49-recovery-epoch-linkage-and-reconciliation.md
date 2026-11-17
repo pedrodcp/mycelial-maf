@@ -1,0 +1,40 @@
+# 49: Link capture epochs and reconcile restored state
+
+Type: task
+Status: ready-for-agent
+Blocked by: 31, 41, 42, 43, 44, 45, 46, 47, 48
+Milestone: M5
+Execution: Not started.
+Updated: 2026-11-17
+
+**What to build:** Integrate the completed scope producers with trusted fenced
+baseline/epoch linkage, complete latest-state replay and authenticated live
+reconciliation. Preserve the existing ticket31 baseline capture/retrieval and
+passive projection; do not enable fresh restored work.
+
+## Finite exit criteria
+
+- [ ] Freeze a protocol/state-machine and transition matrix for qualified epoch activation, independently registered fenced baseline, definite-abort evidence and linked rollover. Bind authority, stream, epoch, capture/build/schema versions and independently monotonic floors. Resolve material protocol choices before dependent implementation.
+- [ ] Integrate all eight completed matrices from41–48. Attest coverage only when their exact source versions, baseline and required contiguous history agree; missing enrollment, omitted path or unresolved completeness gap stays quarantined.
+- [ ] Implement and qualify activation, source restart, abort/uncertain-commit and rollover paths; no backup key or source-local outbox can substitute for independent current custody or authorize epoch reset.
+- [ ] Complete typed latest-state replay for the fixed eight-scope transition matrix, including delayed terminals already in the baseline, pending-at-cut intents, legacy missing facts, private payload loss and original restrictive bounds. Preserve atomic replacement, accepted-head anti-rollback, usage, spent identities, holds and tombstones.
+- [ ] Authenticate bounded live identity/membership, original-owner/configuration-copy permission, supervisor, allocation, child and external-effect queries through separate protected reconciliation authority. Retain exact identities, source pins, freshness and uncertainty; unavailable/contradictory outcomes do not establish non-execution or free capacity.
+- [ ] Through public/operator/installed compatibility seams, verify real baseline/source-volume loss, custody outage/restart, missing/corrupt/old/wrong-authority/epoch evidence, concurrent source/replay activity and failed target publication. Measure control RPO/read-only RTO separately from live reconciliation duration.
+- [ ] Publish exact commands/configuration/results/durations/skips and Standards/Spec review. Leave service dispatch/egress disabled and no restored fresh operation enabled; ticket50 alone changes that boundary.
+
+## Verification scope
+
+This integrates the deferred completeness/latest-state/live-reconciliation
+slices of A55, A77 and A82. It does not independently pass those acceptance IDs
+or any later qualification gate. The existing basic fenced baseline in31 is
+retained; qualified epoch linkage and integrated reconciliation are the new exit.
+
+## Design basis
+
+- [Ticket31](31-quarantined-control-restore.md), [design](../31-design.md), [inventory](../31-source-coverage.md).
+- Scope tickets [41](41-recovery-deletion-capture.md), [42](42-recovery-revocation-capture.md), [43](43-recovery-fencing-capture.md), [44](44-recovery-accounting-capture.md), [45](45-recovery-action-capture.md), [46](46-recovery-child-capture.md), [47](47-recovery-session-capture.md), [48](48-recovery-delivery-capture.md).
+- [Approved specification](../../framework/spec.md), [operations](../../framework/implementation-and-operations.md), [traceability](../../framework/traceability.json), [ADR0002](../../../docs/adr/0002-independent-recovery-evidence.md).
+
+## Comments
+
+- 2026-11-17: User-authorized split from31; breakdown shown before file creation. Deliberately follows producer tickets to avoid cyclic epoch/coverage prerequisites. No implementation started.

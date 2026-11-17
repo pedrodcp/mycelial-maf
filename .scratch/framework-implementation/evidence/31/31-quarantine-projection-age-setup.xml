@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="6.351" timestamp="2026-11-17T09:55:36.711853+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_baseline_postgres" name="test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections" time="5.067"><failure message="KeyError: 'MYCELIAL_AGE_BINARY'">tests/integration/test_recovery_baseline_postgres.py:60: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    archive = create_snapshot_archive(settings, exporter, tmp_path / "archive")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/restore_snapshot_fixture.py:41: in create_snapshot_archive
+    age = Path(os.environ["MYCELIAL_AGE_BINARY"])
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen os&gt;:709: in __getitem__
+    ???
+E   KeyError: 'MYCELIAL_AGE_BINARY'</failure></testcase></testsuite></testsuites>

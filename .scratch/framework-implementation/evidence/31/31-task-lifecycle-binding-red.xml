@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="1" skipped="0" tests="3" time="298.159" timestamp="2026-11-16T12:10:53.976411+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accepted_reconciliation_postgres" name="test_live_acceptance_is_independently_retained_without_releasing_held_work[work_environment0]" time="138.959"><failure message="AssertionError: assert {'error': 'in...'status': 400} == {'interrupted...20a074af72e1'}&#10;  &#10;  Left contains 2 more items:&#10;  {'error': 'invalid_request', 'status': 400}&#10;  Right contains 2 more items:&#10;  {'allocationId': '619d4d1c-484d-46f4-a164-20a074af72e1',&#10;   'interruptedAfterTerminal': True}&#10;  ...&#10;  &#10;  ...Full output truncated, use '-vv' to show">tests/integration/test_recovery_accepted_reconciliation_postgres.py:350: in test_live_acceptance_is_independently_retained_without_releasing_held_work
+    assert interrupted_settlement == {
+E   AssertionError: assert {'error': 'in...'status': 400} == {'interrupted...20a074af72e1'}
+E
+E     Left contains 2 more items:
+E     {'error': 'invalid_request', 'status': 400}
+E     Right contains 2 more items:
+E     {'allocationId': '619d4d1c-484d-46f4-a164-20a074af72e1',
+E      'interruptedAfterTerminal': True}
+E     ...
+E
+E     ...Full output truncated, use '-vv' to show</failure></testcase><testcase classname="tests.integration.test_workers_postgres" name="test_worker_action_uses_durable_broker_with_current_session[60]" time="131.792" /><testcase classname="tests.integration.test_workers_postgres" name="test_worker_action_uses_durable_broker_with_current_session[work_environment1]" time="25.719"><error message="failed on setup with &quot;KeyError: 'candidates'&quot;">tests/integration/test_work_postgres.py:670: in work_environment
+    candidate_limit: int = configuration["candidates"] if isinstance(configuration, dict) else 3
+                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'candidates'</error></testcase></testsuite></testsuites>

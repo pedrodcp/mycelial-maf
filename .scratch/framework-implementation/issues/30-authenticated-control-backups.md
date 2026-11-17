@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 29
 Milestone: M5
-Execution: Implemented, independently reviewed and locally component-validated; PR #31 ready for integration.
+Execution: Integrated via PR #31 at 21f93ad; local component evidence complete.
 Updated: 2026-11-12
 
 **What to build:** An operator creates a bounded, encrypted and authenticated control-only backup whose contents and permitted lifetime are independently verifiable.
@@ -74,3 +74,5 @@ reference-host RPO/RTO, supported topology, isolation, workloads, soak and relea
 qualification remain later gates. No hosted Actions dispatched.
 
 - 2026-11-12: Published [PR #31](https://github.com/pedrodcp/mycelial-maf/pull/31) against `develop`; code candidate `4a59687`, complete evidence and fresh reviews committed. Native/Linux quality each 238 passed / 491 skips; broad 60-case and final affected 11-case cohorts pass. No hosted Actions checks; mergeability is clean.
+
+- 2026-11-12: [PR #31](https://github.com/pedrodcp/mycelial-maf/pull/31) squash-merged into develop at `21f93ad90fbda2338789fb32d32cdfe66b83e728`. The merged tree exactly matches the validated feature tree; the short-lived branch was removed. Ticket 31 proceeds from that integration.

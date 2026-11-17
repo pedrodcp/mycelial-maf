@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_recovery_capture_postgres.py::test_coordinator_acquire_requires_independent_intent_and_terminal_custody PASSED [ 33%]
+tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure PASSED [ 66%]
+tests/integration/test_recovery_capture_postgres.py::test_first_fence_intent_prevents_profile_omission_before_sql PASSED [100%]
+
+----- generated xml file: /tmp/31-fencing-enrollment-regressions-green.xml -----
+============================== 3 passed in 30.14s ==============================

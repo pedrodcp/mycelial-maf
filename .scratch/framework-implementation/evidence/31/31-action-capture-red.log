@@ -1,0 +1,21 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_action_postgres.py::test_action_claim_is_independently_durable_before_destination_effect FAILED [100%]
+
+=================================== FAILURES ===================================
+_____ test_action_claim_is_independently_durable_before_destination_effect _____
+tests/integration/test_recovery_action_postgres.py:139: in test_action_claim_is_independently_durable_before_destination_effect
+    assert len(claims) == 1, "HTTPS effect had no independently durable action claim"
+E   AssertionError: HTTPS effect had no independently durable action claim
+E   assert 0 == 1
+E    +  where 0 = len([])
+-------------- generated xml file: /tmp/31-action-capture-red.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_action_postgres.py::test_action_claim_is_independently_durable_before_destination_effect
+========================= 1 failed in 74.72s (0:01:14) =========================

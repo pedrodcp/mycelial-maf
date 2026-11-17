@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections _
+tests/integration/test_recovery_baseline_postgres.py:126: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    assert rejected.get("error") == "journal_unavailable"
+E   AssertionError: assert None == 'journal_unavailable'
+E    +  where None = <built-in method get of dict object at 0xf19c4be30e40>('error')
+E    +    where <built-in method get of dict object at 0xf19c4be30e40> = {'version': 1, 'authorityRef': {'kind': 'agent', 'id': '7ecd8ecf-108a-44a5-94df-42dc11dbd031'}, 'streamId': '8cb10371-d22f-49bc-a15d-ca3fe7be03a6', 'epoch': 1, 'keyId': 'journal-checkpoint-1', 'checkpointRevision': 4, 'headSequence': 1, 'headHash': '348a5986e85846d9ed959fa77cfa7f3d68c002842a270cf1f7b763839abc68d9', 'completeThrough': 1, 'coverageScopes': [], 'baselineHash': '9ecc9a8f361522353a3e27a1ed437edece0331069c2f542178c5c2b088027e84', 'stateRoot': None, 'unresolvedCount': 0, 'previousCheckpointHash': '3ab18308ace55a833a4675a118202e569bf761a6366f7dae30c4d83654b6ab5e', 'challenge': '6f1fc5822a72ce22031227d92b7a9844d2a43fc72bafe6251f50cc5ac696f5c5', 'issuedAt': '2026-11-17T09:02:33.608672+00:00', 'signature': 'mFCEnuQdDtihHhCyE/rx8VEtD1MN9aiYc1Y9OxymTNd1/rV6o6G2yigesNdHhoTjrm60hus7btj0Pw1g7sRxBA=='}.get
+-------------- generated xml file: /tmp/31-baseline-cache-red.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections - AssertionError: assert None == 'journal_unavailable'
+ +  where None = <built-in method get of dict object at 0xf19c4be30e40>('error')
+ +    where <built-in method get of dict object at 0xf19c4be30e40> = {'version': 1, 'authorityRef': {'kind': 'agent', 'id': '7ecd8ecf-108a-44a5-94df-42dc11dbd031'}, 'streamId': '8cb10371-d22f-49bc-a15d-ca3fe7be03a6', 'epoch': 1, 'keyId': 'journal-checkpoint-1', 'checkpointRevision': 4, 'headSequence': 1, 'headHash': '348a5986e85846d9ed959fa77cfa7f3d68c002842a270cf1f7b763839abc68d9', 'completeThrough': 1, 'coverageScopes': [], 'baselineHash': '9ecc9a8f361522353a3e27a1ed437edece0331069c2f542178c5c2b088027e84', 'stateRoot': None, 'unresolvedCount': 0, 'previousCheckpointHash': '3ab18308ace55a833a4675a118202e569bf761a6366f7dae30c4d83654b6ab5e', 'challenge': '6f1fc5822a72ce22031227d92b7a9844d2a43fc72bafe6251f50cc5ac696f5c5', 'issuedAt': '2026-11-17T09:02:33.608672+00:00', 'signature': 'mFCEnuQdDtihHhCyE/rx8VEtD1MN9aiYc1Y9OxymTNd1/rV6o6G2yigesNdHhoTjrm60hus7btj0Pw1g7sRxBA=='}.get
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 13.41s ==============================

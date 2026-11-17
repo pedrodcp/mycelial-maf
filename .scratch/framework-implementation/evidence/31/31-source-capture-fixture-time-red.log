@@ -1,0 +1,107 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_capture_postgres.py::test_coordinator_acquire_requires_independent_intent_and_terminal_custody SQL_DIAGNOSTIC {'state': None, 'table': None, 'column': None, 'constraint': None, 'message': None}
+FAILED
+QUALIFICATION FAILURE: tests/integration/test_recovery_capture_postgres.py::test_coordinator_acquire_requires_independent_intent_and_terminal_custody
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1284: in fetchone
+    row = dbapi_cursor.fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:250: in fetchone
+    record = self._tx.load_row(self._pos, self._make_row)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+psycopg_binary/_psycopg/transform.pyx:515: in psycopg_binary._psycopg.Transformer.load_row
+    ???
+psycopg_binary/types/datetime.pyx:796: in psycopg_binary._psycopg.TimestamptzLoader.cload
+    ???
+E   psycopg.DataError: timestamp too small (before year 1): '-infinity'
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_recovery_capture_postgres.py:48: in test_coordinator_acquire_requires_independent_intent_and_terminal_custody
+    .one()
+     ^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/result.py:1726: in one
+    return self._only_one_row(
+lib/sqlalchemy/engine/_result_cy.py:536: in sqlalchemy.engine._result_cy.BaseResultInternal._only_one_row
+    ???
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/result.py:1280: in _fetchone_impl
+    return self._real_result._fetchone_impl(hard_close=hard_close)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:2374: in _fetchone_impl
+    return self.cursor_strategy.fetchone(self, self.cursor, hard_close)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1289: in fetchone
+    self.handle_exception(result, dbapi_cursor, e)
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1263: in handle_exception
+    result.connection._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1284: in fetchone
+    row = dbapi_cursor.fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:250: in fetchone
+    record = self._tx.load_row(self._pos, self._make_row)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+psycopg_binary/_psycopg/transform.pyx:515: in psycopg_binary._psycopg.Transformer.load_row
+    ???
+psycopg_binary/types/datetime.pyx:796: in psycopg_binary._psycopg.TimestamptzLoader.cload
+    ???
+E   sqlalchemy.exc.DataError: (psycopg.DataError) timestamp too small (before year 1): '-infinity'
+E   (Background on this error at: https://sqlalche.me/e/21/9h9h)
+
+
+=================================== FAILURES ===================================
+__ test_coordinator_acquire_requires_independent_intent_and_terminal_custody ___
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1284: in fetchone
+    row = dbapi_cursor.fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:250: in fetchone
+    record = self._tx.load_row(self._pos, self._make_row)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+psycopg_binary/_psycopg/transform.pyx:515: in psycopg_binary._psycopg.Transformer.load_row
+    ???
+psycopg_binary/types/datetime.pyx:796: in psycopg_binary._psycopg.TimestamptzLoader.cload
+    ???
+E   psycopg.DataError: timestamp too small (before year 1): '-infinity'
+
+The above exception was the direct cause of the following exception:
+tests/integration/test_recovery_capture_postgres.py:48: in test_coordinator_acquire_requires_independent_intent_and_terminal_custody
+    .one()
+     ^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/result.py:1726: in one
+    return self._only_one_row(
+lib/sqlalchemy/engine/_result_cy.py:536: in sqlalchemy.engine._result_cy.BaseResultInternal._only_one_row
+    ???
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/result.py:1280: in _fetchone_impl
+    return self._real_result._fetchone_impl(hard_close=hard_close)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:2374: in _fetchone_impl
+    return self.cursor_strategy.fetchone(self, self.cursor, hard_close)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1289: in fetchone
+    self.handle_exception(result, dbapi_cursor, e)
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1263: in handle_exception
+    result.connection._handle_dbapi_exception(
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/base.py:2351: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv/lib/python3.14/site-packages/sqlalchemy/engine/cursor.py:1284: in fetchone
+    row = dbapi_cursor.fetchone()
+          ^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/psycopg/cursor.py:250: in fetchone
+    record = self._tx.load_row(self._pos, self._make_row)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+psycopg_binary/_psycopg/transform.pyx:515: in psycopg_binary._psycopg.Transformer.load_row
+    ???
+psycopg_binary/types/datetime.pyx:796: in psycopg_binary._psycopg.TimestamptzLoader.cload
+    ???
+E   sqlalchemy.exc.DataError: (psycopg.DataError) timestamp too small (before year 1): '-infinity'
+E   (Background on this error at: https://sqlalche.me/e/21/9h9h)
+-------------- generated xml file: /tmp/31-source-capture-red.xml --------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_capture_postgres.py::test_coordinator_acquire_requires_independent_intent_and_terminal_custody
+============================== 1 failed in 45.53s ==============================

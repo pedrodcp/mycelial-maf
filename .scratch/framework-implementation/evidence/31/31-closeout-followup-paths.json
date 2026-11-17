@@ -1,0 +1,12 @@
+{
+  "41": "issues/41-recovery-deletion-capture.md",
+  "42": "issues/42-recovery-revocation-capture.md",
+  "43": "issues/43-recovery-fencing-capture.md",
+  "44": "issues/44-recovery-accounting-capture.md",
+  "45": "issues/45-recovery-action-capture.md",
+  "46": "issues/46-recovery-child-capture.md",
+  "47": "issues/47-recovery-session-capture.md",
+  "48": "issues/48-recovery-delivery-capture.md",
+  "49": "issues/49-recovery-epoch-linkage-and-reconciliation.md",
+  "50": "issues/50-proven-safe-restore-reenablement.md"
+}

@@ -1,0 +1,18 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   24G  6.7G  78% /
+
+{"ID": "s1mfdmwlzhuq0lz6omf2lpcsw", "CreatedAt": "2026-11-17 10:06:38.841156467 +0000 UTC", "LastUsedAt": "6 hours ago", "Size": "161.2MB"}
+{"ID": "cotr0o5gt85n3q9z6cskvwbxf", "CreatedAt": "2026-11-17 10:19:54.538141544 +0000 UTC", "LastUsedAt": "6 hours ago", "Size": "161.2MB"}
+{"ID": "y9rjjmms3b5bzzxo4dyiayyv3", "CreatedAt": "2026-11-17 10:48:32.737064741 +0000 UTC", "LastUsedAt": "5 hours ago", "Size": "161.2MB"}
+{"ID": "6pjrxmm8nyv2f4xyh3iut4yf1", "CreatedAt": "2026-11-17 10:51:31.54582345 +0000 UTC", "LastUsedAt": "5 hours ago", "Size": "161.2MB"}
+{"ID": "7aonm2u3s9gontiwugwiw4dcj", "CreatedAt": "2026-11-17 10:56:58.389302663 +0000 UTC", "LastUsedAt": "5 hours ago", "Size": "161.2MB"}
+{"ID": "w3hgi6qe894qx2yvieh2knteo", "CreatedAt": "2026-11-17 11:25:54.191544312 +0000 UTC", "LastUsedAt": "5 hours ago", "Size": "161.2MB"}
+{"ID": "k377no1jumekuf6v5hjryxuxw", "CreatedAt": "2026-11-17 11:39:11.351328603 +0000 UTC", "LastUsedAt": "4 hours ago", "Size": "161.3MB"}
+{"ID": "pappk764jrp9gl8j930hz9lsx", "CreatedAt": "2026-11-17 11:55:50.159935528 +0000 UTC", "LastUsedAt": "4 hours ago", "Size": "161.3MB"}
+{"ID": "w21tnbsk2xahi84aa40g5ovfz", "CreatedAt": "2026-11-17 12:01:27.283322129 +0000 UTC", "LastUsedAt": "4 hours ago", "Size": "161.3MB"}
+{"ID": "sd49qq0sxjqo46ifh9whdyqn2", "CreatedAt": "2026-11-17 12:50:41.633803579 +0000 UTC", "LastUsedAt": "3 hours ago", "Size": "161.3MB"}
+{"ID": "ndpqxky7co2bsk08bm4urfozi", "CreatedAt": "2026-11-17 12:38:33.674520606 +0000 UTC", "LastUsedAt": "3 hours ago", "Size": "161.3MB"}
+{"ID": "sokwo5ywe8g28yy77o9eslh6b", "CreatedAt": "2026-11-17 13:07:20.154214597 +0000 UTC", "LastUsedAt": "3 hours ago", "Size": "161.4MB"}
+Image IDs unchanged; only twelve exact unused/unshared/immutable build-cache IDs pruned. No container or volume removal commands used.
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   22G  8.5G  72% /

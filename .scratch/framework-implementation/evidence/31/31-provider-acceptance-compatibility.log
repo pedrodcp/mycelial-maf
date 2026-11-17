@@ -1,0 +1,17 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_work_postgres.py::test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input PASSED [ 16%]
+tests/integration/test_work_postgres.py::test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work[False] PASSED [ 33%]
+tests/integration/test_work_postgres.py::test_input_has_separate_disclosure_and_deadline_without_resetting_accepted_work[True] PASSED [ 50%]
+tests/integration/test_work_postgres.py::test_receiving_owner_approval_reserves_pending_until_exact_single_grant PASSED [ 66%]
+tests/integration/test_work_postgres.py::test_lost_delivery_reply_and_provider_restart_preserve_one_accepted_task PASSED [ 83%]
+tests/integration/test_recovery_accepted_reconciliation_postgres.py::test_live_acceptance_is_independently_retained_without_releasing_held_work[retry-work_environment0] PASSED [100%]
+
+------ generated xml file: /tmp/31-provider-acceptance-compatibility.xml -------
+======================== 6 passed in 362.35s (0:06:02) =========================

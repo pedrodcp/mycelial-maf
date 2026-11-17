@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="15.095" timestamp="2026-11-17T10:40:21.751260+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_baseline_postgres" name="test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections" time="13.643"><failure message="mycelial.services.settings.ServiceFault: backup_configuration_unavailable">tests/integration/test_recovery_baseline_postgres.py:130: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    archive = create_snapshot_archive(settings, exporter, tmp_path / "archive")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/restore_snapshot_fixture.py:95: in create_snapshot_archive
+    created = create_backup(
+.venv/lib/python3.14/site-packages/mycelial/services/backup_creation.py:209: in create_backup
+    raise ServiceFault("backup_configuration_unavailable")
+E   mycelial.services.settings.ServiceFault: backup_configuration_unavailable</failure></testcase></testsuite></testsuites>

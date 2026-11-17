@@ -148,6 +148,7 @@ class ServiceSettings(BaseModel):
     worker_catalog: str | None = None
     launcher_connection: str | None = None
     artifact_volume: str | None = None
+    recovery_journal_profile: str | None = None
     input_retention_seconds: int = Field(default=86400, ge=1, le=2147483647)
     result_retention_seconds: int = Field(default=604800, ge=1, le=2147483647)
     knowledge_retention_seconds: int = Field(default=604800, ge=1, le=2147483647)

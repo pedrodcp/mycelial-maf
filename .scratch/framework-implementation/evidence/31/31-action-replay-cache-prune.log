@@ -1,0 +1,12 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   24G  6.5G  79% /
+
+{"ID": "zbhjpmn195a10ejqgtcfwuy0q", "CreatedAt": "2026-11-16 18:28:19.546150064 +0000 UTC", "LastUsedAt": "20 hours ago", "Size": "160.8MB"}
+{"ID": "0ys2gcsu7rcw8rsukyyu1qa2j", "CreatedAt": "2026-11-16 18:32:07.745003436 +0000 UTC", "LastUsedAt": "20 hours ago", "Size": "160.8MB"}
+{"ID": "zbpjkrd8ivi9fref9ej8ca2ua", "CreatedAt": "2026-11-16 18:38:27.4073755 +0000 UTC", "LastUsedAt": "19 hours ago", "Size": "160.8MB"}
+{"ID": "xqzjk0lcat6qsr6zvgot1p44d", "CreatedAt": "2026-11-16 19:28:51.573085003 +0000 UTC", "LastUsedAt": "19 hours ago", "Size": "161MB"}
+{"ID": "wecvmfy8js8vq11845fdyi43h", "CreatedAt": "2026-11-16 19:37:24.323322312 +0000 UTC", "LastUsedAt": "18 hours ago", "Size": "161MB"}
+{"ID": "74nko70rrhnzl7zp2c64ek3oo", "CreatedAt": "2026-11-16 19:32:50.190981808 +0000 UTC", "LastUsedAt": "19 hours ago", "Size": "161MB"}
+Image IDs unchanged; only exact build-cache IDs pruned. Test containers/volumes may naturally change during the concurrent tracer.
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   23G  7.3G  76% /

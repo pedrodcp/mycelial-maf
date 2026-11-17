@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="75.290" timestamp="2026-11-13T11:26:44.964303+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accounting_postgres" name="test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance" time="73.867"><failure message="mycelial.services.settings.ServiceFault: invalid_request">tests/integration/test_recovery_accounting_postgres.py:56: in test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance
+    goal = goals.submit(
+.venv/lib/python3.14/site-packages/mycelial/services/goals.py:241: in submit
+    validate_record("GoalSubmission", body)
+.venv/lib/python3.14/site-packages/mycelial/services/contracts.py:30: in validate_record
+    raise ServiceFault("invalid_request", 400)
+E   mycelial.services.settings.ServiceFault: invalid_request</failure></testcase></testsuite></testsuites>

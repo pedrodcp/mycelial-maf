@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="55.229" timestamp="2026-11-12T18:34:39.167340+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_quarantine_restore_postgres" name="test_wrong_signed_plaintext_digest_cannot_commit_quarantine" time="54.058"><failure message="FileExistsError: [Errno 17] File exists: '/tmp/pytest-of-pepinhei/pytest-169/test_wrong_signed_plaintext_di0/backups/1bf7bc4d-0ad3-4b9d-8032-a322df82de7b.manifest.json'">tests/integration/test_quarantine_restore_postgres.py:406: in test_wrong_signed_plaintext_digest_cannot_commit_quarantine
+    write_private(manifest_path, signed_manifest.decode())
+tools/identity_fixture.py:68: in write_private
+    descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   FileExistsError: [Errno 17] File exists: '/tmp/pytest-of-pepinhei/pytest-169/test_wrong_signed_plaintext_di0/backups/1bf7bc4d-0ad3-4b9d-8032-a322df82de7b.manifest.json'</failure></testcase></testsuite></testsuites>

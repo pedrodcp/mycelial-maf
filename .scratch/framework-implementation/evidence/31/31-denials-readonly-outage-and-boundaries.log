@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_restore_denials_postgres.py::test_current_revocation_applies_without_releasing_unknown_work PASSED [ 25%]
+tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine PASSED [ 50%]
+tests/integration/test_quarantine_restore_postgres.py::test_wrong_signed_plaintext_digest_cannot_commit_quarantine PASSED [ 75%]
+tests/integration/test_quarantine_restore_postgres.py::test_lost_restore_reply_is_recovered_by_reader_only_status PASSED [100%]
+
+---- generated xml file: /tmp/31-denials-readonly-outage-and-boundaries.xml ----
+======================== 4 passed in 145.88s (0:02:25) =========================

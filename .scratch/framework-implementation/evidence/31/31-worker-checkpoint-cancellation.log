@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 7 items / 6 deselected / 1 selected
+
+tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_source_recheck_denies_owner_cancellation_in_original_live_supervisor[work_environment0] PASSED [100%]
+
+-------- generated xml file: /tmp/31-worker-checkpoint-cancellation.xml --------
+================= 1 passed, 6 deselected in 114.84s (0:01:54) ==================

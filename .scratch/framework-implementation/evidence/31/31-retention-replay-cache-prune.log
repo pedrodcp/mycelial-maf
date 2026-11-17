@@ -1,0 +1,14 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   24G  6.3G  80% /
+
+{"ID": "szcvs3qtpzvy0aluegx5a6mps", "CreatedAt": "2026-11-16 11:24:04.439063985 +0000 UTC", "LastUsedAt": "24 hours ago", "Size": "160MB"}
+{"ID": "x0hllfhwky7u59inieoaswqdn", "CreatedAt": "2026-11-16 12:00:42.405762094 +0000 UTC", "LastUsedAt": "23 hours ago", "Size": "160.1MB"}
+{"ID": "brgns6vl6bb0o1918dcyevg31", "CreatedAt": "2026-11-16 12:05:35.023914299 +0000 UTC", "LastUsedAt": "23 hours ago", "Size": "160.1MB"}
+{"ID": "0nx6nk9l6pplwq3sa49ybx724", "CreatedAt": "2026-11-16 12:16:40.923833433 +0000 UTC", "LastUsedAt": "23 hours ago", "Size": "160.1MB"}
+{"ID": "lltgnmbmzcv2xgzkiirhzsvuo", "CreatedAt": "2026-11-16 12:09:44.717118377 +0000 UTC", "LastUsedAt": "23 hours ago", "Size": "160.1MB"}
+{"ID": "q57pqdgev2rw41v6x76jce5pk", "CreatedAt": "2026-11-16 11:54:33.970790299 +0000 UTC", "LastUsedAt": "23 hours ago", "Size": "160.1MB"}
+{"ID": "o7nxxykwqx8wdykpd4yq4p0zy", "CreatedAt": "2026-11-16 12:47:17.835740928 +0000 UTC", "LastUsedAt": "22 hours ago", "Size": "160.2MB"}
+{"ID": "cdin1j5psxxlzq9dzngcpoqpt", "CreatedAt": "2026-11-16 12:51:06.56871031 +0000 UTC", "LastUsedAt": "22 hours ago", "Size": "160.2MB"}
+Images, containers and volumes unchanged
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   23G  7.5G  76% /

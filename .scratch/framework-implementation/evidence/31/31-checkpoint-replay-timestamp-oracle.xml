@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="333.722" timestamp="2026-11-17T14:39:47.245898+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_checkpoints_postgres" name="test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation]" time="176.336" /><testcase classname="tests.integration.test_restore_checkpoints_postgres" name="test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-after_sql]" time="155.718"><failure message="AssertionError: assert ('2026-11-17T14:54:16.425617Z' == '2026-11-17T14:54:16.425617+00:00'&#10;  &#10;  - 2026-11-17T14:54:16.425617+00:00&#10;  ?                           ^^^^^^&#10;  + 2026-11-17T14:54:16.425617Z&#10;  ?                           ^)">tests/integration/test_restore_checkpoints_postgres.py:212: in test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state
+    assert row["delete_by"] == cap["deleteBy"] and row["consumed"] is False
+E   AssertionError: assert ('2026-11-17T14:54:16.425617Z' == '2026-11-17T14:54:16.425617+00:00'
+E
+E     - 2026-11-17T14:54:16.425617+00:00
+E     ?                           ^^^^^^
+E     + 2026-11-17T14:54:16.425617Z
+E     ?                           ^)</failure></testcase></testsuite></testsuites>

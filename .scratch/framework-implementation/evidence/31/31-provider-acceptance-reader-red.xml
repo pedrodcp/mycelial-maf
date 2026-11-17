@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="118.289" timestamp="2026-11-16T12:47:56.272008+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_provider_acceptance_postgres" name="test_provider_acceptance_retains_original_task_before_acknowledgement[work_environment0]" time="116.813"><failure message="KeyError: 'records'">tests/integration/test_recovery_provider_acceptance_postgres.py:55: in test_provider_acceptance_retains_original_task_before_acknowledgement
+    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'records'</failure></testcase></testsuite></testsuites>
