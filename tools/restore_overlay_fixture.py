@@ -68,6 +68,8 @@ try:
             'rawRevocations':inspect_restore(settings,'identity_revocations'),
             'projectedRetention':inspect_restore_projection(settings,'retained_contents'),
             'projectedOrigins':inspect_restore_projection(settings,'origin_contents'),
+            'projectedMemberships':inspect_restore_projection(settings,'memberships'),
+            'rawMemberships':inspect_restore(settings,'memberships'),
             'projectedRemovals':inspect_restore_projection(settings,'retention_removals'),
             'projectedStorage':inspect_restore_projection(settings,'storage_usage'),
             'rawRetention':inspect_restore(settings,'retained_contents'),

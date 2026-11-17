@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_restore_membership_postgres.py::test_membership_replay_preserves_revisions_and_uncertain_later_removal FAILED [100%]
+
+=================================== FAILURES ===================================
+____ test_membership_replay_preserves_revisions_and_uncertain_later_removal ____
+tests/integration/test_restore_membership_postgres.py:110: in test_membership_replay_preserves_revisions_and_uncertain_later_removal
+    archive = create_snapshot_archive(settings, exporter, tmp_path / "archive")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/restore_snapshot_fixture.py:92: in create_snapshot_archive
+    with StreamingSnapshot(
+.venv/lib/python3.14/site-packages/mycelial/services/control_exports.py:246: in __enter__
+    raise ServiceFault("configuration_retention_unconfigured")
+E   mycelial.services.settings.ServiceFault: configuration_retention_unconfigured
+------------ generated xml file: /tmp/31-membership-replay-red.xml -------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_membership_postgres.py::test_membership_replay_preserves_revisions_and_uncertain_later_removal - mycelial.services.settings.ServiceFault: configuration_retention_unconfigured
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 16.33s ==============================

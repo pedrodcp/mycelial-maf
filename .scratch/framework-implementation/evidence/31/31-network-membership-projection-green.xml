@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="47.897" timestamp="2026-11-17T11:39:16.650072+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_membership_postgres" name="test_membership_replay_preserves_revisions_and_uncertain_later_removal" time="46.408"><failure message="RuntimeError: restore_overlay_fixture_call_failed">tests/integration/test_restore_membership_postgres.py:300: in test_membership_replay_preserves_revisions_and_uncertain_later_removal
+    persisted = client.inspect_snapshot()
+                ^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/restore_overlay_fixture.py:125: in inspect_snapshot
+    return self._call("snapshot-inspect")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/restore_overlay_fixture.py:170: in _call
+    raise RuntimeError("restore_overlay_fixture_call_failed")
+E   RuntimeError: restore_overlay_fixture_call_failed</failure></testcase></testsuite></testsuites>

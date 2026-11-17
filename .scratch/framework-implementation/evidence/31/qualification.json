@@ -5414,6 +5414,162 @@
       "Live identity/membership/accounting/supervisor/child/effects reconciliation and proven-safe restored work",
       "Final integrated native/Linux validation, whole-ticket two-axis review and PR to develop"
     ],
-    "qualificationLimit": "Component evidence only; projectionComplete false, all scopes missing, readiness/dispatch/egress disabled; no whole-ticket/reference-host/workload/sandbox/release claim"
+    "qualificationLimit": "Component evidence only; projectionComplete false, all scopes missing, readiness/dispatch/egress disabled; no whole-ticket/reference-host/workload/sandbox/release claim",
+    "finalSourceCompatibility": {
+      "image": "sha256:982a887b58503a91fc3c27fc0df425277d15e09c35e0d54be1c07cc419dc6c3c",
+      "junit": "31-network-membership-projection-final.xml",
+      "note": "Affected agent tracer passes on exact current collection source, including prior local-variable-only type correction; whole-ticket final qualification remains pending."
+    }
+  },
+  "membershipProjection": {
+    "updated": "2026-11-17",
+    "sourceBase": "56d9678",
+    "status": "Baseline-anchored network membership revisions replayed; source completeness and live restored authority remain unqualified",
+    "testedImage": "sha256:982a887b58503a91fc3c27fc0df425277d15e09c35e0d54be1c07cc419dc6c3c",
+    "preimplementationImage": "sha256:6eda5a3f6994a0383291b0eb23d05efa19ed40e52877fbaf72a946d408cd1912",
+    "imageManifest": "31-network-membership-projection-service-image-manifest.json",
+    "acceptanceIds": [
+      "A08",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "linux": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 MYCELIAL_RECOVERY_MEMBERSHIP_REPLAY_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_membership_postgres.py tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-membership-replay-final.xml",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "build": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": "Existing local Linux compatibility VM, real TLS PostgreSQL source and target, separately protected signed custody, genuine encrypted network archive/trust registry and actual source volume loss. Existing trusted network SDK seam uses stored agent/admin principals/scopes. Network backup has configured retention and separately registered claim-only principal/profile through real NetworkBackupSource with zero configuration copies. No IdP/token/remote copy grant or live restored membership qualification.",
+    "results": {
+      "behavior-red": {
+        "junit": "31-network-membership-projection-behavior-red.xml",
+        "rawGzip": "31-network-membership-projection-behavior-red.xml.raw.gz",
+        "rawSha256": "a92e51dc933f4a1803b3e695d2f4d0d427a945cf3801e4de1ee00d91e3ad2d7d",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 31.886,
+        "cases": [
+          {
+            "name": "test_membership_replay_preserves_revisions_and_uncertain_later_removal",
+            "seconds": 30.46,
+            "passed": false
+          }
+        ],
+        "runOutputName": "31-membership-replay-behavior-red.xml"
+      },
+      "corrected-red": {
+        "junit": "31-network-membership-projection-corrected-red.xml",
+        "rawGzip": "31-network-membership-projection-corrected-red.xml.raw.gz",
+        "rawSha256": "f0142d69638f2c6d69394bd23a97e7a676c9688cec0e729cd37ee213e1854163",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 16.832,
+        "cases": [
+          {
+            "name": "test_membership_replay_preserves_revisions_and_uncertain_later_removal",
+            "seconds": 15.448,
+            "passed": false
+          }
+        ],
+        "runOutputName": "31-membership-replay-corrected-red.xml"
+      },
+      "final": {
+        "junit": "31-network-membership-projection-final.xml",
+        "rawGzip": "31-network-membership-projection-final.xml.raw.gz",
+        "rawSha256": "776fe0c48dcee1a0c36add46406b85c7d634c5a7ea0bfabd8138ade3f6844677",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 143.681,
+        "cases": [
+          {
+            "name": "test_membership_replay_preserves_revisions_and_uncertain_later_removal",
+            "seconds": 54.47,
+            "passed": true
+          },
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 87.887,
+            "passed": true
+          }
+        ],
+        "runOutputName": "31-membership-replay-final.xml"
+      },
+      "green": {
+        "junit": "31-network-membership-projection-green.xml",
+        "rawGzip": "31-network-membership-projection-green.xml.raw.gz",
+        "rawSha256": "e8f3b4134b908121975e07456bde0c876733c038f3060f58b94a40c729fee350",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 47.897,
+        "cases": [
+          {
+            "name": "test_membership_replay_preserves_revisions_and_uncertain_later_removal",
+            "seconds": 46.408,
+            "passed": false
+          }
+        ],
+        "runOutputName": "31-membership-replay-green.xml"
+      },
+      "red": {
+        "junit": "31-network-membership-projection-red.xml",
+        "rawGzip": "31-network-membership-projection-red.xml.raw.gz",
+        "rawSha256": "3245e7a7495edc67050145844b1a8f48b037a5df93cd3da2839b59b471d576e9",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 16.332,
+        "cases": [
+          {
+            "name": "test_membership_replay_preserves_revisions_and_uncertain_later_removal",
+            "seconds": 14.945,
+            "passed": false
+          }
+        ],
+        "runOutputName": "31-membership-replay-red.xml"
+      }
+    },
+    "interpretation": {
+      "red": "Fixture setup correctly denied missing network configuration retention.",
+      "corrected-red": "Fixture setup correctly denied missing explicit network backup profile/settings binding; no product guard bypassed.",
+      "behavior-red": "Genuine missing membership replay: actual SQL before baseline and terminal after baseline remains deferred.",
+      "green": "Implementation reaches real failed-COMMIT preservation test; tracer incorrectly uses writer-enabled client for a deliberately reader-only inspection. Fixture-only failure retained; second collected case not run under -x.",
+      "final": "Same production image with corrected separate reader profile. Network tracer covers delayed terminal applied once, confirmed later approval/suspension revisions, post-SQL/pre-terminal removal staying unknown, source volume loss/local baseline unlink/custody restart, real COMMIT failure preserving prior membership pages, stable retry root, excluded private reasons/immutable archive and offline reader-only inspection. Affected agent baseline/collection/denial tracer also runs on this exact image."
+    },
+    "bounds": "Authenticated bounded baseline/journal plus300s preparation guard, linear per-member revision histories, existing independent output100krows/128MiB/1MiBframe/300s budget and atomic publication.",
+    "inspectedDenials": "Identity/record/row disagreement, mismatched hashes, revision/state/clock gaps and chains that never anchor the baseline reject. Missing enrollment rows remain deferred. These conflict branches are source-inspected, not separately runtime-qualified by this tracer.",
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed419 files",
+      ".venv/bin/mypy": "passed419 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed2319 files after unique artifact naming and exact historical restoration; earlier full output retained in 31-network-membership-projection-final-contracts.log; documentary check only"
+    },
+    "archivesSha256": {
+      "31-membership-replay-backup-settings.tar.gz": "f5c6ef695de7338a0d55b05d80f571bcc28c69b0ca9ed3fe14f56ed707cfef57",
+      "31-membership-replay-implementation.tar.gz": "cc73460b5fea2db428cb4cadc017896945af7580c50d10f4f713f3c966f49475",
+      "31-membership-replay-reader-corrected.tar.gz": "8e8fadf2d15a7ede3e2b6260d192f3eeef02bf97b858125dfa8114547f30a893",
+      "31-membership-replay-test-corrected.tar.gz": "156d502db10128c5690e7e55e8ab2cb4b895f78712ec70522f765b7f2007b0b1",
+      "31-membership-replay-test.tar.gz": "4b5f74065f472221ad81bd0600472428e57b8065197cca2260c5052c44d9faad"
+    },
+    "artifactEncoding": "Readable trailing whitespace normalized. Exact deterministic gzip/raw SHA256 and testcase identity verified; private-key/JWT scan checked. No source data/key/credential/archive/baseline committed.",
+    "remaining": [
+      "Enrollment creation, command/event reconstruction and local blocked/conflict history",
+      "Other typed replay and complete accounting",
+      "Qualified capture epochs and complete owning source coverage",
+      "Live identity/membership/supervisor/allocations/child/effects reconciliation and proven-safe restored work",
+      "Final integrated native/Linux qualification, whole-ticket two-axis review and PR to develop"
+    ],
+    "qualificationLimit": "Passive component only; projectionComplete false, all scopes missing and readiness/dispatch/egress disabled. No whole-ticket/reference-host/sandbox/workload/release qualification.",
+    "artifactNaming": "New artifacts renamed locally from run output prefix 31-membership-replay- to 31-network-membership-projection- to preserve historical source-capture artifacts. Commands and source tar names retain actual run names; raw bytes unchanged."
   }
 }

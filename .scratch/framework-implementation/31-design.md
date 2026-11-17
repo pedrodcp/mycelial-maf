@@ -399,3 +399,13 @@ visible after cleanup. Reconstructed post-removal obligations do not attest
 independently pre-existing intent. This partial observation path leaves coverage
 empty and authority quarantined. The approved first-collection, policy-floor and
 other owning-boundary capture requirements above remain pending.
+
+Network membership projection now uses exact safe source DTO hashes to anchor
+a committed suffix chain to the baseline. It accepts the already-in-baseline
+SQL/delayed-terminal case once, verifies contiguous identity/revision/state/clock
+links and materializes only confirmed later revisions. Absent enrollment rows
+remain deferred; pending changes supply no inferred result. Historical approval
+never substitutes for current membership verification. The normal passive target
+publication transaction and output budgets still own these rows. Broader command,
+event, membership observation/conflict capture and live authority reconciliation
+remain separate incomplete dependencies.

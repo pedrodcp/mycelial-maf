@@ -21,12 +21,17 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.services.recovery_journal import FenceCapsule, IdentityRevokedCapsule
+from mycelial.services.recovery_journal import (
+    FenceCapsule,
+    IdentityRevokedCapsule,
+    MembershipChangedCapsule,
+)
 from mycelial.services.restore_denials import (
     _persist,
     apply_restore_denials,
     revoke_restored_credentials,
 )
+from mycelial.services.restore_membership_projection import MembershipReplay
 from mycelial.services.restore_quarantine import (
     MISSING_EVIDENCE_SCOPES,
     RestoreSettings,
@@ -114,6 +119,7 @@ def _store_projection(
     snapshot: RecoverySnapshot,
     reader: str,
     retention: RetentionReplay,
+    memberships: MembershipReplay,
 ) -> None:
     """Publish rows, their root and the accepted prefix in the caller's one transaction."""
     started = time.monotonic()
@@ -156,7 +162,7 @@ def _store_projection(
                 # source SQL clock. A local observation time is not its history.
                 "recorded_at": None,
             }
-        elif isinstance(capsule, RETENTION_CAPSULE_TYPES):
+        elif isinstance(capsule, (*RETENTION_CAPSULE_TYPES, MembershipChangedCapsule)):
             continue  # The separate reducer joins full history, clocks and lineage.
         else:
             deferred += 1
@@ -206,12 +212,12 @@ def _store_projection(
             # Preserve the original known clock rather than replacing a denial
             # already present at the baseline with a later or invented clock.
             revocations.pop((record["issuer"], record["kind"], record["reference"]), None)
-        emit(family, retention.project(family, record))
+        emit(family, retention.project(family, memberships.project(family, record)))
     for identity in sorted(revocations):
         emit("identity_revocations", revocations[identity])
     for family, record in retention.additions():
         emit(family, record)
-    deferred += retention.deferred_count
+    deferred += retention.deferred_count + memberships.deferred_count
     if fences and coordinators != 1:
         raise ServiceFault("restore_projection_conflict", 409)
     checkpoint = snapshot.journal.checkpoint
@@ -288,12 +294,18 @@ def apply_restore_snapshot(
     )
     try:
         retention = RetentionReplay(snapshot)
+        memberships = MembershipReplay(snapshot)
         with open_restore_target(settings, write=True) as (connection, metadata):
             # Reuse the owning durable prefix/floor guard; a projection must not
             # create an independent or weaker path for accepting journal state.
             _persist(connection, metadata.restore_id, snapshot.journal)
             _store_projection(
-                connection, metadata.restore_id, snapshot, settings.reader_database.role, retention
+                connection,
+                metadata.restore_id,
+                snapshot,
+                settings.reader_database.role,
+                retention,
+                memberships,
             )
         return restore_projection_status(settings)
     except SQLAlchemyError, OSError, ValueError, TypeError, ValidationError:

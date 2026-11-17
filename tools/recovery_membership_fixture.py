@@ -14,6 +14,7 @@ from typing import Any
 
 from tools.network_fixture import NetworkFixture
 from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
+from tools.restore_drill_fixture import RestoreDrillDatabase
 
 _SOURCE = """
 import json,os,sys,time
@@ -30,10 +31,14 @@ settings=ServiceSettings.model_validate_json(Path('/source/settings.json').read_
 settings=settings.model_copy(update={'recovery_journal_profile':
     None if value.get('omitProfile') else '/producer/profile.json'})
 pools=DatabasePools(settings.database,settings.kind)
-if value.get('gateCommit') or value.get('interruptAfterTerminal'):
+if (value.get('gateCommit') or value.get('interruptAfterTerminal')
+        or value.get('interruptBeforeTerminal')):
     from mycelial.services.recovery_journal import JournalClient
     actual_commit=JournalClient.commit_intent
     def controlled_commit(client,receipt,capsule):
+        if value.get('interruptBeforeTerminal'):
+            print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
+            os._exit(8)
         if value.get('gateCommit'):
             Path('/gate/commit-ready').touch(mode=0o600)
             deadline=time.monotonic()+20
@@ -99,7 +104,7 @@ finally:
 """
 
 
-class RecoveryNetworkDatabase(NetworkFixture):
+class RecoveryNetworkDatabase(NetworkFixture, RestoreDrillDatabase):
     """Preserve normal reviewed network registrations while omitting unused IdP startup."""
 
     def start_issuer(self) -> None:
@@ -159,7 +164,8 @@ def membership_call(
     if gate_directory is not None:
         arguments[1:1] = ["--volume", f"{gate_directory}:/gate"]
     result = journal._run(*arguments, content=json.dumps(request), check=False)
-    allowed = {0, 7, 8} if request.get("interruptAfterTerminal") else {0, 7}
+    interrupted = request.get("interruptAfterTerminal") or request.get("interruptBeforeTerminal")
+    allowed = {0, 7, 8} if interrupted else {0, 7}
     if result.returncode not in allowed or len(result.stdout.encode()) > 1048576:
         raise RuntimeError("membership_fixture_source_failed")
     value = json.loads(result.stdout)

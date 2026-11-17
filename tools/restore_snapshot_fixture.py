@@ -8,7 +8,7 @@ import os
 import secrets
 import subprocess
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -20,6 +20,7 @@ from mycelial.services.backup_creation import create_backup
 from mycelial.services.backup_settings import BackupSettings
 from mycelial.services.control_exports import StreamingSnapshot
 from mycelial.services.database import create_pool
+from mycelial.services.network_backup_source import NetworkBackupSource
 from mycelial.services.operator import provision_database
 from mycelial.services.restore_quarantine import RestoreSettings, restore_backup
 from mycelial.services.settings import DatabaseSettings, ServiceSettings
@@ -38,7 +39,11 @@ class SnapshotArchive:
 
 
 def create_snapshot_archive(
-    settings: ServiceSettings, exporter: DatabaseSettings, directory: Path
+    settings: ServiceSettings,
+    exporter: DatabaseSettings,
+    directory: Path,
+    *,
+    network_profile: Path | None = None,
 ) -> SnapshotArchive:
     """Export and encrypt actual source control through the normal operator SDK."""
     directory.mkdir(mode=0o700)
@@ -69,7 +74,7 @@ def create_snapshot_archive(
                 "signers": [
                     {
                         "keyId": "snapshot-owner-1",
-                        "authorityRef": {"kind": "agent", "id": settings.instance_id},
+                        "authorityRef": {"kind": settings.kind, "id": settings.instance_id},
                         "publicKey": base64.b64encode(
                             signer.public_key().public_bytes_raw()
                         ).decode(),
@@ -83,15 +88,31 @@ def create_snapshot_archive(
     backup = BackupSettings(
         version=1,
         directory=str(pool),
-        authority_kind="agent",
+        authority_kind=settings.kind,
         authority_id=settings.instance_id,
         trusted_signers_file=str(registry),
+        configuration_database=exporter if network_profile is not None else None,
+        configuration_retention_seconds=(
+            settings.configuration_retention_seconds if network_profile is not None else None
+        ),
+        network_backup_profile=str(network_profile) if network_profile is not None else None,
     )
     lock = directory / "uv.lock"
     write_private(lock, Path("uv.lock").read_bytes())
-    with StreamingSnapshot(
-        exporter, configuration_seconds=settings.configuration_retention_seconds, lock_file=lock
-    ) as snapshot:
+    with ExitStack() as stack:
+        network = (
+            stack.enter_context(NetworkBackupSource(exporter, profile_file=network_profile))
+            if network_profile is not None
+            else None
+        )
+        snapshot = stack.enter_context(
+            StreamingSnapshot(
+                exporter,
+                configuration_seconds=settings.configuration_retention_seconds,
+                lock_file=lock,
+                network_source=network,
+            )
+        )
         created = create_backup(
             snapshot,
             backup,

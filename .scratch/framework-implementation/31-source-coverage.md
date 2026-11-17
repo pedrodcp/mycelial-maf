@@ -261,3 +261,23 @@ mypy without changing runtime behavior. File controls, eligible derived-own
 original-family floors, later consent and complete accounting remain missing.
 All scope coverage and fresh authority remain denied. Final integrated runtime
 validation and whole-ticket review remain pending.
+
+## Network membership projection
+
+Passive membership replay now authenticates exact baseline before/after DTOs
+against committed network membership capsules and contiguous revision/state/clock
+links. It validates redundant identity/record fields, preserves source control
+byte accounting and accepts an already-in-baseline SQL/delayed-terminal change
+once. Confirmed later revisions can replace that historical view; pending
+removal supplies no inferred outcome. Missing enrollment rows remain deferred.
+The installed real network disk-loss tracer and affected agent recovery tracer
+pass2/2 in143.681s on image982a887b. A genuine missing-replay red31.886s, two
+network backup fixture setup denials and a reader-only inspection fixture error
+remain preserved. The test uses actual NetworkBackupSource with separate narrow
+identity/profile and zero configuration copies; it fabricates no token or copy
+grant and makes no live OIDC claim. Ruff/format/strict mypy419/imports/frozen lock
+pass. Command/events, local membership conflict/blocked observations, enrollment
+capture, other typed state, qualified epochs/complete owning coverage and positive
+live restored work remain missing. No scope is covered or authority enabled.
+See membershipProjection in qualification.json; final integrated qualification
+and whole-ticket review remain pending.

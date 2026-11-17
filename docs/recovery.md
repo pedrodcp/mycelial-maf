@@ -622,3 +622,15 @@ creation only; later consent changes and latest storage accounting still require
 capture and reconciliation. Neither payloads nor fresh authority are restored.
 Unterminated plans remain pending and create no control rows. File reconstruction
 and a derived item's own eligible original-family floor remain deferred.
+
+Network membership replay joins confirmed changes to an exact baseline control
+record. It verifies owner/principal/network identity, redundant row fields,
+canonical record hashes and a contiguous revision/state/clock chain. A baseline
+already containing the observed SQL after-state anchors that transition without
+applying it twice; later confirmed transitions advance the passive record. The
+source contract's control-record byte length is preserved/recomputed without
+refunding aggregate storage usage. Missing enrollment rows leave their changes
+deferred. A pending terminal never supplies its proposed outcome. Restored
+`approved` is historical state and grants no current membership or dispatch
+permission. Command/event reconstruction, local conflict/blocked floors, complete
+capture coverage and fresh live verification remain required.
