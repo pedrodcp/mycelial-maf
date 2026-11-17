@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_control_backup_export_postgres.py::test_operator_export_streams_bound_configuration_and_denies_private_base_tables ERROR [100%]
+
+==================================== ERRORS ====================================
+_ ERROR at setup of test_operator_export_streams_bound_configuration_and_denies_private_base_tables _
+tests/integration/test_policy_postgres.py:66: in environment
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:336: in provision
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:350: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80
+------------ generated xml file: /tmp/31-baseline-export-compat.xml ------------
+=========================== short test summary info ============================
+ERROR tests/integration/test_control_backup_export_postgres.py::test_operator_export_streams_bound_configuration_and_denies_private_base_tables - RuntimeError: fixture_postgres_disk_pressure_80
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 error in 45.40s ===============================

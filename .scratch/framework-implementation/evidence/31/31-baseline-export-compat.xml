@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="45.402" timestamp="2026-11-17T09:19:44.109924+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_control_backup_export_postgres" name="test_operator_export_streams_bound_configuration_and_denies_private_base_tables" time="44.404"><error message="failed on setup with &quot;RuntimeError: fixture_postgres_disk_pressure_80&quot;">tests/integration/test_policy_postgres.py:66: in environment
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:336: in provision
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:350: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80</error></testcase></testsuite></testsuites>

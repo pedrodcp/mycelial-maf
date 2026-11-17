@@ -406,7 +406,7 @@ and can publish the original claim as historical evidence. It cannot infer that 
 missing process never ran or release capacity from absence. Schema52 excludes
 launch progress from restored authority. This initial family does not capture
 worker stop/outcome/revocation, other roles or later generations. Captured checkpoint continuation remains unavailable until its owning capture is
-implemented. Complete evidence coverage, baseline and positive restored work remain
+implemented. Complete evidence coverage, qualified capture epochs and positive restored work remain
 pending.
 
 
@@ -491,5 +491,35 @@ checkpoint continuation and broader recovery qualification remain pending.
 
 Other stopping/revocation paths, checkpoint continuation and
 other roles/generations still need their own capture. Full source coverage,
-fenced baseline/latest-state replay and live reconciled restored work remain
+qualified epoch activation/latest-state replay and live reconciled restored work remain
 pending. These component records do not enable fresh work after restore.
+
+The operator SDK now captures a fenced control baseline with
+`recovery_baseline.capture_fenced_baseline`. It takes separate protected cluster
+operator and read-only exporter profiles, an independently read checkpoint and
+a private output directory. The operator connection must use a maintenance
+database on the same cluster; the SDK verifies the actual exporter backend and
+source authority before disabling source connections. Existing connections are
+terminated, prepared transactions cause rejection, and the snapshot starts only
+after this fence. The source remains offline on success or failure. This is not
+evidence that physical workers or external effects stopped.
+
+Registration uses the custodian's protected operator configuration, not a runtime
+RPC or backup signing key. Provision a separate mode0700 baselineDirectory with
+an explicit positive baselineBytes budget. Copy the captured mode0600 file there
+as `<fileSha256>.baseline.jsonl`; register its exact fileSha256, fileBytes and
+manifest in the authority's baseline field and increase registryRevision. The
+first registration must match the retained head exactly. Existing registered
+baselines cannot be removed or replaced in the same epoch. Quiescence and
+protected registration belong to the operator; head mismatches fail closed.
+
+`restore_baseline.fetch_current_baseline` obtains a fresh challenged checkpoint,
+requires an active reader with all eight scopes, fetches authenticated bounded
+ranges and validates the entire control artifact before publishing a private
+local copy. Private configuration/work bodies are excluded. Partial downloads
+are not accepted. The original database and capture file are not needed after
+independent registration.
+
+Baseline capture and post-loss retrieval are implemented. Qualified source epoch
+activation, complete mutation coverage, baseline-plus-suffix replay, a current
+state root and live reconciliation still gate fresh restored work.

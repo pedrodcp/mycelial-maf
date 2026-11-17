@@ -5,7 +5,7 @@ Status: ready-for-agent
 Blocked by: 30
 Milestone: M5
 Execution: In implementation on codex/31-restore-continuation from develop 21f93ad; original worktree preserved.
-Updated: 2026-11-16
+Updated: 2026-11-17
 
 **What to build:** An operator restores verified control records into isolated read-only service and enables only work whose current authority, accounting and effects can be reconciled.
 
@@ -36,6 +36,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
 ## Comments
+
+- 2026-11-17: Implemented staged baseline capture through the public operator SDK: actual PostgreSQL connection fence, safe repeatable-read control export, independently protected baseline registration, and authenticated bounded retrieval after source database volume and local baseline copy are deleted. Final Linux tracer passes1/1 in23.092s on image67f48c1f; journal compatibility2/2 in26.302s and configuration export/private-table denial1/1 in47.519s pass. Full native239 passes/604 explicit skips. Fresh read-only Standards review found a warm-cache metadata P2, reproduced13.415s and corrected16.256s; final Standards/Spec findings0. The final test isolates producer-role denial even with all scopes, reader-scope denial, multiple signed ranges and unresolved-intent retention. Initial fixture/module/startup failures, interim greens and disk-pressure setup failure are retained separately. Eight exact old unused/unshared build-cache entries were removed with image/container/volume inventories unchanged; the existing80% gate is unchanged. Coverage stays empty and latest stateRoot remains null. Qualified epoch activation, complete owning capture, baseline+suffix replay and live reconciliation/safe resumed work remain pending. See fencedBaseline in qualification.json and the bounded review. This milestone does not complete ticket31 or reference-host/release qualification.
 
 - 2026-11-16: Checkpoint creation now has eight distinct normal/concurrent/retry/fault/authority scenarios passing across preserved real Linux runs on committed schema57 runtime2c341da/image593e05a2. New evidence covers first-plan lost reply118.40s, actual post-SQL custody termination126.04s, before-terminal exit in the retained partial cohort, corrected after-terminal exit122.29s and independently pinned live owner-cancel/original-expiry2/2 in238.22s. Checkpoint source loss retains unknown execution, no result and full running/return holds; saved state never proves stopping. A fixed CLI observer keeps the original HTTPS/coordinator/supervisor live for cancellation, delegates the real runner and uses its normal interruption path. Earlier missing-marker and premature-read failures are preserved, with bounded final log draining and explicit public recovery observation. Spec review's original-deadline oracle gap is corrected by pinning public accepted completeBy while not_started before input/handler enabling; both review axes then report zero actionable findings. Full native239 passes/603 explicit skips; Ruff/format/strict mypy409/imports/contracts/frozen lock pass. Retained-state mandatory cleanup and publication without recreation, affected compatibility, captured continuation, complete source coverage/baseline/latest replay/live restored work and the full ticket31 PR remain pending. This is component qualification, not ticket completion or reference-host/release qualification.
 

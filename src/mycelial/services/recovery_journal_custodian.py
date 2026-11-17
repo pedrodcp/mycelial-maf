@@ -22,6 +22,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
+from mycelial.services.recovery_baseline import FencedBaseline, read_fenced_baseline
 from mycelial.services.recovery_journal import (
     CAPSULE_TYPES,
     CHECKPOINT_DOMAIN,
@@ -50,6 +51,7 @@ from mycelial.services.recovery_journal import (
     AppendReceipt,
     ApprovedTaskAcceptancePlan,
     AuthorityRegistration,
+    BaselineChunk,
     CollectionPlanIntent,
     CollectionTransactionState,
     CommitFileCollectionRpcRequest,
@@ -69,6 +71,7 @@ from mycelial.services.recovery_journal import (
     OperatorRegistry,
     OriginalRetentionFloorCapsule,
     OriginalRetentionFloorIntent,
+    ReadBaselineRpcRequest,
     RecordPage,
     ReserveAllocationClaimRpcRequest,
     ReserveAllocationCloseRpcRequest,
@@ -97,6 +100,7 @@ from mycelial.services.recovery_journal import (
     SignedAllocationCloseRequest,
     SignedAllocationObservationRequest,
     SignedAllocationPlanRequest,
+    SignedBaselineReadRequest,
     SignedCollectionPlanRequest,
     SignedDerivedCollectionPlanRequest,
     SignedFileCollectionCommitRequest,
@@ -171,6 +175,7 @@ MAX_RECORDS = 100000
 MAX_FILES = 100000
 _REQUESTS = TypeAdapter(
     SignedRequest
+    | SignedBaselineReadRequest
     | SignedCollectionPlanRequest
     | SignedDerivedCollectionPlanRequest
     | SignedFileCollectionPlanRequest
@@ -208,6 +213,7 @@ class _RegisteredFloor(_Closed):
     authorityId: str
     streamId: str
     epoch: int = Field(ge=1, le=MAX_SAFE)
+    baselineSha256: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class _RegistryFloor(_Closed):
@@ -258,6 +264,10 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         self.storage = secure_directory(storage)
         self.anchors = secure_directory(anchors)
+        self.baseline_storage = (
+            secure_directory(Path(config.baselineDirectory)) if config.baselineDirectory else None
+        )
+        self._baseline_cache: dict[str, tuple[tuple[int, ...], FencedBaseline]] = {}
         self._closed = False
         self._poisoned = False
         self._listener: socket.socket | None = None
@@ -385,6 +395,7 @@ class JournalCustodian:
                 authorityId=registration.authorityRef.id,
                 streamId=registration.streamId,
                 epoch=registration.activeEpoch,
+                baselineSha256=registration.baseline.fileSha256 if registration.baseline else None,
             )
             for registration in registry.authorities
         ]
@@ -405,7 +416,16 @@ class JournalCustodian:
                 (value.authorityKind, value.authorityId): value for value in self._floor.authorities
             }
             current = {(value.authorityKind, value.authorityId): value for value in floors}
-            if any(current.get(identity) != value for identity, value in prior.items()):
+            if any(
+                identity not in current
+                or current[identity].streamId != value.streamId
+                or current[identity].epoch != value.epoch
+                or (
+                    value.baselineSha256 is not None
+                    and current[identity].baselineSha256 != value.baselineSha256
+                )
+                for identity, value in prior.items()
+            ):
                 # Epoch rollover/removal needs protected linkage, not a new genesis.
                 raise ServiceFault("journal_epoch_mismatch", 403)
             if registry.registryRevision == self._floor.registryRevision and floors != (
@@ -420,6 +440,36 @@ class JournalCustodian:
             if any(source.uid in {0, self.config.custodianUid} for source in registration.sources):
                 raise ServiceFault("journal_identity_mismatch", 403)
             self._private_keys_registered(registration)
+            if registration.baseline is not None:
+                baseline = self._registered_baseline(registration)
+                prior_baseline = (
+                    next(
+                        (
+                            floor.baselineSha256
+                            for floor in self._floor.authorities
+                            if floor.authorityId == registration.authorityRef.id
+                            and floor.authorityKind == registration.authorityRef.kind
+                        ),
+                        None,
+                    )
+                    if self._floor
+                    else None
+                )
+                if prior_baseline is None:
+                    raw = self._read_owned(
+                        self.anchors,
+                        self._prefix(registration) + ".anchor.json",
+                        CHECKPOINT_RESERVE,
+                    )
+                    if raw is None:
+                        raise ServiceFault("journal_unavailable")
+                    anchor = _Anchor.model_validate_json(raw)
+                    if (
+                        baseline.manifest.headSequence != anchor.headSequence
+                        or baseline.manifest.headHash != anchor.headHash
+                        or baseline.manifest.checkpointRevision > anchor.checkpointRevision
+                    ):
+                        raise ServiceFault("journal_unavailable")
         updated = _RegistryFloor(
             registryRevision=registry.registryRevision,
             registrySha256=registry_hash,
@@ -434,8 +484,72 @@ class JournalCustodian:
                 self._load(registration, registry.registryRevision)
             self._ledgers[key].registration = registration
             self._registration_floor(self._ledgers[key])
+            self._validate_baseline_head(self._ledgers[key])
         self._capacity(0)
         return registry
+
+    def _registered_baseline(self, registration: AuthorityRegistration) -> FencedBaseline:
+        """Validate exact operator-pinned bytes under a separate finite storage budget."""
+        pinned = registration.baseline
+        if pinned is None or self.baseline_storage is None or self.config.baselineDirectory is None:
+            raise ServiceFault("journal_unavailable")
+        total, files = 0, 0
+        with os.scandir(self.baseline_storage) as entries:
+            for entry in entries:
+                files += 1
+                if (
+                    files > 1024
+                    or re.fullmatch(r"[0-9a-f]{64}\.baseline\.jsonl", entry.name) is None
+                ):
+                    raise ServiceFault("journal_capacity_exceeded")
+                descriptor = os.open(
+                    entry.name,
+                    os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                    dir_fd=self.baseline_storage,
+                )
+                try:
+                    total += self._regular(descriptor).st_size
+                finally:
+                    os.close(descriptor)
+        if total > self.config.baselineBytes:
+            raise ServiceFault("journal_capacity_exceeded")
+        name = pinned.fileSha256 + ".baseline.jsonl"
+        descriptor = os.open(
+            name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.baseline_storage
+        )
+        try:
+            info = self._regular(descriptor)
+            identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+        finally:
+            os.close(descriptor)
+        cached = self._baseline_cache.get(pinned.fileSha256)
+        if cached is None or cached[0] != identity:
+            baseline = read_fenced_baseline(Path(self.config.baselineDirectory) / name)
+            if len(self._baseline_cache) >= 1024:
+                self._baseline_cache.clear()
+            self._baseline_cache[pinned.fileSha256] = (identity, baseline)
+        else:
+            baseline = cached[1]
+        # The file cache authenticates bytes, not newly supplied registration
+        # metadata. Check every live registry revision before advancing its floor.
+        if (
+            baseline.file_sha256 != pinned.fileSha256
+            or baseline.manifest != pinned.manifest
+            or info.st_size != pinned.fileBytes
+        ):
+            raise ServiceFault("journal_unavailable")
+        return baseline
+
+    def _validate_baseline_head(self, ledger: _Ledger) -> None:
+        """Join the baseline to retained history without discarding unresolved intents."""
+        if ledger.registration.baseline is None:
+            return
+        manifest = self._registered_baseline(ledger.registration).manifest
+        if (
+            not 1 <= manifest.headSequence <= ledger.anchor.headSequence
+            or ledger.entries[manifest.headSequence - 1].signed.recordHash != manifest.headHash
+        ):
+            raise ServiceFault("journal_unavailable")
 
     def _private_keys_registered(self, registration: AuthorityRegistration) -> None:
         for key_id, private, keys in (
@@ -1139,6 +1253,13 @@ class JournalCustodian:
             or digest(CHECKPOINT_DOMAIN, _unsigned(checkpoint)) != anchor.checkpointHash
             or checkpoint.completeThrough != complete
             or checkpoint.unresolvedCount != unresolved
+            or (
+                checkpoint.baselineHash is not None
+                and (
+                    registration.baseline is None
+                    or checkpoint.baselineHash != registration.baseline.fileSha256
+                )
+            )
         ):
             raise ServiceFault("journal_unavailable")
 
@@ -1159,7 +1280,9 @@ class JournalCustodian:
             headHash=ledger.anchor.headHash,
             completeThrough=complete,
             coverageScopes=[],
-            baselineHash=None,
+            baselineHash=ledger.registration.baseline.fileSha256
+            if ledger.registration.baseline
+            else None,
             stateRoot=None,
             unresolvedCount=unresolved,
             previousCheckpointHash=ledger.anchor.checkpointHash,
@@ -1331,6 +1454,7 @@ class JournalCustodian:
     def _execute(
         self,
         request: RpcRequest
+        | ReadBaselineRpcRequest
         | ReserveCollectionPlanRpcRequest
         | ReserveDerivedCollectionPlanRpcRequest
         | ReserveFileCollectionPlanRpcRequest
@@ -1347,6 +1471,7 @@ class JournalCustodian:
         | TransactionState
         | JournalCheckpoint
         | RecordPage
+        | BaselineChunk
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
@@ -1372,6 +1497,8 @@ class JournalCustodian:
     ):
         if self._poisoned:
             raise ServiceFault("journal_unavailable")
+        if isinstance(request, ReadBaselineRpcRequest):
+            return self._baseline_chunk(request, source, ledger)
         if isinstance(request, ReserveCollectionPlanRpcRequest):
             return self._reserve_collection_plan(request, source, ledger)
         if isinstance(request, ReserveDerivedCollectionPlanRpcRequest):
@@ -2682,6 +2809,26 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         return ReservedAllocationObservation(intentReceipt=entry.receipt, observation=observation)
 
+    def _baseline_chunk(
+        self, request: ReadBaselineRpcRequest, source: SourceRegistration, ledger: _Ledger
+    ) -> BaselineChunk:
+        """Disclose control state only to an active reader registered for every scope."""
+        if source.role != "reader" or not set(get_args(Scope)).issubset(set(source.scopes)):
+            raise ServiceFault("journal_forbidden", 403)
+        pinned = ledger.registration.baseline
+        if pinned is None or pinned.fileSha256 != request.baselineHash:
+            raise ServiceFault("journal_not_found", 404)
+        baseline = self._registered_baseline(ledger.registration)
+        if request.offset > pinned.fileBytes:
+            raise ServiceFault("journal_invalid_request", 400)
+        value = baseline.read_chunk(request.offset, request.limit)
+        return BaselineChunk(
+            baseline=pinned,
+            offset=request.offset,
+            data=base64.b64encode(value).decode("ascii"),
+            eof=request.offset + len(value) == pinned.fileBytes,
+        )
+
     def _records(
         self, request: RpcRequest, source: SourceRegistration, ledger: _Ledger
     ) -> RecordPage:
@@ -2736,6 +2883,7 @@ class JournalCustodian:
     def _authorize(
         self,
         signed: SignedRequest
+        | SignedBaselineReadRequest
         | SignedCollectionPlanRequest
         | SignedDerivedCollectionPlanRequest
         | SignedFileCollectionPlanRequest
@@ -2791,6 +2939,7 @@ class JournalCustodian:
             | TransactionState
             | JournalCheckpoint
             | RecordPage
+            | BaselineChunk
             | ReservedCollectionPlan
             | CollectionTransactionState
             | ReservedDerivedCollectionPlan
@@ -2913,3 +3062,5 @@ class JournalCustodian:
         os.close(self.lock)
         os.close(self.storage)
         os.close(self.anchors)
+        if self.baseline_storage is not None:
+            os.close(self.baseline_storage)

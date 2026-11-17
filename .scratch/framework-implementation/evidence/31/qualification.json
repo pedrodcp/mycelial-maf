@@ -26,7 +26,7 @@
   },
   "qualificationLimits": [
     "Fresh control-only quarantine; no fresh-work authority enabled.",
-    "Bounded custody/capture/denial subsets only; complete owning coverage, baseline, current live recovery reconciliation and updated final drill remain pending.",
+    "Bounded custody/capture/denial subsets and staged fenced baseline retrieval only; qualified epoch activation, complete owning coverage, latest-state replay and live recovery reconciliation remain pending.",
     "Local Linux component compatibility only; no reference-host sandbox, workload or release qualification."
   ],
   "lateChecksumGuard": {
@@ -4369,6 +4369,379 @@
       "afterTerminalExit": "sourceExitAfterTerminal1/1 after explicitpublicrecoverywait",
       "liveOwnerCancelAndOriginalExpiry": "liveAuthorityBoundaries2/2 with independent prelaunchdeadline pin",
       "note": "Across preserved runs, not an invented single8-case cohort; earlierfailed/interimruns are distinct artifacts. No new productioncode/image changes during faultqualification."
+    }
+  },
+  "fencedBaseline": {
+    "updated": "2026-11-17",
+    "status": "Staged fenced baseline capture, independent protected registration and authenticated post-loss retrieval implemented; ticket31 remains incomplete",
+    "sourceBase": "d5eb4a1",
+    "image": "sha256:67f48c1fba8627faed3ccca4545f5eac1100e9e4002c1ad354c5182859f74b70",
+    "serviceImageManifest": "31-baseline-service-image-manifest.json",
+    "commands": {
+      "baseline": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-baseline-final.xml",
+      "journalCompatibility": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_JOURNAL_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_journal_custody.py::test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart tests/integration/test_recovery_journal_records.py::test_reader_resumes_bounded_signed_record_pages_after_custodian_restart -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-baseline-journal-compat.xml",
+      "exportCompatibility": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_BACKUP_EXPORT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_control_backup_export_postgres.py::test_operator_export_streams_bound_configuration_and_denies_private_base_tables -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-baseline-export-compat-green.xml",
+      "native": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-baseline-native.xml",
+      "installLinux": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "buildLinux": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": {
+      "platform": "Existing local Linux compatibility VM; Python3.14.7; pytest9.2.0; pinned service image",
+      "seams": [
+        "Public operator capture_fenced_baseline SDK against actual TLS PostgreSQL",
+        "Protected operator registry/bootstrap fixture installs actual captured bytes",
+        "JournalClient and fetch_current_baseline SDK over real authenticated custody socket"
+      ],
+      "uids": {
+        "custodian": 10002,
+        "reader": 10004,
+        "producer": 10001
+      },
+      "bounds": {
+        "fileBytes": 134217728,
+        "rows": 100000,
+        "frameBytes": 1048576,
+        "rpcChunkBytes": 262144,
+        "testChunkBytes": 1024,
+        "captureSeconds": 300,
+        "downloadSeconds": 120
+      },
+      "fence": "Actual ALLOW_CONNECTIONS false, termination of existing other backends and prepared-transaction rejection; source stays fenced on failure",
+      "coverageScopes": [],
+      "latestStateRoot": null
+    },
+    "results": {
+      "cache-green": {
+        "junit": "31-baseline-cache-green.xml",
+        "rawGzip": "31-baseline-cache-green.xml.raw.gz",
+        "rawSha256": "f355a2b1a66aed71e83f5543c171c0a8146d85ae17d124a3c9a7ba0eedda2d04",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 16.256,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 15.808
+          }
+        ],
+        "passed": 1,
+        "log": "31-baseline-cache-green.log",
+        "rawLogSha256": "20147d301f119a8fed5ee7d3f0b5bf55ce43d42df37008077ee307bf458c269c"
+      },
+      "cache-red": {
+        "junit": "31-baseline-cache-red.xml",
+        "rawGzip": "31-baseline-cache-red.xml.raw.gz",
+        "rawSha256": "ab92e2bfd831cfed0598d2df127055830d69e0bc89aba8fddf2a0d06745ac8e0",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 13.415,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 12.88
+          }
+        ],
+        "passed": 0,
+        "log": "31-baseline-cache-red.log",
+        "rawLogSha256": "10c2db76686f52b919e39ebaed9ae810d2e8ba39ac6309051f268058dd0acebe"
+      },
+      "catalog": {
+        "junit": "31-baseline-catalog.xml",
+        "rawGzip": "31-baseline-catalog.xml.raw.gz",
+        "rawSha256": "fe72bf8e02a4ffe12832be4a6e534d3d1973642332ca7962ebc4af9a234bbf5d",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 1.531,
+        "cases": [
+          {
+            "name": "test_restore_reader_accepts_only_explicitly_paired_catalogues",
+            "seconds": 0.01
+          }
+        ],
+        "passed": 1
+      },
+      "custody-green": {
+        "junit": "31-baseline-custody-green.xml",
+        "rawGzip": "31-baseline-custody-green.xml.raw.gz",
+        "rawSha256": "24d64a89f7d940ad3d3838042df0d5fc1463cc5cb8795910a416c52fe0f8276e",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 12.214,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 11.795
+          }
+        ],
+        "passed": 1,
+        "log": "31-baseline-custody-green.log",
+        "rawLogSha256": "982eeb90616d51bcde4b44b1343f5dcffba5a6ad028afbec5bc9de80474c2178"
+      },
+      "custody-red": {
+        "junit": "31-baseline-custody-red.xml",
+        "rawGzip": "31-baseline-custody-red.xml.raw.gz",
+        "rawSha256": "03ddeb6004042229e910055c05bd00f7f294b92a94a58ad705a7e0e39bcd1644",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 17.034,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 16.485
+          }
+        ],
+        "passed": 0,
+        "log": "31-baseline-custody-red.log",
+        "rawLogSha256": "a7bca74d7c29d8cc95bae7fbcc8ca698eaadbfbfa7babdf07686296dc99afdb6"
+      },
+      "export-compat-green": {
+        "junit": "31-baseline-export-compat-green.xml",
+        "rawGzip": "31-baseline-export-compat-green.xml.raw.gz",
+        "rawSha256": "62724f88592077c17f4f2171a84715f840687cd152ff31afa932683f95304157",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 47.519,
+        "cases": [
+          {
+            "name": "test_operator_export_streams_bound_configuration_and_denies_private_base_tables",
+            "seconds": 46.494
+          }
+        ],
+        "passed": 1,
+        "log": "31-baseline-export-compat-green.log",
+        "rawLogSha256": "3ded0ffbca6e56399cb2a12204634facbf1c908604b4a6bdce8e7ea9a314b1d7"
+      },
+      "export-compat": {
+        "junit": "31-baseline-export-compat.xml",
+        "rawGzip": "31-baseline-export-compat.xml.raw.gz",
+        "rawSha256": "af8890ee9059a3e3b69a1adfd586641f0ec4e48daabda64c48a7c921add6e1dc",
+        "tests": 1,
+        "failures": 0,
+        "errors": 1,
+        "skipped": 0,
+        "suiteSeconds": 45.402,
+        "cases": [
+          {
+            "name": "test_operator_export_streams_bound_configuration_and_denies_private_base_tables",
+            "seconds": 44.404
+          }
+        ],
+        "passed": 0,
+        "log": "31-baseline-export-compat.log",
+        "rawLogSha256": "20ea7530c0b07f2f216ebf820692c8edb6f0700146748e73db742f04bcb6dab5"
+      },
+      "exporter-setup-failure": {
+        "junit": "31-baseline-exporter-setup-failure.xml",
+        "rawGzip": "31-baseline-exporter-setup-failure.xml.raw.gz",
+        "rawSha256": "8161746fbb1c24fc3c3590eb46f1c6b6766e4bfa147378ef28a3e2fd6b3c72d9",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 4.712,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 4.148
+          }
+        ],
+        "passed": 0,
+        "log": "31-baseline-exporter-setup-failure.log",
+        "rawLogSha256": "c638e09c9f39123476a7647a0ddeb92e07340d6e29c6d030cd7186bece08473b"
+      },
+      "fence-red": {
+        "junit": "31-baseline-fence-red.xml",
+        "rawGzip": "31-baseline-fence-red.xml.raw.gz",
+        "rawSha256": "5b66517c7d4238a2fa9974d29021048d6ed1fd5c8cc69d1bc25181c282a5ebd5",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 5.611,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 5.11
+          }
+        ],
+        "passed": 0,
+        "log": "31-baseline-fence-red.log",
+        "rawLogSha256": "11a0b77183e2ee29de228fbbb3eff8b1bab2f54c7e4c4494b71775ada9518b1e"
+      },
+      "final": {
+        "junit": "31-baseline-final.xml",
+        "rawGzip": "31-baseline-final.xml.raw.gz",
+        "rawSha256": "e689219c8776994da3b524c1163ede7c0b2ca9663c5c60067b85c2079930c007",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 23.092,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 22.628
+          }
+        ],
+        "passed": 1,
+        "log": "31-baseline-final.log",
+        "rawLogSha256": "d14e61d06a710573d44d1f763c42183d98c6e66de534979385ec525a83f895bb"
+      },
+      "first-green": {
+        "junit": "31-baseline-first-green.xml",
+        "rawGzip": "31-baseline-first-green.xml.raw.gz",
+        "rawSha256": "e8c3e9db5334fa8360c586786ee0f3e71be37caf18223182bdaadabc8c9dd182",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 6.805,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 6.273
+          }
+        ],
+        "passed": 1,
+        "log": "31-baseline-first-green.log",
+        "rawLogSha256": "cf35d4edec2de4ba7eb5f56ce92795ddeaf0aab56a2eec62adcb1b81292ada0f"
+      },
+      "journal-compat": {
+        "junit": "31-baseline-journal-compat.xml",
+        "rawGzip": "31-baseline-journal-compat.xml.raw.gz",
+        "rawSha256": "d2a186742c9f4065f4710b6c018e8c5dfdcefcd61564eb86ac89f6467a9160ed",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 26.302,
+        "cases": [
+          {
+            "name": "test_registered_custodian_preserves_intents_and_contiguous_completeness_after_restart",
+            "seconds": 17.092
+          },
+          {
+            "name": "test_reader_resumes_bounded_signed_record_pages_after_custodian_restart",
+            "seconds": 9.174
+          }
+        ],
+        "passed": 2,
+        "log": "31-baseline-journal-compat.log",
+        "rawLogSha256": "b48d5915af8ebd2a9098420ee4a3ed60548c06c4194546d99258fbe5252583cc"
+      },
+      "native": {
+        "junit": "31-baseline-native.xml",
+        "rawGzip": "31-baseline-native.xml.raw.gz",
+        "rawSha256": "8ebc1ba8f4fd3d5227f12ae78fd6c45e9e7b057133968b7b0e47d3e21cf846ca",
+        "tests": 843,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 604,
+        "suiteSeconds": 175.449,
+        "passed": 239,
+        "log": "31-baseline-native.log",
+        "rawLogSha256": "f3c062dc07bb1f37370eb0b579f86a7ed35844434b770e2a9d8a2cf1f2aef64c",
+        "testcaseDetail": "All exact testcase identities/times remain in raw and readable JUnit; aggregate counts above."
+      },
+      "read-green": {
+        "junit": "31-baseline-read-green.xml",
+        "rawGzip": "31-baseline-read-green.xml.raw.gz",
+        "rawSha256": "48315116d5365e53ff9638b6b4b47cfac6d0cf5f08ca9640e402a34383ff6be9",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 23.16,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 22.714
+          }
+        ],
+        "passed": 1,
+        "log": "31-baseline-read-green.log",
+        "rawLogSha256": "27fca7ca1724dd184c0c92a1f2cd8daed757eb44b8f7807a91be7af449ccb6d3"
+      },
+      "read-red": {
+        "junit": "31-baseline-read-red.xml",
+        "rawGzip": "31-baseline-read-red.xml.raw.gz",
+        "rawSha256": "709ffdb222c7cb30648a15ab8616a70d727ab19997c394aceb43993abc062219",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 14.714,
+        "cases": [
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 14.209
+          }
+        ],
+        "passed": 0,
+        "log": "31-baseline-read-red.log",
+        "rawLogSha256": "6820c70152ae1f82490da01375fe3e960ae39f9ce71f345fade40d3835b12b55"
+      }
+    },
+    "interpretation": {
+      "exporter-setup-failure": "Initial fixture used migrator rather than privileged operator to provision exporter; corrected without weakening source permissions",
+      "fence-red": "Genuine missing recovery_baseline module after corrected provisioning",
+      "custody-red": "Earlier custodian cannot start with new baseline registration/configuration; retained as startup red, not a more specific diagnosis",
+      "cache-red": "Review P2 reproduced: warm cache accepted changed protected fileBytes metadata; fixed by comparing manifest/size on every registry access before floor advancement",
+      "read-red": "Missing restore_baseline SDK after actual source loss",
+      "final": "Actual database source volume destroyed, source baseline file deleted, custody restarted; all-scope producer denied by role, limited reader denied by scope, all-scope reader retrieves exact bytes via multiple signed chunks; pending intent and empty coverage retained",
+      "export-compat": "Fixture setup error at existing PostgreSQL disk-pressure80% gate, not an export behavior failure",
+      "export-compat-green": "Same test/image passes after guarded scoped build-cache cleanup",
+      "native": "Opt-in integrations explicitly skipped on native host; Linux component tests separately executed"
+    },
+    "review": {
+      "standards": "0 remaining actionable findings after cache P2 correction",
+      "spec": "0 actionable findings within explicit staged baseline scope; final role/scope/multichunk oracle separately reviewed"
+    },
+    "artifactEncoding": "Readable XML/logs have trailing whitespace normalized; deterministic raw gzip preserves exact original bytes. SHA256 refers to original raw data; testcase identities compared independently.",
+    "cacheCleanup": {
+      "script": "prune-baseline-build-cache.py",
+      "log": "31-baseline-cache-prune.log",
+      "scope": "Eight exact old immutable unused/unshared reclaimable pip build-cache records only; image/container/volume inventories unchanged",
+      "disk": "79%6.5GiB available to75%7.7GiB available; no gate change",
+      "rawLogSha256": "c242e810142d6712322a3595efb87781cedf78b29e9a7fd23caf5075683585e5"
+    },
+    "sourceArchivesSha256": {
+      "31-baseline-read-candidate.tar.gz": "501dafd2e1ffe938f27e74cda61cbbebd06fbab6d8856e952e1b191f6c9b7296",
+      "31-baseline-final-oracle.tar.gz": "cf9876dca934caa993bf32752a3661ce93819907f3a4aa749e2574f1de37e8fb"
+    },
+    "remaining": [
+      "Qualified capture epoch activation and complete owning-write coverage",
+      "Baseline plus verified suffix latest-state replay into quarantine",
+      "Current live identity/membership, accounting, supervisor, child and external-effect reconciliation",
+      "Enable only proven-safe work; final integrated qualification, review and PR to develop"
+    ],
+    "qualificationLimit": "Local Linux component compatibility only; no reference-host sandbox, workload or release qualification; no whole-ticket completion",
+    "imageHistory": {
+      "custody-green/cache-red": "sha256:7729aaaca593522b4e803a844473f802356840409a12afe4d52f13f7ab6e4b81",
+      "cache-green/read-red": "sha256:73b830e0903c3c48ed26366c95b6df804b3e521cbaa9790a183bf83d0f14487e",
+      "read-green/final/compatibility": "sha256:67f48c1fba8627faed3ccca4545f5eac1100e9e4002c1ad354c5182859f74b70"
+    },
+    "finalStaticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed413 files",
+      ".venv/bin/mypy": "passed413 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed2137 files; contract/document checks only",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      "git diff --check": "passed before staging",
+      "sandboxNote": "Default UV cache was outside writable roots; unchanged lock check succeeded with workspace-local cache"
     }
   }
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="17.034" timestamp="2026-11-17T08:56:25.226581+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_baseline_postgres" name="test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections" time="16.485"><failure message="RuntimeError: recovery_journal_fixture_command_failed">tests/integration/test_recovery_baseline_postgres.py:110: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    journal.start_custodian()
+tools/recovery_journal_fixture.py:379: in start_custodian
+    self._run(
+tools/recovery_journal_fixture.py:125: in _run
+    raise RuntimeError("recovery_journal_fixture_command_failed")
+E   RuntimeError: recovery_journal_fixture_command_failed</failure></testcase></testsuite></testsuites>

@@ -80,6 +80,105 @@ class AuthorityRef(JournalModel):
     id: Uuid
 
 
+class BaselineFence(JournalModel):
+    """Record an operator-observed connection fence, never physical worker stopping."""
+
+    databaseSha256: Digest
+    connectionsAllowed: Literal[False] = False
+    otherConnections: Literal[0] = 0
+    preparedTransactions: Literal[0] = 0
+    fencedAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the observed fence clock in explicit UTC."""
+        if datetime.fromisoformat(self.fencedAt).utcoffset() != timedelta(0):
+            raise ValueError("baseline_timezone_required")
+        return self
+
+
+class BaselineHeader(JournalModel):
+    """Pin the snapshot to its source, frozen catalogue and independently read head."""
+
+    version: Version = 1
+    enrollmentId: Uuid
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    headSequence: SafeInt
+    headHash: Digest
+    checkpointRevision: PositiveInt
+    schemaRevision: Literal["0057_recovery_worker_checkpoint"]
+    tableSetVersion: Literal["agent-control-v57", "network-control-v57"]
+    fence: BaselineFence
+    coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject a catalogue belonging to a different authority kind."""
+        if self.tableSetVersion != self.authorityRef.kind + "-control-v57":
+            raise ValueError("baseline_authority_mismatch")
+        return self
+
+
+class BaselineManifest(BaselineHeader):
+    """Bind a fully consumed bounded control snapshot without inventing past coverage."""
+
+    rows: int = Field(ge=1, le=100000)
+    recordBytes: int = Field(ge=1, le=134217728)
+    recordsSha256: Digest
+    stateRoot: Digest
+    familyCounts: dict[str, SafeInt] = Field(max_length=83)
+
+    @model_validator(mode="after")
+    def valid_manifest(self) -> Self:
+        """Account for every frozen family, including empty ones."""
+        from mycelial.services.restore_records import SUPPORTED_FAMILIES
+
+        if set(self.familyCounts) != set(SUPPORTED_FAMILIES) or (
+            sum(self.familyCounts.values()) != self.rows or self.familyCounts["instance"] != 1
+        ):
+            raise ValueError("baseline_invalid_counts")
+        return self
+
+
+class BaselineRegistration(JournalModel):
+    """Pin exact baseline bytes through protected operator trust, outside source storage."""
+
+    fileSha256: Digest
+    fileBytes: int = Field(ge=1, le=134217728)
+    manifest: BaselineManifest
+
+
+class BaselineChunk(JournalModel):
+    """Authenticate one bounded byte range of the independently pinned safe baseline."""
+
+    kind: Literal["baseline_chunk"] = "baseline_chunk"
+    baseline: BaselineRegistration
+    offset: SafeInt
+    data: str = Field(max_length=349528)
+    eof: bool
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require canonical base64, exact EOF and progress within the pinned file."""
+        content = base64.b64decode(self.data, validate=True)
+        end = self.offset + len(content)
+        if (
+            base64.b64encode(content).decode("ascii") != self.data
+            or len(content) > 262144
+            or end > self.baseline.fileBytes
+            or self.eof != (end == self.baseline.fileBytes)
+            or (not content and not self.eof)
+        ):
+            raise ValueError("baseline_invalid_chunk")
+        return self
+
+    def content(self) -> bytes:
+        """Decode only the already validated bounded wire value."""
+        return base64.b64decode(self.data, validate=True)
+
+
 class KeyRegistration(JournalModel):
     """Retain historical keys without allowing fresh revoked writes."""
 
@@ -126,6 +225,9 @@ class AuthorityRegistration(JournalModel):
     minimumCheckpointRevision: SafeInt
     minimumHeadSequence: SafeInt
     minimumHeadHash: Digest
+    baseline: BaselineRegistration | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -139,6 +241,12 @@ class AuthorityRegistration(JournalModel):
             keys
         ):
             raise ValueError("journal_key_role_reuse")
+        if self.baseline is not None and (
+            self.baseline.manifest.authorityRef != self.authorityRef
+            or self.baseline.manifest.streamId != self.streamId
+            or self.baseline.manifest.epoch != self.activeEpoch
+        ):
+            raise ValueError("baseline_identity_mismatch")
         return self
 
 
@@ -179,6 +287,8 @@ class CustodianSettings(JournalModel):
     segmentBytes: int = Field(ge=MAX_FRAME, le=134217728)
     maximumConnections: int = Field(ge=1, le=64)
     requestSeconds: int = Field(ge=1, le=60)
+    baselineDirectory: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    baselineBytes: int = Field(default=0, ge=0, le=MAX_SAFE, exclude_if=lambda value: value == 0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -190,12 +300,21 @@ class CustodianSettings(JournalModel):
             self.registryFile,
             self.recordKeyFile,
             self.checkpointKeyFile,
-        )
+        ) + ((self.baselineDirectory,) if self.baselineDirectory is not None else ())
         if any(not Path(v).is_absolute() or "\x00" in v for v in values):
             raise ValueError("journal_absolute_paths_required")
         store, anchor = Path(self.storageDirectory).resolve(), Path(self.anchorDirectory).resolve()
         if store.is_relative_to(anchor) or anchor.is_relative_to(store):
             raise ValueError("journal_anchor_not_independent")
+        baseline = Path(self.baselineDirectory).resolve() if self.baselineDirectory else None
+        if (baseline is None) != (self.baselineBytes == 0) or (
+            baseline is not None
+            and any(
+                baseline.is_relative_to(path) or path.is_relative_to(baseline)
+                for path in (store, anchor)
+            )
+        ):
+            raise ValueError("journal_baseline_custody_invalid")
         for value in (
             self.socketPath,
             self.registryFile,
@@ -203,7 +322,11 @@ class CustodianSettings(JournalModel):
             self.checkpointKeyFile,
         ):
             path = Path(value).resolve()
-            if path.is_relative_to(store) or path.is_relative_to(anchor):
+            if (
+                path.is_relative_to(store)
+                or path.is_relative_to(anchor)
+                or (baseline is not None and path.is_relative_to(baseline))
+            ):
                 raise ValueError("journal_custody_overlap")
         if self.recordKeyFile == self.checkpointKeyFile or self.recordKeyId == self.checkpointKeyId:
             raise ValueError("journal_key_role_reuse")
@@ -4300,7 +4423,7 @@ class JournalCheckpoint(JournalModel):
     headHash: Digest
     completeThrough: SafeInt
     coverageScopes: list[Scope] = Field(max_length=0)
-    baselineHash: None = None
+    baselineHash: Digest | None = None
     stateRoot: None = None
     unresolvedCount: SafeInt
     previousCheckpointHash: Digest
@@ -4425,6 +4548,29 @@ class SignedRequest(JournalModel):
     """Bind a request to the independently registered producer/reader key."""
 
     request: RpcRequest
+    signature: str
+
+
+class ReadBaselineRpcRequest(JournalModel):
+    """Keep baseline ranges separate from historical signed request layouts."""
+
+    version: Version = 1
+    authorityRef: AuthorityRef
+    streamId: Uuid
+    epoch: PositiveInt
+    registryRevision: PositiveInt
+    serviceId: Uuid
+    keyId: KeyId
+    operation: Literal["baseline_chunk"]
+    baselineHash: Digest
+    offset: SafeInt
+    limit: int = Field(ge=1, le=262144)
+
+
+class SignedBaselineReadRequest(JournalModel):
+    """Bind the exact range and baseline identity to its registered reader."""
+
+    request: ReadBaselineRpcRequest
     signature: str
 
 
@@ -4629,6 +4775,7 @@ class RpcResponse(JournalModel):
         | TransactionState
         | JournalCheckpoint
         | RecordPage
+        | BaselineChunk
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
@@ -4932,6 +5079,7 @@ class JournalClient:
         | TransactionState
         | JournalCheckpoint
         | RecordPage
+        | BaselineChunk
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
@@ -4972,6 +5120,7 @@ class JournalClient:
             }
             request: (
                 RpcRequest
+                | ReadBaselineRpcRequest
                 | ReserveCollectionPlanRpcRequest
                 | ReserveDerivedCollectionPlanRpcRequest
                 | ReserveFileCollectionPlanRpcRequest
@@ -4982,7 +5131,9 @@ class JournalClient:
                 | ReserveAllocationClaimRpcRequest
                 | ReserveAllocationObservationRpcRequest
             )
-            if operation == "reserve_collection_plan":
+            if operation == "baseline_chunk":
+                request = ReadBaselineRpcRequest.model_validate(value)
+            elif operation == "reserve_collection_plan":
                 request = ReserveCollectionPlanRpcRequest.model_validate(value)
             elif operation == "reserve_derived_collection_plan":
                 request = ReserveDerivedCollectionPlanRpcRequest.model_validate(value)
@@ -5015,6 +5166,7 @@ class JournalClient:
             key = read_private_key(Path(profile.signingKeyFile))
             envelope: (
                 SignedRequest
+                | SignedBaselineReadRequest
                 | SignedCollectionPlanRequest
                 | SignedDerivedCollectionPlanRequest
                 | SignedFileCollectionPlanRequest
@@ -5025,7 +5177,11 @@ class JournalClient:
                 | SignedAllocationClaimRequest
                 | SignedAllocationObservationRequest
             )
-            if isinstance(request, ReserveCollectionPlanRpcRequest):
+            if isinstance(request, ReadBaselineRpcRequest):
+                envelope = SignedBaselineReadRequest(
+                    request=request, signature=sign(key, REQUEST_DOMAIN, request)
+                )
+            elif isinstance(request, ReserveCollectionPlanRpcRequest):
                 envelope = SignedCollectionPlanRequest(
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
@@ -5135,6 +5291,16 @@ class JournalClient:
                 if not isinstance(request, RpcRequest):
                     raise ServiceFault("journal_identity_mismatch", 403)
                 _record_page(profile, request, result)
+            if isinstance(result, BaselineChunk) and (
+                not isinstance(request, ReadBaselineRpcRequest)
+                or result.baseline.fileSha256 != request.baselineHash
+                or result.offset != request.offset
+                or len(result.content()) > request.limit
+                or result.baseline.manifest.authorityRef != profile.authorityRef
+                or result.baseline.manifest.streamId != profile.streamId
+                or result.baseline.manifest.epoch != profile.epoch
+            ):
+                raise ServiceFault("journal_identity_mismatch", 403)
             if result is None:
                 raise ServiceFault("journal_unavailable")
             return result
@@ -5513,6 +5679,15 @@ class JournalClient:
         """Challenge current custody without inferring source capture coverage."""
         result = self._rpc("checkpoint", challenge=challenge)
         if not isinstance(result, JournalCheckpoint):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def read_baseline_chunk(
+        self, baseline_hash: str, *, offset: int = 0, limit: int = 262144
+    ) -> BaselineChunk:
+        """Read one authenticated bounded range; only a complete hash-joined file is a baseline."""
+        result = self._rpc("baseline_chunk", baselineHash=baseline_hash, offset=offset, limit=limit)
+        if not isinstance(result, BaselineChunk):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 

@@ -1,8 +1,10 @@
 # 31: Quarantined control restore and independent recovery evidence
 
-Status: implementation in progress; partial source capture and denial overlays validated;
-source completeness and live reconciliation remain pending.
-Updated: 2026-11-13.
+Status: implementation in progress; partial source capture, denial overlays and
+independently registered fenced baseline capture/retrieval validated. Qualified
+capture epochs, complete source coverage, latest-state replay and live
+reconciliation remain pending.
+Updated: 2026-11-17.
 Dependency satisfied: ticket 30 integrated at `21f93ad` through PR #31.
 
 ## Approved direction and scope
@@ -276,6 +278,39 @@ suffix or reset counters. An epoch rollover must link the prior final head or
 explicitly retain its unresolved obligations after protected fencing/retirement.
 
 ## Reconciliation and implementation slices
+
+The staged baseline implementation now supplies an actual database fence and a
+bounded control snapshot. The protected cluster operator disables connections,
+terminates other source sessions, rejects prepared transactions and retains only
+the strictly read-only exporter. A new repeatable-read transaction then exports
+the fixed control DTO catalogue, without configuration bodies or private work
+payloads. Failure leaves the database fenced; the SDK never resumes writers or
+infers that physical workers/effects stopped.
+
+Baseline format1 limits the artifact to100,000 records/128MiB and each canonical
+frame to1MiB. It binds the original fence observation, authority/stream/epoch,
+retained journal head, schema/table set, family counts and hashes. Protected
+operator registration pins the complete file hash against the actual retained
+head. An independent monotonic registry floor prevents removing/replacing that
+baseline in the same epoch. Separate private storage has an explicit budget;
+baseline bytes cannot consume accepted journal terminal reservations.
+
+An active reader registered for all eight scopes can fetch signed byte ranges
+(at most256KiB each) after a fresh challenged checkpoint. The recovery SDK checks
+contiguous offsets, EOF, file hash, canonical DTOs/counts/root and manifest/head
+bindings before atomic local publication. The installed tracer retrieves actual
+records after source-volume destruction and deletion of the source artifact,
+preserving a real independently reserved unresolved intent. Producer and
+insufficient-scope reader disclosures are denied.
+
+This is a registered historical baseline, not completed capture-epoch activation
+or latest-state replay. Checkpoints can now advertise baselineHash, while
+coverageScopes stays empty and their latest stateRoot remains absent. Existing
+unresolved transactions are not settled or discarded. The baseline's own row
+root does not assert that all later owning mutations were captured. The remaining
+implementation chain is qualified capture/epoch closure, baseline-plus-suffix
+state replay, live dependency reconciliation and a proven-safe operation leaving
+quarantine, followed by integrated qualification and the ticket31 PR.
 
 1. Quarantine import/authentication and protected read-only inspection; all scopes
    without trustworthy current evidence remain blocked.

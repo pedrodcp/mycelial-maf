@@ -1,6 +1,6 @@
 # Ticket 31: provisional owning-source capture contract
 
-Status: inventory only; no scope is declared covered. Updated 2026-11-16.
+Status: inventory only; no scope is declared covered. Updated 2026-11-17.
 Source baseline: `d16c4ba`; provider-owned first acceptance includes combined owner approval consumption. Initial worker launch, session replacement, finish, return-to-pending, trusted interrupted-job stopping and checkpoint creation have bounded component implementations. Exact evidence is recorded in evidence/31/qualification.json.
 Installed subset evidence grants no whole-scope coverage.
 
@@ -15,8 +15,10 @@ paths are relative to `src/mycelial/services/`.
 The custodian currently proves mechanical properties of its own signed prefix:
 chain continuity, registered producers, typed intent/terminal pairing, retained
 unresolved intents and a fresh challenged checkpoint with accepted head floors.
-Its checkpoint deliberately reports `coverageScopes=[]`, `baselineHash=None`
-and `stateRoot=None`. `completeThrough` is a contiguous terminal prefix; it does
+Its checkpoint reports `coverageScopes=[]` and `stateRoot=None`. A protected
+operator can now register an actual fenced control baseline, whose exact hash
+is advertised as `baselineHash`; absent registration leaves it null.
+`completeThrough` is a contiguous terminal prefix; it does
 not prove that every owning SQL transaction or external effect was captured.
 
 Local source enrollment prevents several profile-omission bypasses. It is not a
@@ -29,8 +31,9 @@ before its covered mutation, atomic owning SQL plus bounded immutable relay,
 and durable terminal publication before acknowledgement/dependent use. The
 owning guard must cover internal callers as well as public callbacks. Mandatory
 expiry/denial must still happen when custody is unavailable; its pending proof
-remains explicit. Definite-abort, epoch-linkage and baseline protocols in the
-design remain unimplemented; this document introduces none.
+remains explicit. Definite-abort, qualified capture-epoch activation and linked
+rollover protocols in the design remain unimplemented. Staged baseline capture/registration/retrieval
+is implemented separately; it does not complete those protocols or source coverage.
 
 ## Scope inventory
 

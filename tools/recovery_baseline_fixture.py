@@ -1,0 +1,155 @@
+"""Install an actual captured baseline through the fixture's protected operator boundary."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from typing import Literal
+
+from mycelial.services.recovery_baseline import FencedBaseline, read_fenced_baseline
+from tools.recovery_journal_fixture import (
+    CUSTODIAN_UID,
+    PRODUCER_UID,
+    READER_UID,
+    RecoveryJournalFixture,
+)
+
+_INSTALL = """
+import hashlib,json,os,sys,uuid
+expected=sys.argv[1]
+directory='/custodian/baselines'
+os.makedirs(directory,mode=0o700,exist_ok=True)
+temporary=directory+'/.'+uuid.uuid4().hex+'.part'
+total=0
+digest=hashlib.sha256()
+try:
+    descriptor=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(descriptor,'wb') as target:
+        while block:=sys.stdin.buffer.read(65536):
+            total+=len(block)
+            if total>134217728:
+                raise RuntimeError('baseline_fixture_limit')
+            digest.update(block)
+            target.write(block)
+        target.flush()
+        os.fsync(target.fileno())
+    if digest.hexdigest()!=expected:
+        raise RuntimeError('baseline_fixture_hash_mismatch')
+    os.link(temporary,directory+'/'+expected+'.baseline.jsonl',follow_symlinks=False)
+    os.unlink(temporary)
+    fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    os.fsync(fd)
+    os.close(fd)
+    path='/custodian/serve.json'
+    with open(path,encoding='utf-8') as source:
+        config=json.load(source)
+    config.update(baselineDirectory=directory,baselineBytes=134217728)
+    part='/custodian/.'+uuid.uuid4().hex+'.config'
+    descriptor=os.open(part,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+    with os.fdopen(descriptor,'w',encoding='utf-8') as target:
+        json.dump(config,target)
+        target.flush()
+        os.fsync(target.fileno())
+    os.replace(part,path)
+    fd=os.open('/custodian',os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    os.fsync(fd)
+    os.close(fd)
+finally:
+    try:
+        os.unlink(temporary)
+    except FileNotFoundError:
+        pass
+"""
+
+
+def install_captured_baseline(journal: RecoveryJournalFixture, captured: FencedBaseline) -> None:
+    """Stage verified bytes and advance actual operator trust, with the daemon stopped.
+
+    No producer can perform this operation: only this trusted fixture invokes a
+    process as the custodian-volume operator. Credentials and custody keys are
+    never mounted into the source capture process.
+    """
+    verified = read_fenced_baseline(captured.path)
+    if verified.file_sha256 != captured.file_sha256:
+        raise RuntimeError("baseline_fixture_changed_artifact")
+    with captured.path.open("rb") as source:
+        result = subprocess.run(
+            [
+                journal.engine,
+                "exec",
+                "--interactive",
+                "--user",
+                f"{CUSTODIAN_UID}:{PRODUCER_UID}",
+                journal.container,
+                "python",
+                "-I",
+                "-c",
+                _INSTALL,
+                captured.file_sha256,
+            ],
+            stdin=source,
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+    if result.returncode:
+        raise RuntimeError("baseline_fixture_install_failed")
+    registry = journal.read_registry()
+    authority = registry["authorities"][0]
+    if authority["authorityRef"] != captured.manifest.authorityRef.model_dump():
+        raise RuntimeError("baseline_fixture_wrong_authority")
+    authority["baseline"] = {
+        "fileSha256": captured.file_sha256,
+        "fileBytes": captured.path.stat().st_size,
+        "manifest": captured.manifest.model_dump(),
+    }
+    registry["registryRevision"] += 1
+    journal.replace_registry(registry)
+
+
+def fetch_baseline_as(
+    journal: RecoveryJournalFixture, role: Literal["producer", "reader"] = "reader"
+) -> dict[str, object]:
+    """Run the real download SDK under an actual independently registered Unix UID."""
+    script = """
+import json,sys,tempfile
+from pathlib import Path
+from mycelial.services.settings import ServiceFault
+try:
+    from mycelial.services.restore_baseline import fetch_current_baseline
+    with tempfile.TemporaryDirectory() as directory:
+        evidence=fetch_current_baseline(
+            Path('/'+sys.argv[1]+'/profile.json'),Path(directory),chunk_bytes=1024)
+        instances=[]
+        rows=0
+        for family,record in evidence.baseline.iter_records():
+            rows+=1
+            if family=='instance':
+                instances.append(record)
+        print(json.dumps({'baselineHash':evidence.checkpoint.baselineHash,
+            'coverageScopes':evidence.checkpoint.coverageScopes,
+            'unresolvedCount':evidence.checkpoint.unresolvedCount,
+            'fileSha256':evidence.baseline.file_sha256,'rows':rows,'instances':instances}))
+except ImportError:
+    print(json.dumps({'error':'baseline_reader_not_installed'}))
+except ServiceFault as error:
+    print(json.dumps({'error':error.code,'status':error.status}))
+"""
+    uid = READER_UID if role == "reader" else PRODUCER_UID
+    result = journal._run(
+        "exec",
+        "--user",
+        f"{uid}:{PRODUCER_UID}",
+        journal.container,
+        "python",
+        "-I",
+        "-c",
+        script,
+        role,
+    )
+    if len(result.stdout.encode()) > 65536:
+        raise RuntimeError("baseline_fixture_response_limit")
+    value = json.loads(result.stdout)
+    if not isinstance(value, dict):
+        raise RuntimeError("baseline_fixture_invalid_response")
+    return value

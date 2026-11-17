@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="4.712" timestamp="2026-11-17T08:43:22.862070+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_baseline_postgres" name="test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections" time="4.148"><failure message="mycelial.services.settings.ServiceFault: backup_exporter_provisioning_failed">tests/integration/test_recovery_baseline_postgres.py:53: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    provision_backup_exporter(migrator, exporter)
+.venv/lib/python3.14/site-packages/mycelial/services/backup_exporter_operator.py:91: in provision_backup_exporter
+    raise ServiceFault("backup_exporter_provisioning_failed") from None
+E   mycelial.services.settings.ServiceFault: backup_exporter_provisioning_failed</failure></testcase></testsuite></testsuites>
