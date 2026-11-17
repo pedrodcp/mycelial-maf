@@ -520,3 +520,104 @@ def test_upgrade_activate_cli_refuses_a_profile_that_differs_from_the_plan(
     # The plan binding is checked before any database connection is attempted.
     assert result.returncode == 5 and "upgrade_plan_mismatch" in result.stderr
     assert not (tmp_path / "activation").exists()
+
+
+def test_replacement_inherits_drained_availability_and_must_be_unambiguous() -> None:
+    from mycelial.capabilities import CapabilityDefinition
+    from mycelial.services.settings import ServiceFault
+    from mycelial.services.upgrades import Settlement, plan_activation
+
+    def version(name: str, number: str) -> dict[str, Any]:
+        body = copy.deepcopy(publication(name)["body"])
+        body["version"] = number
+        return dict(CapabilityDefinition.from_body(json.dumps(body).encode()).publication())
+
+    installed = Installation()
+    installed.contracts["capabilities"][0]["availability"] = "unavailable"  # alpha
+    plan = drained(installed)
+    replacement = version("alpha", "2")
+    handler = registration("alpha-2", "capability", "1", replacement)
+    catalog = copy.deepcopy(installed.catalog)
+    catalog["handlers"][0] = {"registration": handler, "script": "/opt/a2.py", "adapters": []}
+    manifest = copy.deepcopy(installed.manifest)
+    manifest["handlers"][0] = {"handlerRef": handler["handlerRef"], "dependencies": []}
+    activation = plan_activation(
+        plan.record, plan.profile, catalog, manifest, Settlement({}), [replacement], {}
+    )
+    # An entry withdrawn before the drain is not advertised by its replacement.
+    assert availability(activation.profile)["alpha"] == ("unavailable", False)
+    assert installed.ref("beta") in activation.publication["capabilityRefs"]
+    assert all(ref["name"] != "alpha" for ref in activation.publication["capabilityRefs"])
+
+    # Two drained versions of one name: a replacement cannot pick one silently.
+    installed = Installation()
+    second = version("alpha", "9")
+    second_handler = registration("alpha-9", "capability", "1", second)
+    installed.contracts["capabilities"].append(
+        {"publication": second, "availability": "available", "suspended": False}
+    )
+    installed.catalog["handlers"].append(
+        {"registration": second_handler, "script": "/opt/a9.py", "adapters": []}
+    )
+    installed.manifest["handlers"].append(
+        {"handlerRef": second_handler["handlerRef"], "dependencies": ["library:csv-1"]}
+    )
+    plan = drained(installed)
+    with pytest.raises(ServiceFault) as raised:
+        plan_activation(
+            plan.record,
+            plan.profile,
+            installed.catalog,
+            installed.manifest,
+            Settlement({}),
+            [version("alpha", "10")],
+            {},
+        )
+    assert raised.value.code == "replacement_not_drained"
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda r: r.update(extra=True),
+        lambda r: r.pop("change"),
+        lambda r: r.update(drainedProfileSha256="not-a-digest"),
+        lambda r: r["change"].update(runtime="yes"),
+        lambda r: r["drainedContracts"].append({"name": "x"}),
+    ],
+)
+def test_tampered_plan_record_is_rejected_before_any_database_read(mutate: Any) -> None:
+    from mycelial.services.settings import ServiceFault
+    from mycelial.services.upgrades import require_plan_binding
+
+    installed = Installation()
+    plan = drained(installed)
+    record = copy.deepcopy(plan.record)
+    mutate(record)
+    with pytest.raises(ServiceFault) as raised:
+        require_plan_binding(record, plan.profile)
+    assert raised.value.code in {"invalid_upgrade_plan", "invalid_request"}
+
+
+def test_upgrade_status_reports_unavailable_storage_never_settled(tmp_path: Path) -> None:
+    from tools.identity_fixture import available_port
+
+    installed = Installation()
+    password = tmp_path / "runtime.password"
+    password.write_text("unused")
+    password.chmod(0o600)
+    database = tmp_path / "database.toml"
+    database.write_text(
+        f'host="127.0.0.1"\nport={available_port()}\nname="absent"\nrole="runtime_absent"\n'
+        f'password_file="{password}"\nca_file="{tmp_path / "ca.crt"}"\n'
+    )
+    result = run_cli(
+        "status",
+        "--plan",
+        str(write(tmp_path / "plan.json", drained(installed).record)),
+        "--database",
+        str(database),
+    )
+    assert result.returncode == 7, result.stderr
+    assert "storage_unavailable" in result.stderr
+    assert "settled" not in result.stdout

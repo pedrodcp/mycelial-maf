@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import rfc8785
+from sqlalchemy import Engine
 
 from mycelial.services.database import create_pool
 from mycelial.services.settings import (
@@ -25,7 +26,6 @@ from mycelial.services.settings import (
     load_database_settings,
 )
 from mycelial.services.upgrades import (
-    Settlement,
     UpgradeChange,
     accepted_versions,
     observe_settlement,
@@ -74,59 +74,86 @@ def _load(path: Path) -> Any:
 
 
 def _write_outputs(directory: Path, files: dict[str, Any]) -> None:
-    """Create a new private directory and write each file exactly once."""
+    """Create a new private directory and durably write each file exactly once.
+
+    Files are created relative to the new directory's descriptor, so a path swap
+    cannot redirect them. A failure leaves the partial directory for the operator
+    to inspect; it is never reused because creation requires a new path.
+    """
     try:
         directory.mkdir(mode=0o700)
     except FileExistsError:
         raise ServiceFault("upgrade_output_exists", 400) from None
-    directory.chmod(0o700)
-    for name, value in files.items():
-        descriptor = os.open(
-            directory / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
-        )
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(rfc8785.dumps(value))
-
-
-def _settlement(database: Path, record: dict[str, Any]) -> tuple[Settlement, Any]:
-    engine = create_pool(load_database_settings(database), 1, control=False)
+    folder = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        return observe_settlement(engine, record), accepted_versions(engine)
+        os.fchmod(folder, 0o700)
+        for name, value in files.items():
+            descriptor = os.open(
+                name,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=folder,
+            )
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(rfc8785.dumps(value))
+                stream.flush()
+                os.fsync(stream.fileno())
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+
+
+def _engine_for(database: Path) -> Engine:
+    """Open one bounded pool from a runtime/read-only database reference file."""
+    return create_pool(load_database_settings(database), 1, control=False)
+
+
+def _plan(args: argparse.Namespace) -> tuple[int, Any]:
+    """Compute and write the drained profile, plan record and directory capabilities."""
+    if bool(args.change) == args.runtime:
+        raise ServiceFault("upgrade_change_required", 400)
+    plan = plan_drain(
+        _load(args.contracts),
+        _load(args.catalog),
+        _load(args.manifest),
+        UpgradeChange(frozenset(args.change), runtime=args.runtime),
+    )
+    _write_outputs(
+        args.output,
+        {
+            "work-contracts.json": plan.profile,
+            "upgrade-plan.json": plan.record,
+            "directory-capabilities.json": plan.publication,
+        },
+    )
+    return 0, plan.record
+
+
+def _status(args: argparse.Namespace) -> tuple[int, Any]:
+    """Report settlement; exit 5 while any original binding remains."""
+    record = _load(args.plan)
+    validate_plan_record(record)
+    engine = _engine_for(args.database)
+    try:
+        settlement = observe_settlement(engine, record)
     finally:
         engine.dispose()
+    report = {"settled": settlement.settled, "unsettled": settlement.unsettled}
+    return (0 if settlement.settled else 5), report
 
 
-def _execute(args: argparse.Namespace) -> tuple[int, Any]:
-    if args.operation == "plan":
-        if bool(args.change) == args.runtime:
-            raise ServiceFault("upgrade_change_required", 400)
-        plan = plan_drain(
-            _load(args.contracts),
-            _load(args.catalog),
-            _load(args.manifest),
-            UpgradeChange(frozenset(args.change), runtime=args.runtime),
-        )
-        _write_outputs(
-            args.output,
-            {
-                "work-contracts.json": plan.profile,
-                "upgrade-plan.json": plan.record,
-                "directory-capabilities.json": plan.publication,
-            },
-        )
-        return 0, plan.record
+def _activate(args: argparse.Namespace) -> tuple[int, Any]:
+    """Write the replacement profile only after the plan binding and settlement hold."""
     record = _load(args.plan)
-    if args.operation == "status":
-        validate_plan_record(record)
-        settlement, _ = _settlement(args.database, record)
-        return (0 if settlement.settled else 5), {
-            "settled": settlement.settled,
-            "unsettled": settlement.unsettled,
-        }
     drained = _load(args.contracts)
     require_plan_binding(record, drained)
     replacements = [_load(path) for path in args.replacement]
-    settlement, versions = _settlement(args.database, record)
+    engine = _engine_for(args.database)
+    try:
+        settlement = observe_settlement(engine, record)
+        versions = accepted_versions(engine)
+    finally:
+        engine.dispose()
     activation = plan_activation(
         record,
         drained,
@@ -146,10 +173,13 @@ def _execute(args: argparse.Namespace) -> tuple[int, Any]:
     return 0, activation.publication
 
 
+_OPERATIONS = {"plan": _plan, "status": _status, "activate": _activate}
+
+
 def execute(args: argparse.Namespace) -> int:
     """Print bounded plan metadata or one fixed failure category."""
     try:
-        code, value = _execute(args)
+        code, value = _OPERATIONS[args.operation](args)
         print(json.dumps(value, indent=2, sort_keys=True))
         return code
     except ServiceFault as error:

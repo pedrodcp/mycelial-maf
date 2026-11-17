@@ -77,6 +77,7 @@ runtime-wide drain (`--runtime`), which drains the whole agent.
    | `openTasks` | an accepted task for a drained contract is open |
    | `activeWorkerSessions` | a worker session for such a task is active, even after its task closed; only observed stopping settles it |
    | `unconsumedCheckpoints` | an unexpired checkpoint for such a task can still be continued |
+   | `pinnedValidations` | a requester validation pins a drained validator and its authority has not ended, even between attempts |
    | `runningDecisionJobs` | a method/validator/check job for a drained handler is running |
 
    The command exits 0 when everything is settled and 5 otherwise. Let the work
@@ -115,13 +116,22 @@ capability are unaffected.
 ## Boundaries
 
 - Decision handlers are drained by the settlement gate, not by refusing fresh
-  invocations. A validator, method or check pinned by accepted work keeps
+  invocations. `pinnedValidations` may over-count a finished validation until its
+  authority ends; this delays activation and never settles a usable pin.
+  Planning methods are owner policy definitions, not installed handlers; their
+  condition and goal checks are covered while they run as decision jobs. A validator, method or check pinned by accepted work keeps
   running until that work settles. A pinned invocation of a handler that has
   been removed fails closed with `installed_handler_unavailable`; it is never
   redirected to another handler.
 - The commands read and write local files and one read-only database snapshot.
   Restarting services and publishing the directory entry remain explicit
-  operator steps.
+  operator steps. `status` does not verify that the drained profile is the one
+  the running agent loaded; install it and restart before waiting for
+  settlement. Even if the directory is stale, admission still declines drained
+  contracts once the drained profile is live.
+- Output files are written once into a new 0700 directory through its
+  descriptor and fsynced. A failed write leaves the partial directory in place
+  for inspection; choose a new `--output` path to retry.
 - Evidence: `tests/test_upgrades.py` (planner, admission and CLI seams) and the
   opt-in `tests/integration/test_upgrade_settlement_postgres.py`
   (`MYCELIAL_UPGRADE_INTEGRATION=1`, real TLS PostgreSQL). These contribute

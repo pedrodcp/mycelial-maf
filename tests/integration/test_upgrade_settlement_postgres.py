@@ -172,6 +172,23 @@ def insert_decision(engine: Engine, handler: dict[str, str], *, occupied: bool) 
         )
 
 
+def insert_validation(engine: Engine, validator: dict[str, str], *, ends: datetime) -> None:
+    """Pin a requester validation to a validator handler until its authority ends."""
+    identifier = uuid4()
+    record: dict[str, Any] = {
+        "binding": {"validatorRef": validator, "authorityEndsAt": stamp(ends)}
+    }
+    with engine.begin() as connection:
+        connection.execute(
+            text("INSERT INTO control.result_validations VALUES (:id,:sha)"),
+            {"id": identifier, "sha": "f" * 64},
+        )
+        connection.execute(
+            text("INSERT INTO payload.result_validations VALUES (:id,CAST(:body AS jsonb))"),
+            {"id": identifier, "body": rfc8785.dumps(record).decode()},
+        )
+
+
 def observe(database: tuple[Engine, DatabaseSettings], record: dict[str, Any]) -> Any:
     from mycelial.services.upgrades import observe_settlement
 
@@ -202,6 +219,7 @@ def test_settlement_counts_every_family_bound_to_the_drained_exact_bindings(
     insert_job(engine, finished, active=False)
     insert_checkpoint(engine, finished, consumed=True)
     insert_decision(engine, validator, occupied=False)
+    insert_validation(engine, validator, ends=datetime.now(UTC) - timedelta(seconds=1))
     assert observe(database, record).settled
 
     # Each family of original work bound to a drained exact identity is counted.
@@ -211,12 +229,15 @@ def test_settlement_counts_every_family_bound_to_the_drained_exact_bindings(
     insert_job(engine, stopped_task, active=True)  # stop not yet confirmed
     insert_checkpoint(engine, finished, consumed=False)
     insert_decision(engine, validator, occupied=True)
+    # Pinned between attempts: no running job, but the validator is still bound.
+    insert_validation(engine, validator, ends=datetime.now(UTC) + timedelta(hours=1))
     observed = observe(database, record)
     assert observed.unsettled == {
         "pendingRequests": 1,
         "openTasks": 1,
         "activeWorkerSessions": 1,
         "unconsumedCheckpoints": 1,
+        "pinnedValidations": 1,
         "runningDecisionJobs": 1,
     }
     with pytest.raises(ServiceFault) as raised:

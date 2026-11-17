@@ -63,6 +63,7 @@ class DrainPlan:
 
 
 def _sha256(value: Any) -> str:
+    """Fingerprint a JSON value by its RFC 8785 canonical bytes."""
     return hashlib.sha256(rfc8785.dumps(value)).hexdigest()
 
 
@@ -76,19 +77,39 @@ def _handler_dependencies(
     )
 
 
+def _reference_key(reference: dict[str, str]) -> tuple[str, str]:
+    """Order and index exact references by their name/version pair."""
+    return reference["name"], reference["version"]
+
+
+def _require_handler_envelope(body: Any, fault: str) -> list[Any]:
+    """Accept only a version-1 ``handlers`` envelope within the entry bound."""
+    if (
+        not isinstance(body, dict)
+        or set(body) != {"version", "handlers"}
+        or type(body["version"]) is not int
+        or body["version"] != 1
+        or not isinstance(body["handlers"], list)
+        or len(body["handlers"]) > _MAXIMUM_ENTRIES
+    ):
+        raise ServiceFault(fault, 400)
+    return body["handlers"]
+
+
+def _has_valid_dependencies(dependencies: Any) -> bool:
+    """Require a bounded list of distinct typed dependency identifiers."""
+    if not isinstance(dependencies, list) or len(dependencies) > _MAXIMUM_ENTRIES:
+        return False
+    if not all(isinstance(item, str) and _DEPENDENCY.fullmatch(item) for item in dependencies):
+        return False
+    return len(set(dependencies)) == len(dependencies)
+
+
 def _manifest_dependencies(manifest: Any) -> dict[str, list[str]]:
     """Validate the operator manifest and map each handler digest to its dependencies."""
-    if (
-        not isinstance(manifest, dict)
-        or set(manifest) != {"version", "handlers"}
-        or type(manifest["version"]) is not int
-        or manifest["version"] != 1
-        or not isinstance(manifest["handlers"], list)
-        or len(manifest["handlers"]) > _MAXIMUM_ENTRIES
-    ):
-        raise ServiceFault("invalid_dependency_manifest", 400)
+    entries = _require_handler_envelope(manifest, "invalid_dependency_manifest")
     declared: dict[str, list[str]] = {}
-    for entry in manifest["handlers"]:
+    for entry in entries:
         if not isinstance(entry, dict) or set(entry) != {"handlerRef", "dependencies"}:
             raise ServiceFault("invalid_dependency_manifest", 400)
         dependencies = entry["dependencies"]
@@ -96,15 +117,7 @@ def _manifest_dependencies(manifest: Any) -> dict[str, list[str]]:
             validate_record("DefinitionRef", entry["handlerRef"])
         except ServiceFault:
             raise ServiceFault("invalid_dependency_manifest", 400) from None
-        if (
-            not isinstance(dependencies, list)
-            or len(dependencies) > _MAXIMUM_ENTRIES
-            or len(set(map(str, dependencies))) != len(dependencies)
-            or not all(
-                isinstance(item, str) and _DEPENDENCY.fullmatch(item) for item in dependencies
-            )
-            or entry["handlerRef"]["sha256"] in declared
-        ):
+        if not _has_valid_dependencies(dependencies) or entry["handlerRef"]["sha256"] in declared:
             raise ServiceFault("invalid_dependency_manifest", 400)
         declared[entry["handlerRef"]["sha256"]] = list(dependencies)
     return declared
@@ -112,17 +125,8 @@ def _manifest_dependencies(manifest: Any) -> dict[str, list[str]]:
 
 def _catalog_registrations(catalog: Any) -> list[dict[str, Any]]:
     """Validate installed handler identities without loading or hashing executable files."""
-    if (
-        not isinstance(catalog, dict)
-        or set(catalog) != {"version", "handlers"}
-        or type(catalog["version"]) is not int
-        or catalog["version"] != 1
-        or not isinstance(catalog["handlers"], list)
-        or len(catalog["handlers"]) > _MAXIMUM_ENTRIES
-    ):
-        raise ServiceFault("invalid_worker_catalog", 400)
     registrations: list[dict[str, Any]] = []
-    for entry in catalog["handlers"]:
+    for entry in _require_handler_envelope(catalog, "invalid_worker_catalog"):
         if not isinstance(entry, dict) or "registration" not in entry:
             raise ServiceFault("invalid_worker_catalog", 400)
         registration = entry["registration"]
@@ -141,8 +145,17 @@ def _contract_profile(contracts: Any) -> None:
         entries = contracts["capabilities"]
         agent = entries[0]["publication"]["contractRef"]["providerAgentId"] if entries else ""
     except KeyError, IndexError, TypeError:
-        raise ServiceFault("invalid_work_contract_profile") from None
+        raise ServiceFault("invalid_work_contract_profile", 400) from None
     WorkContracts.from_body(str(agent), contracts)
+
+
+def _installation(catalog: Any, manifest: Any) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """Validate a catalog and require its manifest to describe exactly those handlers."""
+    registrations = _catalog_registrations(catalog)
+    declared = _manifest_dependencies(manifest)
+    if set(declared) != {item["handlerRef"]["sha256"] for item in registrations}:
+        raise ServiceFault("dependency_manifest_incomplete", 400)
+    return registrations, declared
 
 
 def plan_drain(
@@ -158,10 +171,7 @@ def plan_drain(
     unknown; the operator must use a runtime-wide drain instead.
     """
     _contract_profile(contracts)
-    registrations = _catalog_registrations(catalog)
-    declared = _manifest_dependencies(manifest)
-    if set(declared) != {item["handlerRef"]["sha256"] for item in registrations}:
-        raise ServiceFault("dependency_manifest_incomplete", 400)
+    registrations, declared = _installation(catalog, manifest)
     if not all(_DEPENDENCY.fullmatch(item) for item in change.dependencies):
         raise ServiceFault("unknown_upgrade_dependency", 400)
     known = frozenset().union(*(_handler_dependencies(item, declared) for item in registrations))
@@ -188,11 +198,10 @@ def plan_drain(
             drained.append(dict(reference))
         elif entry["availability"] == "available" and not entry["suspended"]:
             remaining.append(dict(reference))
-    drained.sort(key=lambda reference: (reference["name"], reference["version"]))
-    remaining.sort(key=lambda reference: (reference["name"], reference["version"]))
+    drained.sort(key=_reference_key)
+    remaining.sort(key=_reference_key)
     handlers = sorted(
-        (dict(registration["handlerRef"]) for registration in affected),
-        key=lambda reference: (reference["name"], reference["version"]),
+        (dict(registration["handlerRef"]) for registration in affected), key=_reference_key
     )
     publication = {
         "capabilityRefs": remaining,
@@ -254,6 +263,14 @@ _SETTLEMENT_QUERIES = {
         "ON t.task_id=c.task_id WHERE NOT c.consumed AND c.delete_by>now() "
         "AND t.record->'acceptedTerms'->'capabilityRef' = ANY(CAST(:contracts AS jsonb[]))"
     ),
+    # A requester validation pins its validator handler until its authority ends,
+    # even between attempts. Counting until then may over-count a finished
+    # validation; it never treats a still-usable pin as settled.
+    "pinnedValidations": (
+        "SELECT count(*) FROM payload.result_validations WHERE "
+        "record->'binding'->'validatorRef' = ANY(CAST(:handlers AS jsonb[])) "
+        "AND CAST(record->'binding'->>'authorityEndsAt' AS timestamptz)>now()"
+    ),
     # Methods, validators and checks run as decision jobs pinned to a handler.
     "runningDecisionJobs": (
         "SELECT count(*) FROM control.decision_jobs WHERE occupied "
@@ -298,15 +315,32 @@ def accepted_versions(engine: Engine) -> dict[tuple[str, str], str]:
     return {(row[0], row[1]): row[2] for row in rows}
 
 
-def _reference_key(reference: dict[str, str]) -> tuple[str, str]:
-    return reference["name"], reference["version"]
+_PLAN_KEYS = {
+    "version",
+    "change",
+    "sourceProfileSha256",
+    "drainedProfileSha256",
+    "drainedContracts",
+    "drainedHandlers",
+}
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 
 
 def validate_plan_record(record: Any) -> None:
     """Accept only a bounded plan record naming exact contract and handler identities."""
     if (
         not isinstance(record, dict)
-        or record.get("version") != 1
+        or set(record) != _PLAN_KEYS
+        or type(record["version"]) is not int
+        or record["version"] != 1
+        or not all(
+            isinstance(record[key], str) and _SHA256.fullmatch(record[key])
+            for key in ("sourceProfileSha256", "drainedProfileSha256")
+        )
+        or not isinstance(record["change"], dict)
+        or set(record["change"]) != {"dependencies", "runtime"}
+        or type(record["change"]["runtime"]) is not bool
+        or not _has_valid_dependencies(record["change"]["dependencies"])
         or not isinstance(record.get("drainedContracts"), list)
         or not isinstance(record.get("drainedHandlers"), list)
         or len(record["drainedContracts"]) > _MAXIMUM_ENTRIES
@@ -337,7 +371,7 @@ def plan_activation(
     manifest: dict[str, Any],
     settlement: Settlement,
     replacements: list[dict[str, Any]],
-    accepted_versions: dict[tuple[str, str], str],
+    known_versions: dict[tuple[str, str], str],
 ) -> ActivationPlan:
     """Re-enable drained bindings, or install exact replacements, only after settlement.
 
@@ -345,26 +379,26 @@ def plan_activation(
     contract without a replacement is re-enabled with its unchanged exact identity
     on the new implementation. A replacement must use a new version: an accepted
     name/version keeps its first digest forever, so reusing one would silently
-    substitute a different contract. Suspension is never cleared here.
+    substitute a different contract. A replacement names exactly one drained
+    entry and inherits its availability and suspension, so activation never
+    advertises anything that was not available before the drain.
     """
     require_plan_binding(record, drained_profile)
     if not settlement.settled:
         raise ServiceFault("upgrade_unsettled", 409)
     _contract_profile(drained_profile)
-    registrations = _catalog_registrations(catalog)
-    declared = _manifest_dependencies(manifest)
-    if set(declared) != {item["handlerRef"]["sha256"] for item in registrations}:
-        raise ServiceFault("dependency_manifest_incomplete", 400)
+    registrations, _ = _installation(catalog, manifest)
     drained = {_reference_key(reference): reference for reference in record["drainedContracts"]}
     replaced: dict[str, dict[str, Any]] = {}
     for item in replacements:
         validate_record("CapabilityPublication", item)
         reference = item["contractRef"]
-        if reference["name"] in replaced or not any(
-            name == reference["name"] for name, _ in drained
-        ):
+        # Exactly one drained version of the name, so no other entry can be
+        # silently re-enabled in place of the one the operator meant.
+        targets = [key for key in drained if key[0] == reference["name"]]
+        if reference["name"] in replaced or len(targets) != 1:
             raise ServiceFault("replacement_not_drained", 400)
-        previous = accepted_versions.get(_reference_key(reference))
+        previous = known_versions.get(_reference_key(reference))
         if previous is not None and previous != reference["sha256"]:
             raise ServiceFault("contract_version_reused", 409)
         replaced[reference["name"]] = item
@@ -373,14 +407,14 @@ def plan_activation(
         reference = entry["publication"]["contractRef"]
         if _reference_key(reference) in drained:
             replacement = replaced.pop(reference["name"], None)
+            if entry["availability"] == "draining":
+                entry["availability"] = "available"
             if replacement is not None:
                 entry = {
                     "publication": copy.deepcopy(replacement),
-                    "availability": "available",
+                    "availability": entry["availability"],
                     "suspended": entry["suspended"],
                 }
-            elif entry["availability"] == "draining":
-                entry["availability"] = "available"
         profile["capabilities"].append(entry)
     # Recheck the complete result with the runtime's own startup rules.
     _contract_profile(profile)
