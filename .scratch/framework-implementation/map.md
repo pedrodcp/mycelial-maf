@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-17. Original approved breakdown:40 implementation tickets; user-authorized recovery follow-ups41–50 added after preview in chat.
-Status: tickets 01–30 integrated; ticket 30 merged through PR #31 at `21f93ad`. Ticket31 is scoped to conservative read-only/quarantined restore; complete capture, epoch/latest/live closure and positive fresh work are explicitly deferred to41–50. Later tickets remain dependency-ordered. No hosted Actions are used.
+Status: tickets 01–30 integrated; ticket 30 merged through PR #31 at `21f93ad`. Ticket31 has [draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) open with validation still running and broader regressions explicit. It is scoped to conservative read-only/quarantined restore; complete capture, epoch/latest/live closure and positive fresh work are explicitly deferred to41–50. Later tickets remain dependency-ordered. No hosted Actions are used.
 
 ## Source and working rules
 

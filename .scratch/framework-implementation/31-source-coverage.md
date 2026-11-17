@@ -4,7 +4,7 @@ Status: no scope declared covered; conservative restore closeout. Updated2026-11
 The user redirected31 to safe read-only/quarantined restore. This document is a
 fixed inventory and follow-up routing map, not an instruction to add more capture
 families within31. Existing finished guards and their component evidence remain.
-The final reviewed worker slice passed4/4; no unfinished slice is being included.
+The retained final worker slice has historical4/4 component evidence and completed review; broader current regression failures remain unresolved. No unfinished capture slice was added during closeout.
 
 ## Active boundary and criterion status
 

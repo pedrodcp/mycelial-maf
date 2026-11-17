@@ -6943,7 +6943,8 @@
       "file": "../../reviews/31-conservative-closeout.md",
       "standards": "1P2 receive timeout issue resolved;0remaining actionable in reviewed paths",
       "spec": "0actionable conservative-boundary findings",
-      "limit": "Critical-path whole-branch review, not exhaustive line-by-line audit of1483 files. No tests run by reviewers."
+      "limit": "Critical-path whole-branch review, not exhaustive line-by-line audit of1483 files. No tests run by reviewers.",
+      "documentationFollowup": "1retained-capture wording issue corrected; read-only recheck0remaining actionable. Historical component evidence, unresolved current regressions and conservative restore14/14 remain separate; denial proves no capture behavior."
     },
     "deadlineFix": "Single absolute monotonic receive budget across header+body;remaining socket timeout before eachread; finite60s default; original timeout restored. Actual intruderUID with socket-group access needs no keys to exercise fragments; actual signed reader works afterward. Red10.34s, head-oracle failed7casecohort151.04s with5existingpasses; corrected two cases pass24.28s on unchangedfixedimage. Initial head is independently observed rather than assumed0.",
     "priorFailuresAndInterruptions": "Native sandbox denied127.0.0.1 listeners:5fail/234pass/614skip189.41s; rerun with localhost permissions239pass/614skip208.68s; final fixed-source239pass/616skip217.72s. Initial128caseLinuxrun intentionally interrupted after disk/quarantine passed to apply reviewedguard; childpytestSIGINT cleanup confirmed, no result was relabeled. All initial/interrupted logs retained.",
@@ -7845,6 +7846,12 @@
           "log": "/tmp/31-closeout-timed-contracts.log"
         }
       ]
+    },
+    "pullRequest": {
+      "url": "https://github.com/pedrodcp/mycelial-maf/pull/33",
+      "draft": true,
+      "merged": false,
+      "status": "Open; final local validation still running with broader failures explicit."
     }
   }
 }

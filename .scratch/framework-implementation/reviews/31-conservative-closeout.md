@@ -45,3 +45,15 @@ are recorded separately; review alone proves no runtime or release gate.
 
 Summary: Standards1 P2 resolved,0 remaining actionable; Spec0 actionable in the
 reviewed critical paths. No whole A55/A77/A82 or later qualification claim.
+
+
+## Documentation follow-up after draft publication
+
+One wording issue found: denial cannot establish that retained capture works.
+The ticket/design retained-slice status now says partially met with historical
+component evidence and current broad regressions unresolved. Conservative
+restore14/14 is recorded separately. PR headers now point to draft33; broad
+validation remains in progress. This changes no runtime behavior or scope.
+
+The read-only follow-up recheck confirms the exact correction, with0remaining
+actionable issues in that wording-only check. No tests or edits by reviewer.

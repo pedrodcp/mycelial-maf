@@ -1,6 +1,7 @@
 # 31: Conservative control restore and quarantine
 
-Status: conservative closeout in progress; final rebased validation/review/PR pending.
+Status: conservative closeout in progress; critical-path review complete; draft PR33 open; final local regression run pending with failures explicit.
+PR: [33](https://github.com/pedrodcp/mycelial-maf/pull/33).
 Updated: 2026-11-17.
 
 ## Active scope — user redirect2026-11-17
@@ -46,7 +47,7 @@ No acceptance ID or later release/workload/isolation gate is declared passed.
 | Restored authority expires; old sessions and coordinator claims cannot authorize use | Met | Quarantine/current-denial tests; old job identity and unknown holds survive. |
 | Current restrictive revocation, deletion and fencing evidence applies | Partially met through conservative denial | Available authenticated families apply; incomplete histories keep scopes quarantined. Complete producers41–48 and integrated current-state closure49 remain deferred. |
 | Missing records never prove non-execution; unknown effects retain reservations and tombstones | Met by exercised conservative denial | Passive restore/rollback/pending-intent/disk-loss tests; no scope coverage, capacity refund or fresh-work authority inferred. |
-| Retain finished capture slices as partial evidence without scope coverage | Partially met through conservative denial | Historical component runs and final regression results remain separately recorded. All eight scopes remain uncovered; guards stay enabled. |
+| Retain finished capture slices as partial evidence without scope coverage | Partially met: retained with historical component evidence; current broad regression failures unresolved | Capture behavior is not proved by denial. Conservative restore14/14 passes separately; all eight scopes remain uncovered and guards stay enabled. |
 | Actual disk loss and separate one-hour control RPO/read-only RTO gates | Met | Final-image disk-loss drill: control RPO2.987445s, read-only RTO13.594212s; no full-work or reference-host qualification. |
 | Complete scope capture, qualified fenced baseline/epoch linkage, latest replay and live reconciliation | Deferred |41–48 own producer matrices;49 integrates baseline/epoch/latest/live closure. Existing basic baseline/passive projections remain partial evidence. |
 | Positive proven-safe fresh work after restore | Deferred |50, blocked by31 and41–49. Restore stays passive/quarantined. |

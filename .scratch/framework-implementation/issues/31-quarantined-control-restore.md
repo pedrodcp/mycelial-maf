@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 30
 Milestone: M5
-Execution: Conservative closeout on codex/31-restore-continuation; final rebased local validation and PR pending.
+Execution: Conservative slice on codex/31-restore-continuation; draft PR33 open; final local validation running with broader capture regressions.
 Updated: 2026-11-17
 
 **What to build:** Restore authenticated control records into isolated passive
@@ -21,7 +21,7 @@ work and complete eight-scope capture are explicitly outside this ticket.
 | Expire/revoke restored sessions and coordinator claims, preserving job/action identity and unknown holds | Met; final-image quarantine run passed | Quarantine restore, current-denial, disk-loss and passive projection tests. Revocation never asserts physical stopping. |
 | Apply available current revocation/deletion/fencing records | Partially met through conservative denial | Authenticated retained denials/floors/obligations/fences apply within implemented families. Missing or incomplete scope/current evidence quarantines affected authority; full capture is deferred to41–48 and linkage/reconciliation to49. |
 | Missing latest usage/action/child/deletion history never proves non-execution; payload loss explicit; unknown effects retain reservations and tombstones | Met by conservative denial | All eight uncovered scopes remain missing, projectionComplete/ready/dispatch/egress false. Disk-loss, pending-intent, rollback and offline-reader tests preserve accounting/uncertainty. |
-| Retain finished capture slices without granting scope coverage | Partially met through conservative denial | Existing component evidence and guards retained exactly. No new capture family/migration in closeout; each uncovered scope has its own41–48 follow-up. |
+| Retain finished capture slices without granting scope coverage | Partially met: retained with historical component evidence; current broad regression failures unresolved | Existing guards stay enabled. Denial does not prove capture behavior. Conservative restore14/14 passes separately; no new capture family/migration in closeout. Missing scope coverage remains deferred to41–48. |
 | Actual owned source-disk-loss drill; excluded payloads absent; control RPO and read-only RTO below one hour each | Met; final-image drill passed (RPO2.987445s / read-only RTO13.594212s) | `test_restore_disk_loss.py`; measurements are recorded in qualification.json, conservativeCloseout.diskLoss. No full-work recovery deadline or reference-host qualification inferred. |
 | Complete capture coverage, qualified epoch/baseline linkage, latest-state replay and live reconciliation | Deferred out of31 | Scope tickets41–48, integrated [49](49-recovery-epoch-linkage-and-reconciliation.md). Existing basic fenced baseline and validated passive projections stay in31. |
 | Positive proven-safe re-enablement of restored fresh work | Deferred out of31 | [50](50-proven-safe-restore-reenablement.md), blocked by31 and41–49. Restored service remains read-only/quarantined. |
@@ -37,7 +37,7 @@ that denial and preservation of holds must be exercised explicitly.
 - [ ] Restore/recovery integration suites, including `test_restore_disk_loss.py`, run locally with exact commands, configuration, durations, failures and skipped checks retained. No GitHub Actions dispatched.
 - [x] Evidence INDEX.md routes current completed reports and historical components/failures. No evidence deleted; full Linux summary will be appended after completion.
 - [x] Final critical-path Standards/Spec review complete. One P2 slow-frame timeout fixed and re-reviewed; real red10.34s, five custody compatibility passes and two corrected regression passes24.28s. Review sampling limits explicit.
-- [ ] Branch rebased onto current develop; commits/PR title use `[skip ci]`; feature PR opened into develop without merging.
+- [x] Branch rebased onto develop8e221db; commits/PR title use `[skip ci]`; [draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) opened into develop without merging. Full validation remains in progress with broader failures.
 
 ## Deferred transition ownership
 
