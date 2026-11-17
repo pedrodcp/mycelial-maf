@@ -79,6 +79,8 @@ try:
             'projectedOrigins':inspect_restore_projection(settings,'origin_contents'),
             'projectedFiles':inspect_restore_projection(settings,'artifacts'),
             'projectedActions':inspect_restore_projection(settings,'broker_actions'),
+            'projectedCheckpoints':inspect_restore_projection(settings,'worker_checkpoints'),
+            'rawCheckpoints':inspect_restore(settings,'worker_checkpoints'),
             'projectedApprovals':inspect_restore_projection(settings,'approvals'),
             'rawActions':inspect_restore(settings,'broker_actions'),
             'projectedMemberships':inspect_restore_projection(settings,'memberships'),

@@ -6294,5 +6294,153 @@
       "rawGzip": "31-action-replay-contracts.log.raw.gz",
       "rawSha256": "3fb3e9a4fb54796dcc8621c37a269643b48c99e93489ecf563223dee492e32af"
     }
+  },
+  "checkpointControlProjection": {
+    "updated": "2026-11-17",
+    "sourceBase": "09802a4",
+    "status": "Checkpoint metadata replay and conservative byte holds implemented; ticket31 remains incomplete.",
+    "testedImage": "sha256:476aecf738ed2279594205aab13bac141d97e6355f2afce756a31adeb48fad7d",
+    "imageManifest": "31-checkpoint-replay-manifest.json",
+    "acceptanceIds": [
+      "A01",
+      "A52",
+      "A55",
+      "A67",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "environment": "limactl shell mycelial-qualification -- bash -lc; source ~/mycelial-qualification/toolchain-env.sh; cd ~/mycelial-qualification/src/retention",
+      "fixtureFailure": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_CHECKPOINT_REPLAY_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_checkpoints_postgres.py -k before_creation -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-checkpoint-replay-red.xml > /tmp/31-checkpoint-replay-red.log 2>&1",
+      "behaviorRed": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_CHECKPOINT_REPLAY_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_checkpoints_postgres.py -k before_creation -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-checkpoint-replay-behavior-red.xml > /tmp/31-checkpoint-replay-behavior-red.log 2>&1",
+      "timestampOracle": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_CHECKPOINT_REPLAY_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_checkpoints_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-checkpoint-replay-green.xml > /tmp/31-checkpoint-replay-green.log 2>&1",
+      "final": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_CHECKPOINT_REPLAY_INTEGRATION=1 MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_checkpoints_postgres.py tests/integration/test_recovery_baseline_postgres.py -k \"after_sql or fenced_baseline\" -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-checkpoint-replay-final.xml > /tmp/31-checkpoint-replay-final.log 2>&1",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "build": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "catalog": ".venv/bin/python -m pytest tests/test_restore_catalog_compatibility.py -q --junitxml=/tmp/31-checkpoint-replay-catalog.xml > /tmp/31-checkpoint-replay-catalog.log 2>&1"
+    },
+    "results": {
+      "behavior-red": {
+        "junit": "31-checkpoint-replay-behavior-red.xml",
+        "rawGzip": "31-checkpoint-replay-behavior-red.xml.raw.gz",
+        "rawSha256": "dbfec17602f7423fdd70983aa4b72e763ec16e5879522f561f07d913b8c5d146",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 147.996,
+        "cases": [
+          {
+            "name": "test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation]",
+            "seconds": 146.484,
+            "passed": false
+          }
+        ]
+      },
+      "catalog": {
+        "junit": "31-checkpoint-replay-catalog.xml",
+        "rawGzip": "31-checkpoint-replay-catalog.xml.raw.gz",
+        "rawSha256": "0788b7812a57e90076b64728ced6d26929d4a4a562d3983d6f2c7a4b57e7b7e7",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 1.991,
+        "cases": [
+          {
+            "name": "test_restore_reader_accepts_only_explicitly_paired_catalogues",
+            "seconds": 0.013,
+            "passed": true
+          }
+        ]
+      },
+      "final": {
+        "junit": "31-checkpoint-replay-final.xml",
+        "rawGzip": "31-checkpoint-replay-final.xml.raw.gz",
+        "rawSha256": "f028248c22dbeef759e7d7f36a983dbc2a094eb3a802da569de4cce591fae396",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 272.141,
+        "cases": [
+          {
+            "name": "test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-after_sql]",
+            "seconds": 171.469,
+            "passed": true
+          },
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 99.238,
+            "passed": true
+          }
+        ]
+      },
+      "red": {
+        "junit": "31-checkpoint-replay-red.xml",
+        "rawGzip": "31-checkpoint-replay-red.xml.raw.gz",
+        "rawSha256": "79e5ebdf71e0df0e03a56d51a43563db12e3d6b65c156e8bc8a2e9412556bb2b",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 95.722,
+        "cases": [
+          {
+            "name": "test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation]",
+            "seconds": 93.926,
+            "passed": false
+          }
+        ]
+      },
+      "timestamp-oracle": {
+        "junit": "31-checkpoint-replay-timestamp-oracle.xml",
+        "rawGzip": "31-checkpoint-replay-timestamp-oracle.xml.raw.gz",
+        "rawSha256": "2e4bf83519f4d20d1cbc5e93d1959d709dc27af1203ff7c4d5c8e3f31d28ad40",
+        "tests": 2,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 333.722,
+        "cases": [
+          {
+            "name": "test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation]",
+            "seconds": 176.336,
+            "passed": true
+          },
+          {
+            "name": "test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-after_sql]",
+            "seconds": 155.718,
+            "passed": false
+          }
+        ]
+      }
+    },
+    "interpretation": {
+      "red": "Fixture admission denial: requested input180/completion300 exceeded actual owner150/240. Corrected requested deadlines to140/220 without changing policy; this is not behavior-red evidence.",
+      "behaviorRed": "Actual worker completed; source validated/stored/published checkpoint. Restore omitted its control row after source fencing: confirmed checkpoint control missing from recovery.",
+      "timestamp-oracle": "First before-creation case passed fully. Delayed terminal case reached restored exact metadata but a string-equality oracle rejected equivalent Z/+00:00 UTC deadlines. Original command output preserved under timestamp-oracle names; assertion now compares instants. No production change. Two actual source cuts: baseline before any worker launch, then actual installed worker/checkpoint; and real source exit after checkpoint SQL but before journal terminal, followed by historical publication after restart. Exact SDK-returned/source baseline checkpoint metadata survives, no state bytes. Target failed COMMIT preserves prior rows/root/holds; custody restart and offline reader inspection succeed. Already-baseline SQL is not recharged; new checkpoint holds preserve actual source aggregate in this controlled case.",
+      "final": "Corrected delayed-terminal case and existing broad fenced baseline/source-volume-loss recovery case pass on same unchanged candidate source image. Before-creation full pass is in timestamp-oracle cohort."
+    },
+    "configuration": "Existing local Lima Linux VM; real TLS PostgreSQL, Keycloak/HTTPS admission and live membership, independent protected custody, distinct credentials/UIDs. Public installed supervisor/checkpoint SDK compatibility harness observes actual worker process and validates its saved state. Archive created before fixture definitions with genuine narrow exporter. Baseline captured by separate operator DB before worker lease or after actual SQL exit; original disposable source explicitly resumed only to generate later history. New checkpoint tracer finally fences source DB connections and removes local baseline; it does not destroy source volumes. Broader compatibility separately exercises actual source-volume loss. Source image unchanged after build; test helper renamed for clarity and UTC timestamp assertion corrected; neither changes source behavior.",
+    "behavior": "Safe checkpoint record reconstructed and canonical SHA verified; immutable scalar/record joins preserve known baseline SQL and consumption/stricter-or-unknown deadline. Missing older controls reject before target SQL; only post-cut first intents add new controls. Duplicate checkpoint IDs conflict. Storage is componentwise max(baseline+sum unique new checkpoint charges, observed aggregates for new checkpoints); historical pre-cut totals do not re-inflate current baseline and missing bytes grant no refund. Complete input replay prepared before target write SQL, under existing time/row/frame/total budgets.",
+    "limits": "Passive controls and conservative holds only. No state bytes, currently usable checkpoint, stop proof, capacity release, current storage/remaining balance or authority inferred. Worker launch/other unsupported types stay deferred. Multiple-new-checkpoint totals, shorter/null/consumed baseline variants, signed hash/baseline conflicts and omitted-pre-cut-control denials are source-reviewed but not directly runtime-qualified in this cohort. Full native deferred to final integrated ticket run. All8 capture scopes missing, projectionComplete/ready/dispatch/egress false.",
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed427files",
+      ".venv/bin/mypy": "passed427files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed documentary checks; no runtime claim"
+    },
+    "review": "../../reviews/31-checkpoint-replay.md; fresh Standards0 documented breaches, one optional naming heuristic resolved; Spec0 actionable code defects and explicit runtime evidence gaps. Partial change review, not full-ticket readiness.",
+    "artifactEncoding": "Readable whitespace normalized; deterministic exact raw gzip with rawSHA and testcase identity checks. Collision guard and PEM/JWT scan; synthetic fixture evidence only, no private state/archive/key/token copied.",
+    "remaining": [
+      "Complete owning capture and qualified capture epochs",
+      "Broader typed worker/task replay and complete latest ledgers",
+      "Live current identity/membership/supervisor/child/effect/owner reconciliation and proven-safe restored operation",
+      "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
+    ],
+    "qualificationLimit": "Local component evidence only; no new RPO/RTO bound, reference-host sandbox/workload/release qualification or whole-ticket completion."
   }
 }

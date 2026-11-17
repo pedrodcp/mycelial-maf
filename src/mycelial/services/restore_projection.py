@@ -25,12 +25,14 @@ from mycelial.services.recovery_journal import (
     FenceCapsule,
     IdentityRevokedCapsule,
     MembershipChangedCapsule,
+    WorkerCheckpointCreatedCapsule,
 )
 from mycelial.services.restore_action_projection import ACTION_CAPSULE_TYPES, ActionReplay
 from mycelial.services.restore_allocation_projection import (
     ALLOCATION_CAPSULE_TYPES,
     AllocationReplay,
 )
+from mycelial.services.restore_checkpoint_projection import CheckpointReplay
 from mycelial.services.restore_denials import (
     _persist,
     apply_restore_denials,
@@ -127,6 +129,7 @@ def _store_projection(
     memberships: MembershipReplay,
     allocations: AllocationReplay,
     actions: ActionReplay,
+    checkpoints: CheckpointReplay,
 ) -> None:
     """Publish rows, their root and the accepted prefix in the caller's one transaction."""
     started = time.monotonic()
@@ -176,6 +179,7 @@ def _store_projection(
                 *ALLOCATION_CAPSULE_TYPES,
                 *ACTION_CAPSULE_TYPES,
                 MembershipChangedCapsule,
+                WorkerCheckpointCreatedCapsule,
             ),
         ):
             continue  # The separate reducer joins full history, clocks and lineage.
@@ -227,7 +231,7 @@ def _store_projection(
             # Preserve the original known clock rather than replacing a denial
             # already present at the baseline with a later or invented clock.
             revocations.pop((record["issuer"], record["kind"], record["reference"]), None)
-        record = actions.project(family, record)
+        record = checkpoints.project(family, actions.project(family, record))
         emit(
             family,
             retention.project(
@@ -241,6 +245,8 @@ def _store_projection(
     for family, record in allocations.additions():
         emit(family, record)
     for family, record in actions.additions():
+        emit(family, record)
+    for family, record in checkpoints.additions():
         emit(family, record)
     deferred += retention.deferred_count + memberships.deferred_count
     if fences and coordinators != 1:
@@ -322,6 +328,7 @@ def apply_restore_snapshot(
         memberships = MembershipReplay(snapshot)
         allocations = AllocationReplay(snapshot)
         actions = ActionReplay(snapshot)
+        checkpoints = CheckpointReplay(snapshot)
         with open_restore_target(settings, write=True) as (connection, metadata):
             # Reuse the owning durable prefix/floor guard; a projection must not
             # create an independent or weaker path for accepting journal state.
@@ -335,6 +342,7 @@ def apply_restore_snapshot(
                 memberships,
                 allocations,
                 actions,
+                checkpoints,
             )
         return restore_projection_status(settings)
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError, ValidationError:

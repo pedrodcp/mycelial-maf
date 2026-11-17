@@ -727,3 +727,18 @@ survive without action bodies or response values. Pending intents stay unknown,
 and source loss or recovery never resends an operation. Complete action/approval
 capture, authoritative effect reconciliation and current live authority checks
 remain required before restored work can resume.
+
+Confirmed checkpoint creations also reconstruct historical validated metadata:
+the exact safe checkpoint record and its task/job/input/ledger/validator/source
+bindings. No saved state bytes are restored. Known baseline consumption and
+stricter or unknown deadlines remain unchanged. An omitted row requires a first
+intent after the baseline cut; older missing controls cannot be resurrected by a
+late terminal. SQL already present in the baseline is never charged twice.
+
+Each genuinely new checkpoint keeps its control and saved-state byte charge.
+The storage hold also preserves the maximum source aggregate observed for new
+checkpoints, without refunding lost payloads. This conservative hold does not
+establish a complete latest ledger or available capacity. Checkpoint validation
+does not prove worker stopping, release running reservations, or permit
+continuation. Unsupported worker transitions remain deferred and restored work
+remains disabled.

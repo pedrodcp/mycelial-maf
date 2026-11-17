@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items / 1 deselected / 1 selected
+
+tests/integration/test_restore_checkpoints_postgres.py::test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation] _
+tests/integration/test_restore_checkpoints_postgres.py:204: in test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state
+    assert len(records) == 1, "confirmed checkpoint control missing from recovery"
+E   AssertionError: confirmed checkpoint control missing from recovery
+E   assert 0 == 1
+E    +  where 0 = len([])
+-------- generated xml file: /tmp/31-checkpoint-replay-behavior-red.xml --------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_checkpoints_postgres.py::test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation] - AssertionError: confirmed checkpoint control missing from recovery
+assert 0 == 1
+ +  where 0 = len([])
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+================= 1 failed, 1 deselected in 148.00s (0:02:27) ==================

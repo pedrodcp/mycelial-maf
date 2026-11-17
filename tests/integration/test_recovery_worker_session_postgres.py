@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import time
+from collections.abc import Callable
 from inspect import unwrap
 from uuid import UUID, uuid4
 
@@ -55,6 +56,7 @@ def prepared_session_driver(
     accept_seconds: int = 60,
     input_seconds: int = 60,
     complete_seconds: int = 180,
+    before_launch: Callable[[ServiceSettings, UUID], None] | None = None,
 ) -> tuple[ServiceSettings, UUID]:
     """Use real HTTP admission/input, then the installed supervisor's public SDK."""
     fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
@@ -78,6 +80,8 @@ def prepared_session_driver(
     task = UUID(decision["taskRef"]["taskId"])
     input_message, input_permission = input_with_disclosure(e, e.client.task(task))
     e.client.deliver(input_message, disclosure_receipt=input_permission)
+    if before_launch is not None:
+        before_launch(settings, task)
     fixture.docker("stop", "--time", "1", e.container)
     e.container = start_service(
         fixture,

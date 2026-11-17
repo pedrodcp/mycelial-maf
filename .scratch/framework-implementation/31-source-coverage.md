@@ -422,3 +422,33 @@ approval/action capture, external-effect reconciliation, broader typed state,
 complete ledgers/epochs/live safe work and final integrated qualification/review/PR
 remain pending. See actionControlProjection in qualification.json and
 reviews/31-action-replay.md. All eight capture scopes remain uncovered and fresh work remains disabled.
+
+
+## Checkpoint metadata and byte-hold projection
+
+Confirmed checkpoint creations now reconstruct exact safe SDK metadata and scalar
+bindings. Already-observed baseline SQL preserves its consumption and stricter
+or unknown retention bound without a second charge. Only first intents after
+the baseline cut can create omitted controls. New byte holds preserve the maximum
+of baseline plus unique new charges and source aggregate observations for those
+new checkpoints. No lost-payload refund, usable state, stopped-worker inference,
+capacity release or continuation authority is supplied.
+
+The genuine missing-checkpoint red takes147.996s. First before-creation restore
+passes in the333.722s two-case cohort; its delayed-terminal case exposes an
+assertion comparing equivalent UTC Z/+00:00 strings. The corrected delayed-
+terminal case and existing broad source-volume-loss compatibility pass2/2 in
+272.141s on image476aecf7. No production change follows the initial image build.
+Initial requested-deadline admission failure95.722s is retained separately.
+New checkpoint cases fence source DB connections and remove local baseline;
+actual volume destruction belongs to the separate compatibility case.
+
+Ruff/format/strict mypy427, imports, frozen lock111 and documentary contracts
+pass; frozen catalogue compatibility passes1/1 in1.991s. Both component reviewers
+find no actionable code defect; optional fixture naming is corrected. Multiple
+checkpoints, consumed/null/shorter baseline variants and hash/scalar/pre-cut
+omission denial branches remain source-reviewed rather than directly runtime-
+qualified here. See checkpointControlProjection in qualification.json and
+reviews/31-checkpoint-replay.md. Worker launch remains deferred. All8 capture
+scopes, complete latest accounting/live safe work and final integrated native/
+Linux qualification, whole-ticket review and PR remain incomplete.

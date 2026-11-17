@@ -29,7 +29,7 @@ from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.policy_client import PolicyClient
-from mycelial.services.settings import ServiceSettings
+from mycelial.services.settings import DatabaseSettings, ServiceSettings
 from mycelial.services.work_client import WorkClient
 from mycelial.work import allocation_binding
 from tests.integration.test_disclosure_postgres import (
@@ -46,6 +46,7 @@ from tools.authority_fixture import PEER_AUDIENCE, AuthorityFixture
 from tools.human_fixture import HUMAN_AUDIENCE
 from tools.identity_fixture import client_config, write_private
 from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.restore_snapshot_fixture import SnapshotArchive
 from tools.service_fixture import start_service
 
 allocation_case = _allocation_case
@@ -378,6 +379,7 @@ class WorkEnvironment:
     candidate_limit: int = 3
     recovery_journal: RecoveryJournalFixture | None = None
     provider_journal: RecoveryJournalFixture | None = None
+    provider_archive: tuple[SnapshotArchive, DatabaseSettings] | None = None
 
 
 def capture_work_service(
@@ -434,6 +436,30 @@ def work_environment(
         network=UUID(base.agent_settings.network_id).int,
     )
     settings = settings.model_copy(update={"trusts": base.agent_settings.trusts})
+    provider_archive = None
+    if isinstance(configuration, dict) and configuration.get("capture_provider_backup"):
+        # Capture a real empty control archive before this fixture registers
+        # application definitions. It grants no configuration-body copy.
+        import secrets
+
+        from mycelial.services.backup_exporter_operator import provision_backup_exporter
+        from tools.restore_snapshot_fixture import create_snapshot_archive
+
+        password = fixture.directory / ("provider-exporter-" + uuid4().hex + ".password")
+        write_private(password, secrets.token_urlsafe(32))
+        exporter = settings.database.model_copy(
+            update={"role": "provider_exporter_" + uuid4().hex[:8], "password_file": str(password)}
+        )
+        provision_backup_exporter(
+            fixture.operator_settings().model_copy(update={"name": settings.database.name}),
+            exporter,
+        )
+        provider_archive = (
+            create_snapshot_archive(
+                settings, exporter, fixture.directory / ("archive-" + uuid4().hex)
+            ),
+            exporter,
+        )
     operator = create_pool(migrator, 1, control=False)
     for engine in (base.operator, operator):
         register_peer(
@@ -779,6 +805,7 @@ def work_environment(
             candidate_limit,
             journal,
             provider_journal,
+            provider_archive,
         )
     finally:
         if long_goal is not None:

@@ -484,3 +484,19 @@ Preparation precedes target SQL; conflicts cannot erase an earlier published
 claim or consumed approval. These are passive controls only. Complete owning
 action/approval capture and live authoritative effect reconciliation remain
 unfinished dependencies of fresh restored work.
+
+Checkpoint creation projection reconstructs the exact signed safe checkpoint DTO
+and immutable task/job/input/ledger/validator/source bindings. A first intent
+after the baseline cut is required to add an omitted checkpoint. A delayed
+terminal joins already-observed baseline SQL without charging it again. Existing
+consumption and stricter or unknown deadlines survive unchanged. Unjoinable
+history rejects replacement before target SQL, preserving earlier rows and holds.
+
+New checkpoint storage holds are the componentwise maximum of baseline usage
+plus unique new checkpoint charges and the source aggregate observations for
+those new checkpoints. Historical pre-baseline totals do not re-inflate current
+baseline usage; loss of state bytes supplies no refund. These are conservative
+holds, not a complete latest-storage ledger or remaining-balance proof. No state
+bytes, worker stopping outcome, capacity release or continuation authority is
+reconstructed. Worker launch and other unsupported transitions remain explicitly
+deferred, and all capture scopes remain uncovered.

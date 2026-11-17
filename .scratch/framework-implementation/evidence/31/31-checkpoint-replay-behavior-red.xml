@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="147.996" timestamp="2026-11-17T14:31:46.600011+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_restore_checkpoints_postgres" name="test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state[work_environment0-before_creation]" time="146.484"><failure message="AssertionError: confirmed checkpoint control missing from recovery&#10;assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_restore_checkpoints_postgres.py:204: in test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_state
+    assert len(records) == 1, "confirmed checkpoint control missing from recovery"
+E   AssertionError: confirmed checkpoint control missing from recovery
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>
