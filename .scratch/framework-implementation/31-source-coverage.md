@@ -281,3 +281,32 @@ capture, other typed state, qualified epochs/complete owning coverage and positi
 live restored work remain missing. No scope is covered or authority enabled.
 See membershipProjection in qualification.json; final integrated qualification
 and whole-ticket review remain pending.
+
+## Reconstructible root issuance facts
+
+New root issuance now uses a distinct recoverable plan/capsule subtype retaining
+its exact closed AllocationBinding and the frozen control catalogue's named
+numeric limits. Descriptive limits/configuration bodies are omitted; contract
+identities obey2048-byte UTF-8/NUL limits. Source SQL repeats binding/numeric-limit
+checks alongside existing revision/hash CAS. The new variant writes first
+issuedAt as the actual goal.updatedAt logical transition value; no commit-time
+observation is claimed. Legacy shape and first-plan retry remain unchanged.
+
+The real source SDK/HTTPS membership/custody cohort passes2/2 in183.712s,
+including invalid-name no-charge/no-intent checks and genuine old-source
+issuance/current-source retry preserving signed history. The old source is rebuilt
+from committed36dc19d src under a dedicated tag after the first legacy attempt
+finds its selected image absent. The final imagef89ed232 also passes the existing
+source-kill-before-SQL-COMMIT test1/1 in92.687s, preserving its first plan and
+one eventual unit through rollback/retry. Missing-facts red84.994s, initial
+one-pass/one-missing-image failure158.274s and the existing80% disk setup
+failure54.572s are retained. Six exact old unused/unshared immutable pip cache
+entries are removed, with image/container/volume inventories unchanged; root79%
+to76%. Static419/imports/frozen lock pass and both focused review axes are clear.
+
+This supplies replay inputs, not completed allocation projection or scope
+coverage. Legacy records gain no invented facts. Claim/closure/observation/task
+replay, other owning source coverage/qualified epochs, live dependency
+reconciliation, proven-safe restored work and final integrated qualification/PR
+remain pending. See recoverableAllocationCapture in qualification.json and
+reviews/31-reconstructible-allocation.md.

@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False] ERROR [ 50%]
+
+==================================== ERRORS ====================================
+_ ERROR at setup of test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False] _
+tests/integration/test_live_authority.py:73: in environment
+    network_settings = fixture.provision_network()
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/network_fixture.py:206: in provision_network
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:350: in _start_disk_monitor
+    raise RuntimeError(f"fixture_postgres_disk_pressure_{self._disk_percent}")
+E   RuntimeError: fixture_postgres_disk_pressure_80
+------- generated xml file: /tmp/31-reconstructible-allocation-final.xml -------
+=========================== short test summary info ============================
+ERROR tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False] - RuntimeError: fixture_postgres_disk_pressure_80
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 error in 54.57s ===============================

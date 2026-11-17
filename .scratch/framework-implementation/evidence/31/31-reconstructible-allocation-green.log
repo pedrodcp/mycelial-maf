@@ -1,0 +1,27 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False] PASSED [ 50%]
+tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-legacy-True] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-legacy-True] _
+tests/integration/test_recovery_accounting_postgres.py:153: in test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance
+    response = allocate_as_producer(
+tools/recovery_accounting_fixture.py:268: in allocate_as_producer
+    raise AssertionError(result.stderr)
+E   AssertionError: docker: Error response from daemon: No such image: sha256:982a887b58503a91fc3c27fc0df425277d15e09c35e0d54be1c07cc419dc6c3c
+E
+E   Run 'docker run --help' for more information
+------- generated xml file: /tmp/31-reconstructible-allocation-green.xml -------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-legacy-True] - AssertionError: docker: Error response from daemon: No such image: sha256:982a887b58503a91fc3c27fc0df425277d15e09c35e0d54be1c07cc419dc6c3c
+
+Run 'docker run --help' for more information
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+=================== 1 failed, 1 passed in 158.27s (0:02:38) ====================

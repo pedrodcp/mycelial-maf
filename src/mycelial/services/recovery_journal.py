@@ -25,6 +25,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from mycelial.services.contracts import validate_record
+from mycelial.services.control_backup_v29 import LIMITS
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.wire import decode_body
 
@@ -905,6 +907,38 @@ class AllocationIssueInputs(JournalModel):
         return hashlib.sha256(canonical(self)).hexdigest()
 
 
+class AllocationReplayFacts(JournalModel):
+    """Retain only the frozen control binding and named numeric inherited limits.
+
+    Descriptive limits metadata, schema bodies and arbitrary configuration values
+    never enter this object. The closed binding retains permitted contract references.
+    """
+
+    binding: dict[str, Any]
+    numericLimits: dict[str, Annotated[int, Field(ge=-MAX_SAFE, le=MAX_SAFE)]]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject unknown/missing control limits and oversized or untyped bindings."""
+        if (
+            set(self.numericLimits) != set(LIMITS)
+            or len(rfc8785.dumps(self.binding)) > 4096
+            or self.binding.get("scope") != "goal_plan"
+        ):
+            raise ValueError("journal_invalid_allocation_replay")
+        try:
+            validate_record("AllocationBinding", self.binding)
+        except ServiceFault:
+            raise ValueError("journal_invalid_allocation_replay") from None
+        for key in ("name", "version"):
+            value = self.binding["capabilityRef"][key]
+            # Match the frozen control catalogue's bounded identity strings;
+            # wire-schema minLength alone permits values its view would omit.
+            if not 1 <= len(value.encode()) <= 2048 or "\x00" in value:
+                raise ValueError("journal_invalid_allocation_replay")
+        return self
+
+
 class AllocationIssuePlan(JournalModel):
     """Pin first issuance and exact source accounting/CAS snapshots before SQL."""
 
@@ -936,6 +970,15 @@ class AllocationIssuePlan(JournalModel):
         return self
 
 
+class RecoverableAllocationIssuePlan(AllocationIssuePlan):
+    """Add reconstructible controls without changing historical plan serialization."""
+
+    replayFacts: AllocationReplayFacts
+
+
+AllocationPlan = RecoverableAllocationIssuePlan | AllocationIssuePlan
+
+
 class AllocationIssuedCapsule(AllocationIssuePlan):
     """Retain exact issuance and cumulative delta without private/request JSON."""
 
@@ -951,6 +994,12 @@ class AllocationIssuedCapsule(AllocationIssuePlan):
     def transition_binding(self) -> str:
         """Bind the full first issuance, excluding only its intent transport link."""
         return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+class RecoverableAllocationIssuedCapsule(AllocationIssuedCapsule):
+    """Retain the same spent issuance with its independently pinned safe controls."""
+
+    replayFacts: AllocationReplayFacts
 
 
 def allocation_transaction_id(
@@ -984,7 +1033,25 @@ def allocation_capsule(
     """Join stable request facts with independently pinned first issuance."""
     if plan.expiresAt != inputs.acceptBy:
         raise ValueError("journal_allocation_expiry_mismatch")
-    return AllocationIssuedCapsule(
+    capsule_type = (
+        RecoverableAllocationIssuedCapsule
+        if isinstance(plan, RecoverableAllocationIssuePlan)
+        else AllocationIssuedCapsule
+    )
+    if isinstance(plan, RecoverableAllocationIssuePlan):
+        binding = plan.replayFacts.binding
+        if (
+            hashlib.sha256(rfc8785.dumps(binding)).hexdigest() != inputs.bindingSha256
+            or binding["rootGoalRef"]["goalId"] != inputs.goalId
+            or binding["rootGoalRef"]["agentId"] != inputs.requesterAgentId
+            or any(
+                binding[key] != getattr(inputs, key)
+                for key in ("requestId", "operationId", "requesterAgentId", "recipientAgentId")
+            )
+            or binding["acceptBy"] != inputs.acceptBy
+        ):
+            raise ValueError("journal_allocation_replay_mismatch")
+    return capsule_type(
         **plan.model_dump(),
         kind="allocation_issued",
         intentHash=intent_hash,
@@ -2569,6 +2636,7 @@ TransitionCapsule = (
     | ActionObservedCapsule
     | DeletionObligationCapsule
     | DeletionRemovalCapsule
+    | RecoverableAllocationIssuedCapsule
     | AllocationIssuedCapsule
     | AllocationClaimClosedCapsule
     | AllocationClaimedCapsule
@@ -3071,7 +3139,7 @@ class AllocationPlanRequest(JournalModel):
 
     transactionId: TransactionId
     inputs: AllocationIssueInputs
-    proposal: AllocationIssuePlan
+    proposal: AllocationPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -3090,7 +3158,7 @@ class AllocationPlanIntent(JournalModel):
     scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
     entities: list[EntityRef] = Field(min_length=2, max_length=2)
     inputs: AllocationIssueInputs
-    allocationPlan: AllocationIssuePlan
+    allocationPlan: AllocationPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -4270,7 +4338,7 @@ class ReservedAllocationPlan(JournalModel):
     intentReceipt: AppendReceipt
     requestBindingSha256: Digest
     inputs: AllocationIssueInputs
-    allocationPlan: AllocationIssuePlan
+    allocationPlan: AllocationPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -4302,7 +4370,7 @@ class AllocationTransactionState(JournalModel):
     terminalReceipt: AppendReceipt | None
     requestBindingSha256: Digest
     inputs: AllocationIssueInputs
-    allocationPlan: AllocationIssuePlan
+    allocationPlan: AllocationPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:

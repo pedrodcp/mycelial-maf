@@ -21,6 +21,7 @@ from sqlalchemy import text
 
 from mycelial.limits import reference_limits
 from mycelial.policy import definition_reference
+from mycelial.services.control_backup_v29 import LIMITS
 from mycelial.services.database import create_pool
 from mycelial.services.policy import PolicyStore
 from tests.integration.test_goals_postgres import (
@@ -49,8 +50,25 @@ pytestmark = [
 ]
 
 
+@pytest.mark.parametrize(
+    ("authority_environment", "legacy"),
+    [
+        ("recoverable-new", False),
+        pytest.param(
+            "recoverable-legacy",
+            True,
+            marks=pytest.mark.skipif(
+                not os.environ.get("MYCELIAL_RECOVERY_LEGACY_ALLOCATION_IMAGE"),
+                reason="requires genuine pre-reconstruction source image",
+            ),
+        ),
+    ],
+    indirect=["authority_environment"],
+    scope="module",
+)
 def test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance(
     allocation_case: AllocationCase,
+    legacy: bool,
 ) -> None:
     """One known issuance/held reservation survives exact replay and blocks a new request."""
     e, goals, owner, peer, _, previous = allocation_case
@@ -132,7 +150,31 @@ def test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowan
                 ca_file=Path(e.agent_settings.database.ca_file),
             ) as network_volume,
         ):
-            response = allocate_as_producer(journal, source_volume, network_volume, request)
+            if not legacy:
+                for invalid_name in ("x" * 2049, "invalid\x00control-name"):
+                    invalid = {
+                        **request,
+                        "binding": {
+                            **binding,
+                            "requestId": str(uuid4()),
+                            "capabilityRef": {**binding["capabilityRef"], "name": invalid_name},
+                        },
+                    }
+                    assert allocate_as_producer(
+                        journal, source_volume, network_volume, invalid
+                    ) == {
+                        "error": "invalid_request",
+                        "status": 400,
+                    }
+                assert goals.read(owner, goal_id)["workBudget"]["requestsUsed"] == 0
+                assert len(read_record_page(journal, after_sequence=0, limit=64)["records"]) == 1
+            response = allocate_as_producer(
+                journal,
+                source_volume,
+                network_volume,
+                request,
+                image=os.environ["MYCELIAL_RECOVERY_LEGACY_ALLOCATION_IMAGE"] if legacy else None,
+            )
             assert "error" not in response
             issued = response["allocation"]
             assert response["goal"]["workBudget"]["requestsUsed"] == 1
@@ -179,6 +221,19 @@ def test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowan
                 issued["allocationId"],
             }
             capsule = captured["data"]
+            replay = capsule.get("replayFacts")
+            if legacy:
+                assert replay is None
+            else:
+                assert isinstance(replay, dict), "committed allocation lacks reconstruction facts"
+                assert replay["binding"] == binding
+                assert replay["numericLimits"] == {
+                    field: issued["inheritedLimits"][field] for field in LIMITS
+                }
+                assert not {"name", "version", "lastUpdatedAt"} & set(replay["numericLimits"])
+                # The source SQL uses its first logical transition clock;
+                # this never asserts a PostgreSQL commit time.
+                assert response["goal"]["updatedAt"] == issued["issuedAt"]
             assert capsule["goalId"] == str(goal_id)
             assert capsule["allocationId"] == issued["allocationId"]
             for field in ("requestId", "operationId", "requesterAgentId", "recipientAgentId"):

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="84.994" timestamp="2026-11-17T11:51:43.865577+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_accounting_postgres" name="test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance" time="83.603"><failure message="AssertionError: committed allocation lacks reconstruction facts&#10;assert False&#10; +  where False = isinstance(None, dict)">tests/integration/test_recovery_accounting_postgres.py:184: in test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance
+    assert isinstance(replay, dict), "committed allocation lacks reconstruction facts"
+E   AssertionError: committed allocation lacks reconstruction facts
+E   assert False
+E    +  where False = isinstance(None, dict)</failure></testcase></testsuite></testsuites>

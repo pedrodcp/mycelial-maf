@@ -1,0 +1,24 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance _
+tests/integration/test_recovery_accounting_postgres.py:184: in test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance
+    assert isinstance(replay, dict), "committed allocation lacks reconstruction facts"
+E   AssertionError: committed allocation lacks reconstruction facts
+E   assert False
+E    +  where False = isinstance(None, dict)
+-------- generated xml file: /tmp/31-reconstructible-allocation-red.xml --------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance - AssertionError: committed allocation lacks reconstruction facts
+assert False
+ +  where False = isinstance(None, dict)
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+========================= 1 failed in 84.99s (0:01:24) =========================

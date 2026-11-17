@@ -198,7 +198,11 @@ def source_network_profile(
 
 
 def _allocation_arguments(
-    journal: RecoveryJournalFixture, source_volume: str, network_volume: str
+    journal: RecoveryJournalFixture,
+    source_volume: str,
+    network_volume: str,
+    *,
+    image: str | None = None,
 ) -> list[str]:
     """Use an identical producer sandbox for normal and interruptible source calls."""
     named = dict(
@@ -239,7 +243,7 @@ def _allocation_arguments(
         f"{named['producer']}:/producer:ro",
         "--entrypoint",
         "python",
-        journal.image,
+        image or journal.image,
         "-I",
         "-c",
         _ALLOCATE,
@@ -251,10 +255,12 @@ def allocate_as_producer(
     source_volume: str,
     network_volume: str,
     request: dict[str, Any],
+    *,
+    image: str | None = None,
 ) -> dict[str, Any]:
     """Use public LiveAuthority with real HTTPS/token calls outside allocation SQL locks."""
     result = journal._run(
-        *_allocation_arguments(journal, source_volume, network_volume),
+        *_allocation_arguments(journal, source_volume, network_volume, image=image),
         content=json.dumps(request),
         check=False,
     )

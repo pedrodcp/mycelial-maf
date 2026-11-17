@@ -5571,5 +5571,171 @@
     ],
     "qualificationLimit": "Passive component only; projectionComplete false, all scopes missing and readiness/dispatch/egress disabled. No whole-ticket/reference-host/sandbox/workload/release qualification.",
     "artifactNaming": "New artifacts renamed locally from run output prefix 31-membership-replay- to 31-network-membership-projection- to preserve historical source-capture artifacts. Commands and source tar names retain actual run names; raw bytes unchanged."
+  },
+  "recoverableAllocationCapture": {
+    "updated": "2026-11-17",
+    "sourceBase": "36dc19d",
+    "status": "Reconstructible root issuance plan/capsule inputs implemented; allocation projector, complete capture/epochs and live restored work remain pending",
+    "testedImage": "sha256:f89ed2322b30fa46b7d692385a4ee02ca1ea793b525c0c98a747444a8b8b11c2",
+    "legacySourceCommit": "36dc19d",
+    "legacySourceArchive": "31-reconstructible-allocation-legacy-src.tar.gz",
+    "legacyTestedImage": "sha256:2234e2074904361dfe2abb03e6bfb27724ecc1bf3b28d8869d951e3bc419cbe9",
+    "legacyTag": "mycelial-allocation-legacy-36dc19d:local",
+    "initialCandidateImage": "sha256:5b0b22c6c4085085626b53930379e4ab752116ba3c4dafb3841771e702c83daa",
+    "preimplementationImage": "sha256:982a887b58503a91fc3c27fc0df425277d15e09c35e0d54be1c07cc419dc6c3c",
+    "imageManifests": [
+      "31-reconstructible-allocation-final-service-image-manifest.json",
+      "31-reconstructible-allocation-legacy-service-image-manifest.json"
+    ],
+    "acceptanceIds": [
+      "A29",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "linux": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_ACCOUNTING_INTEGRATION=1 MYCELIAL_RECOVERY_LEGACY_ALLOCATION_IMAGE=mycelial-allocation-legacy-36dc19d:local .venv/bin/python -m pytest tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-reconstructible-allocation-validated.xml",
+      "sourceCrash": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_ACCOUNTING_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_accounting_postgres.py::test_first_allocation_plan_survives_source_crash_before_commit -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-reconstructible-allocation-crash.xml",
+      "legacySource": "git archive --format=tar.gz --output=/tmp/31-reconstructible-allocation-legacy-src.tar.gz 36dc19d src",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "build": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": "Existing local Linux compatibility VM. Genuine TLS PostgreSQL, Keycloak/HTTPS live network membership, scoped SDK source and separately protected signed custody. Existing owner/peer SDK compatibility identities; no new production inbound OIDC or restored-authority claim. Legacy image rebuilt from exact committed src under separate tag; current src restored before final build.",
+    "results": {
+      "crash": {
+        "junit": "31-reconstructible-allocation-crash.xml",
+        "rawGzip": "31-reconstructible-allocation-crash.xml.raw.gz",
+        "rawSha256": "c54946aced317c83dc1792632cd32b1121570d25bf51182c70f213f7afe4316e",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 92.687,
+        "cases": [
+          {
+            "name": "test_first_allocation_plan_survives_source_crash_before_commit[accounting-crash]",
+            "seconds": 91.455,
+            "passed": true
+          }
+        ]
+      },
+      "final": {
+        "junit": "31-reconstructible-allocation-final.xml",
+        "rawGzip": "31-reconstructible-allocation-final.xml.raw.gz",
+        "rawSha256": "7b9a3d17ddf0a991a8ec5dbfd88dfe12b608df64ac48cae38a939233e1faf187",
+        "tests": 1,
+        "failures": 0,
+        "errors": 1,
+        "skipped": 0,
+        "suiteSeconds": 54.572,
+        "cases": [
+          {
+            "name": "test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False]",
+            "seconds": 53.233,
+            "passed": false
+          }
+        ]
+      },
+      "green": {
+        "junit": "31-reconstructible-allocation-green.xml",
+        "rawGzip": "31-reconstructible-allocation-green.xml.raw.gz",
+        "rawSha256": "187b29c2f508b288b89142695b4c2ad0ec3f1187314f6bf6d5426ae0c2c19a8f",
+        "tests": 2,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 158.274,
+        "cases": [
+          {
+            "name": "test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False]",
+            "seconds": 90.267,
+            "passed": true
+          },
+          {
+            "name": "test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-legacy-True]",
+            "seconds": 66.666,
+            "passed": false
+          }
+        ]
+      },
+      "red": {
+        "junit": "31-reconstructible-allocation-red.xml",
+        "rawGzip": "31-reconstructible-allocation-red.xml.raw.gz",
+        "rawSha256": "7b35a35547909b5fc365283fe623eae86bc2e92a7b463ba012cfbf8f4c49779d",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 84.994,
+        "cases": [
+          {
+            "name": "test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance",
+            "seconds": 83.603,
+            "passed": false
+          }
+        ]
+      },
+      "validated": {
+        "junit": "31-reconstructible-allocation-validated.xml",
+        "rawGzip": "31-reconstructible-allocation-validated.xml.raw.gz",
+        "rawSha256": "5fdccd4f4a8bf1e0520376138d6d50fc3f4da4ac8335b0d55b526b2d2ecae889",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 183.712,
+        "cases": [
+          {
+            "name": "test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False]",
+            "seconds": 95.498,
+            "passed": true
+          },
+          {
+            "name": "test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-legacy-True]",
+            "seconds": 87.021,
+            "passed": true
+          }
+        ]
+      }
+    },
+    "interpretation": {
+      "red": "Genuine missing reconstruction facts after source SQL/independent commit; committed capsule has no replayFacts.",
+      "green": "Initial new-source case passes. Legacy case fails before source startup because selected prior image982a is absent locally; not a production compatibility regression. Prior-image availability was assumed and is corrected by rebuilding committed src under dedicated tag.",
+      "final": "Both images build, but existing80% source-PG disk-pressure guard aborts fixture setup before behavior. Threshold unchanged; raw setup failure preserved.",
+      "validated": "Same final image after guarded cache cleanup: new source verifies safe binding/numeric limits, first logical source goal clock, invalid-name no-charge/no-intent denials, exact retry/restart/one storage charge and spent-unit exhaustion. Genuine legacy source creates old plan; current source/reader/custodian retry and verify its unchanged signed records without adding omitted facts.",
+      "crash": "Existing real source-kill-before-SQL-COMMIT test on final source checks retained first plan/identity/time, one eventual unit and original deadline through rollback/retry. Consult actual result; not inferred from the normal run."
+    },
+    "privacyAndBounds": "Closed AllocationBinding <=4096 canonical bytes; named frozen numeric limits only, JSON-safe signed integers permit priority values; contract names/versions <=2048 UTF8 bytes/noNUL. Excludes descriptive policy/limits metadata and schema/value bodies. Existing plan8KiB SQL, capsule/frame/journal budgets remain unchanged; no capture scope is declared covered.",
+    "clock": "New recoverable variant deliberately writes first issuedAt into actual goal.updatedAt SQL as its logical transition clock, not commit-time proof. Legacy source clock behavior remains unchanged.",
+    "cacheCleanup": {
+      "script": "31-reconstructible-allocation-cache-prune.py",
+      "log": "31-reconstructible-allocation-cache-prune.log",
+      "scope": "Six exact immutable unused/unshared reclaimable pip-install cache IDs older than20h, preflight all before deletion, all image/container/volume ID inventories identical before/after",
+      "disk": "79%6.6GiB available ->76%7.5GiB available; test setup had hit80%; fixture threshold unchanged"
+    },
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed419 files",
+      ".venv/bin/mypy": "passed419 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed after docs/evidence updates; exact output in 31-reconstructible-allocation-final-contracts.log; documentary check only"
+    },
+    "review": "../../reviews/31-reconstructible-allocation.md; fresh Standards0 material/Spec0 actionable, focused identity-bound follow-up0. No whole-ticket review claim.",
+    "archivesSha256": {
+      "31-reconstructible-allocation-final-src.tar.gz": "7e4f4193f702cd675fe0ebf97764b99120a62304ad16a0a487753f74522a1d62",
+      "31-reconstructible-allocation-implementation.tar.gz": "bcb145bdb60f07338df3b27144bdfe1570c64a27cff8a69b5b5f0cc03635c4dc",
+      "31-reconstructible-allocation-legacy-src.tar.gz": "b2a16123a07779a4df78f5808d3edd0bac785f864fcff9b57e47975ad832e95f",
+      "31-reconstructible-allocation-test.tar.gz": "8e6e4ee14f3eeed3d98f94544b3b00f9961640564bc5aa2244d10e47fb3f4c10"
+    },
+    "artifactEncoding": "Exact deterministic gzip/raw hashes and testcase identity checked; readable trailing whitespace normalized, historical filename collision guard and PEM/JWT scan applied. No actual source payload/configuration/key/credential/baseline/archive committed.",
+    "remaining": [
+      "Allocation projection consuming new controls plus claims/closures/observations/task reconciliation",
+      "Other typed replay, complete accounting and owning capture",
+      "Qualified capture epochs and complete coverage",
+      "Live identity/membership/supervisor/child/external-effects reconciliation and proven-safe restored work",
+      "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
+    ],
+    "qualificationLimit": "Source-capture prerequisite only. No source-loss reconstruction or fresh restored-work proof in this cohort, no whole-ticket/reference-host/sandbox/workload/release claim. Full native suite remains deferred until final integrated qualification."
   }
 }

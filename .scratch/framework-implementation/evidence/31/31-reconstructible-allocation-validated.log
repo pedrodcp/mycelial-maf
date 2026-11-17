@@ -1,0 +1,13 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 2 items
+
+tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False] PASSED [ 50%]
+tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-legacy-True] PASSED [100%]
+
+----- generated xml file: /tmp/31-reconstructible-allocation-validated.xml -----
+======================== 2 passed in 183.71s (0:03:03) =========================

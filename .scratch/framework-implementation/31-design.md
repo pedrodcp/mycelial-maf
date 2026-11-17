@@ -409,3 +409,15 @@ never substitutes for current membership verification. The normal passive target
 publication transaction and output budgets still own these rows. Broader command,
 event, membership observation/conflict capture and live authority reconciliation
 remain separate incomplete dependencies.
+
+Root allocation capture now has a separate recoverable plan/capsule subtype so
+historical canonical serialization remains intact. Its closed binding and frozen
+numeric control limits supply reconstruction facts omitted by legacy hashes.
+Capability reference identities have the same2048-byte/NUL bounds as the control
+catalogue; descriptive limits metadata and configuration bodies are absent. The
+source rechecks these facts in its owning CAS. New variant SQL explicitly stores
+the first issuedAt as goal.updatedAt, preserving a known logical transition value
+without inventing a later recovery clock or claiming a commit time. Legacy
+retries preserve their original type and source clock behavior. This closes an
+input gap for allocation projection; it is not completed accounting replay,
+complete source capture, epoch qualification or live authority reconciliation.

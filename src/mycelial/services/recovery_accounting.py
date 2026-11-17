@@ -15,20 +15,24 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import rfc8785
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
+from mycelial.services.control_backup_v29 import LIMITS
 from mycelial.services.goals import timestamp
 from mycelial.services.recovery_journal import (
     AllocationIssueInputs,
     AllocationIssuePlan,
+    AllocationPlan,
     AllocationPlanRequest,
+    AllocationReplayFacts,
     AppendReceipt,
     ClientProfile,
     JournalClient,
+    RecoverableAllocationIssuePlan,
     allocation_capsule,
     allocation_transaction_id,
     protected_json,
@@ -53,7 +57,7 @@ class _Profile:
 @dataclass(frozen=True)
 class _Relay:
     inputs: AllocationIssueInputs
-    plan: AllocationIssuePlan
+    plan: AllocationPlan
     intent: AppendReceipt
     terminal: AppendReceipt | None
 
@@ -150,7 +154,7 @@ def _relay(connection: Connection, allocation: UUID) -> _Relay | None:
         return None
     try:
         inputs = AllocationIssueInputs.model_validate(row["inputs"])
-        plan = AllocationIssuePlan.model_validate(row["issuance_plan"])
+        plan = TypeAdapter(AllocationPlan).validate_python(row["issuance_plan"])
         intent = AppendReceipt.model_validate(row["intent_receipt"])
         terminal = (
             AppendReceipt.model_validate(row["terminal_receipt"])
@@ -376,7 +380,7 @@ class AllocationCapture:
                         policy_revision, limits_revision = _revisions(connection)
                         # The incomplete proposal hash is replaced with the exact
                         # reconstructed initial AllocationRecord before custody.
-                        proposal = AllocationIssuePlan.model_validate(
+                        proposal = RecoverableAllocationIssuePlan.model_validate(
                             {
                                 "allocationId": str(uuid4()),
                                 "issuedAt": timestamp(datetime.now(UTC)),
@@ -395,6 +399,10 @@ class AllocationCapture:
                                 "allocationRecordSha256": "0" * 64,
                                 "policyRevision": policy_revision,
                                 "limitsRevision": limits_revision,
+                                "replayFacts": AllocationReplayFacts(
+                                    binding=binding,
+                                    numericLimits={field: limits[field] for field in LIMITS},
+                                ).model_dump(),
                             }
                         )
                         initial = _record(binding, proposal, limits)
@@ -468,6 +476,14 @@ class AllocationCapture:
                                 hashlib.sha256(rfc8785.dumps(limits)).hexdigest()
                                 != plan.inheritedLimitsSha256
                                 or depth != plan.depth
+                                or (
+                                    isinstance(plan, RecoverableAllocationIssuePlan)
+                                    and (
+                                        plan.replayFacts.binding != binding
+                                        or plan.replayFacts.numericLimits
+                                        != {field: limits[field] for field in LIMITS}
+                                    )
+                                )
                             ):
                                 raise ServiceFault("accounting_plan_stale", 409)
                             result = _record(binding, plan, limits)
@@ -503,7 +519,11 @@ class AllocationCapture:
                             row["record"]["workBudget"]["requestsUsed"] = plan.afterRequestsUsed
                             row["record"].update(
                                 revision=plan.afterGoalRevision,
-                                updatedAt=timestamp(datetime.now(UTC)),
+                                # This is the first logical transition clock,
+                                # not a claim about PostgreSQL's commit time.
+                                updatedAt=plan.issuedAt
+                                if isinstance(plan, RecoverableAllocationIssuePlan)
+                                else timestamp(datetime.now(UTC)),
                             )
                             self.goals.save(connection, row)
                             connection.execute(

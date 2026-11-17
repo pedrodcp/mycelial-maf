@@ -634,3 +634,21 @@ deferred. A pending terminal never supplies its proposed outcome. Restored
 `approved` is historical state and grants no current membership or dispatch
 permission. Command/event reconstruction, local conflict/blocked floors, complete
 capture coverage and fresh live verification remain required.
+
+New root allocation issuance retains a recoverable plan variant containing its
+exact closed `AllocationBinding` and only the frozen catalogue's named numeric
+inherited limits. Contract names/versions obey the control identity byte/NUL
+bounds; descriptive limits metadata and configuration bodies are excluded. These
+facts are independently pinned with the first intent and rechecked under the
+owning SQL CAS. For this variant, the source stores `issuedAt` as the goal's
+logical `updatedAt` value; this is the chosen transition clock, not a PostgreSQL
+commit-time observation. Original expiry, one-unit charge and held reservation
+semantics are unchanged.
+
+Legacy plan/capsule types keep their canonical signed shape. Exact retry returns
+the retained first variant rather than upgrading or replacing historical facts.
+An old record does not retrospectively gain omitted reconstruction metadata.
+Upgrade custody/readers before enabling new producers: an older parser rejects
+the new variant before the source may mutate allocation/accounting SQL. The
+variant supplies replay inputs; allocation projection, complete source coverage
+and live reconciliation are still required before restored work can resume.

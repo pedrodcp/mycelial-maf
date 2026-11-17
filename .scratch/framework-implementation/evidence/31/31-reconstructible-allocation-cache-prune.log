@@ -1,0 +1,12 @@
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   24G  6.6G  79% /
+
+{"ID": "qprmjukhw3fvk7eyy7xfknc07", "CreatedAt": "2026-11-16 13:00:38.619676759 +0000 UTC", "LastUsedAt": "23 hours ago", "Size": "160.2MB"}
+{"ID": "ipk329p3v5ftbgpi2prj9b6lq", "CreatedAt": "2026-11-16 13:19:04.141632224 +0000 UTC", "LastUsedAt": "23 hours ago", "Size": "160.2MB"}
+{"ID": "ovdgn403dq6ttqt5k7qcnu4nd", "CreatedAt": "2026-11-16 13:49:19.497813914 +0000 UTC", "LastUsedAt": "22 hours ago", "Size": "160.3MB"}
+{"ID": "n1zlgt5374u8eu1amqup28v7e", "CreatedAt": "2026-11-16 13:56:58.795526132 +0000 UTC", "LastUsedAt": "22 hours ago", "Size": "160.3MB"}
+{"ID": "uji0uuob1zi5kxr3dpgr33nii", "CreatedAt": "2026-11-16 14:23:56.544436701 +0000 UTC", "LastUsedAt": "22 hours ago", "Size": "160.4MB"}
+{"ID": "issrm7ebczfg4xf9gilq7zyab", "CreatedAt": "2026-11-16 15:11:56.901955464 +0000 UTC", "LastUsedAt": "21 hours ago", "Size": "160.6MB"}
+Images, containers and volumes unchanged
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/vda1        30G   23G  7.5G  76% /
