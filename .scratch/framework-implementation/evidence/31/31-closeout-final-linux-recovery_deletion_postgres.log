@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[online] PASSED [ 33%]
+tests/integration/test_recovery_deletion_postgres.py::test_inline_expiry_captures_obligation_and_observed_local_completion[custody-outage] PASSED [ 66%]
+tests/integration/test_recovery_deletion_postgres.py::test_stopped_custodian_cannot_delay_required_inline_payload_removal PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-recovery_deletion_postgres.xml -
+======================== 3 passed in 108.52s (0:01:48) =========================

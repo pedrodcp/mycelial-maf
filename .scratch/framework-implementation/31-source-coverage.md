@@ -1,6 +1,6 @@
 # Ticket31: retained capture inventory and deferred ownership
 
-Status: no scope declared covered; conservative restore closeout. Updated2026-11-17.
+Status: no scope declared covered; conservative restore slice implemented; broader validation limits recorded. Updated2026-11-17.
 The user redirected31 to safe read-only/quarantined restore. This document is a
 fixed inventory and follow-up routing map, not an instruction to add more capture
 families within31. Existing finished guards and their component evidence remain.
@@ -13,7 +13,7 @@ The retained final worker slice has historical4/4 component evidence and complet
 | Isolated authenticated passive restore; old credentials denied; missing payloads explicit | Met; final-image quarantine suite passed | Final verification stays31 |
 | Apply available current denial/deletion/fencing evidence while incomplete histories deny fresh work | Partially met through conservative denial; all eight scopes remain uncovered |41–48; integrated closure49 |
 | Basic independent fenced baseline and existing passive typed projections | Met for recorded component slice; not qualified epoch/latest state |49 |
-| Actual disk-loss/control-RPO/read-only-RTO and local fault/restart validation | Final-image disk-loss passed: control RPO2.987445s / read-only RTO13.594212s; broad local cohort running | Final verification stays31 |
+| Actual disk-loss/control-RPO/read-only-RTO and local fault/restart validation | Final-image disk-loss passed: control RPO2.987445s / read-only RTO13.594212s; broad local cohort recorded118passed/10failed/3errors/0skipped; separate serial diagnostics6passed/6failed/0errors/0skipped | Final verification stays31 |
 | Complete capture, epoch linkage, latest ledgers and live reconciliation | Deferred |41–49 |
 | Positive proven-safe restored work | Deferred; fresh work denied |50 |
 

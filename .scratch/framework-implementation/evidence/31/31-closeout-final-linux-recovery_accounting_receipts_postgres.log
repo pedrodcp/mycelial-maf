@@ -1,0 +1,14 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 3 items
+
+tests/integration/test_recovery_accounting_receipts_postgres.py::test_unsigned_accounting_marker_cannot_authorize_dependent_use[issuance] PASSED [ 33%]
+tests/integration/test_recovery_accounting_receipts_postgres.py::test_unsigned_accounting_marker_cannot_authorize_dependent_use[observation] PASSED [ 66%]
+tests/integration/test_recovery_accounting_receipts_postgres.py::test_unsigned_accounting_marker_cannot_authorize_dependent_use[closure] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-recovery_accounting_receipts_postgres.xml -
+======================== 3 passed in 349.23s (0:05:49) =========================

@@ -40,8 +40,9 @@ cases; two new cases reached successful5s release and authenticated reader use
 but exposed a test assumption that the initial journal head was zero. Comparing
 actual authenticated before/after head and hash corrects that oracle; the two
 corrected cases pass24.28s on the same unchanged imagef81a4f2f. Earlier wrong-oracle
-and diagnostic results are preserved. Final native and130-case Linux results
-are recorded separately; review alone proves no runtime or release gate.
+and diagnostic results are preserved. Final native239pass/616explicit skips and the130-case Linux initial result
+(118passed/10failed/3errors/0skipped) plus separate serial diagnostics(6passed/6failed/0errors/0skipped)
+are recorded separately; original failures remain and no root cause is inferred; review alone proves no runtime or release gate.
 
 Summary: Standards1 P2 resolved,0 remaining actionable; Spec0 actionable in the
 reviewed critical paths. No whole A55/A77/A82 or later qualification claim.

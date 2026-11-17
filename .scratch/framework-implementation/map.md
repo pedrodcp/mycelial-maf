@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-17. Original approved breakdown:40 implementation tickets; user-authorized recovery follow-ups41–50 added after preview in chat.
-Status: tickets 01–30 integrated; ticket 30 merged through PR #31 at `21f93ad`. Ticket31 has [draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) open with validation still running and broader regressions explicit. It is scoped to conservative read-only/quarantined restore; complete capture, epoch/latest/live closure and positive fresh work are explicitly deferred to41–50. Later tickets remain dependency-ordered. No hosted Actions are used.
+Status: tickets 01–30 integrated; ticket 30 merged through PR #31 at `21f93ad`. Ticket31 has [draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) open with terminal local results and broader regressions explicit. It is scoped to conservative read-only/quarantined restore; complete capture, epoch/latest/live closure and positive fresh work are explicitly deferred to41–50. Later tickets remain dependency-ordered. No hosted Actions are used.
 
 ## Source and working rules
 
@@ -551,3 +551,12 @@ RPO/RTO, topology, isolation, workload, soak and release gates remain separate.
 No hosted Actions dispatched. Ticket 31 follows integration.
 
 - 2026-11-12: Ticket 30 / PR #31 integrated at `21f93ad`; ticket 31 claimed on `codex/31-quarantine-restore`. Quarantine is the initial availability boundary; missing independent current evidence cannot enable fresh work.
+
+
+## Ticket31 conservative component result
+
+[Draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) targets develop and remains unmerged. All9 conservative restore modules pass14/14; native239pass/616explicit skips and format/lint/strict types/imports/frozen lock/contracts pass. Actual disk loss measures control RPO2.987445s/read-only RTO13.594212s against separate3600s gates.
+
+The full130distinct-case initial Linux run records118passed/10failed/3errors/0skipped; separate unchanged-image serial diagnostics record6passed/6failed/0errors/0skipped. Failures and pytest call/teardown phase overlaps are retained; no cause, whole-suite green or merge-readiness is inferred. [Qualification](evidence/31/qualification.json), [index](evidence/31/INDEX.md) and [review](reviews/31-conservative-closeout.md) record commands/configuration/durations/skips and sampling limits. No evidence deleted.
+
+All eight scopes remain uncovered with fresh work denied. Complete producers41–48, qualified baseline/epochs/latest/live closure49 and positive fresh work50 remain deferred. No whole A55/A77/A82 or later gate passed. Stop at this draft; do not merge or implement another ticket.

@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_after_intent-work_environment0] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-serial-recovery_worker_launch_postgres.xml -
+======================== 1 passed in 134.45s (0:02:14) =========================

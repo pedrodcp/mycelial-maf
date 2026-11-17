@@ -1,0 +1,25 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_membership_postgres.py::test_pending_approval_denies_fresh_use_and_retries_exact_revision[invalid-history] FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_pending_approval_denies_fresh_use_and_retries_exact_revision[invalid-history] _
+tests/integration/test_recovery_membership_postgres.py:289: in test_pending_approval_denies_fresh_use_and_retries_exact_revision
+    assert changed.get("state") == state, changed
+E   AssertionError: {'error': 'schema_incompatible', 'status': 503}
+E   assert None == 'suspended'
+E    +  where None = <built-in method get of dict object at 0xe30f0c965880>('state')
+E    +    where <built-in method get of dict object at 0xe30f0c965880> = {'error': 'schema_incompatible', 'status': 503}.get
+- generated xml file: /tmp/31-closeout-serial-recovery_membership_postgres.xml -
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_membership_postgres.py::test_pending_approval_denies_fresh_use_and_retries_exact_revision[invalid-history] - AssertionError: {'error': 'schema_incompatible', 'status': 503}
+assert None == 'suspended'
+ +  where None = <built-in method get of dict object at 0xe30f0c965880>('state')
+ +    where <built-in method get of dict object at 0xe30f0c965880> = {'error': 'schema_incompatible', 'status': 503}.get
+============================== 1 failed in 22.80s ==============================

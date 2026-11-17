@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 30
 Milestone: M5
-Execution: Conservative slice on codex/31-restore-continuation; draft PR33 open; final local validation running with broader capture regressions.
+Execution: Conservative slice implemented; terminal local results and broader capture regressions recorded in draft PR33; not merge-ready.
 Updated: 2026-11-17
 
 **What to build:** Restore authenticated control records into isolated passive
@@ -14,7 +14,7 @@ work and complete eight-scope capture are explicitly outside this ticket.
 
 ## Active scope and acceptance criteria
 
-| Criterion | Status at scope redirect | Evidence / boundary |
+| Criterion | Closeout status | Evidence / boundary |
 | --- | --- | --- |
 | Isolated read-only restore; dispatch, egress and ordinary service mutation loops disabled | Met; final-image quarantine run passed | `test_quarantine_restore_postgres.py`, `test_restore_disk_loss.py`; `restore_quarantine` exposes a separate passive profile. |
 | Reject tampered, wrong-signer, expired and incompatible archives using independently configured signer registration | Met; final-image quarantine run passed | Quarantine restore rejection matrix, authenticated decryption and frozen catalogue tests. Archive-carried keys never grant trust. |
@@ -26,18 +26,17 @@ work and complete eight-scope capture are explicitly outside this ticket.
 | Complete capture coverage, qualified epoch/baseline linkage, latest-state replay and live reconciliation | Deferred out of31 | Scope tickets41–48, integrated [49](49-recovery-epoch-linkage-and-reconciliation.md). Existing basic fenced baseline and validated passive projections stay in31. |
 | Positive proven-safe re-enablement of restored fresh work | Deferred out of31 | [50](50-proven-safe-restore-reenablement.md), blocked by31 and41–49. Restored service remains read-only/quarantined. |
 
-The final PR must refresh the pending verification notes above from actual
-rebased results. A feature is not declared verified merely because its failure
+The final PR records actual rebased results, including unresolved validation limits. A feature is not declared verified merely because its failure
 keeps the service unavailable; where the intended safety behavior is denial,
 that denial and preservation of holds must be exercised explicitly.
 
 ## Closeout verification checklist
 
 - [x] Final formatting, lint, static types, import boundary, frozen lock and contracts pass; full native suite239passed/616explicit integration skips in217.72s. Original sandbox listener failures and permission-enabled reruns retained.
-- [ ] Restore/recovery integration suites, including `test_restore_disk_loss.py`, run locally with exact commands, configuration, durations, failures and skipped checks retained. No GitHub Actions dispatched.
-- [x] Evidence INDEX.md routes current completed reports and historical components/failures. No evidence deleted; full Linux summary will be appended after completion.
+- [x] All40 restore/recovery modules executed locally: initial118passed/10failed/3errors/0skipped, then serial diagnostics6passed/6failed/0errors/0skipped. All9 conservative restore modules pass14/14. Exact commands/configuration/durations, scheduler pause and failures retained; no whole-suite green or merge-readiness claim. No GitHub Actions dispatched.
+- [x] Evidence INDEX.md routes current completed reports and historical components/failures. No evidence deleted; terminal initial results, separate serial diagnostics and exact testcase identity audit are indexed.
 - [x] Final critical-path Standards/Spec review complete. One P2 slow-frame timeout fixed and re-reviewed; real red10.34s, five custody compatibility passes and two corrected regression passes24.28s. Review sampling limits explicit.
-- [x] Branch rebased onto develop8e221db; commits/PR title use `[skip ci]`; [draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) opened into develop without merging. Full validation remains in progress with broader failures.
+- [x] Branch rebased onto develop8e221db; commits/PR title use `[skip ci]`; [draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) opened into develop without merging. Terminal local validation and separate serial diagnostics are recorded below; broader initial failures remain explicit.
 
 ## Deferred transition ownership
 
@@ -192,3 +191,43 @@ they establish only their recorded component slices.
 - 2026-11-13: Committed reader-only lost-reply status (8d24327), independent signed custody (254041f), and finite-spool terminal-reservation validation (8614140). Installed Linux tracers passed 1 case each in 50.59s, 13.72s and 12.40s. Source coordinator capture now has an actual missing-guard red (45.24s); its earlier timestamp fixture failure is preserved separately. Source capture/reconciliation, fault coverage and disk-loss drill remain in progress. [Operator recovery notes](../../../docs/recovery.md) describe the implemented quarantine boundaries.
 
 - 2026-11-13: Adopted the authorized continuation commits through `59e1571` while preserving prior pending work. Latest authority/profile hardening passes its two installed Linux cases (170.52s); the earlier ten-case cohort (398.23s) is labeled pre-hardening. Fresh deletion-slice review found synchronous custody RPCs could delay required expiry. A real paused-custodian red reproduced the delay (69.26s); separate cleanup/publication tasks correct it, with three installed cases passing (82.80s) and fresh Standards/Spec re-reviews each reporting zero actionable findings. This is post-removal observation evidence only; first-collection/floor/file capture, broader source coverage, current overlays and live reconciliation remain pending. The user now requests stopping after ticket 31 is fully done and its PR is created.
+
+
+## Answer
+
+The user-directed conservative restore boundary passes14/14 cases across all9
+restore modules. Final native validation passes239 with616explicit integration
+skips; formatting/lint/strict types/imports/frozen lock/contracts pass. Actual
+source-disk loss measures control RPO2.987445s and read-only RTO13.594212s against
+separate3600s gates; independent evidence survives, private payloads stay excluded
+and fresh work stays denied.
+
+The complete130-case local recovery run records118passed/10failed/3errors/0skipped,
+with separate unchanged-image serial diagnostics6passed/6failed/0errors/0skipped.
+There are130distinct identities and131JUnit phase entries because one case
+also failed teardown;12distinct identities had initial problems.
+Every initial failure is preserved. A later serial pass neither establishes a
+root cause nor turns the initial run green. Broader retained capture regressions
+remain explicit review/validation limits; this ticket is not declared merge-ready.
+No new capture family, migration or permissive behavior was added for closeout.
+
+Complete scope capture is deferred to41–48; qualified epoch/baseline/latest/live
+closure to49; positive restored fresh work to50. Existing guards remain enabled.
+None of A55/A77/A82 or later gates is declared passed.
+See [qualification](../evidence/31/qualification.json),
+[index](../evidence/31/INDEX.md) and [review](../reviews/31-conservative-closeout.md).
+[Draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) targets develop and remains a draft with terminal results recorded; do not merge.
+
+
+### Remaining validation blockers
+
+These retained-code regressions remain blockers for this draft. They are not
+new capture-completeness deferrals, nor satisfied criteria through denial.
+No guard was disabled to obtain a pass.
+
+| Cases | Observed serial failure | Evidence |
+| --- | --- | --- |
+| Legacy fenced-history compatibility (1) | Helper result lacks acquired; KeyError | [Log](../evidence/31/31-closeout-serial-recovery_capture_postgres.log) |
+| Requester retries (3) | unfulfilled/invalid_request or uncertain instead of accepted | [Log](../evidence/31/31-closeout-serial-recovery_postgres.log) |
+| Lost external reply (1) | owner_read returns not_found404 | [Log](../evidence/31/31-closeout-serial-recovery_postgres.log) |
+| Legacy membership invalid history (1) | schema_incompatible503 instead of suspended | [Log](../evidence/31/31-closeout-serial-recovery_membership_postgres.log) |

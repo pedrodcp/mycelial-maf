@@ -1,0 +1,13 @@
+{
+  "historicalSectionsUnchanged": 63,
+  "artifactPairsVerified": 184,
+  "junitRawReadableIdentityReports": 58,
+  "seconds": 0.17,
+  "exitCode": 0,
+  "checks": [
+    "Exact raw gzip decompression/SHA",
+    "Readable SHA",
+    "JUnit ordered classname/name equality",
+    "Every historical qualification section unchanged"
+  ]
+}

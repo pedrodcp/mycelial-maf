@@ -1,6 +1,6 @@
 # 31: Conservative control restore and quarantine
 
-Status: conservative closeout in progress; critical-path review complete; draft PR33 open; final local regression run pending with failures explicit.
+Status: conservative restore14/14 passed; broader initial regression failures and separate serial diagnostics recorded; draft PR33 open.
 PR: [33](https://github.com/pedrodcp/mycelial-maf/pull/33).
 Updated: 2026-11-17.
 
@@ -16,7 +16,7 @@ tombstones. Run actual source-disk loss and report control RPO/read-only RTO
 against the separate one-hour gates.
 
 Retain finished capture/projection slices and their guards as partial evidence;
-none grants whole-scope coverage. The pending worker slice is retained because
+none grants whole-scope coverage. At the redirect, the last worker slice was retained because
 both reviews and its4/4 Linux run completed; no new capture family or migration
 is started for closeout. No other unfinished production slice is carried.
 

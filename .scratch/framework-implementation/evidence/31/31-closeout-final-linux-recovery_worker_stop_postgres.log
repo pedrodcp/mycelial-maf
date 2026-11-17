@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_recovery_worker_stop_postgres.py::test_worker_completion_retains_stop_and_capacity_release_before_acknowledgement[work_environment0] PASSED [ 25%]
+tests/integration/test_recovery_worker_stop_postgres.py::test_pending_stop_publication_blocks_completion_and_capacity_reuse[work_environment0] PASSED [ 50%]
+tests/integration/test_recovery_worker_stop_postgres.py::test_source_loss_republishes_original_stop_without_reexecution_or_double_release[work_environment0-before_terminal] PASSED [ 75%]
+tests/integration/test_recovery_worker_stop_postgres.py::test_source_loss_republishes_original_stop_without_reexecution_or_double_release[work_environment0-after_terminal] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-recovery_worker_stop_postgres.xml -
+======================== 4 passed in 696.40s (0:11:36) =========================

@@ -1,0 +1,17 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 6 items
+
+tests/integration/test_recovery_provider_acceptance_postgres.py::test_provider_acceptance_retains_original_task_before_acknowledgement[work_environment0] PASSED [ 16%]
+tests/integration/test_recovery_provider_acceptance_postgres.py::test_pending_acceptance_preserves_authority_checks_and_publication_barriers[pause_after_intent-work_environment0] PASSED [ 33%]
+tests/integration/test_recovery_provider_acceptance_postgres.py::test_pending_acceptance_preserves_authority_checks_and_publication_barriers[pause_before_terminal-work_environment1] PASSED [ 50%]
+tests/integration/test_recovery_provider_acceptance_postgres.py::test_source_exit_recovers_first_task_without_reaccepting_or_refunding[after_intent-work_environment0] PASSED [ 66%]
+tests/integration/test_recovery_provider_acceptance_postgres.py::test_source_exit_recovers_first_task_without_reaccepting_or_refunding[before_terminal-work_environment1] PASSED [ 83%]
+tests/integration/test_recovery_provider_acceptance_postgres.py::test_source_exit_recovers_first_task_without_reaccepting_or_refunding[after_terminal-work_environment2] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-recovery_provider_acceptance_postgres.xml -
+======================== 6 passed in 1085.28s (0:18:05) ========================

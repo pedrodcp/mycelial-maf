@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_recovery_action_postgres.py::test_action_claim_is_independently_durable_before_destination_effect PASSED [ 25%]
+tests/integration/test_recovery_action_postgres.py::test_concurrent_publication_retries_after_terminal_loss_and_parameter_expiry[action-terminal-marker] PASSED [ 50%]
+tests/integration/test_recovery_action_postgres.py::test_legacy_broker_cannot_claim_after_concurrent_source_enrollment[action-enrollment-race] PASSED [ 75%]
+tests/integration/test_recovery_action_postgres.py::test_action_publication_retry_preserves_uncertain_claim_without_sending[action-publication-retry] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-recovery_action_postgres.xml -
+======================== 4 passed in 465.52s (0:07:45) =========================

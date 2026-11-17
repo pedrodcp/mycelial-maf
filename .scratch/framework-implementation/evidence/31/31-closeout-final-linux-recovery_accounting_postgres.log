@@ -1,0 +1,16 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 5 items
+
+tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-new-False] PASSED [ 20%]
+tests/integration/test_recovery_accounting_postgres.py::test_issued_unit_is_independently_captured_and_restart_cannot_refund_allowance[recoverable-legacy-True] PASSED [ 40%]
+tests/integration/test_recovery_accounting_postgres.py::test_first_allocation_plan_survives_source_crash_before_commit[accounting-crash] PASSED [ 60%]
+tests/integration/test_recovery_accounting_postgres.py::test_committed_issuance_denies_provider_claim_until_independent_publication[accounting-publication-outage] PASSED [ 80%]
+tests/integration/test_recovery_accounting_postgres.py::test_elapsed_unclaimed_allocation_closes_slot_without_refunding_spent_unit[accounting-expiry] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-recovery_accounting_postgres.xml -
+======================== 5 passed in 620.00s (0:10:20) =========================

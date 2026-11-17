@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_recovery_approved_action_postgres.py::test_owner_grant_consumption_and_claim_have_custody_before_effect PASSED [ 25%]
+tests/integration/test_recovery_approved_action_postgres.py::test_approved_resume_publishes_committed_consumption_without_repeating_effect[approved-resume-custody-outage] PASSED [ 50%]
+tests/integration/test_recovery_approved_action_postgres.py::test_withdrawn_grant_between_intent_and_claim_cannot_be_consumed[approved-claim-revocation-revoke] PASSED [ 75%]
+tests/integration/test_recovery_approved_action_postgres.py::test_withdrawn_grant_between_intent_and_claim_cannot_be_consumed[approved-claim-expiry-expire] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-recovery_approved_action_postgres.xml -
+======================== 4 passed in 507.21s (0:08:27) =========================

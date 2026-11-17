@@ -1,0 +1,15 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 4 items
+
+tests/integration/test_recovery_file_removal_postgres.py::test_available_file_expiry_publishes_exact_local_namespace_removal[none] PASSED [ 25%]
+tests/integration/test_recovery_file_removal_postgres.py::test_available_file_expiry_publishes_exact_local_namespace_removal[read-only-volume] PASSED [ 50%]
+tests/integration/test_recovery_file_removal_postgres.py::test_available_file_expiry_publishes_exact_local_namespace_removal[custody-paused] PASSED [ 75%]
+tests/integration/test_recovery_file_removal_postgres.py::test_available_file_expiry_publishes_exact_local_namespace_removal[precommit-source-exit] PASSED [100%]
+
+- generated xml file: /tmp/31-closeout-final-linux-recovery_file_removal_postgres.xml -
+======================== 4 passed in 185.25s (0:03:05) =========================

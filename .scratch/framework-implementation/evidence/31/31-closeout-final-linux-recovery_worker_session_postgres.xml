@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="6" time="1075.076" timestamp="2026-11-17T17:04:38.183225+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_worker_session_postgres" name="test_replacing_worker_session_retains_original_job_and_revokes_old_channel[work_environment0]" time="204.201" /><testcase classname="tests.integration.test_recovery_worker_session_postgres" name="test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[twice-work_environment0]" time="196.536" /><testcase classname="tests.integration.test_recovery_worker_session_postgres" name="test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[concurrent-work_environment1]" time="123.785"><failure message="mycelial.services.settings.ServiceFault: forbidden">tests/integration/test_recovery_worker_session_postgres.py:175: in test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation
+    _, task = prepared_session_driver(e, mode)
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_recovery_worker_session_postgres.py:68: in prepared_session_driver
+    message, permission = request_with_disclosure(
+tests/integration/test_work_postgres.py:918: in request_with_disclosure
+    receipt = e.preflight.offer(
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_client.py:134: in offer
+    record = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden</failure></testcase><testcase classname="tests.integration.test_recovery_worker_session_postgres" name="test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[pause_before_terminal-work_environment0]" time="181.418" /><testcase classname="tests.integration.test_recovery_worker_session_postgres" name="test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[before_terminal-work_environment1]" time="193.314" /><testcase classname="tests.integration.test_recovery_worker_session_postgres" name="test_replacement_publication_barrier_and_source_loss_never_reissue_channel_or_job[after_terminal-work_environment2]" time="173.517" /></testsuite></testsuites>

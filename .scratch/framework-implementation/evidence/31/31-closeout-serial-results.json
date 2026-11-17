@@ -1,0 +1,227 @@
+{
+  "purpose": "Serial diagnostics only; preserve the complete initial run and every failure. No code/image/test changes.",
+  "workers": 1,
+  "environment": {
+    "MYCELIAL_RECOVERY_ACCEPTED_RECONCILIATION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_ACCOUNTING_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_ACCOUNTING_RECEIPTS_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_ACCOUNTING_REPLAY_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_ACTION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_ACTION_OUTCOME_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_ACTION_RECEIPTS_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_ACTION_REPLAY_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_APPROVED_ACCEPTANCE_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_APPROVED_ACTION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_BASELINE_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_CAPTURE_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_CHECKPOINT_REPLAY_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_COLLECTION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_DELETION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_DERIVED_COLLECTION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_FILE_COLLECTION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_FILE_REMOVAL_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_FILE_REPLAY_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_JOURNAL_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_MEMBERSHIP_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_MEMBERSHIP_REPLAY_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_PROVIDER_ACCEPTANCE_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_RECONCILIATION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_RETENTION_FLOOR_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_REVOCATION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_WORKER_CHECKPOINT_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_WORKER_LAUNCH_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_WORKER_RECONCILE_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_WORKER_REPLAY_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_WORKER_RETURN_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_WORKER_SESSION_INTEGRATION": "1",
+    "MYCELIAL_RECOVERY_WORKER_STOP_INTEGRATION": "1",
+    "MYCELIAL_RESTORE_DENIALS_INTEGRATION": "1",
+    "MYCELIAL_RESTORE_DISK_LOSS_INTEGRATION": "1",
+    "MYCELIAL_RESTORE_INTEGRATION": "1",
+    "MYCELIAL_AGE_BINARY": "/tmp/mycelial-age-1.3.2",
+    "MYCELIAL_SERVICE_IMAGE": "sha256:f81a4f2f8c0eb3cccb640cfbfa0d7979f67f85d093b184e782ba40a7b0cca517",
+    "MYCELIAL_RECOVERY_LEGACY_ALLOCATION_IMAGE": "mycelial-allocation-legacy-36dc19d:local",
+    "MYCELIAL_RECOVERY_LEGACY_CLAIM_IMAGE": "mycelial-claim-legacy-5a64abf:local",
+    "MYCELIAL_RECOVERY_PRE_RECEIPT_IMAGE": "mycelial-receipt-baseline-b9ac054:local"
+  },
+  "results": [
+    {
+      "module": "tests/integration/test_recovery_worker_checkpoint_postgres.py",
+      "cases": [
+        "tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_acknowledgement_retains_control_after_real_stop_without_replay[checkpoint_concurrent-work_environment0]",
+        "tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_source_recheck_denies_changed_authority_in_original_live_supervisor[original_expiry-work_environment0]"
+      ],
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_acknowledgement_retains_control_after_real_stop_without_replay[checkpoint_concurrent-work_environment0]",
+        "tests/integration/test_recovery_worker_checkpoint_postgres.py::test_checkpoint_source_recheck_denies_changed_authority_in_original_live_supervisor[original_expiry-work_environment0]",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-serial-recovery_worker_checkpoint_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:12:45.488482+00:00",
+      "seconds": 334.602,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-serial-recovery_worker_checkpoint_postgres.log",
+      "junit": "/tmp/31-closeout-serial-recovery_worker_checkpoint_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_reconcile_postgres.py",
+      "cases": [
+        "tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_after_deadline-work_environment0]"
+      ],
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_reconcile_postgres.py::test_reconciled_stop_preserves_original_job_and_one_pending_place_without_replay[reconcile_after_deadline-work_environment0]",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-serial-recovery_worker_reconcile_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:18:20.091882+00:00",
+      "seconds": 160.664,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-serial-recovery_worker_reconcile_postgres.log",
+      "junit": "/tmp/31-closeout-serial-recovery_worker_reconcile_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_capture_postgres.py",
+      "cases": [
+        "tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure[True-True]"
+      ],
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_capture_postgres.py::test_committed_source_replays_exact_terminal_after_custody_failure[True-True]",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-serial-recovery_capture_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:21:00.758526+00:00",
+      "seconds": 22.899,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-serial-recovery_capture_postgres.log",
+      "junit": "/tmp/31-closeout-serial-recovery_capture_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_postgres.py",
+      "cases": [
+        "tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment0]",
+        "tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1]",
+        "tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2]",
+        "tests/integration/test_recovery_postgres.py::test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60]"
+      ],
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment0]",
+        "tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment1]",
+        "tests/integration/test_recovery_postgres.py::test_retry_preserves_operation_usage_across_request_ids_and_restart[work_environment2]",
+        "tests/integration/test_recovery_postgres.py::test_lost_external_reply_requires_bound_authoritative_evidence_and_never_replays[60]",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-serial-recovery_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:21:23.659184+00:00",
+      "seconds": 332.462,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-serial-recovery_postgres.log",
+      "junit": "/tmp/31-closeout-serial-recovery_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_return_postgres.py",
+      "cases": [
+        "tests/integration/test_recovery_worker_return_postgres.py::test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0]"
+      ],
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_return_postgres.py::test_returned_worker_retains_pending_capacity_and_cannot_replay[return_after_deadline-work_environment0]",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-serial-recovery_worker_return_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:26:56.122609+00:00",
+      "seconds": 154.023,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-serial-recovery_worker_return_postgres.log",
+      "junit": "/tmp/31-closeout-serial-recovery_worker_return_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_session_postgres.py",
+      "cases": [
+        "tests/integration/test_recovery_worker_session_postgres.py::test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[concurrent-work_environment1]"
+      ],
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_session_postgres.py::test_replacement_chain_and_concurrent_old_channel_keep_one_current_generation[concurrent-work_environment1]",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-serial-recovery_worker_session_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:29:30.146709+00:00",
+      "seconds": 139.246,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-serial-recovery_worker_session_postgres.log",
+      "junit": "/tmp/31-closeout-serial-recovery_worker_session_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_membership_postgres.py",
+      "cases": [
+        "tests/integration/test_recovery_membership_postgres.py::test_pending_approval_denies_fresh_use_and_retries_exact_revision[invalid-history]"
+      ],
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_membership_postgres.py::test_pending_approval_denies_fresh_use_and_retries_exact_revision[invalid-history]",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-serial-recovery_membership_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:31:49.394141+00:00",
+      "seconds": 23.465,
+      "exitCode": 1,
+      "log": "/tmp/31-closeout-serial-recovery_membership_postgres.log",
+      "junit": "/tmp/31-closeout-serial-recovery_membership_postgres.xml"
+    },
+    {
+      "module": "tests/integration/test_recovery_worker_launch_postgres.py",
+      "cases": [
+        "tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_after_intent-work_environment0]"
+      ],
+      "argv": [
+        ".venv/bin/python",
+        "-m",
+        "pytest",
+        "tests/integration/test_recovery_worker_launch_postgres.py::test_worker_launch_barrier_and_source_loss_never_replay_execution[pause_after_intent-work_environment0]",
+        "-vv",
+        "--tb=short",
+        "--no-showlocals",
+        "--junitxml=/tmp/31-closeout-serial-recovery_worker_launch_postgres.xml"
+      ],
+      "startedAt": "2026-11-17T18:32:12.860588+00:00",
+      "seconds": 135.299,
+      "exitCode": 0,
+      "log": "/tmp/31-closeout-serial-recovery_worker_launch_postgres.log",
+      "junit": "/tmp/31-closeout-serial-recovery_worker_launch_postgres.xml"
+    }
+  ],
+  "rootCauseEstablished": false
+}
