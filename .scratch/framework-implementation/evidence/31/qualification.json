@@ -6167,5 +6167,132 @@
       "rawGzip": "31-file-replay-contracts.log.raw.gz",
       "rawSha256": "7de87894427f86ff567fc5e475711b5c4d0d36a7ffd3b8b3bce8473540b71bf9"
     }
+  },
+  "actionControlProjection": {
+    "updated": "2026-11-17",
+    "sourceBase": "ec2f4cf",
+    "status": "Confirmed broker claim/approval-consumption/receipt projection implemented; original receipts retain effect uncertainty and no operation is repeated. Full ticket remains in progress.",
+    "testedImage": "sha256:dec41c98586565c00540bd165414911476aede014036c920a4cd10252aa24d29",
+    "imageManifest": "31-action-replay-service-image-manifest.json",
+    "acceptanceIds": [
+      "A08",
+      "A18",
+      "A53",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "red": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_ACTION_REPLAY_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_actions_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-action-replay-red.xml > /tmp/31-action-replay-red.log 2>&1",
+      "green": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_ACTION_REPLAY_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_actions_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-action-replay-green.xml > /tmp/31-action-replay-green.log 2>&1",
+      "linux": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_ACTION_REPLAY_INTEGRATION=1 MYCELIAL_RECOVERY_FILE_REPLAY_INTEGRATION=1 MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_actions_postgres.py tests/integration/test_restore_files_postgres.py tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-action-replay-final.xml > /tmp/31-action-replay-final.log 2>&1",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "build": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": "Existing Lima mycelial-qualification VM, source ~/mycelial-qualification/src/retention, toolchain-env.sh. Genuine TLS PostgreSQL, distinct producer/reader/custody UIDs and protected keys, existing installed broker-context compatibility harness. Owner grants use the real scoped owner service-client API with separate assertion key, Keycloak and HTTPS; source membership and external destination use actual HTTPS/token/proof transports. No new production worker/native-human-login qualification. Approval window explicitly activated at300s through the actual owner policy store before grant; original expiry is never renewed. Archive produced before fixture definitions, baseline captured after real source fencing. New action tracer later fences agent DB connections and removes local baseline, not source volumes. File and broad baseline compatibility cases perform actual source-volume destruction on the same image.",
+    "results": {
+      "final": {
+        "junit": "31-action-replay-final.xml",
+        "rawGzip": "31-action-replay-final.xml.raw.gz",
+        "rawSha256": "95e69dd8ecf69af036c9eeed6222603f0d382c87598b3f0a4ab91011890a6ab5",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 315.75,
+        "cases": [
+          {
+            "name": "test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects",
+            "seconds": 166.9,
+            "passed": true
+          },
+          {
+            "name": "test_confirmed_file_controls_survive_source_loss_without_restoring_bytes",
+            "seconds": 49.165,
+            "passed": true
+          },
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 98.248,
+            "passed": true
+          }
+        ]
+      },
+      "green": {
+        "junit": "31-action-replay-green.xml",
+        "rawGzip": "31-action-replay-green.xml.raw.gz",
+        "rawSha256": "89a78a40a90327a7db752df8d78d9c489f8dd85a01270faeb94c1217ed167781",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 184.166,
+        "cases": [
+          {
+            "name": "test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects",
+            "seconds": 182.577,
+            "passed": true
+          }
+        ]
+      },
+      "red": {
+        "junit": "31-action-replay-red.xml",
+        "rawGzip": "31-action-replay-red.xml.raw.gz",
+        "rawSha256": "58786081c72d3d15cbe958608ff83603c3642d020ef51e3f927c399da2a38ae6",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 121.456,
+        "cases": [
+          {
+            "name": "test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects",
+            "seconds": 119.838,
+            "passed": false
+          }
+        ]
+      }
+    },
+    "interpretation": {
+      "red": "Genuine missing spent-claim replay after real source SQL and independent claim terminal: projected claim_id remains null.",
+      "green": "First full new tracer passes: baseline-consumed/delayed-terminal grant, baseline-granted later consumption, new post-baseline approved and policy-allowed actions, actual receipt/source exit, pending unacknowledged claim, no repeated sends, target rollback and offline inspection.",
+      "final": "Same source image; expanded tracer adds pending-at-baseline approval subsequently granted/consumed and preserves its known binding/creation while keeping omitted grantor/expiry null. File/DB-volume-loss replay and broad baseline compatibility also pass. Four real destination effects remain exactly four through all projection/retry/offline checks; HTTP success stays effectState unknown and uncertain."
+    },
+    "behavior": "Full-prefix joins require unique claims, single-use approvals, exact receipt claim hash/producer/key and claim terminal before observation intent. New omitted action/approval controls require first claim intent after baseline cut; delayed older terminal cannot resurrect missing rows. Known baseline clocks and receipts remain exact. New claim clocks absent from signed evidence stay null rather than using action-created time. Granted baseline records verify signed before and reconstructed after hashes; consumed baseline records verify the signed after hash. Missing proposal/grant history yields minimal spent consumed controls preserving known immutable metadata; unknown binding/creation/grantor/original expiry stay null. Effective approval ceiling is not substituted for stored grant expiry.",
+    "atomicity": "All replay preparation precedes target write SQL. Contradictions or unjoinable required history reject replacement without clearing previously known claims, grants, root or counters. Accepted journal evidence remains separately durable. Existing independent row/frame/total/time budgets bound publication. Pending intents never prove nonexecution or unused approval.",
+    "limits": "Passive metadata only: no action bodies, parameter values, response bytes, adapter credentials, HTTP resend or authoritative business-effect inference. Latest action reconciliation, owning proposal/grant/revoke capture, broader typed state/complete ledgers and live dependency checks remain incomplete. Non-null private result-hash replay is source-inspected only in this cohort; fixture receipts have no retained private result. All8 missing scopes/projectionComplete/ready/dispatch/egress false. Baseline aggregate storage minimum unchanged.",
+    "cacheCleanup": {
+      "script": "31-action-replay-cache-prune.py",
+      "log": "31-action-replay-cache-prune.log",
+      "scope": "Six exact immutable unused unshared regular pip-install cache records, each older than17h, all preflighted before pruning. Image IDs identical before/after. Only build-cache prune commands used; active tests naturally create/remove their own containers and volumes, so no unchanged concurrent-container/volume inventory claim.",
+      "disk": "79%6.5GiB available ->76%7.3GiB available during active qualification; guard unchanged"
+    },
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed425 files",
+      ".venv/bin/mypy": "passed425 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed documentary checks; exact raw log retained"
+    },
+    "review": "../../reviews/31-action-replay.md; fresh-context Standards0 documented/0 actionable heuristics and Spec0 actionable. Source unchanged after reviews; final test adds pending-before-grant characterization. No tests run by reviewers. Bounded review only.",
+    "archivesSha256": {
+      "31-action-replay-final-test.tar.gz": "e4d5f58011d3c646f808a5b5d59c99e291bb0d48740de488312490fc86e1350c",
+      "31-action-replay-source.tar.gz": "5ba48b185b2c172b3d1e150ec5041818761534fed9fe468e72677a48a7784e77",
+      "31-action-replay-test.tar.gz": "ff8807ea2dbc3506a3eeb051974cdbc0524db57c3871ca4cb7367e4a620cab1b"
+    },
+    "artifactEncoding": "Readable trailing whitespace normalized; exact deterministic gzip/raw hashes and testcase identity checked. Historical collision guard and PEM/JWT scan applied. Only synthetic fixture control evidence retained; no actual user payload, archive, private credential or session token copied.",
+    "remaining": [
+      "Broader typed replay and complete latest accounting",
+      "Complete owning capture and qualified capture epochs/baseline rollover",
+      "Live current identity/authority/supervisor/child/effect reconciliation and proven-safe restored operation",
+      "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
+    ],
+    "qualificationLimit": "Local component qualification only. No complete approval/action ledger or remaining-balance proof, fresh restored work, new RPO/RTO bound or full-ticket/reference-host sandbox/workload/release claim. Full native suite deferred until final integrated ticket validation.",
+    "contractLog": {
+      "readable": "31-action-replay-contracts.log",
+      "rawGzip": "31-action-replay-contracts.log.raw.gz",
+      "rawSha256": "3fb3e9a4fb54796dcc8621c37a269643b48c99e93489ecf563223dee492e32af"
+    }
   }
 }

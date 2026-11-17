@@ -1,0 +1,22 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_restore_actions_postgres.py::test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects _
+tests/integration/test_restore_actions_postgres.py:252: in test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects
+    assert actions[second]["claim_id"] == second, "spent claim missing from recovery"
+E   AssertionError: spent claim missing from recovery
+E   assert None == '73ea4eeb-5050-4f7a-bcf6-9ccdf1e402ee'
+-------------- generated xml file: /tmp/31-action-replay-red.xml ---------------
+=========================== short test summary info ============================
+FAILED tests/integration/test_restore_actions_postgres.py::test_action_replay_preserves_spent_approvals_and_never_repeats_external_effects - AssertionError: spent claim missing from recovery
+assert None == '73ea4eeb-5050-4f7a-bcf6-9ccdf1e402ee'
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+======================== 1 failed in 121.46s (0:02:01) =========================

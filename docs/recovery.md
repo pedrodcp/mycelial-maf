@@ -700,3 +700,30 @@ limits response size. Cursors bind to that accepted head and reject a later
 prefix. Pending evidence survives failed projection replacement and remains
 inspectable without custody, source, writer or archive-decryption credentials.
 Full capture coverage and live reconciliation remain required before work resumes.
+
+Broker action replay preserves confirmed claims and atomic approval consumption.
+It joins immutable IDs/digests and full retained receipt-parent links to the
+baseline. SQL already present at the baseline with a delayed terminal applies
+once. Later first intents can add omitted action controls; an older intent with
+a late terminal cannot resurrect a row absent from the baseline. Claimed time is
+kept when known and remains `null` when omitted from signed evidence. The earlier
+action-creation clock never substitutes for dispatch time.
+
+Granted baseline approvals validate the signed before and reconstructed after
+hashes; already consumed baseline approvals validate the signed after hash.
+When proposal/grant history is absent, a confirmed consumption
+still produces spent control state. Known binding/creation metadata is preserved;
+unknown binding, grantor and original creation/expiry fields stay `null`. The
+capsule's effective approval ceiling is not a reconstructed original grant
+expiry. No grant is renewed or made reusable. Contradictions or unjoinable
+required history reject replacement before target SQL and preserve the earlier
+view; accepted evidence remains durable separately.
+
+Observed receipts reconstruct their exact safe source metadata and verify its
+digest. Parent claim hash, producer/key and commit-before-observation ordering
+must match. HTTP success retains `effectState: unknown` and uncertain action
+state; it does not prove an external effect. Original claim and result digests
+survive without action bodies or response values. Pending intents stay unknown,
+and source loss or recovery never resends an operation. Complete action/approval
+capture, authoritative effect reconciliation and current live authority checks
+remain required before restored work can resume.

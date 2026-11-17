@@ -465,3 +465,22 @@ require the earlier committed file transaction and original producer/owner/
 classification/first bounds. Original-inline floors do not certify file-family
 coverage. Latest file/stream lifecycle, broader derivations, complete scopes and
 live reconciliation remain required before fresh authority is enabled.
+
+Action projection now joins confirmed first broker claims, atomic owner-grant
+consumption and safe observed receipts to exact baseline identities. Known
+claimed clocks survive; omitted source clocks remain null. First intent must
+follow the cut to create an omitted row, so delayed terminals cannot resurrect
+older missing controls. Granted baseline records validate before and after
+hashes; consumed baseline records anchor the signed after hash. Missing proposal/
+grant metadata produces explicitly partial
+consumed controls, preserving known immutable fields and never inventing a
+grantor, creation time or original expiry from the effective approval ceiling.
+
+Full-prefix validation rejects duplicate claims, approval reuse and observations
+whose exact claim hash/producer or ordering does not match. Source receipt digests
+are reconstructed from their closed safe fields. HTTP success remains an unknown
+effect and a spent uncertain action, without parameters, results or any resend.
+Preparation precedes target SQL; conflicts cannot erase an earlier published
+claim or consumed approval. These are passive controls only. Complete owning
+action/approval capture and live authoritative effect reconciliation remain
+unfinished dependencies of fresh restored work.

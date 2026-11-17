@@ -390,3 +390,35 @@ fileControlProjection in qualification.json and reviews/31-file-replay.md.
 All scopes remain uncovered; complete owning capture/epochs, broader typed state,
 latest accounting, live reconciliation/safe restored work and final integrated
 qualification/review/PR remain pending.
+
+
+## Broker claim, approval consumption and receipt projection
+
+Confirmed broker claims now reconstruct spent controls without original action
+bodies. Baseline-known claim clocks survive and omitted source clocks stay null.
+Granted baseline approvals validate exact before/after hashes; already consumed
+baseline approvals anchor the signed after hash. A baseline pending grant or an
+absent proposal yields partial consumed controls: known binding/creation metadata
+survives, while omitted grantor/original expiry stays null. No effective approval
+ceiling substitutes for the stored original expiry. Full-prefix uniqueness and
+exact receipt claim/producer/order links precede target SQL. HTTP success remains
+effect-unknown and uncertain, with no automatic resend or restored payload.
+
+The genuine missing-claim red takes121.456s; the first full
+tracer passes in184.166s. The final expanded action/approval,
+file-loss and baseline compatibility cohort passes3/3 in315.750s
+on imagedec41c98. It exercises actual owner service-client grants, broker/
+membership/destination HTTPS, source exits, all baseline approval variants, new
+actions, target rollback, custody restart and offline readers. Four real source
+effects stay four throughout recovery. New action source DB connections are
+fenced, not destroyed; the two compatibility tracers include actual source-volume
+loss. Approval300s is explicitly activated before grant without renewing clocks.
+
+Static425/imports/frozen lock111 pass; fresh Standards/Spec each report0 actionable
+findings. Six exact old immutable unshared pip build caches are pruned after
+preflight (79%->76%), image IDs unchanged; no container/volume removal commands.
+Non-null private result-hash replay is source-inspected only here. Latest owning
+approval/action capture, external-effect reconciliation, broader typed state,
+complete ledgers/epochs/live safe work and final integrated qualification/review/PR
+remain pending. See actionControlProjection in qualification.json and
+reviews/31-action-replay.md. All eight capture scopes remain uncovered and fresh work remains disabled.
