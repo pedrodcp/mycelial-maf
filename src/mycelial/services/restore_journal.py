@@ -376,6 +376,9 @@ def _derived_parents(
     for binding in planned.collectionPlan.sourceBindings:
         identifier = collection_transaction_id(record.authorityRef, binding.contentId)
         parent = intents.get(identifier)
+        if parent is None:
+            identifier = file_collection_transaction_id(record.authorityRef, binding.contentId)
+            parent = intents.get(identifier)
         if parent is None or identifier not in terminals or binding.contentId in removed:
             raise ServiceFault("restore_journal_unavailable")
         validate_derived_parent_record(binding, parent.record, record, floors)

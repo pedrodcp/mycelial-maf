@@ -3061,7 +3061,10 @@ def validate_derived_parent(
         raise ValueError("journal_derived_parent_mismatch")
     collected = _utc_instant(parent.collectedAt)
     deadline = _utc_instant(parent.effectiveDeleteBy)
-    for capsule in floors:
+    # The current floor contract covers original inline collections. File
+    # parents still bind their original ceiling and the source's shorter bound.
+    applicable_floors = () if isinstance(parent, FileCollectionPlan) else floors
+    for capsule in applicable_floors:
         if parent.retentionPolicyRevision <= capsule.coveredThroughRetentionRevision:
             for floor in capsule.floors:
                 if floor.contentClass == parent.contentClass and (
@@ -3878,7 +3881,7 @@ def validate_derived_parent_record(
     """
     original, derived = parent.data, child.data
     if (
-        not isinstance(original, CollectionPlanIntent)
+        not isinstance(original, (CollectionPlanIntent, FileCollectionPlanIntent))
         or not isinstance(derived, DerivedCollectionPlanIntent)
         or parent.producerServiceId != child.producerServiceId
         or parent.producerKeyId != child.producerKeyId

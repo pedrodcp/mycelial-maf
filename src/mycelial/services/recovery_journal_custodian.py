@@ -962,6 +962,8 @@ class JournalCustodian:
         for binding in planned.collectionPlan.sourceBindings:
             parent = ledger.transactions.get(
                 collection_transaction_id(record.authorityRef, binding.contentId)
+            ) or ledger.transactions.get(
+                file_collection_transaction_id(record.authorityRef, binding.contentId)
             )
             if parent is None or parent.terminal is None or binding.contentId in removed:
                 raise ServiceFault("journal_conflict", 409)

@@ -3,7 +3,8 @@
 The first plan binds source identities, clocks and raw metadata fingerprint before
 SQL. Repeated owner inputs recover that plan after process loss. Custody contains
 only typed references, bounds and hashes; it grants no new source permission.
-Task/file derivations and legacy source families remain separate uncovered seams.
+File-backed original parents require their independently committed completion.
+Task derivations, derived-file outputs and legacy parents remain uncovered seams.
 """
 
 from __future__ import annotations
@@ -37,6 +38,10 @@ from mycelial.services.recovery_collection import (
 from mycelial.services.recovery_collection import (
     _relay as original_relay,
 )
+from mycelial.services.recovery_file_collection import (
+    _relay as file_relay,
+)
+from mycelial.services.recovery_file_collection import require_file_collection_publication
 from mycelial.services.recovery_journal import (
     AppendReceipt,
     DerivedCollectionInputs,
@@ -140,13 +145,22 @@ class DerivedCollectionCapture:
         """Read current authenticated sources; portable assertions cannot create ancestry."""
         result = []
         for source in sources:
-            content = self.origins.load(connection, source)
+            # Provenance needs authenticated metadata and current lifetime, not
+            # an inline byte value. File bytes stay behind their stream API.
+            content = self.origins.describe(connection, source)
             captured = original_relay(connection, source)
-            if captured is None or captured.terminal is None or captured.plan.sourceIds:
-                raise ServiceFault("source_evidence_missing", 409)
+            if captured is not None:
+                if captured.terminal is None or captured.plan.sourceIds:
+                    raise ServiceFault("source_evidence_missing", 409)
+                plan = captured.plan
+            else:
+                file = file_relay(connection, source)
+                if file is None:
+                    raise ServiceFault("source_evidence_missing", 409)
+                require_file_collection_publication(self.store, connection, source)
+                plan = file.plan
             if content.retention["classification"] != classification:
                 raise ServiceFault("classification_conflict", 403)
-            plan = captured.plan
             registered_metadata = connection.execute(
                 text("SELECT metadata_sha256 FROM control.origin_contents WHERE artifact_id=:id"),
                 {"id": source},
@@ -325,7 +339,9 @@ class DerivedCollectionCapture:
                         connection.execute(
                             text(
                                 "SELECT 1 FROM control.recovery_collection_enrollment "
-                                "WHERE singleton"
+                                "WHERE singleton UNION ALL SELECT 1 FROM "
+                                "control.recovery_file_collection_enrollment "
+                                "WHERE singleton LIMIT 1"
                             )
                         ).scalar_one_or_none()
                         is None

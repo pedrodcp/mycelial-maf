@@ -77,6 +77,7 @@ try:
             'rawRevocations':inspect_restore(settings,'identity_revocations'),
             'projectedRetention':inspect_restore_projection(settings,'retained_contents'),
             'projectedOrigins':inspect_restore_projection(settings,'origin_contents'),
+            'projectedFiles':inspect_restore_projection(settings,'artifacts'),
             'projectedMemberships':inspect_restore_projection(settings,'memberships'),
             'rawMemberships':inspect_restore(settings,'memberships'),
             'projectedAllocations':inspect_restore_projection(settings,'request_allocations'),

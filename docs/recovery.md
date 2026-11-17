@@ -620,8 +620,26 @@ creations, preserves the first effective deadline and applies known restrictive
 history and flat ancestry. Initial revision and consent describe historical
 creation only; later consent changes and latest storage accounting still require
 capture and reconciliation. Neither payloads nor fresh authority are restored.
-Unterminated plans remain pending and create no control rows. File reconstruction
-and a derived item's own eligible original-family floor remain deferred.
+Unterminated plans remain pending and create no control rows. A derived item's
+own eligible original-family floor remains deferred.
+
+Confirmed first file plans also reconstruct origin and retention controls.
+Post-baseline completions add historical artifact availability, size, content
+digest, binding and the full byte reservation. Local storage locators and staging
+or current artifact SQL deadlines omitted from signed evidence are `null` under
+the frozen nullable control DTO; they are never regenerated. Known baseline file
+controls keep their original fields, including an already committed source whose
+terminal arrives after the baseline. Missing file bytes stay unavailable, and
+pending completions supply no confirmed row or inferred rollback. Latest storage,
+stream and artifact lifecycle accounting still require complete reconciliation.
+
+Captured inline derivation can use a completed local original file as a parent.
+It checks authenticated metadata and current lifetime through the existing
+description boundary; it never treats a file as inline bytes. Source, custody
+and restore bind the original owner/classification, producer and exact first
+parent facts. An earlier committed file completion is required. The current
+original-inline floor contract does not certify a file family's own floor;
+such floors remain deferred while descendants inherit known ancestor bounds.
 
 Network membership replay joins confirmed changes to an exact baseline control
 record. It verifies owner/principal/network identity, redundant row fields,

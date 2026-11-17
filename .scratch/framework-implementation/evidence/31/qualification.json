@@ -6029,5 +6029,143 @@
       "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
     ],
     "qualificationLimit": "All8 scopes still missing and fresh work disabled. No complete latest storage accounting, task-settlement runtime projection qualification, source-volume-loss refresh, full-ticket or reference-host sandbox/workload/release claim. Full native suite deferred until final integrated qualification."
+  },
+  "fileControlProjection": {
+    "updated": "2026-11-17",
+    "sourceBase": "36bb911",
+    "status": "Confirmed file retention/lineage/control replay and authenticated completed-file parents for inline derivation implemented; full ticket remains in progress.",
+    "testedImage": "sha256:c947aa091c5b32387d68cd3e943783331208212104f43a4e8d664b453102ab7e",
+    "initialCandidateImage": "sha256:1f50671e232c6f3c7aedb54cdd3b3a21e3a83dde20bee4bb9c6c75c5bdb04886",
+    "imageManifest": "31-file-replay-final-service-image-manifest.json",
+    "acceptanceIds": [
+      "A55",
+      "A71",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "red": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_FILE_REPLAY_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_files_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-file-replay-behavior-red.xml > /tmp/31-file-replay-behavior-red.log 2>&1",
+      "linux": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_FILE_REPLAY_INTEGRATION=1 MYCELIAL_RECOVERY_DERIVED_COLLECTION_INTEGRATION=1 MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_files_postgres.py tests/integration/test_recovery_derived_collection_postgres.py tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-file-replay-final.xml > /tmp/31-file-replay-final.log 2>&1",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "build": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": "Existing Lima mycelial-qualification VM, source ~/mycelial-qualification/src/retention, toolchain-env.sh. Actual TLS PostgreSQL and separately protected distinct-UID source, private file volume and independent signed custody. Established trusted owner SDK and protected operator compatibility seams. No identity provider or live authority qualified here. New tracer actually removes its private source file volume and destroys the verified disposable source PostgreSQL volume, removes local baseline, restarts custody and restores from independently retained controls.",
+    "results": {
+      "behavior-red": {
+        "junit": "31-file-replay-behavior-red.xml",
+        "rawGzip": "31-file-replay-behavior-red.xml.raw.gz",
+        "rawSha256": "0c8c89721e91fbb930edae388522b0a3ce76a8aa7795b023c67e048c807b6bb7",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 31.321,
+        "cases": [
+          {
+            "name": "test_confirmed_file_controls_survive_source_loss_without_restoring_bytes",
+            "seconds": 29.927,
+            "passed": false
+          }
+        ]
+      },
+      "final": {
+        "junit": "31-file-replay-final.xml",
+        "rawGzip": "31-file-replay-final.xml.raw.gz",
+        "rawSha256": "cd161ca867d38b24c2bddcde8f5334d860aa13f0c8042b655498ff7d03eb8cf6",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 195.542,
+        "cases": [
+          {
+            "name": "test_confirmed_file_controls_survive_source_loss_without_restoring_bytes",
+            "seconds": 55.291,
+            "passed": true
+          },
+          {
+            "name": "test_derived_first_plan_survives_precommit_loss_and_preserves_source_expiry",
+            "seconds": 29.889,
+            "passed": true
+          },
+          {
+            "name": "test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections",
+            "seconds": 108.83,
+            "passed": true
+          }
+        ]
+      },
+      "green": {
+        "junit": "31-file-replay-green.xml",
+        "rawGzip": "31-file-replay-green.xml.raw.gz",
+        "rawSha256": "32e26f8fcb6b0cb03207dd7037d5f43704626512c7d7fb07445000650416eaf0",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 28.968,
+        "cases": [
+          {
+            "name": "test_confirmed_file_controls_survive_source_loss_without_restoring_bytes",
+            "seconds": 27.297,
+            "passed": false
+          }
+        ]
+      },
+      "red": {
+        "junit": "31-file-replay-red.xml",
+        "rawGzip": "31-file-replay-red.xml.raw.gz",
+        "rawSha256": "91f9b9dc5709c79e257e0f82f1eb67c3c6439ede2c881e624f832a417dbcba92",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 19.835,
+        "cases": [
+          {
+            "name": "test_confirmed_file_controls_survive_source_loss_without_restoring_bytes",
+            "seconds": 18.24,
+            "passed": false
+          }
+        ]
+      }
+    },
+    "interpretation": {
+      "red": "Fixture mistakenly tries to resume the fenced source using a connection to that source database; FATAL database not accepting connections. Corrected to the separate operator database. No implementation conclusion.",
+      "behavior-red": "Genuine source file-parent gap: derived capture requires original-inline enrollment and returns journal_profile_required despite a completed captured file parent.",
+      "green": "Initial candidate permits file enrollment/provenance but still uses the inline-byte load API; actual file parent returns artifact_stream_required. Corrected to authenticated describe for metadata/lifetime only. Strict mypy also requires explicit original/file branch ordering; final source includes that correction.",
+      "final": "All3 pass: new actual file+DB source-loss replay, existing derived-inline first-plan/precommit crash/retry with inherited expiry, and broad baseline source-loss/retention/identity/coordinator/target-rollback/offline compatibility."
+    },
+    "fileReplay": "An old file commits availability SQL before baseline and publishes its original terminal afterward; baseline-known control fields are preserved once. A confirmed later file adds origin/retention/artifact controls. Its derived inline child retains flat parent lineage and inherited bound. An actually available-but-unterminated later file remains a separately signed pending intent and creates no confirmed row. Source file+DB loss, custody restart, stable root/retry, failed target COMMIT preservation and physically reader-only offline inspection pass.",
+    "unknownsAndAccounting": "New artifact DTO retains signed size/content/binding, historical available state and full reserved byte count. Unretained source-local token, staging due_by and current artifact SQL delete_by stay null under the frozen nullable DTO, never regenerated or guessed. Baseline-known fields stay unchanged. No file bytes restored; payloadsUnavailable true. Latest artifact lifecycle, stream reservations and aggregate storage usage still need complete accounting; baseline held storage minimum is not refunded. No complete balance or admission permission inferred.",
+    "sourceParents": "Derived inline capture requires current authenticated file metadata, completed publication, original first facts and source owner/classification. Both custodian and restore join the earlier committed file transaction to the exact producer/key and original parent plan. Original-inline floor coverage is not assigned to file parents; their signed original ceiling and observed source bound still constrain descendants. Task derivations, derived-file outputs and legacy parents remain uncovered.",
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed423 files",
+      ".venv/bin/mypy": "passed423 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed documentary checks; exact raw log retained"
+    },
+    "review": "../../reviews/31-file-replay.md; fresh Standards0 documented/0 actionable smells and Spec0 actionable, focused metadata-source follow-ups0. No tests run by reviewers; bounded component review only.",
+    "archivesSha256": {
+      "31-file-replay-final-source.tar.gz": "3223333c8f108bdddfdd678201f58bfd5dcffa7f7093643fcef5784917d4729d",
+      "31-file-replay-setup-corrected.tar.gz": "e7cb467b4943189e49b3cf23304913ab86e9bc554c0c46dbcebc949b17bf52fd",
+      "31-file-replay-source.tar.gz": "99d15b8d90bccdc013c7bb124a0e9ce81655d9695aaba853e6c332463f55c752",
+      "31-file-replay-test.tar.gz": "b43f002d619501a96d7d70541f40b5772a3e5529ad71ee709207208e90ac9f67"
+    },
+    "artifactEncoding": "Readable trailing whitespace normalized; exact deterministic gzip/raw hashes and testcase identity checked. Historical collision guard and PEM/JWT scan applied. Synthetic harness records only; no actual source payload, archive or private credentials copied.",
+    "remaining": [
+      "Broader typed replay and complete latest accounting",
+      "Complete owning source capture and qualified capture epochs/baseline rollover",
+      "Live current authority/dependency/effect reconciliation and proven-safe restored operation",
+      "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
+    ],
+    "qualificationLimit": "All8 scopes remain missing and projectionComplete/ready/dispatch/egress false. No restored payload, renewed deadline, proven-safe fresh work, new RPO/RTO bound or full-ticket/reference-host sandbox/workload/release claim. Full native suite deferred until final integrated ticket validation.",
+    "contractLog": {
+      "readable": "31-file-replay-contracts.log",
+      "rawGzip": "31-file-replay-contracts.log.raw.gz",
+      "rawSha256": "7de87894427f86ff567fc5e475711b5c4d0d36a7ffd3b8b3bce8473540b71bf9"
+    }
   }
 }

@@ -18,7 +18,7 @@ from tools.recovery_collection_fixture import CollectionActor
 from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
 
 _SOURCE = """
-import hashlib,io,json,sys
+import hashlib,io,json,os,sys
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
@@ -36,6 +36,12 @@ pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),'harness','fresh')
 artifacts=None
+if value.get('interruptBeforeTerminal'):
+    from mycelial.services.recovery_journal import JournalClient
+    def interrupted_completion(client,receipt,completion):
+        print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
+        os._exit(8)
+    JournalClient.commit_file_collection=interrupted_completion
 try:
     if value.get('gated'):
         with pools.ordinary.connect() as connection:
@@ -247,7 +253,7 @@ def file_collection_call(
         content=json.dumps(request),
         check=False,
     )
-    if result.returncode not in {0, 7} or len(result.stdout.encode()) > 1048576:
+    if result.returncode not in {0, 7, 8} or len(result.stdout.encode()) > 1048576:
         raise RuntimeError("file_collection_fixture_sdk_failed")
     value = json.loads(result.stdout)
     if not isinstance(value, dict):

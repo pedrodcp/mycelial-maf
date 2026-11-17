@@ -1,0 +1,7 @@
+{
+  "pythonImage": "docker.io/library/python:3.14.7-slim-bookworm@sha256:af1cafd27effb3b1c7c4ad8b459f118371b5d216d4659a3e68a7b5aae65b517f",
+  "wheelSha256": "a7fc051817c6a6ed6a14b39f3497107612d2cebf6768ed8c1471404ad1728bb5",
+  "requirementsSha256": "46ea0e2cd0569858ef1ac2f66c300272d3176f5e3d7ef7ee36c2dce0ca905939",
+  "seccompSha256": "6416b47770785a41ac59073cdc77d9fe98517df2799dc83ef207e622de3053f6",
+  "seccompSource": "https://github.com/moby/profiles/blob/6fe7deb1b9fb7c0397a4593480d7d22b9ee8caef/seccomp/default.json"
+}

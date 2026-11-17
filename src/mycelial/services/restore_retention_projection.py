@@ -21,6 +21,8 @@ from mycelial.services.recovery_journal import (
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     DerivedCollectionPlanIntent,
+    FileCollectionCompletionCapsule,
+    FileCollectionPlanIntent,
     OriginalCollectionPlan,
     OriginalRetentionFloorCapsule,
 )
@@ -31,6 +33,7 @@ RETENTION_CAPSULE_TYPES = (
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     OriginalRetentionFloorCapsule,
+    FileCollectionCompletionCapsule,
 )
 
 
@@ -112,14 +115,24 @@ class RetentionReplay:
         self._removals: dict[str, dict[str, Any]] = {}
         self._new_origins: dict[str, dict[str, Any]] = {}
         self._new_ledgers: dict[str, dict[str, Any]] = {}
+        self._new_files: dict[str, dict[str, Any]] = {}
         self.deferred_count = 0
         records = snapshot.journal.records
         committed = {
             signed.record.transactionId for signed in records if signed.record.phase == "commit"
         }
+        file_completions = {
+            signed.record.transactionId: signed.record.data
+            for signed in records
+            if signed.record.phase == "commit"
+            and isinstance(signed.record.data, FileCollectionCompletionCapsule)
+        }
         plans: dict[str, OriginalCollectionPlan] = {}
-        creations: dict[str, CollectionPlanIntent | DerivedCollectionPlanIntent] = {}
+        creations: dict[
+            str, CollectionPlanIntent | DerivedCollectionPlanIntent | FileCollectionPlanIntent
+        ] = {}
         derived_contents: set[str] = set()
+        file_contents: set[str] = set()
         obligations: dict[str, list[DeletionObligationCapsule]] = {}
         bindings: dict[str, DeletionObligationCapsule] = {}
         floors = [
@@ -134,7 +147,10 @@ class RetentionReplay:
             record, data = signed.record, signed.record.data
             if (
                 record.phase == "intent"
-                and isinstance(data, (CollectionPlanIntent, DerivedCollectionPlanIntent))
+                and isinstance(
+                    data,
+                    (CollectionPlanIntent, DerivedCollectionPlanIntent, FileCollectionPlanIntent),
+                )
                 and record.transactionId in committed
             ):
                 content = data.collectionPlan.contentId
@@ -143,6 +159,8 @@ class RetentionReplay:
                 plans[content] = data.collectionPlan
                 if isinstance(data, DerivedCollectionPlanIntent):
                     derived_contents.add(content)
+                elif isinstance(data, FileCollectionPlanIntent):
+                    file_contents.add(content)
                 # A delayed terminal alone cannot establish that creation SQL
                 # followed the baseline. Never resurrect omitted older rows.
                 if record.sequence > snapshot.baseline.baseline.manifest.headSequence:
@@ -158,6 +176,7 @@ class RetentionReplay:
 
         ledgers: dict[str, dict[str, Any]] = {}
         origins: dict[str, dict[str, Any]] = {}
+        files: set[str] = set()
         owner: str | None = None
         # The independently bounded file is fully consumed outside SQL. A
         # second validated pass during publication detects any file replacement.
@@ -169,10 +188,17 @@ class RetentionReplay:
                 origins[row["artifact_id"]] = row
             elif family == "instance":
                 owner = row["owner_id"]
+            elif family == "artifacts":
+                files.add(row["artifact_id"])
 
         for content, intent in creations.items():
             guard()
-            if content in origins or content in ledgers or intent.inputs.originalOwnerId != owner:
+            if (
+                content in origins
+                or content in ledgers
+                or content in files
+                or intent.inputs.originalOwnerId != owner
+            ):
                 raise _conflict()
             creation_plan = intent.collectionPlan
             # These are the frozen first-creation SQL facts, not current
@@ -194,6 +220,24 @@ class RetentionReplay:
             }
             origins[content] = self._new_origins[content] = origin
             ledgers[content] = self._new_ledgers[content] = ledger
+            if isinstance(intent, FileCollectionPlanIntent):
+                completion = file_completions.get(intent.transactionId)
+                if completion is None:
+                    raise _conflict()
+                # The signed completion observes availability and its full hold.
+                # It omits local locator/staging/current SQL deadline fields;
+                # nullable frozen control DTOs keep those unknown, never guessed.
+                self._new_files[content] = {
+                    "artifact_id": content,
+                    "token": None,
+                    "size_bytes": completion.sizeBytes,
+                    "content_sha256": completion.contentSha256,
+                    "binding_sha256": completion.artifactBindingSha256,
+                    "state": "available",
+                    "due_by": None,
+                    "delete_by": None,
+                    "reserved_bytes": completion.sizeBytes,
+                }
 
         floor_index = _floor_index(floors)
         deferred_classes: set[str] = set()
@@ -221,10 +265,10 @@ class RetentionReplay:
                 else:
                     seconds = series.minimum_seconds(plan.retentionPolicyRevision)
                     if seconds is not None:
-                        if content in derived_contents:
+                        if content in derived_contents or content in file_contents:
                             # This floor's frozen family is original_collection.
-                            # A descendant still inherits ancestor reductions,
-                            # but its own eligible floor needs a typed contract.
+                            # Descendants still inherit ancestor reductions;
+                            # other families' own floors need a typed contract.
                             deferred_classes.add(row["content_class"])
                             self._bounds[content] = own
                             continue
@@ -312,5 +356,7 @@ class RetentionReplay:
         for content in sorted(self._new_origins):
             yield "origin_contents", self._new_origins[content]
             yield "retained_contents", self.project("retained_contents", self._new_ledgers[content])
+            if content in self._new_files:
+                yield "artifacts", self._new_files[content]
         for content in sorted(self._removals):
             yield "retention_removals", self._removals[content]

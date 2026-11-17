@@ -362,3 +362,31 @@ images/containers/volumes unchanged (78%->76%). Static422/imports/frozen lock pa
 both component review axes are clear. See recoverableClaimReplay in
 qualification.json. All scopes remain uncovered; full-ticket dependencies above
 still apply.
+
+## Confirmed file controls and completed file-parent lineage
+
+Confirmed post-baseline file plans/completions now add origin, retention and
+artifact DTOs. Signed size/digest/binding and historical availability preserve
+the full byte hold. Unretained local locator, staging deadline and current
+artifact SQL deadline stay null under the frozen nullable DTO. Baseline-known
+controls survive a delayed terminal unchanged; unterminated files create no
+confirmed rows and remain inspectable signed uncertainty. Aggregate storage and
+stream/later artifact lifecycle reconciliation remain incomplete.
+
+Captured inline derivation can now use a completed original file parent. Source
+uses authenticated description/current lifetime rather than inline bytes, while
+custody and restore join the earlier file transaction to the same producer,
+owner/classification and immutable first facts. Original-inline floors do not
+certify file-family floors; descendants retain known ancestor ceilings.
+
+The final installed cohort passes3/3 in195.542s on imagec947aa09: actual private
+file-volume and verified PostgreSQL-volume loss with offline reader inspection,
+old inline-derived precommit rollback/retry and broad baseline compatibility.
+Initial operator/source resume setup failure19.835s, genuine missing file-parent
+enrollment red31.321s and candidate inline-byte API denial28.968s remain separate.
+Strict mypy/Ruff/format423, imports and frozen lock111 pass. Both fresh review axes
+and focused metadata-source follow-ups have zero actionable findings. See
+fileControlProjection in qualification.json and reviews/31-file-replay.md.
+All scopes remain uncovered; complete owning capture/epochs, broader typed state,
+latest accounting, live reconciliation/safe restored work and final integrated
+qualification/review/PR remain pending.

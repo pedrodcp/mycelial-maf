@@ -449,3 +449,19 @@ shapes. Projection uses confirmed new numeric controls; old claims with changed
 hashes remain incomplete and preserve prior accounting. Upgrade custody/readers
 before enabling new producers. An old parser rejects the new variant before
 claim SQL rather than silently dropping reconstruction facts.
+
+Confirmed file plans/completions now supply passive origin, retention and artifact
+controls. First intents must follow the baseline cut to create omitted rows;
+delayed terminals preserve already-observed baseline SQL exactly once. The signed
+completion fixes historical availability, size/digests/binding and a full byte
+hold. Local storage IDs and staging/current artifact SQL deadlines absent from
+capture remain explicitly null under the existing nullable frozen DTO. No bytes,
+locators or later releases are invented; aggregate storage remains conservative.
+Pending plans stay independently retained and produce no confirmed file rows.
+
+Derived inline capture can join completed original file parents through current
+authenticated metadata, never through an inline byte API. Both custody and restore
+require the earlier committed file transaction and original producer/owner/
+classification/first bounds. Original-inline floors do not certify file-family
+coverage. Latest file/stream lifecycle, broader derivations, complete scopes and
+live reconciliation remain required before fresh authority is enabled.
