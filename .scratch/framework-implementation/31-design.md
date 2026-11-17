@@ -37,6 +37,26 @@ is partially met through conservative denial wherever history/completeness is
 missing; positive reconciliation is deferred, not claimed satisfied by denial.
 No acceptance ID or later release/workload/isolation gate is declared passed.
 
+## Conservative acceptance status
+
+| Criterion | Status | Evidence or deferred owner |
+| --- | --- | --- |
+| Isolated passive restore with ordinary mutation, dispatch and egress disabled | Met | Quarantine and disk-loss suites; protected inspection never supplies business authority. |
+| Independently registered signer; tampered, wrong-signer, expired and incompatible archives rejected | Met | Quarantine rejection matrix and closed versioned control catalogue. |
+| Restored authority expires; old sessions and coordinator claims cannot authorize use | Met | Quarantine/current-denial tests; old job identity and unknown holds survive. |
+| Current restrictive revocation, deletion and fencing evidence applies | Partially met through conservative denial | Available authenticated families apply; incomplete histories keep scopes quarantined. Complete producers41–48 and integrated current-state closure49 remain deferred. |
+| Missing records never prove non-execution; unknown effects retain reservations and tombstones | Met by exercised conservative denial | Passive restore/rollback/pending-intent/disk-loss tests; no scope coverage, capacity refund or fresh-work authority inferred. |
+| Retain finished capture slices as partial evidence without scope coverage | Partially met through conservative denial | Historical component runs and final regression results remain separately recorded. All eight scopes remain uncovered; guards stay enabled. |
+| Actual disk loss and separate one-hour control RPO/read-only RTO gates | Met | Final-image disk-loss drill: control RPO2.987445s, read-only RTO13.594212s; no full-work or reference-host qualification. |
+| Complete scope capture, qualified fenced baseline/epoch linkage, latest replay and live reconciliation | Deferred |41–48 own producer matrices;49 integrates baseline/epoch/latest/live closure. Existing basic baseline/passive projections remain partial evidence. |
+| Positive proven-safe fresh work after restore | Deferred |50, blocked by31 and41–49. Restore stays passive/quarantined. |
+
+These statuses describe the conservative slice. The final regression reports,
+including failures and skipped checks, remain authoritative for validation;
+denial does not turn an unrelated failing feature test into a pass. The
+[ticket acceptance mapping](issues/31-quarantined-control-restore.md#verification-scope)
+names only the covered slices of A55, A77 and A82.
+
 ## Retained implementation design and deferred protocol detail
 
 The material below preserves the implemented design and original protocol detail
