@@ -2,7 +2,7 @@
 
 Status: implementation in progress; partial source capture, denial overlays and
 independently registered fenced baseline capture/retrieval validated. Qualified
-capture epochs, complete source coverage, latest-state replay and live
+capture epochs, complete source coverage, complete state projection and live
 reconciliation remain pending.
 Updated: 2026-11-17.
 Dependency satisfied: ticket 30 integrated at `21f93ad` through PR #31.
@@ -315,8 +315,18 @@ the baseline and its delayed independent terminal after it; unrelated uncertain
 intent remains pending. This assembles authenticated replay inputs without
 pretending the suffix alone supplies earlier intent context.
 
-The remaining implementation chain is qualified capture/epoch closure,
-baseline-plus-suffix state projection into quarantine, live dependency
+The operator can now materialize that baseline into separate passive quarantine
+projection rows with a root and pinned baseline/head provenance, leaving the
+archive immutable. Accepted-prefix checks and all projection rows/root publish
+in one SQL transaction. The first typed replay handles coordinator fences,
+including the exact already-in-baseline SQL/delayed-terminal case. Shared local
+credential denial revokes saved sessions/leases without changing job lifecycle
+or releasing holds. Unsupported suffix terminals are retained and explicitly
+counted as deferred, so projectionComplete remains false and no coverage scope
+is granted. Reader-only bounded pages bind their cursor to one projection root.
+
+The remaining implementation chain is complete typed state projection,
+qualified capture/epoch closure and owning coverage, live dependency
 reconciliation and a proven-safe operation leaving quarantine, followed by
 integrated qualification and the ticket31 PR.
 

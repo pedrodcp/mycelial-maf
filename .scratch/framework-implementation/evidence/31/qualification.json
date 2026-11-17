@@ -4877,5 +4877,166 @@
       "remainingFailed": 0,
       "environmentCorrection": "Allow local loopback fixture socket binding; no code changes"
     }
+  },
+  "quarantineProjection": {
+    "updated": "2026-11-17",
+    "status": "Passive safe-baseline projection and coordinator-fence replay implemented; remaining typed replay, qualified capture and safe live activation remain pending",
+    "sourceBase": "f401b7459a77eef3bda4e801a94174479277a22b",
+    "finalImage": "sha256:d14088a560acf54a477bbf28621d8e58a6b35301c9c39d2d9b526d4ddfa6ce1d",
+    "redImage": "sha256:39bd0b75f96037a4e3d618654e269ea6f6f0a459173baef2ee2091b620aa23f1",
+    "imageManifest": "31-quarantine-projection-service-image-manifest.json",
+    "firstGreenImageNote": "Earlier image built from candidate archive; exact image ID was not captured and is not inferred from the later tag",
+    "acceptanceIds": [
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "finalLinux": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-quarantine-projection-final.xml",
+      "earlierLinux": "Same command with red.xml or green.xml JUnit paths; initial age-setup run omitted MYCELIAL_AGE_BINARY and was preserved before correction",
+      "compatibility": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RESTORE_DENIALS_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_denials_postgres.py::test_current_revocation_applies_without_releasing_unknown_work -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-quarantine-projection-compat.xml",
+      "native": ".venv/bin/python -m pytest --tb=short --no-showlocals --junitxml=/tmp/31-quarantine-projection-native.xml",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "buildLinux": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": {
+      "platform": "Existing4vCPU/6GiB local Linux compatibility VM; actual TLS source and unrelated target PostgreSQL, real age-encrypted archive and distinct-UID independent custody",
+      "seams": [
+        "Public backup creation/restore SDK",
+        "Registered baseline/full-journal SDK",
+        "Public passive projection/inspection SDK under target-only operator/reader credentials",
+        "Scoped actual PostgreSQL deferred commit fault through protected target owner"
+      ],
+      "actorUid": 10004,
+      "actorLimits": "Read-only image, no capabilities, no-new-privileges,256MiB/1CPU/64pids; private144MiB noexec/nosuid/nodev tmpfs for bounded baseline staging",
+      "projectionLimits": "100000records/128MiB input;300second materialization;1MiB bounded reader pages/limit<=64; one projection replaces prior rows transactionally",
+      "ordinaryServiceSchemas": false,
+      "coverageScopes": [],
+      "projectionComplete": false,
+      "custodianLatestStateRoot": null
+    },
+    "results": {
+      "age-setup": {
+        "junit": "31-quarantine-projection-age-setup.xml",
+        "rawGzip": "31-quarantine-projection-age-setup.xml.raw.gz",
+        "rawSha256": "5a3c470cf88a90b035124e6a0be4d63d89e60d229ab05b6e664369758d8fe93e",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 6.351,
+        "passed": 0,
+        "log": "31-quarantine-projection-age-setup.log",
+        "rawLogSha256": "e948937265f74b1d3e35b737b7b94d79797dcc58e42cda84831d6567f72a3420"
+      },
+      "compat": {
+        "junit": "31-quarantine-projection-compat.xml",
+        "rawGzip": "31-quarantine-projection-compat.xml.raw.gz",
+        "rawSha256": "99cdf5c343657ffe64e2f44276f41c8a9f125aeccfb194453156fd209f1bab4b",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 84.361,
+        "passed": 1,
+        "log": "31-quarantine-projection-compat.log",
+        "rawLogSha256": "d47a15fcd55368d0d514ef5e1d07299a9d345d9d000fa2bce2591d3c075f59ba"
+      },
+      "final": {
+        "junit": "31-quarantine-projection-final.xml",
+        "rawGzip": "31-quarantine-projection-final.xml.raw.gz",
+        "rawSha256": "fbee7a65344b791d1a069264122919327f3355d511ef6e74488e0f5939aadf3b",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 60.24,
+        "passed": 1,
+        "log": "31-quarantine-projection-final.log",
+        "rawLogSha256": "8793d23a51d3ef5da6f73c0ed6d4a3eaadcfcad57748c5546846f06027466bf3"
+      },
+      "green": {
+        "junit": "31-quarantine-projection-green.xml",
+        "rawGzip": "31-quarantine-projection-green.xml.raw.gz",
+        "rawSha256": "b187b2c010b47cf6c7c7baf2f02064a63a6f11f726717ba7a51611c39fb02398",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 51.506,
+        "passed": 1,
+        "log": "31-quarantine-projection-green.log",
+        "rawLogSha256": "724d533e9286b1a54eb7618bffa00f5bb25238ebe42817b00fe9dd6cdf73e313"
+      },
+      "native": {
+        "junit": "31-quarantine-projection-native.xml",
+        "rawGzip": "31-quarantine-projection-native.xml.raw.gz",
+        "rawSha256": "7dece0e3bb8bf2fb7eb8036e7290a66f8411e74e6f28ae0eb955a38b5e18a1b5",
+        "tests": 843,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 604,
+        "suiteSeconds": 216.314,
+        "passed": 239,
+        "log": "31-quarantine-projection-native.log",
+        "rawLogSha256": "c3909c32a5be8ef3ea299865cec3cfcecb7296eae796bbd31d854e849689eba5"
+      },
+      "red": {
+        "junit": "31-quarantine-projection-red.xml",
+        "rawGzip": "31-quarantine-projection-red.xml.raw.gz",
+        "rawSha256": "bd5153fa2426376a297eed5ff5ce3d9872cd7bca312b2dd5c10a4bcf1d09cb2b",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 48.325,
+        "passed": 0,
+        "log": "31-quarantine-projection-red.log",
+        "rawLogSha256": "0641995f260d252451b0a8388573ea8bd6cadf35c9ad28c0faf6cddef0c6834a"
+      }
+    },
+    "interpretation": {
+      "age-setup": "Fixture setup failure: missing MYCELIAL_AGE_BINARY environment; configured existing pinned binary rather than changing product code",
+      "red": "Actual encrypted archive restored to independent quarantine and source volume destroyed before genuine missing projection SDK error",
+      "green": "First projection, exact cross-cut fence handling, unchanged archive, stable retry root and custody-off/read-only new-process inspection pass",
+      "final": "Shared sanitization, real deferred PostgreSQL constraint-trigger COMMIT failure, preserved previous status/coordinator, successful recovery, root-bound principal pages and wrong-root cursor denial pass; actual source volume destroyed and unknown intent retained",
+      "compat": "Existing archived-worker/session/current-revocation denial behavior passes after shared-helper extraction; compatibility control facts do not prove physical stopping",
+      "native": "Full suite with required loopback fixture socket permission; explicit opt-in integrations skipped and Linux cases run separately"
+    },
+    "invariants": [
+      "Original archive control_records remain immutable",
+      "Accepted prefix, projected rows, root and provenance use one projection transaction; local denials/accepted floors may already be durable on failure",
+      "Full signed history retains unsupported transitions and unresolved intents",
+      "Projection root describes passive sanitized rows and is not a latest source stateRoot or execution grant",
+      "Only coordinator-fence terminals are currently projected; other terminal types explicitly deferred",
+      "Reader-only inspection needs no source, writer password, custody or archive keys"
+    ],
+    "reviews": {
+      "standards": "No hard breaches; duplication judgment resolved with shared revoke_restored_credentials; final re-review0 material findings",
+      "spec": "0 actionable findings within this partial projection boundary; broader full31 still pending"
+    },
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed416 files",
+      ".venv/bin/mypy": "passed416 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed2202 files; contract/document checks only;31-quarantine-projection-contracts.log"
+    },
+    "sourceArchivesSha256": {
+      "31-quarantine-projection-candidate.tar.gz": "bbc575dc6f6518d4c4c1ed87a4b95736dcc56cbea48aa6f1e9643f59bada7ad1",
+      "31-quarantine-projection-final-candidate.tar.gz": "78e872381c03d6de5a54f9842e2dd03c47e9afc0e91cc35196ee1f43bfdb0f8e",
+      "31-quarantine-projection-red.tar.gz": "3bd1710963d6e549c3e44a33983e7575bccbc77df079288fb993bb5c7355c259"
+    },
+    "artifactEncoding": "Readable XML/log trailing whitespace normalized; deterministic raw gzip retains exact bytes; raw digests, testcase identities and private-key/JWT scan checked. No actual baseline data, archive, credential or key committed.",
+    "remaining": [
+      "Other typed terminal projection and conflict/dependency handling",
+      "Qualified capture epoch activation and complete owning-write coverage",
+      "Current live identity/membership/accounting/supervisor/child/effect reconciliation and proven-safe restored work",
+      "Different-root replacement failure and concurrent projection publication qualification",
+      "Final integrated qualification/review and PR to develop"
+    ],
+    "qualificationLimit": "Local component evidence only; no whole-ticket completion, reference-host sandbox/workload or release qualification",
+    "nativeLoopbackPermission": "Full native suite ran with existing loopback socket fixture permission; no retry or code change required"
   }
 }

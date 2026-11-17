@@ -40,6 +40,33 @@ except ImportError:
     raise SystemExit(7)
 try:
     result={}
+    if sys.argv[2] in {'snapshot','snapshot-inspect'}:
+        import tempfile
+        from mycelial.services.restore_projection import (
+            apply_restore_snapshot,inspect_restore_projection,restore_projection_status)
+        if sys.argv[2]=='snapshot':
+            with tempfile.TemporaryDirectory() as directory:
+                result['application']=apply_restore_snapshot(settings,
+                    journal_profile=Path('/reader/profile.json'),directory=Path(directory))
+        else:
+            assert not Path(settings.writer_database.password_file).exists()
+        first=inspect_restore_projection(settings,'principals',limit=1)
+        following=inspect_restore_projection(settings,'principals',limit=1,
+            cursor=first['nextCursor'])
+        try:
+            inspect_restore_projection(settings,'principals',limit=1,
+                cursor='0'*64+'.'+first['nextCursor'].split('.')[1])
+        except ServiceFault as error:
+            wrong_cursor=error.code
+        else:
+            wrong_cursor='incorrectly_accepted'
+        print(json.dumps({**result,
+            'projectionStatus':restore_projection_status(settings),
+            'projectedCoordinator':inspect_restore_projection(settings,'coordinator'),
+            'projectedCapacity':inspect_restore_projection(settings,'work_capacity'),
+            'principalsPages':[first,following],'wrongCursor':wrong_cursor,
+            'rawCoordinator':inspect_restore(settings,'coordinator')}))
+        raise SystemExit(0)
     if sys.argv[2]=='apply':
         result['application']=apply_restore_denials(settings,journal_profile=Path('/reader/profile.json'))
     else:
@@ -57,6 +84,9 @@ try:
         'denials':inspect_restore_denials(settings)}))
 except ServiceFault as error:
     print(json.dumps({'error':error.code,'status':error.status}))
+    raise SystemExit(7)
+except ImportError:
+    print(json.dumps({'error':'restore_projection_sdk_unavailable'}))
     raise SystemExit(7)
 """
 
@@ -77,6 +107,14 @@ class RestoreOverlayClient:
         """Read persisted effective denials without custody or writer credentials."""
         return self._call("inspect")
 
+    def snapshot(self) -> dict[str, Any]:
+        """Project independently fetched baseline and journal inputs into quarantine."""
+        return self._call("snapshot")
+
+    def inspect_snapshot(self) -> dict[str, Any]:
+        """Inspect a persisted projection using only the target's reader identity."""
+        return self._call("snapshot-inspect")
+
     def _call(self, operation: str) -> dict[str, Any]:
         """Run one bounded public SDK operation in the isolated reader process."""
         result = self.journal._run(
@@ -88,6 +126,8 @@ class RestoreOverlayClient:
             "--network",
             "host",
             "--read-only",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,nodev,size=144m,mode=0700,uid=10004,gid=10001",  # noqa: S108
             "--user",
             f"{READER_UID}:{PRODUCER_UID}",
             "--cap-drop",

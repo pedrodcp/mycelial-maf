@@ -541,3 +541,34 @@ recover that context. Acquisition uses bounded SDK reads and holds no database
 transaction. These are authenticated replay inputs; quarantine state projection,
 complete owning capture and current live reconciliation are still required
 before any restored operation can run.
+
+
+`restore_projection.apply_restore_snapshot(settings, journal_profile=profile,
+directory=staging)` materializes these inputs into separate passive projection
+tables in an existing marker-bound quarantine target. The authenticated archive
+rows remain unchanged. Local credential invalidation is durable before custody
+acquisition; accepted-prefix checks serialize publication. Baseline records,
+projection root and provenance publish in one target transaction. A failure
+preserves the previous projection. The root uses a projection-specific hash
+domain and is not the custodian's missing latest-state root.
+
+The current projector replays coordinator fencing. An exact generation/holder
+already present at the baseline means its source SQL preceded capture and only
+its independent terminal followed; that delta is not applied twice. A conflicting
+generation rejects projection. Saved coordinator leases and worker sessions are
+revoked locally using the same sanitizer as effective archive inspection; job
+state, reservations and uncertain outcomes are not released. Other terminal
+types remain retained in the verified journal and are counted as
+`deferredTransitions`. `projectionComplete` remains false and all eight evidence
+scopes remain missing, including when that count is zero.
+
+`restore_projection_status(settings)` and
+`inspect_restore_projection(settings, family, limit=25, cursor=None)` need only
+the separate target reader credentials. They require no archive/decryption key,
+source connection or custody access. Pages carry `projectionRoot`; cursors bind
+to that root and a different root is rejected. Each page joins its records and
+root in one PostgreSQL statement snapshot. `matchesAcceptedJournalHead` compares
+the projection to locally accepted evidence; it does not establish complete
+source capture or current live authority. Remaining terminal projection, qualified
+capture epochs/coverage and live reconciliation are required before safe work
+can leave quarantine.

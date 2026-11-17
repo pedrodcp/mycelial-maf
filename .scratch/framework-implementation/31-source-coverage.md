@@ -210,3 +210,16 @@ unrelated unknown intent survives. This supplies authenticated inputs for state
 projection. It grants no owning-scope coverage and does not materialize latest
 quarantine state or authorize work. Full capture/activation, projection and live
 reconciliation remain pending.
+
+
+## Passive quarantine projection
+
+The operator projection SDK now persists the safe baseline and accepted journal
+provenance separately from immutable archive records. It replays coordinator
+fences, recognizes the exact source SQL already present before a delayed terminal,
+and applies shared local session/lease denial without changing job state or
+releasing holds. Other terminal types remain independently retained and are
+counted as deferred. Projection rows/root/provenance are one SQL publication;
+root-bound reader pages use one statement snapshot. This is partial state
+projection, not complete source coverage or permission to resume work. Complete
+typed replay, qualified activation and live reconciliation remain pending.

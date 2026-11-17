@@ -298,6 +298,33 @@ def inspect_restore_denials(
         raise ServiceFault("restore_denials_unavailable") from None
 
 
+def revoke_restored_credentials(family: str, record: dict[str, Any], revoked: datetime) -> None:
+    """Sanitize one caller-owned DTO without inferring stopping or releasing holds.
+
+    Both passive inspection and persisted projections must use the same local
+    session/lease denial. Callers copy source/archive records before mutation.
+    """
+    if family in {"worker_jobs", "worker_history"}:
+        if "session_active" in record:
+            record["session_active"] = False
+        session = record.get("session")
+        if isinstance(session, dict):
+            session.update(state="revoked", revokedAt=revoked.isoformat())
+            if session.get("expiresAt") is not None:
+                session["expiresAt"] = min(
+                    datetime.fromisoformat(session["expiresAt"]), revoked
+                ).isoformat()
+    elif family == "coordinator":
+        record["holder"] = None
+        previous = record.get("expires_at")
+        if previous == "-infinity":
+            record["expires_at"] = previous
+        elif previous is None or previous == "infinity":
+            record["expires_at"] = revoked.isoformat()
+        else:
+            record["expires_at"] = min(datetime.fromisoformat(previous), revoked).isoformat()
+
+
 def inspect_effective_restore(
     settings: RestoreSettings, family: str, *, limit: int = 25, cursor: str | None = None
 ) -> dict[str, Any]:
@@ -313,27 +340,7 @@ def inspect_effective_restore(
             revoked = _state(connection, metadata.restore_id)["revoked_at"].astimezone(UTC)
         items = copy.deepcopy(result["items"])
         for record in items:
-            if family in {"worker_jobs", "worker_history"}:
-                if "session_active" in record:
-                    record["session_active"] = False
-                session = record.get("session")
-                if isinstance(session, dict):
-                    session.update(state="revoked", revokedAt=revoked.isoformat())
-                    if session.get("expiresAt") is not None:
-                        session["expiresAt"] = min(
-                            datetime.fromisoformat(session["expiresAt"]), revoked
-                        ).isoformat()
-            elif family == "coordinator":
-                record["holder"] = None
-                previous = record.get("expires_at")
-                if previous == "-infinity":
-                    record["expires_at"] = previous
-                elif previous is None or previous == "infinity":
-                    record["expires_at"] = revoked.isoformat()
-                else:
-                    record["expires_at"] = min(
-                        datetime.fromisoformat(previous), revoked
-                    ).isoformat()
+            revoke_restored_credentials(family, record, revoked)
         return {**result, "items": items}
     except SQLAlchemyError, OSError, ValueError, TypeError, ValidationError:
         raise ServiceFault("restore_denials_unavailable") from None

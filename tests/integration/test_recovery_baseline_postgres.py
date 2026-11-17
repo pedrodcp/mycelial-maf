@@ -19,6 +19,12 @@ from tools.identity_fixture import write_private
 from tools.recovery_capture_fixture import acquire_as_producer, source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.restore_drill_fixture import RestoreDrillDatabase
+from tools.restore_overlay_fixture import overlay_client
+from tools.restore_snapshot_fixture import (
+    create_snapshot_archive,
+    fail_projection_commit,
+    restore_snapshot_target,
+)
 
 pytestmark = [
     pytest.mark.acceptance("A55", "A77", "A82"),
@@ -34,7 +40,7 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
     tmp_path: Path,
 ) -> None:
     journal = RecoveryJournalFixture.start()
-    source = None
+    source = target = None
     runtime_pool = None
     try:
         journal.start_custodian()
@@ -55,6 +61,11 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             source.operator_settings().model_copy(update={"name": settings.database.name}),
             exporter,
         )
+        archive = create_snapshot_archive(settings, exporter, tmp_path / "archive")
+        target = RestoreDrillDatabase.start()
+        assert isinstance(target, RestoreDrillDatabase)
+        target_root = tmp_path / "target"
+        restore = restore_snapshot_target(target, archive, target_root)
         with source_profile(journal, settings) as volume:
             interrupted = acquire_as_producer(journal, volume, interrupt_after_intent=True)
             assert interrupted["interruptedAfterIntent"] is True
@@ -213,9 +224,62 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         journal.restart_custodian()
         repaired = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert repaired["baselineHash"] == captured.file_sha256
+        with overlay_client(journal, restore, target_root) as client:
+            projected = client.snapshot()
+            assert "error" not in projected, projected
+            report = projected["application"]
+            assert report["baselineHash"] == captured.file_sha256
+            assert report["acceptedHeadHash"] == latest["headHash"]
+            assert report["unresolvedCount"] == 1
+            assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
+            assert report["missingEvidenceScopes"]
+            assert report["deferredTransitions"] == 0
+            assert projected["rawCoordinator"]["items"][0]["generation"] == 0
+            current = projected["projectedCoordinator"]["items"][0]
+            expected = later["generation"] if later["acquired"] else straddled["generation"]
+            assert current["generation"] == expected
+            assert current["holder"] is None
+            assert projected["projectedCapacity"]["items"][0]["running"] == 0
+            first_page, next_page = projected["principalsPages"]
+            assert (
+                first_page["projectionRoot"]
+                == next_page["projectionRoot"]
+                == report["projectionRoot"]
+            )
+            assert first_page["items"] + next_page["items"] == [
+                row for family, row in records if family == "principals"
+            ]
+            assert projected["wrongCursor"] == "restore_projection_changed"
+            repeated = client.snapshot()
+            assert repeated.get("application", {}).get("projectionRoot") == report["projectionRoot"]
+            with fail_projection_commit(restore):
+                assert client.snapshot() == {
+                    "error": "restore_projection_unavailable",
+                    "status": 503,
+                }
+                with overlay_client(
+                    journal, restore, target_root, reader_only=True
+                ) as reader_client:
+                    after_failure = reader_client.inspect_snapshot()
+                assert after_failure["projectionStatus"] == repeated["projectionStatus"]
+                assert after_failure["projectedCoordinator"] == repeated["projectedCoordinator"]
+            recovered = client.snapshot()
+            assert (
+                recovered.get("application", {}).get("projectionRoot") == report["projectionRoot"]
+            )
+            journal.stop_custodian()
+            assert "error" in client.snapshot()
+            with overlay_client(journal, restore, target_root, reader_only=True) as reader_client:
+                offline = reader_client.inspect_snapshot()
+            assert offline["projectionStatus"] == recovered["projectionStatus"]
+            assert offline["projectedCoordinator"] == recovered["projectedCoordinator"]
+            assert offline["projectedCapacity"] == recovered["projectedCapacity"]
+            assert offline["rawCoordinator"] == projected["rawCoordinator"]
     finally:
         if runtime_pool is not None:
             runtime_pool.dispose()
         if source is not None:
             source.close()
+        if target is not None:
+            target.close()
         journal.close()

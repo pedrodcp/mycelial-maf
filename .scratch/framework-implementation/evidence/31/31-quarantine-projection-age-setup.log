@@ -1,0 +1,26 @@
+============================= test session starts ==============================
+platform linux -- Python 3.14.7, pytest-9.2.0, pluggy-1.7.0 -- /home/pepinhei.guest/mycelial-qualification/src/retention/.venv/bin/python
+cachedir: .pytest_cache
+rootdir: /home/pepinhei.guest/mycelial-qualification/src/retention
+configfile: pyproject.toml
+plugins: anyio-4.16.0, platformdirs-4.14.5
+collecting ... collected 1 item
+
+tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections FAILED [100%]
+
+=================================== FAILURES ===================================
+_ test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections _
+tests/integration/test_recovery_baseline_postgres.py:60: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    archive = create_snapshot_archive(settings, exporter, tmp_path / "archive")
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/restore_snapshot_fixture.py:41: in create_snapshot_archive
+    age = Path(os.environ["MYCELIAL_AGE_BINARY"])
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<frozen os>:709: in __getitem__
+    ???
+E   KeyError: 'MYCELIAL_AGE_BINARY'
+---------- generated xml file: /tmp/31-quarantine-projection-red.xml -----------
+=========================== short test summary info ============================
+FAILED tests/integration/test_recovery_baseline_postgres.py::test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections - KeyError: 'MYCELIAL_AGE_BINARY'
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!!
+============================== 1 failed in 6.35s ===============================
