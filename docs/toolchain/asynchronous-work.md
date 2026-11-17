@@ -83,3 +83,5 @@ Schema-valid decision metadata must also fit the owner's `metadataBytes` boundar
 (64 KiB in the reference profile). A schema allowing larger strings cannot enlarge
 that admission limit. Contract draining or suspension closes unaccepted requests
 with `contract_unavailable`, including requests still awaiting an owner grant.
+The [controlled upgrade guide](upgrades.md) computes drained profiles from a
+dependency manifest and gates replacement activation on settlement.

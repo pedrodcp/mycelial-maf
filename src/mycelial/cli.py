@@ -26,6 +26,7 @@ from mycelial.services import (
     performance_cli,
     policy_cli,
     retention_cli,
+    upgrade_cli,
     validation_cli,
     worker_cli,
 )
@@ -117,6 +118,7 @@ def main() -> int:
     retention_cli.register(commands)
     worker_cli.register(commands)
     backup_cli.register(commands)
+    upgrade_cli.register(commands)
     args = parser.parse_args()
     if args.command is None:
         parser.print_help()
@@ -125,6 +127,8 @@ def main() -> int:
         return network_cli.execute(args)
     if args.command == "backup":
         return backup_cli.execute(args)
+    if args.command == "upgrade":
+        return upgrade_cli.execute(args)
     if args.command in {"serve", "database"}:
         try:
             if args.command == "serve":

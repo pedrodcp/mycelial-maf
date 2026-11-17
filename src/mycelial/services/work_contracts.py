@@ -31,9 +31,21 @@ class WorkContracts:
         self._entries: dict[tuple[str, str, str], WorkContract] = {}
         if path is None:
             return
-        body = decode_body(_read_file(Path(path), 4194304, private=False, integrity=True))
+        self._load(decode_body(_read_file(Path(path), 4194304, private=False, integrity=True)))
+
+    @classmethod
+    def from_body(cls, agent: str, body: Any) -> WorkContracts:
+        """Validate an already decoded profile with exactly the startup file rules."""
+        contracts = cls(agent, None)
+        contracts._load(body)
+        return contracts
+
+    def _load(self, body: Any) -> None:
+        """Reject malformed, foreign-provider or ambiguous exact contract entries."""
+        agent = self.agent
         if (
-            set(body) != {"version", "capabilities"}
+            not isinstance(body, dict)
+            or set(body) != {"version", "capabilities"}
             or type(body["version"]) is not int
             or body["version"] != 1
         ):
