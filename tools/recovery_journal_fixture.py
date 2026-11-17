@@ -719,6 +719,69 @@ raise SystemExit(7)
             raise RuntimeError("recovery_journal_fixture_sdk_invalid")
         return value
 
+    def fragmented_frame_probe(self, part: Literal["header", "body"]) -> dict[str, Any]:
+        """Drip a real unauthenticated frame from a socket-group peer, without keys."""
+        if part not in {"header", "body"}:
+            raise ValueError("invalid_fragmented_frame_probe")
+        script = """
+import json,socket,struct,sys,threading,time
+part=sys.argv[1]
+client=socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
+client.settimeout(7)
+client.connect('/socket/journal.sock')
+stop=threading.Event()
+header=struct.pack('!I',4096)
+def drip():
+    try:
+        if part=='header':
+            # Three seconds of header consumes the same frame budget as body.
+            for value in header:
+                client.sendall(bytes([value]))
+                if stop.wait(1):
+                    return
+        else:
+            client.sendall(header)
+        while not stop.is_set():
+            client.sendall(b' ')
+            if stop.wait(1):
+                return
+    except OSError:
+        pass
+started=time.monotonic()
+thread=threading.Thread(target=drip,daemon=True)
+thread.start()
+try:
+    client.recv(1)
+    released=True
+except socket.timeout:
+    released=False
+except (ConnectionResetError,BrokenPipeError):
+    released=True
+finally:
+    elapsed=time.monotonic()-started
+    stop.set()
+    client.close()
+    thread.join(1)
+print(json.dumps({'released':released,'seconds':elapsed,'part':part}))
+"""
+        result = self._run(
+            "exec",
+            "--user",
+            f"{INTRUDER_UID}:{PRODUCER_UID}",
+            self.container,
+            "python",
+            "-I",
+            "-c",
+            script,
+            part,
+        )
+        if len(result.stdout.encode()) > 4096:
+            raise RuntimeError("invalid_fragmented_frame_result")
+        value = json.loads(result.stdout)
+        if not isinstance(value, dict):
+            raise RuntimeError("invalid_fragmented_frame_result")
+        return value
+
     def cannot_read_custody(self, *, role: str) -> bool:
         """Require actual filesystem denials for private keys and retained segments."""
         uid = {"producer": PRODUCER_UID, "reader": READER_UID}[role]

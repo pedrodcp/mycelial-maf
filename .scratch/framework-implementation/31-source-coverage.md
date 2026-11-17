@@ -1,14 +1,41 @@
-# Ticket 31: provisional owning-source capture contract
+# Ticket31: retained capture inventory and deferred ownership
 
-Status: inventory only; no scope is declared covered. Updated 2026-11-17.
-Source baseline: `d16c4ba`; provider-owned first acceptance includes combined owner approval consumption. Initial worker launch, session replacement, finish, return-to-pending, trusted interrupted-job stopping and checkpoint creation have bounded component implementations. Exact evidence is recorded in evidence/31/qualification.json.
-Installed subset evidence grants no whole-scope coverage.
+Status: no scope declared covered; conservative restore closeout. Updated2026-11-17.
+The user redirected31 to safe read-only/quarantined restore. This document is a
+fixed inventory and follow-up routing map, not an instruction to add more capture
+families within31. Existing finished guards and their component evidence remain.
+The final reviewed worker slice passed4/4; no unfinished slice is being included.
 
-This inventory supports [the approved design](31-design.md). It identifies
-recovery-relevant writes and their dependent fresh-use checks, rather than
-promising that one journal record covers an entire module. Method names below
-are source locations, not new public interfaces or wire contracts. All source
-paths are relative to `src/mycelial/services/`.
+## Active boundary and criterion status
+
+| Boundary | Status | Deferred owner |
+| --- | --- | --- |
+| Isolated authenticated passive restore; old credentials denied; missing payloads explicit | Met; final-image quarantine suite passed | Final verification stays31 |
+| Apply available current denial/deletion/fencing evidence while incomplete histories deny fresh work | Partially met through conservative denial; all eight scopes remain uncovered |41–48; integrated closure49 |
+| Basic independent fenced baseline and existing passive typed projections | Met for recorded component slice; not qualified epoch/latest state |49 |
+| Actual disk-loss/control-RPO/read-only-RTO and local fault/restart validation | Final-image disk-loss passed: control RPO2.987445s / read-only RTO13.594212s; broad local cohort running | Final verification stays31 |
+| Complete capture, epoch linkage, latest ledgers and live reconciliation | Deferred |41–49 |
+| Positive proven-safe restored work | Deferred; fresh work denied |50 |
+
+## Follow-up ownership
+
+| Scope | Finite follow-up |
+| --- | --- |
+| `deletion` | [41: Complete the remaining deletion capture](issues/41-recovery-deletion-capture.md) |
+| `revocation` | [42: Complete the remaining revocation capture](issues/42-recovery-revocation-capture.md) |
+| `fencing` | [43: Complete the remaining fencing capture](issues/43-recovery-fencing-capture.md) |
+| `accounting` | [44: Complete the remaining accounting capture](issues/44-recovery-accounting-capture.md) |
+| `action` | [45: Complete the remaining action capture](issues/45-recovery-action-capture.md) |
+| `child` | [46: Complete the remaining child-task capture](issues/46-recovery-child-capture.md) |
+| `session` | [47: Complete the remaining session capture](issues/47-recovery-session-capture.md) |
+| `delivery` | [48: Complete delivery recovery capture](issues/48-recovery-delivery-capture.md) |
+| baseline/epoch linkage, complete latest-state replay and live reconciliation | [49](issues/49-recovery-epoch-linkage-and-reconciliation.md) |
+| positive proven-safe fresh work | [50](issues/50-proven-safe-restore-reenablement.md) |
+
+The following fixed inventory is the starting transition list for those tickets.
+All coverage claims still require qualified epoch linkage49; none is inferred
+from the number of completed components. Partial A55/A77/A82 mappings and final
+verification status are in [ticket31](issues/31-quarantined-control-restore.md).
 
 ## What completeness means
 
@@ -77,7 +104,7 @@ dependency closure; this inventory does not implement that relaxation. Even a
 complete current journal is evidence rather than a replacement for live identity,
 membership, original-owner and supervisor/effect reconciliation.
 
-## Next vertical slice
+## Historical component sequence — no further ticket31 capture work
 
 The first unchanged root-claim observation/negative-reconciliation slice now has
 real Linux crash, custody outage, restart, owner-as-peer denial and absent-provider
@@ -105,12 +132,11 @@ reconciliation remain separate missing paths.
 An HTTP response still never proves a business effect. Unknown claims are not
 repeated, and no action coverage is asserted.
 
-Subsequent work must qualify the missing owning transitions before claiming the
-corresponding coverage, then implement the fenced baseline and latest-state
-replay/live reconciliation needed for a positive proven-safe fresh operation.
-Final disk-loss, fault/restart, validation and whole-ticket review remain ticket31
-work. Later reference-host workload/release gates do not block these component
-implementations and are not established by their local tests.
+Missing owning transitions are assigned to41–48; qualified epoch/baseline linkage,
+complete latest-state replay and live reconciliation to49; positive restored work
+to50. Ticket31 retains only final conservative-boundary validation, review and PR.
+Historical paragraphs below preserve prior component results and limitations;
+their old “remaining ticket31” wording is superseded by this routing map.
 
 
 ## Bounded worker return-to-pending capture (schema55)

@@ -1,41 +1,81 @@
-# 31: Restore into quarantine and reconcile authority
+# 31: Restore verified control records into conservative quarantine
 
 Type: task
 Status: ready-for-agent
 Blocked by: 30
 Milestone: M5
-Execution: In implementation on codex/31-restore-continuation from develop 21f93ad; original worktree preserved.
+Execution: Conservative closeout on codex/31-restore-continuation; final rebased local validation and PR pending.
 Updated: 2026-11-17
 
-**What to build:** An operator restores verified control records into isolated read-only service and enables only work whose current authority, accounting and effects can be reconciled.
+**What to build:** Restore authenticated control records into isolated passive
+storage, apply available independently current restrictive evidence and deny
+fresh work wherever capture or reconciliation is incomplete. Positive restored
+work and complete eight-scope capture are explicitly outside this ticket.
 
-## Acceptance criteria
+## Active scope and acceptance criteria
 
-- [ ] Restore into isolated storage with egress/dispatch disabled; reject tampered, wrong-signer, expired or incompatible archives and verify the independent trusted signer registry.
-- [ ] Apply independently retained current deletion/revocation/fencing records, expire restored authority and revoke old sessions/coordinator claims before considering fresh work.
-- [ ] Missing latest usage/action/child ledgers or deletion history quarantines affected state; payload loss stays explicit and missing records never prove non-execution.
-- [ ] Requery live identity/membership and reconcile supervisor, allocations, child tasks and external effects before enabling proven-safe operations; unknown effects retain reservations/tombstones.
-- [x] Run the specified disk-loss drill with known control/payload records, verify excluded payloads stay excluded and measure control RPO/read-only RTO against the one-hour gates without inventing a full-work recovery bound.
-- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
-- [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
+| Criterion | Status at scope redirect | Evidence / boundary |
+| --- | --- | --- |
+| Isolated read-only restore; dispatch, egress and ordinary service mutation loops disabled | Met; final-image quarantine run passed | `test_quarantine_restore_postgres.py`, `test_restore_disk_loss.py`; `restore_quarantine` exposes a separate passive profile. |
+| Reject tampered, wrong-signer, expired and incompatible archives using independently configured signer registration | Met; final-image quarantine run passed | Quarantine restore rejection matrix, authenticated decryption and frozen catalogue tests. Archive-carried keys never grant trust. |
+| Expire/revoke restored sessions and coordinator claims, preserving job/action identity and unknown holds | Met; final-image quarantine run passed | Quarantine restore, current-denial, disk-loss and passive projection tests. Revocation never asserts physical stopping. |
+| Apply available current revocation/deletion/fencing records | Partially met through conservative denial | Authenticated retained denials/floors/obligations/fences apply within implemented families. Missing or incomplete scope/current evidence quarantines affected authority; full capture is deferred to41–48 and linkage/reconciliation to49. |
+| Missing latest usage/action/child/deletion history never proves non-execution; payload loss explicit; unknown effects retain reservations and tombstones | Met by conservative denial | All eight uncovered scopes remain missing, projectionComplete/ready/dispatch/egress false. Disk-loss, pending-intent, rollback and offline-reader tests preserve accounting/uncertainty. |
+| Retain finished capture slices without granting scope coverage | Partially met through conservative denial | Existing component evidence and guards retained exactly. No new capture family/migration in closeout; each uncovered scope has its own41–48 follow-up. |
+| Actual owned source-disk-loss drill; excluded payloads absent; control RPO and read-only RTO below one hour each | Met; final-image drill passed (RPO2.987445s / read-only RTO13.594212s) | `test_restore_disk_loss.py`; measurements are recorded in qualification.json, conservativeCloseout.diskLoss. No full-work recovery deadline or reference-host qualification inferred. |
+| Complete capture coverage, qualified epoch/baseline linkage, latest-state replay and live reconciliation | Deferred out of31 | Scope tickets41–48, integrated [49](49-recovery-epoch-linkage-and-reconciliation.md). Existing basic fenced baseline and validated passive projections stay in31. |
+| Positive proven-safe re-enablement of restored fresh work | Deferred out of31 | [50](50-proven-safe-restore-reenablement.md), blocked by31 and41–49. Restored service remains read-only/quarantined. |
+
+The final PR must refresh the pending verification notes above from actual
+rebased results. A feature is not declared verified merely because its failure
+keeps the service unavailable; where the intended safety behavior is denial,
+that denial and preservation of holds must be exercised explicitly.
+
+## Closeout verification checklist
+
+- [x] Final formatting, lint, static types, import boundary, frozen lock and contracts pass; full native suite239passed/616explicit integration skips in217.72s. Original sandbox listener failures and permission-enabled reruns retained.
+- [ ] Restore/recovery integration suites, including `test_restore_disk_loss.py`, run locally with exact commands, configuration, durations, failures and skipped checks retained. No GitHub Actions dispatched.
+- [x] Evidence INDEX.md routes current completed reports and historical components/failures. No evidence deleted; full Linux summary will be appended after completion.
+- [x] Final critical-path Standards/Spec review complete. One P2 slow-frame timeout fixed and re-reviewed; real red10.34s, five custody compatibility passes and two corrected regression passes24.28s. Review sampling limits explicit.
+- [ ] Branch rebased onto current develop; commits/PR title use `[skip ci]`; feature PR opened into develop without merging.
+
+## Deferred transition ownership
+
+| Scope / deferred part | Follow-up |
+| --- | --- |
+| deletion | [41](41-recovery-deletion-capture.md) |
+| revocation | [42](42-recovery-revocation-capture.md) |
+| fencing | [43](43-recovery-fencing-capture.md) |
+| accounting | [44](44-recovery-accounting-capture.md) |
+| action | [45](45-recovery-action-capture.md) |
+| child | [46](46-recovery-child-capture.md) |
+| session | [47](47-recovery-session-capture.md) |
+| delivery | [48](48-recovery-delivery-capture.md) |
+| qualified baseline/epoch linkage, complete latest replay and live reconciliation | [49](49-recovery-epoch-linkage-and-reconciliation.md) |
+| positive restored fresh work | [50](50-proven-safe-restore-reenablement.md) |
 
 ## Verification scope
 
-Acceptance IDs: A55, A77, A82. This ticket contributes its stated slice of
-these checks; cross-cutting acceptance remains pending until all required
-slices and integrated qualification pass. The approved specification and
-versioned profiles supply exact schemas, limits, invariants and test cases.
+| Acceptance ID | Ticket31 slice only | Explicitly deferred |
+| --- | --- | --- |
+| A55 | Safe control/payload separation, original restrictive bounds/current retained denial application, missing-history quarantine and no payload resurrection; quarantine/denial/retention/file restore suites | Complete deletion/copy/consent and other scope histories41–48; qualified latest/live closure49; positive use50 |
+| A77 | Actual owned disk-loss, authenticated control restore, measured control RPO/read-only RTO against one-hour gates, uncertainty/holds and fresh-work denial; disk-loss/quarantine/baseline suites | Complete epochs/latest reconciliation49 and proven-safe fresh-work enablement50, dependent on41–48 |
+| A82 | Restore rejection, interrupted import/publication, custody/source restart/loss, rollback/anti-rollback, read-only inspection and meaningful guard/fault tests; full local restore/recovery cohort | Remaining scope matrix tests41–48 and integrated positive/failure qualification49–50; later system/release gates remain separate |
+
+These are partial mappings, not pass claims for A55, A77, A82 or later gates.
+Finished source capture families may carry additional acceptance annotations;
+they establish only their recorded component slices.
 
 ## Design basis
 
-- Source milestone: [M5: Knowledge and artifacts](../../framework/issues/06-knowledge-and-artifacts.md).
-- [Approved v0.1 specification](../../framework/spec.md).
-- [Implementation and operations](../../framework/implementation-and-operations.md).
-- [Workload and release gates](../../framework/workload-and-release.md).
-- [Requirement/acceptance/test-family mapping](../../framework/traceability.json).
-- [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
+- User direction2026-11-17 supersedes the former requirement to finish every recovery scope and enable positive work within31.
+- [Design](../31-design.md), [scope inventory](../31-source-coverage.md), [evidence](../evidence/31/qualification.json).
+- [Approved v0.1 specification](../../framework/spec.md), [operations](../../framework/implementation-and-operations.md), [workload/release gates](../../framework/workload-and-release.md), [traceability](../../framework/traceability.json).
+- [Versioned contracts](../../../docs/contracts/v1/README.md), [ADR0002](../../../docs/adr/0002-independent-recovery-evidence.md).
 
 ## Comments
+
+- 2026-11-17: User explicitly redirected31 to conservative restore, retained finished reviewed slices, deferred full capture/epochs/latest/live/positive work to41–50, and requested local integrated validation plus an unmerged PR into develop. Breakdown shown before follow-up file creation. All earlier comments below are historical and do not expand the active scope.
 
 - 2026-11-17: At the user scope redirect, the pending recoverable first-launch slice has completed its review and four-case Linux run (4/4 in644.623s on image5e362773). Retain that exact validated implementation: signed safe before-task facts, actual capacity revision transfer, passive task/job/request controls and joint checkpoint/worker byte holds; no tokens/inputs/validation bodies, execution or stopping inference. Static432/imports/frozen111/contracts/catalogue pass. Earlier fixture/source-model/availability failures remain separately recorded. No new capture family or migration will be started. Remaining scope capture and live positive recovery will move to proposed follow-ups41–50; conservative ticket31 scope and final integrated closeout are being documented.
 

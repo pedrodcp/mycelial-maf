@@ -6678,5 +6678,645 @@
     ],
     "qualificationLimit": "Local component evidence only; all8 capture scopes remain missing, projectionComplete/ready/dispatch/egress false. No new RPO/RTO, source-volume-loss, reference-host sandbox/workload/release or full-ticket completion claim.",
     "artifactEncoding": "Readable whitespace normalized; deterministic exact raw gzip plus rawSHA and testcase identity checked; historical collision guard and PEM/JWT scan. Synthetic fixture control evidence only, no private archive/state/key/token copied."
+  },
+  "conservativeCloseout": {
+    "updated": "2026-11-17",
+    "status": "Final native/static/contract checks pass; final full Linux restore/recovery run in progress. No completion/PR claim yet.",
+    "scopeAuthority": "Explicit user redirect2026-11-17: conservative read-only/quarantine closeout; breakdown41\u201350 shown in chat before files were written.",
+    "rebase": {
+      "onto": "8e221dbe6df0ee27b55b1f841e82145f36e4f492",
+      "validatedWorkerBeforeRebase": "eb8d49e",
+      "workerAfterRebase": "9f1f741",
+      "changeFromRebase": "README-only upstream commit; production tree otherwise identical. Rebase transient clean-worktree stop retried after file/index/HEAD hashes verified identical; no local changes discarded."
+    },
+    "wipDisposition": "Retained exact pending worker slice only because two reviews and4/4Linux644.623s completed before closeout. No unfinished capture slice retained; unqualified branches deferred. No new migration or capture family started. Only final review receive-deadline security fix added.",
+    "boundary": {
+      "isolatedReadOnly": true,
+      "dispatchAllowed": false,
+      "egressAllowed": false,
+      "freshWorkEnabled": false,
+      "projectionComplete": false,
+      "coverageScopes": [],
+      "unknownEffectsKeepHoldsAndTombstones": true,
+      "missingPayloadExplicit": true,
+      "positiveReenablementOutOfScope": true
+    },
+    "deferredTickets": {
+      "deletion": 41,
+      "revocation": 42,
+      "fencing": 43,
+      "accounting": 44,
+      "action": 45,
+      "child": 46,
+      "session": 47,
+      "delivery": 48,
+      "qualifiedEpochBaselineLatestReplayLiveReconciliation": 49,
+      "positiveProvenSafeFreshWork": 50
+    },
+    "captureFollowupExit": "Each41\u201348 has a fixed missing transition matrix and bounded source/guard/fault/retry/source-loss evidence exit;49 integrates qualified coverage after allscopeowners;50 alone authorizes positive fresh work. No follow-up implemented here.",
+    "finalImage": "sha256:f81a4f2f8c0eb3cccb640cfbfa0d7979f67f85d093b184e782ba40a7b0cca517",
+    "imageManifest": "31-closeout-deadline-image-manifest.json",
+    "sourceManifest": "31-closeout-final-source-manifest.json",
+    "finalConfiguration": "31-closeout-final-linux-config.json",
+    "runner": "31-closeout-final-linux.py",
+    "linuxPlan": {
+      "modules": 40,
+      "collectedCases": 130,
+      "workers": 2,
+      "vm": "existing Lima mycelial-qualification,4vCPU/5.8GiB/no swap,CPython3.14.7,pytest9.2.0,TLSPostgreSQL17/Keycloak/age1.3.2",
+      "allOptIns": "37 explicit restore/recovery integrationflags enabled, plus existing real legacy allocation/claim/pre-receipt image tags; no Actions or new infrastructure",
+      "sourceCheck": "434 source/test/tool files match supplied hash manifest; no mismatches"
+    },
+    "commands": {
+      "native": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf; .venv/bin/python -m pytest -q --junitxml=/tmp/31-closeout-final-native.xml > /tmp/31-closeout-final-native.log 2>&1",
+      "lint": ".venv/bin/ruff check src tests tools",
+      "format": ".venv/bin/ruff format --check src tests tools",
+      "types": ".venv/bin/mypy",
+      "imports": ".venv/bin/python tools/check_imports.py",
+      "lock": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline",
+      "contracts": ".venv/bin/python docs/contracts/v1/verify_spec.py",
+      "linux": "limactl shell mycelial-qualification -- bash -lc; source ~/mycelial-qualification/toolchain-env.sh; cd ~/mycelial-qualification/src/retention; .venv/bin/python /tmp/31-closeout-final-linux.py > /tmp/31-closeout-final-linux-runner.log 2>&1; exact per-module argv/environment/durations are emitted in progress/results JSON.",
+      "deadlineRed": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_JOURNAL_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_journal_deadline.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-closeout-deadline-red.xml > /tmp/31-closeout-deadline-red.log 2>&1",
+      "deadlineCompatibility": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_JOURNAL_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_journal_deadline.py tests/integration/test_recovery_journal_custody.py tests/integration/test_recovery_journal_records.py -vv --tb=short --no-showlocals --junitxml=/tmp/31-closeout-deadline-green.xml > /tmp/31-closeout-deadline-green.log 2>&1; preserved as head-oracle after its2new assertions failed and5existingcasespassed.",
+      "deadlineFinal": "MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_JOURNAL_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_journal_deadline.py -vv --tb=short --no-showlocals --junitxml=/tmp/31-closeout-deadline-final.xml > /tmp/31-closeout-deadline-final.log 2>&1"
+    },
+    "resultsSoFar": {
+      "deadline-final": {
+        "file": "31-closeout-deadline-final.xml",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 24.279
+      },
+      "deadline-head-oracle": {
+        "file": "31-closeout-deadline-head-oracle.xml",
+        "tests": 7,
+        "failures": 2,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 151.037
+      },
+      "deadline-red": {
+        "file": "31-closeout-deadline-red.xml",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 10.339
+      },
+      "final-linux-quarantine_restore_postgres": {
+        "file": "31-closeout-final-linux-quarantine_restore_postgres.xml",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 107.879
+      },
+      "final-linux-restore_disk_loss": {
+        "file": "31-closeout-final-linux-restore_disk_loss.xml",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 25.213
+      },
+      "final-native": {
+        "file": "31-closeout-final-native.xml",
+        "tests": 855,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 616,
+        "suiteSeconds": 217.598
+      },
+      "linux-quarantine_restore_postgres": {
+        "file": "31-closeout-linux-quarantine_restore_postgres.xml",
+        "tests": 3,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 105.955
+      },
+      "linux-restore_accounting_postgres": {
+        "file": "31-closeout-linux-restore_accounting_postgres.xml",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 218.917
+      },
+      "linux-restore_checkpoints_postgres": {
+        "file": "31-closeout-linux-restore_checkpoints_postgres.xml",
+        "tests": 0,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 112.129
+      },
+      "linux-restore_disk_loss": {
+        "file": "31-closeout-linux-restore_disk_loss.xml",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 23.764
+      },
+      "native-network": {
+        "file": "31-closeout-native-network.xml",
+        "tests": 853,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 614,
+        "suiteSeconds": 208.63
+      },
+      "native": {
+        "file": "31-closeout-native.xml",
+        "tests": 853,
+        "failures": 5,
+        "errors": 0,
+        "skipped": 614,
+        "suiteSeconds": 189.282
+      }
+    },
+    "diskLoss": {
+      "log": "31-closeout-final-linux-restore_disk_loss.log",
+      "junit": "31-closeout-final-linux-restore_disk_loss.xml",
+      "controlRpoSeconds": 2.987445,
+      "readOnlyRtoSeconds": 13.594212,
+      "eachGateSeconds": 3600,
+      "sourceDatabaseVolumeDestroyed": true,
+      "independentIntentSurvived": true,
+      "excludedPayloadsAbsent": true,
+      "freshWorkEnabled": false,
+      "referenceHostQualified": false
+    },
+    "review": {
+      "file": "../../reviews/31-conservative-closeout.md",
+      "standards": "1P2 receive timeout issue resolved;0remaining actionable in reviewed paths",
+      "spec": "0actionable conservative-boundary findings",
+      "limit": "Critical-path whole-branch review, not exhaustive line-by-line audit of1483 files. No tests run by reviewers."
+    },
+    "deadlineFix": "Single absolute monotonic receive budget across header+body;remaining socket timeout before eachread; finite60s default; original timeout restored. Actual intruderUID with socket-group access needs no keys to exercise fragments; actual signed reader works afterward. Red10.34s, head-oracle failed7casecohort151.04s with5existingpasses; corrected two cases pass24.28s on unchangedfixedimage. Initial head is independently observed rather than assumed0.",
+    "priorFailuresAndInterruptions": "Native sandbox denied127.0.0.1 listeners:5fail/234pass/614skip189.41s; rerun with localhost permissions239pass/614skip208.68s; final fixed-source239pass/616skip217.72s. Initial128caseLinuxrun intentionally interrupted after disk/quarantine passed to apply reviewedguard; childpytestSIGINT cleanup confirmed, no result was relabeled. All initial/interrupted logs retained.",
+    "cacheCleanup": {
+      "script": "31-closeout-cache-prune.py",
+      "selection": "31-closeout-cache-selected.json",
+      "log": "31-closeout-cache-prune.log",
+      "scope": "Twelve exact preflighted oldunused/unshared/immutable regular pip build-cache IDs; allimageIDsunchanged; no container/volume removal commands. Current test fixtures naturally start/stop their owned resources.",
+      "disk": "72%8.5GiB available after cleanup; existing admission80/dispatch90 guards unchanged."
+    },
+    "acceptanceMapping": "Ticket31 table maps only named conservative slices of A55/A77/A82. None of those IDs or later gates is marked passed. Incomplete current history is partially met through tested conservative denial; positive enablement is deferred rather than declared met by denial.",
+    "evidenceRetention": "No historical evidence deleted. Readable logs plus exact deterministic raw gzip, SHA and testcase identity retained. INDEX.md is the single navigation index; earlier component remaining-work wording is superseded by active conservative scope and41\u201350 routing.",
+    "artifactEncoding": "PEM/JWT scan, historical filename/content collision guard, whitespace normalization and deterministic exact gzip/rawSHA verification; synthetic fixture evidence only.",
+    "artifacts": [
+      {
+        "file": "31-closeout-cache-prune.log",
+        "rawSha256": "a5a223a6b94c4c3774ebf5b4297112ac3ba0d32fffa0a48dfe26d16ae4ef0d9c",
+        "readableSha256": "ec61f6f271c3e3631d1bef654edc62ac588a3dc18f7475d1b54babd996921e7e",
+        "rawBytes": 1994,
+        "rawGzip": "31-closeout-cache-prune.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-cache-prune.py",
+        "rawSha256": "98e052228c2585102439d1292512106c08c58b988e263f21f05eb7ba21e9660d",
+        "readableSha256": "98e052228c2585102439d1292512106c08c58b988e263f21f05eb7ba21e9660d",
+        "rawBytes": 1961,
+        "rawGzip": "31-closeout-cache-prune.py.raw.gz"
+      },
+      {
+        "file": "31-closeout-cache-selected.json",
+        "rawSha256": "4f82c48ad82837316d0cb5f6ab45c56785b431fd83da0496b61a712397efd200",
+        "readableSha256": "4f82c48ad82837316d0cb5f6ab45c56785b431fd83da0496b61a712397efd200",
+        "rawBytes": 6374,
+        "rawGzip": "31-closeout-cache-selected.json.raw.gz"
+      },
+      {
+        "file": "31-closeout-collection.log",
+        "rawSha256": "9ab259550605908ebe52dc63d655a11dead1813f4bd32841fe7b524563c06fff",
+        "readableSha256": "9ab259550605908ebe52dc63d655a11dead1813f4bd32841fe7b524563c06fff",
+        "rawBytes": 19322,
+        "rawGzip": "31-closeout-collection.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-contracts.log",
+        "rawSha256": "65c5a99b79d7e48d041aa0d401db0bdafffc8092c007153e990d5202023f2343",
+        "readableSha256": "65c5a99b79d7e48d041aa0d401db0bdafffc8092c007153e990d5202023f2343",
+        "rawBytes": 1332,
+        "rawGzip": "31-closeout-contracts.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-build.log",
+        "rawSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "readableSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "rawBytes": 0,
+        "rawGzip": "31-closeout-deadline-build.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-diagnostic.log",
+        "rawSha256": "d6c284bb98db275c596090322b075efd9555a7aceaa2185682b32bca1a877166",
+        "readableSha256": "d6c284bb98db275c596090322b075efd9555a7aceaa2185682b32bca1a877166",
+        "rawBytes": 123,
+        "rawGzip": "31-closeout-deadline-diagnostic.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-final.log",
+        "rawSha256": "70786c917edf53dbe73c0597d335ebb25386bd658c62a13ca7926f6ccf44f83f",
+        "readableSha256": "70786c917edf53dbe73c0597d335ebb25386bd658c62a13ca7926f6ccf44f83f",
+        "rawBytes": 867,
+        "rawGzip": "31-closeout-deadline-final.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-final.xml",
+        "rawSha256": "8f1b04320fb925b1e8354199fcfefb7ce9e5b224d257aeb366d4fd18814a754b",
+        "readableSha256": "64073fd0f10a81ebcfb8c04872ed953df6a04c4f9f9ad2c3fbd2c31bf20f8ddd",
+        "rawBytes": 608,
+        "rawGzip": "31-closeout-deadline-final.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-head-oracle.log",
+        "rawSha256": "da1b3e4c24a4c42cfd95a5b3a83e800955f460d48fd41c2f66eb1d1ff6aabdce",
+        "readableSha256": "da1b3e4c24a4c42cfd95a5b3a83e800955f460d48fd41c2f66eb1d1ff6aabdce",
+        "rawBytes": 2600,
+        "rawGzip": "31-closeout-deadline-head-oracle.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-head-oracle.xml",
+        "rawSha256": "a6bcf869372bb94c47cee5c7e1ad8509ff89286b45796e36e1775ae6ac34c1f5",
+        "readableSha256": "e6953b3dcfd7b5c2a447a81477c5db21c612d65e101eec32178678a3dfd261d6",
+        "rawBytes": 1944,
+        "rawGzip": "31-closeout-deadline-head-oracle.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-image-manifest.json",
+        "rawSha256": "279df5f0a01b037844b612c37679dad08c8e9932e785e3af773fe64effa513db",
+        "readableSha256": "279df5f0a01b037844b612c37679dad08c8e9932e785e3af773fe64effa513db",
+        "rawBytes": 527,
+        "rawGzip": "31-closeout-deadline-image-manifest.json.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-image.txt",
+        "rawSha256": "6684e52081edd9ad5c5cc10085da1a7b4d6c99e5e50f77dd48647b38fab1ee66",
+        "readableSha256": "6684e52081edd9ad5c5cc10085da1a7b4d6c99e5e50f77dd48647b38fab1ee66",
+        "rawBytes": 72,
+        "rawGzip": "31-closeout-deadline-image.txt.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-install.log",
+        "rawSha256": "fce53e67b7e9fc722be7ab1bdc666df48dfbcb1708b76cd2d616f69bbd3f2149",
+        "readableSha256": "fce53e67b7e9fc722be7ab1bdc666df48dfbcb1708b76cd2d616f69bbd3f2149",
+        "rawBytes": 538,
+        "rawGzip": "31-closeout-deadline-install.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-red.log",
+        "rawSha256": "a9641be1dd7a2a9e009aff7df533c68f2e7eda6d44d9bde2bd76f2fa2ab5b065",
+        "readableSha256": "a9641be1dd7a2a9e009aff7df533c68f2e7eda6d44d9bde2bd76f2fa2ab5b065",
+        "rawBytes": 1596,
+        "rawGzip": "31-closeout-deadline-red.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-deadline-red.xml",
+        "rawSha256": "ae4e002a7fd8c0686444fa5dcfaaabd0177e46a69c9b11cf51ad72850134320c",
+        "readableSha256": "76991b644f2fb780eeae68b431b908792b24217f262fda287ba5de746af7f8e2",
+        "rawBytes": 884,
+        "rawGzip": "31-closeout-deadline-red.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-contracts.log",
+        "rawSha256": "984c6bcbab2961bb5caa6debcaa30dec4422a3dd02d0888a54e0502982e12947",
+        "readableSha256": "984c6bcbab2961bb5caa6debcaa30dec4422a3dd02d0888a54e0502982e12947",
+        "rawBytes": 1332,
+        "rawGzip": "31-closeout-final-contracts.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-format.log",
+        "rawSha256": "2d70b15d74894d10405a5b9e1b0d1968aefef5b1bd29dd03c6332b5e655cd637",
+        "readableSha256": "2d70b15d74894d10405a5b9e1b0d1968aefef5b1bd29dd03c6332b5e655cd637",
+        "rawBytes": 28,
+        "rawGzip": "31-closeout-final-format.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-imports.log",
+        "rawSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "readableSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "rawBytes": 0,
+        "rawGzip": "31-closeout-final-imports.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-lint.log",
+        "rawSha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+        "readableSha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+        "rawBytes": 19,
+        "rawGzip": "31-closeout-final-lint.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-linux-config.json",
+        "rawSha256": "6a4b61bda60fc4c5ec1bb5fad4665cff7cb69e9d646de1bf9d7d9aa650115816",
+        "readableSha256": "6a4b61bda60fc4c5ec1bb5fad4665cff7cb69e9d646de1bf9d7d9aa650115816",
+        "rawBytes": 5095,
+        "rawGzip": "31-closeout-final-linux-config.json.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-linux-quarantine_restore_postgres.log",
+        "rawSha256": "e8a54adf3655df0ba9a8d8a808a69e06ebfda0d44e835b0f1e65e9da786b083e",
+        "readableSha256": "e8a54adf3655df0ba9a8d8a808a69e06ebfda0d44e835b0f1e65e9da786b083e",
+        "rawBytes": 973,
+        "rawGzip": "31-closeout-final-linux-quarantine_restore_postgres.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-linux-quarantine_restore_postgres.xml",
+        "rawSha256": "461f285f4615acec68041c4d99ba38eaf8f8610ca49e73a50fd9b4f4defaa7d6",
+        "readableSha256": "1fdbc368850bb5e5d49589452ff54adcc10f5952dce08403579e60c95d2cef53",
+        "rawBytes": 737,
+        "rawGzip": "31-closeout-final-linux-quarantine_restore_postgres.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-linux-restore_disk_loss.log",
+        "rawSha256": "8659c6a93ee07e0e9e5ee073f0ca465c35f43160e2223d1df260b14009a2ce57",
+        "readableSha256": "8659c6a93ee07e0e9e5ee073f0ca465c35f43160e2223d1df260b14009a2ce57",
+        "rawBytes": 971,
+        "rawGzip": "31-closeout-final-linux-restore_disk_loss.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-linux-restore_disk_loss.xml",
+        "rawSha256": "e371da55ce42ce9767c082ee1a211158683b7a27e3e7f5a0da5de1dbedbd088c",
+        "readableSha256": "312a1831edd063321bffa6d8e0529a3c92dcd3622a12eb28c9ff7f1ab81a9d35",
+        "rawBytes": 428,
+        "rawGzip": "31-closeout-final-linux-restore_disk_loss.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-linux-source-check.log",
+        "rawSha256": "7c892adf0fc51cd9da13271238836a30e1d5aa488c59e495871f3c03e7778f45",
+        "readableSha256": "7c892adf0fc51cd9da13271238836a30e1d5aa488c59e495871f3c03e7778f45",
+        "rawBytes": 48,
+        "rawGzip": "31-closeout-final-linux-source-check.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-linux.py",
+        "rawSha256": "f5e4757c55a34a88a97e6830016dd841ce0954383c1b9f25cce1b6d14711c569",
+        "readableSha256": "f5e4757c55a34a88a97e6830016dd841ce0954383c1b9f25cce1b6d14711c569",
+        "rawBytes": 1985,
+        "rawGzip": "31-closeout-final-linux.py.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-lock.log",
+        "rawSha256": "2d6fb33d28566db46fbf64f2637bee00c910f88f8c4d8b51ebe66c2786e60a0c",
+        "readableSha256": "2d6fb33d28566db46fbf64f2637bee00c910f88f8c4d8b51ebe66c2786e60a0c",
+        "rawBytes": 198,
+        "rawGzip": "31-closeout-final-lock.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-mypy.log",
+        "rawSha256": "896f3e5b96d4fd68e4f5eae4ba491d0d8b84d9dd58d15230b467ffa7d06ca220",
+        "readableSha256": "896f3e5b96d4fd68e4f5eae4ba491d0d8b84d9dd58d15230b467ffa7d06ca220",
+        "rawBytes": 45,
+        "rawGzip": "31-closeout-final-mypy.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-native-install.log",
+        "rawSha256": "4615c05df3f4e484e0b4d4620bfc3fd3ed18953b1f7b94866999a0dc09742163",
+        "readableSha256": "4615c05df3f4e484e0b4d4620bfc3fd3ed18953b1f7b94866999a0dc09742163",
+        "rawBytes": 533,
+        "rawGzip": "31-closeout-final-native-install.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-native.log",
+        "rawSha256": "8bdf18d51444821034b103fdb58d92bfc91e8dd0b16285b083018ab14e927308",
+        "readableSha256": "8bdf18d51444821034b103fdb58d92bfc91e8dd0b16285b083018ab14e927308",
+        "rawBytes": 62506,
+        "rawGzip": "31-closeout-final-native.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-native.xml",
+        "rawSha256": "ad4577a7e4fcd6445927ce702b6f8669c9c93ec50a7d674ead471b3e4878efac",
+        "readableSha256": "682d786cc6bfce9b997c726cc748dab0318a8e0c69ec19f15cc1d4be91b4ec3a",
+        "rawBytes": 321710,
+        "rawGzip": "31-closeout-final-native.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-final-source-manifest.json",
+        "rawSha256": "8e8a2695f9c4b1aaa63df1dfcf17bf7dca26537c76d47ac0ece289139fe32536",
+        "readableSha256": "8e8a2695f9c4b1aaa63df1dfcf17bf7dca26537c76d47ac0ece289139fe32536",
+        "rawBytes": 49757,
+        "rawGzip": "31-closeout-final-source-manifest.json.raw.gz"
+      },
+      {
+        "file": "31-closeout-followup-paths.json",
+        "rawSha256": "2bed7ca833302562dfc35c7905bfacbcb9326c2a483267a41ebfb9cd10e79046",
+        "readableSha256": "2bed7ca833302562dfc35c7905bfacbcb9326c2a483267a41ebfb9cd10e79046",
+        "rawBytes": 523,
+        "rawGzip": "31-closeout-followup-paths.json.raw.gz"
+      },
+      {
+        "file": "31-closeout-format.log",
+        "rawSha256": "c06826fa6dd0720b26dd3f072a0591e7aa42d5470b3b4febec4f59cd8ff7e3e2",
+        "readableSha256": "c06826fa6dd0720b26dd3f072a0591e7aa42d5470b3b4febec4f59cd8ff7e3e2",
+        "rawBytes": 28,
+        "rawGzip": "31-closeout-format.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-imports.log",
+        "rawSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "readableSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "rawBytes": 0,
+        "rawGzip": "31-closeout-imports.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-lint.log",
+        "rawSha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+        "readableSha256": "82b3e6a6c090a57601d22943bd23fca9218d1031dbe5a7b754092f9a156b4f18",
+        "rawBytes": 19,
+        "rawGzip": "31-closeout-lint.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-build.log",
+        "rawSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "readableSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "rawBytes": 0,
+        "rawGzip": "31-closeout-linux-build.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-config.json",
+        "rawSha256": "071bcd96b907434ab003b8ea07bb7f312f81bbaa36abe808be03aad4b5971ca1",
+        "readableSha256": "071bcd96b907434ab003b8ea07bb7f312f81bbaa36abe808be03aad4b5971ca1",
+        "rawBytes": 4993,
+        "rawGzip": "31-closeout-linux-config.json.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-image-manifest.json",
+        "rawSha256": "b64babcd72ae605c0fee981f535cc7863e6f618d88d37a7a0808983f2f7d3f72",
+        "readableSha256": "b64babcd72ae605c0fee981f535cc7863e6f618d88d37a7a0808983f2f7d3f72",
+        "rawBytes": 527,
+        "rawGzip": "31-closeout-linux-image-manifest.json.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-image.txt",
+        "rawSha256": "6006a43c5b9f512fd5d3d6d146a9c48da67b9af89abf5448279ea129a20b54aa",
+        "readableSha256": "6006a43c5b9f512fd5d3d6d146a9c48da67b9af89abf5448279ea129a20b54aa",
+        "rawBytes": 72,
+        "rawGzip": "31-closeout-linux-image.txt.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-install.log",
+        "rawSha256": "bf30356daf073c4cdb94135b13278fbdb04443a5dc78b1466b9bd882300c7991",
+        "readableSha256": "bf30356daf073c4cdb94135b13278fbdb04443a5dc78b1466b9bd882300c7991",
+        "rawBytes": 538,
+        "rawGzip": "31-closeout-linux-install.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-progress.jsonl",
+        "rawSha256": "09ff0524f0044a1d0a92cc31e3abd69cceb3f690db51ae81c54b15e81caf3ba5",
+        "readableSha256": "09ff0524f0044a1d0a92cc31e3abd69cceb3f690db51ae81c54b15e81caf3ba5",
+        "rawBytes": 941,
+        "rawGzip": "31-closeout-linux-progress.jsonl.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-quarantine_restore_postgres.log",
+        "rawSha256": "a2520d624274a677d92517345835aa68c3bbe55c637e6f9584ba67fd22ea4e87",
+        "readableSha256": "a2520d624274a677d92517345835aa68c3bbe55c637e6f9584ba67fd22ea4e87",
+        "rawBytes": 969,
+        "rawGzip": "31-closeout-linux-quarantine_restore_postgres.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-quarantine_restore_postgres.xml",
+        "rawSha256": "cd4caf3181cbd42fdbfe9011724cf6c60de60378a6ac5b5f39a6f3102069e925",
+        "readableSha256": "5c170da829e58d89c5b02f56f280bdcf7a35192584829eb1e41f4f1748642c79",
+        "rawBytes": 736,
+        "rawGzip": "31-closeout-linux-quarantine_restore_postgres.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-restore_accounting_postgres.log",
+        "rawSha256": "5f4c36540e366795acfb2ea47ad940c4a6796fef7e782e7e59764b88cd954582",
+        "readableSha256": "7afe2fd8d720400db78e20425d39a20fdcf00ec18f530ec60648854b5f5ba8ff",
+        "rawBytes": 1125,
+        "rawGzip": "31-closeout-linux-restore_accounting_postgres.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-restore_accounting_postgres.xml",
+        "rawSha256": "c3c8239014519915e6615ebff0aad1ef253e63662ddbba2ac93536d0fd6df08c",
+        "readableSha256": "27bbedb05179119f48217949adc386373f99cfbfe1135eb891b50278cad51e0c",
+        "rawBytes": 439,
+        "rawGzip": "31-closeout-linux-restore_accounting_postgres.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-restore_checkpoints_postgres.log",
+        "rawSha256": "55477f954de91495af63eecf099ef15b49489892b8c1fc6ddd3b1a6c1c825cca",
+        "readableSha256": "53a9c1befbd8f2b0b131c6174c1811b44483389c40e37b7a4ccd59ea57c12b95",
+        "rawBytes": 1042,
+        "rawGzip": "31-closeout-linux-restore_checkpoints_postgres.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-restore_checkpoints_postgres.xml",
+        "rawSha256": "7797fe6a40ab220f901314f138d07b44ac2b95a28f1d5e963f89c8290fb0b4fa",
+        "readableSha256": "bb86a28263a51df829e647d474c3f914a1c9616db61a45913375434811cec45f",
+        "rawBytes": 255,
+        "rawGzip": "31-closeout-linux-restore_checkpoints_postgres.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-restore_disk_loss.log",
+        "rawSha256": "6bad8dd2985aade80c3cfa83e46a4b25e11bd0cf3cf1ed5d299e30c12c2d8bf1",
+        "readableSha256": "6bad8dd2985aade80c3cfa83e46a4b25e11bd0cf3cf1ed5d299e30c12c2d8bf1",
+        "rawBytes": 713,
+        "rawGzip": "31-closeout-linux-restore_disk_loss.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-restore_disk_loss.xml",
+        "rawSha256": "4738dd50633af03d1c6e65acf9529819ef69f7230dc6ce6800f9572f91dbd5ca",
+        "readableSha256": "63109ff98da95024a62d7ba9aedce68f55a2537e8b13ef33f1b41e6aa5043527",
+        "rawBytes": 428,
+        "rawGzip": "31-closeout-linux-restore_disk_loss.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-runner.log",
+        "rawSha256": "09ff0524f0044a1d0a92cc31e3abd69cceb3f690db51ae81c54b15e81caf3ba5",
+        "readableSha256": "09ff0524f0044a1d0a92cc31e3abd69cceb3f690db51ae81c54b15e81caf3ba5",
+        "rawBytes": 941,
+        "rawGzip": "31-closeout-linux-runner.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux-source-check.log",
+        "rawSha256": "1cbd8542de8fb92af3f7668f964ce7a8e77b39e852f62cc139eb657f60699a25",
+        "readableSha256": "1cbd8542de8fb92af3f7668f964ce7a8e77b39e852f62cc139eb657f60699a25",
+        "rawBytes": 42,
+        "rawGzip": "31-closeout-linux-source-check.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-linux.py",
+        "rawSha256": "524c1705504527b5ab71fac9fad0406a8bcff7ffc481b02240dc3a9fc872e84e",
+        "readableSha256": "524c1705504527b5ab71fac9fad0406a8bcff7ffc481b02240dc3a9fc872e84e",
+        "rawBytes": 1876,
+        "rawGzip": "31-closeout-linux.py.raw.gz"
+      },
+      {
+        "file": "31-closeout-lock.log",
+        "rawSha256": "6ca91b1965ab15a47922d345f115d4f749fb8d208ccd4631b0d1d0925c75abe1",
+        "readableSha256": "6ca91b1965ab15a47922d345f115d4f749fb8d208ccd4631b0d1d0925c75abe1",
+        "rawBytes": 198,
+        "rawGzip": "31-closeout-lock.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-mypy.log",
+        "rawSha256": "8f2baeb892cd62cf39470248aeb7f90349a2f5e0327f3bd384341ac06c111a36",
+        "readableSha256": "8f2baeb892cd62cf39470248aeb7f90349a2f5e0327f3bd384341ac06c111a36",
+        "rawBytes": 45,
+        "rawGzip": "31-closeout-mypy.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-native-install.log",
+        "rawSha256": "a2b7dad3a2d0490ce3f426e7e6f9421f5d7aca686a1d20719b013e6084bb1e71",
+        "readableSha256": "a2b7dad3a2d0490ce3f426e7e6f9421f5d7aca686a1d20719b013e6084bb1e71",
+        "rawBytes": 531,
+        "rawGzip": "31-closeout-native-install.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-native-network.log",
+        "rawSha256": "d2b43f818c8780e5fee676928eac2d0a5037c52a7d2434e626a4737676cc8ed9",
+        "readableSha256": "d2b43f818c8780e5fee676928eac2d0a5037c52a7d2434e626a4737676cc8ed9",
+        "rawBytes": 62389,
+        "rawGzip": "31-closeout-native-network.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-native-network.xml",
+        "rawSha256": "600fdacb181218d2664a206f8fdda13f72f80b0efb970a7401fd3013769b1bee",
+        "readableSha256": "322b45f33591b24f5bbbb6e717aba1f78fe35f571a20831aeaebc0c0ce1acbba",
+        "rawBytes": 320837,
+        "rawGzip": "31-closeout-native-network.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-native.log",
+        "rawSha256": "85f6f4ed7ad5665d2fe033efe50acfc9123eb61b7f4608b95bb1070986daf5ff",
+        "readableSha256": "132d6791080a6e74ac198183404220e1b898eedb226e7eedb86cdbd0d32f901b",
+        "rawBytes": 77190,
+        "rawGzip": "31-closeout-native.log.raw.gz"
+      },
+      {
+        "file": "31-closeout-native.xml",
+        "rawSha256": "20fb4ddf63a06a0335713cdb02c0da12c1938b98f65ac46931ac9d2f0573a882",
+        "readableSha256": "be841176e5f9b35f6a7e6a1e43d0314469cfffa37f9cc807e941cbf733a0b352",
+        "rawBytes": 335156,
+        "rawGzip": "31-closeout-native.xml.raw.gz"
+      },
+      {
+        "file": "31-closeout-source-manifest.json",
+        "rawSha256": "441eb567bc86e2c718dfea039e662ab8fe6b7d0d19d56a54243a42256efdfc29",
+        "readableSha256": "441eb567bc86e2c718dfea039e662ab8fe6b7d0d19d56a54243a42256efdfc29",
+        "rawBytes": 49634,
+        "rawGzip": "31-closeout-source-manifest.json.raw.gz"
+      },
+      {
+        "file": "31-closeout-suite-files.txt",
+        "rawSha256": "dd700e929911b07965e1b3b2a566412356ee0345885d1c90f12be010df679921",
+        "readableSha256": "dd700e929911b07965e1b3b2a566412356ee0345885d1c90f12be010df679921",
+        "rawBytes": 2208,
+        "rawGzip": "31-closeout-suite-files.txt.raw.gz"
+      },
+      {
+        "file": "31-closeout-suite-flags.txt",
+        "rawSha256": "16e5d895cfccfc66badd569ba81525f4aed294116cc4f027fbbc58e6681e80a4",
+        "readableSha256": "16e5d895cfccfc66badd569ba81525f4aed294116cc4f027fbbc58e6681e80a4",
+        "rawBytes": 1604,
+        "rawGzip": "31-closeout-suite-flags.txt.raw.gz"
+      }
+    ]
   }
 }

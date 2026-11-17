@@ -1,5 +1,13 @@
 # Restore control records into quarantine
 
+Ticket31 closes on conservative restore: all uncovered scopes remain quarantined
+and fresh work stays denied. Finished capture/inspection guards remain enabled;
+they grant no complete scope coverage. Complete capture is tracked in
+[41–48](../.scratch/framework-implementation/31-source-coverage.md), qualified epoch/
+latest-state/live reconciliation in [49](../.scratch/framework-implementation/issues/49-recovery-epoch-linkage-and-reconciliation.md),
+and positive proven-safe enablement in [50](../.scratch/framework-implementation/issues/50-proven-safe-restore-reenablement.md).
+The A55/A77/A82 mappings are partial component evidence, not acceptance pass claims.
+
 The operator restores to a fresh, separately provisioned private PostgreSQL
 database. Use a database-owner import identity and a different read-only identity.
 Keep the protected restore profile, target marker, decryption identity and trusted

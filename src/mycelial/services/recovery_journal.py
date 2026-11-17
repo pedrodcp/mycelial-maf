@@ -14,6 +14,7 @@ import os
 import socket
 import stat
 import struct
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -34,6 +35,7 @@ from mycelial.services.worker_launch_controls import LaunchControlObservation, L
 
 MAX_SAFE = 2**53 - 1
 MAX_FRAME = 1048576
+MAX_FRAME_SECONDS = 60.0
 MAX_CAPSULE = 1040000
 TERMINAL_RESERVE = MAX_FRAME + 65536
 CHECKPOINT_RESERVE = 65536
@@ -5074,9 +5076,13 @@ def secure_directory(path: Path) -> int:
         raise ServiceFault("journal_unavailable") from None
 
 
-def _receive(sock: socket.socket, count: int) -> bytes:
+def _receive(sock: socket.socket, count: int, deadline: float) -> bytes:
     result = bytearray()
     while len(result) < count:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("journal_frame_deadline")
+        sock.settimeout(remaining)
         chunk = sock.recv(count - len(result))
         if not chunk:
             raise ServiceFault("journal_unavailable")
@@ -5085,11 +5091,25 @@ def _receive(sock: socket.socket, count: int) -> bytes:
 
 
 def recv_frame(sock: socket.socket) -> dict[str, Any]:
-    """Reject oversized/truncated framed JSON before allocating its body."""
-    size = struct.unpack("!I", _receive(sock, 4))[0]
-    if not 1 <= size <= MAX_FRAME:
-        raise ServiceFault("journal_invalid_request", 400)
-    return decode_body(_receive(sock, size))
+    """Bound one whole header/body receive, including pre-authentication fragments.
+
+    An inactivity timeout can be renewed indefinitely by a slow socket-group
+    peer. Both frame parts therefore share one monotonic deadline. Restore the
+    caller's timeout afterward so a following send does not inherit a nearly
+    exhausted receive budget. A caller without a timeout still gets a ceiling.
+    """
+    original_timeout = sock.gettimeout()
+    budget = (
+        MAX_FRAME_SECONDS if original_timeout is None else min(original_timeout, MAX_FRAME_SECONDS)
+    )
+    deadline = time.monotonic() + budget
+    try:
+        size = struct.unpack("!I", _receive(sock, 4, deadline))[0]
+        if not 1 <= size <= MAX_FRAME:
+            raise ServiceFault("journal_invalid_request", 400)
+        return decode_body(_receive(sock, size, deadline))
+    finally:
+        sock.settimeout(original_timeout)
 
 
 def send_frame(sock: socket.socket, value: BaseModel | dict[str, Any]) -> None:

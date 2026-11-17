@@ -1,26 +1,48 @@
-# 31: Quarantined control restore and independent recovery evidence
+# 31: Conservative control restore and quarantine
 
-Status: implementation in progress; partial source capture, denial overlays and
-independently registered fenced baseline capture/retrieval validated. Qualified
-capture epochs, complete source coverage, complete state projection and live
-reconciliation remain pending.
+Status: conservative closeout in progress; final rebased validation/review/PR pending.
 Updated: 2026-11-17.
-Dependency satisfied: ticket 30 integrated at `21f93ad` through PR #31.
 
-## Approved direction and scope
+## Active scope — user redirect2026-11-17
 
-The user approved independently retained signed journals, operator-registered
-journal authorities, and monotonic completeness checkpoints. This supplements the
-approved restore procedure in `../framework/implementation-and-operations.md`:
-restore into isolated storage, keep dispatch/egress disabled, apply current
-revocation/deletion/fencing evidence, and reconcile accounting and effects before
-enabling affected operations. A backup is never proof of unused capacity or
-non-execution. Unknown effects retain their claims, reservations and tombstones.
+Ticket31 ends at safe, isolated read-only/quarantined restore. Authenticate the
+archive against independent signer registration, retain only bounded safe control
+DTOs, apply available independently current restrictive evidence and revoke old
+sessions/coordinator claims. Keep incomplete scopes quarantined with fresh work
+denied. Missing records/payloads never establish non-execution, free capacity,
+stopped workers, unused approvals or absent external effects; retain holds and
+tombstones. Run actual source-disk loss and report control RPO/read-only RTO
+against the separate one-hour gates.
 
-This design is general-purpose. It introduces no application-specific recovery
-rules and no new production-host prerequisite for component implementation. The
-specified disk-loss/RPO/read-only-RTO drill remains required ticket evidence;
-local component measurements do not establish later reference-host release gates.
+Retain finished capture/projection slices and their guards as partial evidence;
+none grants whole-scope coverage. The pending worker slice is retained because
+both reviews and its4/4 Linux run completed; no new capture family or migration
+is started for closeout. No other unfinished production slice is carried.
+
+Full deletion/revocation/fencing/accounting/action/child/session/delivery capture
+is deferred respectively to [41](issues/41-recovery-deletion-capture.md),
+[42](issues/42-recovery-revocation-capture.md), [43](issues/43-recovery-fencing-capture.md),
+[44](issues/44-recovery-accounting-capture.md), [45](issues/45-recovery-action-capture.md),
+[46](issues/46-recovery-child-capture.md), [47](issues/47-recovery-session-capture.md),
+and [48](issues/48-recovery-delivery-capture.md). Qualified fenced baseline/epoch
+activation/abort/rollover, complete latest-state replay and authenticated live
+identity/membership/owner/supervisor/allocation/child/effect reconciliation belong
+to [49](issues/49-recovery-epoch-linkage-and-reconciliation.md). Positive proven-safe
+fresh work belongs only to [50](issues/50-proven-safe-restore-reenablement.md).
+Existing basic fenced baseline capture/retrieval and validated passive replay stay.
+
+Feature status and the partial A55/A77/A82 mapping are authoritative in
+[ticket31](issues/31-quarantined-control-restore.md). Available evidence application
+is partially met through conservative denial wherever history/completeness is
+missing; positive reconciliation is deferred, not claimed satisfied by denial.
+No acceptance ID or later release/workload/isolation gate is declared passed.
+
+## Retained implementation design and deferred protocol detail
+
+The material below preserves the implemented design and original protocol detail
+for traceability. Statements about subsequent capture, completeness or positive
+recovery are follow-up requirements41–50, not ticket31 exit criteria. The active
+contract above supersedes the former open-ended slice sequence.
 
 ## First vertical slice
 

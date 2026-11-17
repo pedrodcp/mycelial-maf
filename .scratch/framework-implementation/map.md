@@ -1,7 +1,7 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-12. User-approved breakdown: 40 implementation tickets.
-Status: tickets 01–30 integrated; ticket 30 merged through PR #31 at `21f93ad`. Ticket 31 restore/quarantine is in implementation, with user-approved independently retained signed journals, registered authorities and monotonic completeness checkpoints. Later tickets remain dependency-ordered. No hosted Actions are used.
+Updated: 2026-11-17. Original approved breakdown:40 implementation tickets; user-authorized recovery follow-ups41–50 added after preview in chat.
+Status: tickets 01–30 integrated; ticket 30 merged through PR #31 at `21f93ad`. Ticket31 is scoped to conservative read-only/quarantined restore; complete capture, epoch/latest/live closure and positive fresh work are explicitly deferred to41–50. Later tickets remain dependency-ordered. No hosted Actions are used.
 
 ## Source and working rules
 
@@ -67,7 +67,7 @@ changing the approved scope or silently weakening security.
 | [28: Select collaborators using local performance evidence](issues/28-local-performance-selection.md) | M5 | [27](issues/27-requester-controlled-validation.md) | ready-for-agent |
 | [29: Enforce retention and report cleanup accurately](issues/29-retention-and-cleanup.md) | M5 | [25](issues/25-observation-provenance-and-freshness.md), [26](issues/26-bounded-artifact-streaming.md) | ready-for-agent |
 | [30: Create authenticated control-only backups](issues/30-authenticated-control-backups.md) | M5 | [29](issues/29-retention-and-cleanup.md) | ready-for-agent |
-| [31: Restore into quarantine and reconcile authority](issues/31-quarantined-control-restore.md) | M5 | [30](issues/30-authenticated-control-backups.md) | ready-for-agent |
+| [31: Restore verified control records into conservative quarantine](issues/31-quarantined-control-restore.md) | M5 | [30](issues/30-authenticated-control-backups.md) | ready-for-agent |
 | [32: Upgrade capabilities and recover administration safely](issues/32-controlled-upgrades-and-admin-recovery.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md) | ready-for-agent |
 | [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md) | ready-for-agent |
 | [34: Qualify supported deployment topologies](issues/34-supported-topology-qualification.md) | M6 | [32](issues/32-controlled-upgrades-and-admin-recovery.md), [33](issues/33-reference-application-examples.md) | ready-for-agent |
@@ -78,6 +78,32 @@ changing the approved scope or silently weakening security.
 | [39: Complete the two-hour soak](issues/39-two-hour-soak.md) | M6 | [38](issues/38-fifty-agent-measurements.md) | ready-for-agent |
 | [40: Assemble private-preview release evidence](issues/40-private-preview-evidence.md) | M6 | [39](issues/39-two-hour-soak.md) | ready-for-agent |
 
+## Recovery follow-ups authorized2026-11-17
+
+Ticket31 closes on the conservative boundary in its rewritten acceptance table.
+Finished guards remain enabled; uncovered scopes keep fresh restored work denied.
+The eight producer matrices can be implemented independently after31. Ticket49
+integrates their qualified epoch/baseline/latest/live closure; ticket50 owns
+positive enablement. No follow-up starts in the31 closeout run.
+
+| Ticket | Milestone | Blocked by | Status |
+| --- | --- | --- | --- |
+| [41: Complete the remaining deletion capture](issues/41-recovery-deletion-capture.md) | M5 |31 | ready-for-agent |
+| [42: Complete the remaining revocation capture](issues/42-recovery-revocation-capture.md) | M5 |31 | ready-for-agent |
+| [43: Complete the remaining fencing capture](issues/43-recovery-fencing-capture.md) | M5 |31 | ready-for-agent |
+| [44: Complete the remaining accounting capture](issues/44-recovery-accounting-capture.md) | M5 |31 | ready-for-agent |
+| [45: Complete the remaining action capture](issues/45-recovery-action-capture.md) | M5 |31 | ready-for-agent |
+| [46: Complete the remaining child-task capture](issues/46-recovery-child-capture.md) | M5 |31 | ready-for-agent |
+| [47: Complete the remaining session capture](issues/47-recovery-session-capture.md) | M5 |31 | ready-for-agent |
+| [48: Complete delivery recovery capture](issues/48-recovery-delivery-capture.md) | M5 |31 | ready-for-agent |
+| [49: Link capture epochs and reconcile restored state](issues/49-recovery-epoch-linkage-and-reconciliation.md) | M5 |31,41–48 | ready-for-agent |
+| [50: Enable proven-safe fresh work after restore](issues/50-proven-safe-restore-reenablement.md) | M5 |31,41–49 | ready-for-agent |
+
+The original32–40 dependency edges remain unchanged. They do not inherit complete
+scope coverage or positive restore from31: any downstream acceptance/release
+claim requiring the deferred behavior remains gated on41–50 and its own required
+qualification. No A55/A77/A82 or later gate is marked passed by this split.
+
 ## Source milestone grouping
 
 | Milestone | Child tickets | Source issue |
@@ -87,7 +113,7 @@ changing the approved scope or silently weakening security.
 | M2 | 08–13 | [Collaboration and approvals](../framework/issues/03-collaboration-and-approvals.md) |
 | M3 | 14–20 | [Isolated execution](../framework/issues/04-isolated-execution.md) |
 | M4 | 21–24 | [Goals and events](../framework/issues/05-goals-and-events.md) |
-| M5 | 25–31 | [Knowledge and artifacts](../framework/issues/06-knowledge-and-artifacts.md) |
+| M5 | 25–31,41–50 | [Knowledge and artifacts](../framework/issues/06-knowledge-and-artifacts.md) |
 | M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
 
 ## Execution progress
