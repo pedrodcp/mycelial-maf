@@ -425,8 +425,8 @@ complete source capture, epoch qualification or live authority reconciliation.
 Allocation projection now reconstructs confirmed recoverable root creations and
 joins their signed source-record hash chain to exact baseline revisions. Known
 goal counter/revision deltas preserve cumulative charges; reservation changes
-require committed source observations. Claims with unchanged inherited-profile
-hashes reuse the original numeric controls. Changed-limit/legacy/unjoinable
+require committed source observations. Legacy claims with unchanged inherited-profile
+hashes reuse the original numeric controls. Legacy changed-limit/missing-fact or unjoinable
 histories reject replacement before SQL rather than falling back to an older
 baseline and erasing already projected usage or holds. The earlier valid root
 remains visible with stale accepted-head status. Missing proposed mutations stay
@@ -438,3 +438,14 @@ snapshot anti-joins terminals within the accepted prefix; bounded pages and
 accepted-head cursors support offline inspection and reject stale pagination.
 This preserves uncertain reservation evidence rather than treating omitted
 allocation rows as nonexecution. It supplies no current admission authority.
+
+Recoverable claim capsules now retain the exact frozen named numeric limits in
+the independently pinned first plan, excluding descriptive profile metadata.
+The complete transition/signatures bind these values; retry identity excludes
+proposed limits so a retry recovers the original variant and clock. The owning
+source repeats numeric facts with its full-profile hash and revision CAS before
+claim SQL. Typed request/intent/receipt/terminal unions preserve both signed wire
+shapes. Projection uses confirmed new numeric controls; old claims with changed
+hashes remain incomplete and preserve prior accounting. Upgrade custody/readers
+before enabling new producers. An old parser rejects the new variant before
+claim SQL rather than silently dropping reconstruction facts.

@@ -5888,5 +5888,146 @@
       "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
     ],
     "qualificationLimit": "Local component qualification only. Full native suite deferred until final integrated ticket validation. No full-ticket, reference-host sandbox/workload or release claim."
+  },
+  "recoverableClaimReplay": {
+    "updated": "2026-11-17",
+    "sourceBase": "5a64abf",
+    "status": "Recoverable changed-limit root claims captured and replayed; genuine legacy claims retain original signed shape and conservative incomplete-replay behavior. Full ticket remains in progress.",
+    "testedImage": "sha256:78cec49c3f736dc8803842df6431c2a1f51896c558e53cb17a200cc05832aec7",
+    "legacyTag": "mycelial-claim-legacy-5a64abf:local",
+    "legacyImage": "sha256:cdd538609f05dc7562007e6b5ab7f86a61d1303a0a6dd47392c2dd7120325c99",
+    "imageManifest": "31-claim-replay-service-image-manifest.json",
+    "acceptanceIds": [
+      "A29",
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "linux": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_ACCOUNTING_REPLAY_INTEGRATION=1 MYCELIAL_RECOVERY_LEGACY_CLAIM_IMAGE=mycelial-claim-legacy-5a64abf:local .venv/bin/python -m pytest tests/integration/test_restore_accounting_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-claim-replay-validated.xml > /tmp/31-claim-replay-validated.log 2>&1",
+      "corrected": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_ACCOUNTING_REPLAY_INTEGRATION=1 MYCELIAL_RECOVERY_LEGACY_CLAIM_IMAGE=mycelial-claim-legacy-5a64abf:local .venv/bin/python -m pytest tests/integration/test_restore_accounting_postgres.py -k \"changed-limits and not legacy\" -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-claim-replay-corrected.xml > /tmp/31-claim-replay-corrected.log 2>&1",
+      "red": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_ACCOUNTING_REPLAY_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_restore_accounting_postgres.py -k \"changed-limits and not legacy\" -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-claim-replay-red.xml > /tmp/31-claim-replay-red.log 2>&1",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "build": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'",
+      "legacyImageRetention": "docker tag sha256:cdd538609f05dc7562007e6b5ab7f86a61d1303a0a6dd47392c2dd7120325c99 mycelial-claim-legacy-5a64abf:local"
+    },
+    "configuration": "Existing Lima mycelial-qualification VM, source ~/mycelial-qualification/src/retention, toolchain-env.sh. Actual TLS PostgreSQL, Keycloak/HTTPS live membership and separately protected producer/custody. Existing approved owner/peer/provider SDK compatibility identities; no new production inbound OIDC qualification. Accounting source DB is fenced and local baseline removed; no source-volume destruction in this cohort. The actual older image is pinned before rebuilding, not emulated by stripping fields.",
+    "results": {
+      "corrected": {
+        "junit": "31-claim-replay-corrected.xml",
+        "rawGzip": "31-claim-replay-corrected.xml.raw.gz",
+        "rawSha256": "74153e7625d9d77df65f8ec51d4b3510343b59b4b967543d50d008e11193a459",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 158.376,
+        "cases": [
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits]",
+            "seconds": 156.672,
+            "passed": true
+          }
+        ]
+      },
+      "final": {
+        "junit": "31-claim-replay-final.xml",
+        "rawGzip": "31-claim-replay-final.xml.raw.gz",
+        "rawSha256": "c16b3337a2700a4ddf840b5fcc2a0b2e6045409150c498ed679e057a8e47e1da",
+        "tests": 1,
+        "failures": 0,
+        "errors": 1,
+        "skipped": 0,
+        "suiteSeconds": 56.696,
+        "cases": [
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations[known]",
+            "seconds": 55.035,
+            "passed": false
+          }
+        ]
+      },
+      "red": {
+        "junit": "31-claim-replay-red.xml",
+        "rawGzip": "31-claim-replay-red.xml.raw.gz",
+        "rawSha256": "8a7ecf0d4ddbdf2c840150197b3965e198b6fd80cc13019b98b7c74397515928",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 127.291,
+        "cases": [
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits]",
+            "seconds": 125.794,
+            "passed": false
+          }
+        ]
+      },
+      "validated": {
+        "junit": "31-claim-replay-validated.xml",
+        "rawGzip": "31-claim-replay-validated.xml.raw.gz",
+        "rawSha256": "8304699ce55549d5207fd71eb59408ae575352c4f76837dc8c66c184929f44aa",
+        "tests": 3,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 418.356,
+        "cases": [
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations[known]",
+            "seconds": 144.547,
+            "passed": true
+          },
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations[legacy-changed-limits]",
+            "seconds": 127.442,
+            "passed": true
+          },
+          {
+            "name": "test_allocation_replay_preserves_spent_units_and_pending_reservations[changed-limits]",
+            "seconds": 144.889,
+            "passed": false
+          }
+        ]
+      }
+    },
+    "interpretation": {
+      "red": "Genuine missing changed-limit reconstruction: unchanged image rejects with restore_allocation_replay_incomplete before the target COMMIT fault can be reached.",
+      "final": "Fixture setup aborts at unchanged PostgreSQL disk-pressure80 guard before behavior; no candidate result. Guarded cache cleanup below precedes same-image rerun.",
+      "validated": "Ordinary and genuine legacy changed-limit cases pass. Recoverable changed-limit case passes real source-exit/pinned-clock retry, then a fixture assertion incorrectly compares a rolled-back target replacement with the initial projection rather than its successful intermediate publication. No runtime fix is inferred.",
+      "corrected": "Same image, only the failed case rerun after last-publication expectation correction: recoverable changed-limit claim survives actual source exit after SQL before terminal/custody restart, preserves first plan/clock, projects exact source controls after retry and retains later ambiguous issuance. Target COMMIT rollback, stable replay and offline reader-only uncertainty remain exercised. Consult actual result."
+    },
+    "semantics": "New numericLimits has exactly the frozen LIMITS keys, strict JSON-safe integer values and no descriptive profile metadata. Signed first plan/transition binds every value; stable retry identity excludes proposed numeric controls to retrieve the retained original variant. Source repeats exact numeric/full-profile/revision checks under owning SQL CAS. All request/intent/receipt/terminal unions retain old and new variants. Legacy old shape and unchanged-limit replay remain intact; missing facts never acquire guessed controls.",
+    "cacheCleanup": {
+      "script": "31-claim-replay-cache-prune.py",
+      "log": "31-claim-replay-cache-prune.log",
+      "scope": "Five exact immutable unused unshared regular pip-install cache IDs, each older than19h; preflight all before deletion. All image/container/volume ID inventories identical before/after.",
+      "disk": "78%6.7GiB available ->76%7.5GiB available; guard unchanged"
+    },
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed422 files",
+      ".venv/bin/mypy": "passed422 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed documentary checks"
+    },
+    "review": "../../reviews/31-claim-replay.md; fresh-context Standards0 material/Spec0 actionable, no tests run by reviewers. Component review only.",
+    "archivesSha256": {
+      "31-claim-replay-corrected-test.tar.gz": "77fb274baf9b84542ee8bab2516fdb07d7e3d3829ce189b1f98671852d03b6e9",
+      "31-claim-replay-fixture.tar.gz": "15735420b734ef1936df4e0b30cac2885c41ec3d5f34e3b3ad2616007338d8dc",
+      "31-claim-replay-source.tar.gz": "9dab0d1f31a127be472e11bc6e9ec1f5289663b4e3ca83380022cbacbf2218f0",
+      "31-claim-replay-test.tar.gz": "4b00f660b9aaf5caecb472c55770538cc61ebf73519b39cfabecf559d26a63e9",
+      "31-claim-replay-validated-source.tar.gz": "c6f8fd6d85705ced95d5332af4953079ec26e4be4fc98e0ddfa7dff95be49d41"
+    },
+    "artifactEncoding": "Readable trailing whitespace normalized; exact deterministic gzip/raw hashes and testcase identity checked. Historical filename collision guard and PEM/JWT scan applied. Failed fixture comparison includes synthetic public binding/numeric limits metadata; no actual user payload, archive or private credentials copied.",
+    "remaining": [
+      "Other typed replay and complete latest accounting",
+      "Complete owning capture and qualified capture epochs/baseline rollover",
+      "Live current authority/dependency/effect reconciliation and proven-safe restored operation",
+      "Final integrated native/Linux qualification, whole-ticket review and PR to develop"
+    ],
+    "qualificationLimit": "All8 scopes still missing and fresh work disabled. No complete latest storage accounting, task-settlement runtime projection qualification, source-volume-loss refresh, full-ticket or reference-host sandbox/workload/release claim. Full native suite deferred until final integrated qualification."
   }
 }

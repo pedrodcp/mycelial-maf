@@ -60,7 +60,8 @@ if value.get('interruptBeforeTerminal'):
     from mycelial.services.recovery_journal import JournalClient
     real_commit=JournalClient.commit_intent
     terminal_kind=value.get('terminalKind','allocation_issued')
-    if terminal_kind not in {'allocation_issued','allocation_observed','allocation_claim_closed'}:
+    if terminal_kind not in {'allocation_issued','allocation_observed',
+                             'allocation_claim_closed','allocation_claimed'}:
         raise ValueError('invalid_fixture_terminal_kind')
     def interrupted_commit(client,receipt,capsule):
         if capsule.kind==terminal_kind:

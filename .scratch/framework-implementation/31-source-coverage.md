@@ -340,3 +340,25 @@ documentary contract checks pass; both focused review axes are clear. Storage
 usage remains a baseline held minimum. All8 scopes remain missing and fresh work
 disabled. Other typed replay, complete capture/epochs, current dependency/effect
 reconciliation and final integrated qualification/review/PR remain pending.
+
+## Recoverable changed-limit claim controls
+
+New root claim plans retain exactly the frozen named numeric controls, excluding
+descriptive profile metadata. Source SQL repeats them under its full-profile hash
+and revision CAS. Typed unions preserve new and legacy signed shapes; retry keeps
+the first variant and clock. Confirmed new controls replay into passive rows.
+Legacy missing facts still refuse replacement without resetting charges or holds.
+
+On image78cec49c, ordinary and actual old-image/current-source cases pass in the
+three-case418.356s run. The interrupted new claim reaches a fixture rollback
+comparison error after successful first-plan retry; correcting the expected last
+publication makes that case pass separately in158.376s on the same image. Actual
+source exit after SQL before terminal, custody restart, pinned clocks/usage,
+numeric source oracle, target COMMIT rollback and offline pending-intent inspection
+are exercised. Source DB fencing is distinct from volume destruction. Genuine
+missing-behavior red127.291s and disk-pressure80 setup error56.696s are retained.
+Five exact old unused/unshared immutable build-cache entries are removed with
+images/containers/volumes unchanged (78%->76%). Static422/imports/frozen lock pass;
+both component review axes are clear. See recoverableClaimReplay in
+qualification.json. All scopes remain uncovered; full-ticket dependencies above
+still apply.

@@ -1201,12 +1201,34 @@ class AllocationClaimedCapsule(JournalModel):
                         "claimedAt",
                         "afterRecordSha256",
                         "inheritedLimitsSha256",
+                        "numericLimits",
                         "policyRevision",
                         "limitsRevision",
                     }
                 )
             )
         ).hexdigest()
+
+
+class RecoverableAllocationClaimedCapsule(AllocationClaimedCapsule):
+    """Retain the claimed numeric controls without descriptive profile metadata.
+
+    The full profile hash and source after-record hash still bind the original
+    claim. First-plan retry identity excludes these proposed limits, while its
+    transition binding and signed intent include every retained numeric value.
+    """
+
+    numericLimits: dict[str, Annotated[int, Field(ge=-MAX_SAFE, le=MAX_SAFE)]]
+
+    @model_validator(mode="after")
+    def numeric_controls(self) -> Self:
+        """Use exactly the frozen control catalogue, with no arbitrary numeric keys."""
+        if set(self.numericLimits) != set(LIMITS):
+            raise ValueError("journal_invalid_allocation_claim_limits")
+        return self
+
+
+AllocationClaimPlan = RecoverableAllocationClaimedCapsule | AllocationClaimedCapsule
 
 
 def allocation_claim_transaction_id(authority: AuthorityRef, allocation_id: str) -> str:
@@ -1252,7 +1274,7 @@ class AllocationClaimIntentRequest(JournalModel):
     """Propose a full first claim without letting retry clocks replace it."""
 
     transactionId: TransactionId
-    claim: AllocationClaimedCapsule
+    claim: AllocationClaimPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -2639,6 +2661,7 @@ TransitionCapsule = (
     | RecoverableAllocationIssuedCapsule
     | AllocationIssuedCapsule
     | AllocationClaimClosedCapsule
+    | RecoverableAllocationClaimedCapsule
     | AllocationClaimedCapsule
     | AllocationObservedCapsule
     | AllocationTaskReconciledCapsule
@@ -3236,7 +3259,7 @@ class AllocationClaimIntent(JournalModel):
     requestBindingSha256: Digest
     scopes: list[Literal["accounting"]] = Field(min_length=1, max_length=1)
     entities: list[EntityRef] = Field(min_length=2, max_length=2)
-    claim: AllocationClaimedCapsule
+    claim: AllocationClaimPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -4393,7 +4416,7 @@ class ReservedAllocationClaim(JournalModel):
     kind: Literal["allocation_claim_reserved"] = "allocation_claim_reserved"
     intentReceipt: AppendReceipt
     requestBindingSha256: Digest
-    claim: AllocationClaimedCapsule
+    claim: AllocationClaimPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -4419,7 +4442,7 @@ class AllocationClaimTransactionState(JournalModel):
     intentReceipt: AppendReceipt
     terminalReceipt: AppendReceipt | None
     requestBindingSha256: Digest
-    claim: AllocationClaimedCapsule
+    claim: AllocationClaimPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:

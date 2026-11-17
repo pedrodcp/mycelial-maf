@@ -659,10 +659,14 @@ revision. First bindings, issue/expiry clocks and charged units remain fixed.
 Goal usage advances through exact counter/revision CAS steps and never refunds a
 spent unit. An observed expiry closure or authenticated negative provider
 observation may close its reservation; absence, elapsed time alone and unknown
-stopping/effects cannot. Claims whose full inherited-limit hash is unchanged can
-reuse the first numeric controls. Changed-limit claims still need independently
-retained numeric facts; legacy creation facts and unjoinable goal histories also
-remain incomplete. Such input rejects the entire replacement before target SQL
+stopping/effects cannot. New recoverable claims retain the frozen catalogue's
+named numeric controls in their independently signed first plan. Source SQL
+repeats those facts alongside its full-profile hash and revision CAS; projection
+uses the confirmed numeric values. Descriptive profile metadata remains excluded.
+Legacy claims whose full inherited-limit hash is unchanged can reuse the first
+numeric controls. Legacy changed-limit claims, missing creation facts and
+unjoinable goal histories remain incomplete. Such input rejects the entire
+replacement before target SQL
 with `restore_allocation_replay_incomplete`, preserving any earlier known usage,
 held records and root. Accepted evidence can still advance independently;
 `matchesAcceptedJournalHead: false` exposes the older view.

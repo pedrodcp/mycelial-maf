@@ -36,6 +36,7 @@ from tools.recovery_accounting_fixture import allocate_as_producer, source_netwo
 from tools.recovery_baseline_fixture import install_captured_baseline
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.restore_overlay_fixture import overlay_client
 from tools.restore_snapshot_fixture import (
@@ -90,10 +91,11 @@ def _safe_allocation(record: dict[str, Any]) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    ("authority_environment", "changed_claim_limits"),
+    ("authority_environment", "claim_mode"),
     [
-        pytest.param("restore-accounting-known", False, id="known"),
-        pytest.param("restore-accounting-changed", True, id="changed-limits"),
+        pytest.param("restore-accounting-known", "known", id="known"),
+        pytest.param("restore-accounting-legacy", "legacy-changed", id="legacy-changed-limits"),
+        pytest.param("restore-accounting-changed", "changed", id="changed-limits"),
     ],
     indirect=["authority_environment"],
     scope="module",
@@ -101,9 +103,15 @@ def _safe_allocation(record: dict[str, Any]) -> dict[str, Any]:
 def test_allocation_replay_preserves_spent_units_and_pending_reservations(
     recovery_case: tuple[AllocationCase, SnapshotArchive, DatabaseSettings],
     tmp_path: Path,
-    changed_claim_limits: bool,
+    claim_mode: str,
 ) -> None:
     (e, goals, owner, peer, provider, previous), archive, exporter = recovery_case
+    changed_claim_limits = claim_mode != "known"
+    legacy_image = (
+        os.environ["MYCELIAL_RECOVERY_LEGACY_CLAIM_IMAGE"]
+        if claim_mode == "legacy-changed"
+        else None
+    )
     journal = RecoveryJournalFixture.start(authority_id=e.agent_settings.instance_id)
     target = None
     source_fenced = False
@@ -276,6 +284,7 @@ def test_allocation_replay_preserves_spent_units_and_pending_reservations(
             with overlay_client(journal, restore, root) as client:
                 before = client.snapshot()
                 assert "error" not in before, before
+                last_published = before
                 assert before["projectionStatus"]["deferredTransitions"] == 0
                 first_rows = before["projectedAllocations"]["items"]
                 assert len(first_rows) == 1
@@ -329,19 +338,67 @@ def test_allocation_replay_preserves_spent_units_and_pending_reservations(
                             }
                         ),
                     )
+                claim_request = {
+                    **declined_request,
+                    "operation": "claim",
+                    "allocationId": issued["allocation"]["allocationId"],
+                }
+                if claim_mode == "changed":
+                    interrupted_claim = allocate_as_producer(
+                        journal,
+                        source_volume,
+                        network_volume,
+                        {
+                            **claim_request,
+                            "interruptBeforeTerminal": True,
+                            "terminalKind": "allocation_claimed",
+                        },
+                    )
+                    assert interrupted_claim.get("interruptedBeforeTerminal") is True
+                    awaiting_claim = client.snapshot()
+                    assert "error" not in awaiting_claim, awaiting_claim
+                    last_published = awaiting_claim
+                    assert (
+                        awaiting_claim["projectedAllocations"] == confirmed["projectedAllocations"]
+                    )
+                    with overlay_client(journal, restore, root, reader_only=True) as reader:
+                        claim_intents = reader.inspect_uncertainty()
+                    assert len(claim_intents["items"]) == 1
+                    first_claim = claim_intents["items"][0]["intent"]["record"]["data"]["claim"]
+                    assert first_claim["numericLimits"]["transportRetries"] == 1
+                    assert set(first_claim["numericLimits"]) == set(LIMITS)
+                    journal.restart_custodian()
                 claimed = allocate_as_producer(
                     journal,
                     source_volume,
                     network_volume,
-                    {
-                        **declined_request,
-                        "operation": "claim",
-                        "allocationId": issued["allocation"]["allocationId"],
-                    },
+                    claim_request,
+                    image=legacy_image,
                 )
                 assert claimed.get("allocation", {}).get("state") == "claimed", claimed
+                claim_prefix = read_restore_prefix(journal)
+                assert "error" not in claim_prefix, claim_prefix
+                claim_terminals = [
+                    signed
+                    for signed in claim_prefix["records"]
+                    if signed["record"]["phase"] == "commit"
+                    and signed["record"]["data"]["kind"] == "allocation_claimed"
+                ]
+                assert len(claim_terminals) == 1
+                terminal_claim = claim_terminals[0]["record"]["data"]
+                if claim_mode == "changed":
+                    assert claimed["allocation"]["claimedAt"] == first_claim["claimedAt"]
+                    assert terminal_claim["numericLimits"] == first_claim["numericLimits"]
                 if changed_claim_limits:
                     assert claimed["allocation"]["inheritedLimits"]["transportRetries"] == 1
+                if claim_mode == "legacy-changed":
+                    assert "numericLimits" not in terminal_claim
+                    journal.restart_custodian()
+                    retried_claim = allocate_as_producer(
+                        journal, source_volume, network_volume, claim_request
+                    )
+                    assert retried_claim == claimed
+                    assert read_restore_prefix(journal)["records"] == claim_prefix["records"]
                     attempt = client.snapshot()
                     with overlay_client(journal, restore, root, reader_only=True) as reader:
                         retained = reader.inspect_snapshot()
@@ -403,7 +460,7 @@ def test_allocation_replay_preserves_spent_units_and_pending_reservations(
                     with overlay_client(journal, restore, root, reader_only=True) as reader:
                         assert (
                             reader.inspect_snapshot()["projectedAllocations"]
-                            == before["projectedAllocations"]
+                            == last_published["projectedAllocations"]
                         )
                         pending = reader.inspect_uncertainty()
                         assert len(pending["items"]) == 1

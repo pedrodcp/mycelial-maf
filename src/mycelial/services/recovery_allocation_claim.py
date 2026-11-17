@@ -15,12 +15,13 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import rfc8785
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
+from mycelial.services.control_backup_v29 import LIMITS
 from mycelial.services.goals import timestamp
 from mycelial.services.recovery_accounting import (
     _profile,
@@ -31,8 +32,10 @@ from mycelial.services.recovery_accounting import _relay as issue_relay
 from mycelial.services.recovery_journal import (
     AllocationClaimedCapsule,
     AllocationClaimIntentRequest,
+    AllocationClaimPlan,
     AppendReceipt,
     JournalClient,
+    RecoverableAllocationClaimedCapsule,
     allocation_claim_transaction_id,
 )
 from mycelial.services.settings import ServiceFault
@@ -88,7 +91,7 @@ def _claim(connection: Connection, allocation: UUID) -> _Claim | None:
     if row is None:
         return None
     try:
-        capsule = AllocationClaimedCapsule.model_validate(row["claim"])
+        capsule = TypeAdapter(AllocationClaimPlan).validate_python(row["claim"])
         intent = AppendReceipt.model_validate(row["intent_receipt"])
         terminal = (
             AppendReceipt.model_validate(row["terminal_receipt"])
@@ -245,7 +248,7 @@ class AllocationClaimCapture:
                             ):
                                 raise ServiceFault("accounting_claim_unavailable", 409)
                             policy_revision, limits_revision = _revisions(connection)
-                            proposal = AllocationClaimedCapsule.model_validate(
+                            proposal = RecoverableAllocationClaimedCapsule.model_validate(
                                 {
                                     "kind": "allocation_claimed",
                                     "intentHash": "0" * 64,
@@ -267,6 +270,7 @@ class AllocationClaimCapture:
                                     "inheritedLimitsSha256": hashlib.sha256(
                                         rfc8785.dumps(limits)
                                     ).hexdigest(),
+                                    "numericLimits": {field: limits[field] for field in LIMITS},
                                     "policyRevision": policy_revision,
                                     "limitsRevision": limits_revision,
                                 }
@@ -311,6 +315,11 @@ class AllocationClaimCapture:
                                     != (capsule.policyRevision, capsule.limitsRevision)
                                     or hashlib.sha256(rfc8785.dumps(limits)).hexdigest()
                                     != capsule.inheritedLimitsSha256
+                                    or (
+                                        isinstance(capsule, RecoverableAllocationClaimedCapsule)
+                                        and capsule.numericLimits
+                                        != {field: limits[field] for field in LIMITS}
+                                    )
                                 ):
                                     raise ServiceFault("accounting_plan_stale", 409)
                                 self._spent(connection, capsule)

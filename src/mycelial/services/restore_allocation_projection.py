@@ -20,6 +20,7 @@ from mycelial.services.recovery_journal import (
     AllocationIssuedCapsule,
     AllocationObservedCapsule,
     AllocationTaskReconciledCapsule,
+    RecoverableAllocationClaimedCapsule,
     RecoverableAllocationIssuedCapsule,
     SignedRecord,
 )
@@ -116,7 +117,9 @@ def _allocation(
         ):
             raise _conflict()
         if isinstance(capsule, AllocationClaimedCapsule):
-            if capsule.inheritedLimitsSha256 != issue.inheritedLimitsSha256:
+            if isinstance(capsule, RecoverableAllocationClaimedCapsule):
+                record["inheritedLimits"] = dict(capsule.numericLimits)
+            elif capsule.inheritedLimitsSha256 != issue.inheritedLimitsSha256:
                 # The original claim capsule has only the full-profile hash.
                 # Changed numeric limits need their own retained typed facts.
                 raise _Deferred()
