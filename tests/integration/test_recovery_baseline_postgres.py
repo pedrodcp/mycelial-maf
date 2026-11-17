@@ -19,7 +19,7 @@ from mycelial.policy import parse_policy_toml
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.database import create_pool
 from mycelial.services.recovery_journal import AuthorityRef, JournalCheckpoint
-from tools.human_fixture import HUMAN_CLIENT, HUMAN_SUBJECT
+from tools.human_fixture import AUTOMATION_SUBJECT, HUMAN_CLIENT, HUMAN_SUBJECT
 from tools.identity_fixture import write_private
 from tools.recovery_capture_fixture import acquire_as_producer, source_profile
 from tools.recovery_collection_fixture import collection_call
@@ -89,6 +89,14 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
                         "'owner:policy:manage') WHERE principal_id=:previous"
                     ),
                     {"principal": UUID(HUMAN_SUBJECT), "previous": UUID(int=301)},
+                )
+                connection.execute(
+                    text(
+                        "UPDATE control.principals SET principal_id=:principal,"
+                        "scopes=array_append(scopes,'owner:artifact:manage') "
+                        "WHERE principal_id=:previous"
+                    ),
+                    {"principal": UUID(AUTOMATION_SUBJECT), "previous": UUID(int=304)},
                 )
         finally:
             owner_pool.dispose()
@@ -274,6 +282,48 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             input_seconds=settings.input_retention_seconds,
         )
         assert increased.get("publicationState") == "published", increased
+        newer, derived, uncertain = uuid4(), uuid4(), uuid4()
+        new_values = {
+            newer: "new-original-private-" + uuid4().hex,
+            derived: "new-derived-private-" + uuid4().hex,
+            uncertain: "uncertain-private-" + uuid4().hex,
+        }
+        created = {}
+        with source_profile(journal, settings) as volume:
+            for identifier, operation in ((newer, "register"), (derived, "register_derived")):
+                created[identifier] = collection_call(
+                    journal,
+                    volume,
+                    {
+                        "operation": operation,
+                        "principalId": AUTOMATION_SUBJECT,
+                        "contentId": str(identifier),
+                        "privateValue": new_values[identifier],
+                        "classification": "internal",
+                        "contentClass": "input",
+                        "allowControl": True,
+                        "deleteBy": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                        "sources": [str(newer)] if identifier == derived else [],
+                        "describeControl": True,
+                    },
+                )
+                assert created[identifier].get("readable") is True, created[identifier]
+            interrupted_collection = collection_call(
+                journal,
+                volume,
+                {
+                    "operation": "register",
+                    "principalId": AUTOMATION_SUBJECT,
+                    "contentId": str(uncertain),
+                    "privateValue": new_values[uncertain],
+                    "classification": "internal",
+                    "contentClass": "input",
+                    "allowControl": True,
+                    "deleteBy": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                    "interruptBeforeTerminal": True,
+                },
+            )
+            assert interrupted_collection == {"interruptedBeforeTerminal": True}
         with source_profile(journal, settings) as volume:
             request = {"principalId": HUMAN_SUBJECT, "contentId": str(content)}
             owner_content_call(journal, volume, {**request, "operation": "poll"})
@@ -295,13 +345,13 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         }
         latest = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert latest["headSequence"] > enrolled["headSequence"]
-        assert latest["unresolvedCount"] == 1
+        assert latest["unresolvedCount"] == 2
         source.destroy_database_volume()
         journal.restart_custodian()
         after_loss = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert after_loss["baselineHash"] == captured.file_sha256
         assert after_loss["headHash"] == latest["headHash"]
-        assert after_loss["unresolvedCount"] == 1
+        assert after_loss["unresolvedCount"] == 2
         assert captured.path.stat().st_size > 1024
         captured.path.unlink()
         # Neither the source DB nor its operator staging copy is available.
@@ -336,12 +386,12 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert fetched["fileSha256"] == captured.file_sha256
         assert fetched["rows"] == captured.manifest.rows
         assert fetched["instances"] == instances
-        assert fetched["coverageScopes"] == [] and fetched["unresolvedCount"] == 1
+        assert fetched["coverageScopes"] == [] and fetched["unresolvedCount"] == 2
         joined = fetch_baseline_as(journal, replay=True)
         assert joined.get("baselineHash") == captured.file_sha256, joined
         assert joined["acceptedHeadHash"] == latest["headHash"]
         pending = joined["pendingNow"]
-        assert isinstance(pending, list) and len(pending) == 1
+        assert isinstance(pending, list) and len(pending) == 2
         at_baseline = joined["pendingAtBaseline"]
         assert isinstance(at_baseline, list) and len(at_baseline) == 3
         assert straddled["transactionId"] in at_baseline
@@ -351,6 +401,16 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert pending[0] in at_baseline
         suffix = joined["suffix"]
         assert isinstance(suffix, list)
+        collection_plans = {
+            item["record"]["data"]["collectionPlan"]["contentId"]: item["record"]
+            for item in suffix
+            if item["record"]["phase"] == "intent"
+            and item["record"]["data"].get("kind")
+            in {"original_collection_planned", "derived_collection_planned"}
+        }
+        pending_plan = collection_plans[str(uncertain)]
+        assert pending_plan["transactionId"] in pending
+        assert pending_plan["transactionId"] not in at_baseline
         assert suffix[0]["record"]["phase"] == "commit"
         assert suffix[0]["record"]["transactionId"] == straddled["transactionId"]
         assert suffix[0]["record"]["previousHash"] == captured.manifest.headHash
@@ -396,7 +456,12 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
                     after_failure["projectedCoordinator"]
                     == before_revocation["projectedCoordinator"]
                 )
-                for name in ("projectedRetention", "projectedRemovals", "projectedStorage"):
+                for name in (
+                    "projectedRetention",
+                    "projectedOrigins",
+                    "projectedRemovals",
+                    "projectedStorage",
+                ):
                     assert after_failure[name] == before_revocation[name]
             projected = client.snapshot(
                 stale_cursor=before_revocation["principalsPages"][0]["nextCursor"]
@@ -407,15 +472,37 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             assert report["matchesAcceptedJournalHead"] is True
             assert report["baselineHash"] == captured.file_sha256
             assert report["acceptedHeadHash"] == latest["headHash"]
-            assert report["unresolvedCount"] == 1
+            assert report["unresolvedCount"] == 2
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
             assert report["missingEvidenceScopes"]
             assert report["deferredTransitions"] == 0
-            assert report["projectedRecords"] == captured.manifest.rows + 2
-            assert (
-                projected["projectedRetention"]["items"]
-                == before_revocation["projectedRetention"]["items"]
-            )
+            assert report["projectedRecords"] == captured.manifest.rows + 6
+            ledgers = {row["content_id"]: row for row in projected["projectedRetention"]["items"]}
+            origins = {row["artifact_id"]: row for row in projected["projectedOrigins"]["items"]}
+            assert set(ledgers) == set(origins) == {str(content), str(newer), str(derived)}
+            assert ledgers[str(content)] == before_revocation["projectedRetention"]["items"][0]
+            for identifier in (newer, derived):
+                row, origin = ledgers[str(identifier)], origins[str(identifier)]
+                actual, plan = (
+                    created[identifier],
+                    collection_plans[str(identifier)]["data"]["collectionPlan"],
+                )
+                assert row["metadata_sha256"] == origin["metadata_sha256"] == plan["metadataSha256"]
+                assert origin["content_sha256"] == actual["originRef"]["sha256"]
+                assert origin["revision"] == actual["control"]["revision"]
+                assert origin["control_retention_allowed"] == actual["control"]["allowed"]
+                assert datetime.fromisoformat(row["collected_at"]) == datetime.fromisoformat(
+                    actual["retention"]["collectedAt"]
+                )
+                assert datetime.fromisoformat(row["delete_by"]) == datetime.fromisoformat(
+                    actual["retention"]["deleteBy"]
+                )
+                assert datetime.fromisoformat(row["delete_by"]) - datetime.fromisoformat(
+                    row["collected_at"]
+                ) > timedelta(minutes=30)
+            assert ledgers[str(newer)]["source_ids"] == []
+            assert ledgers[str(derived)]["source_ids"] == [str(newer)]
+            assert all(value not in json.dumps(projected) for value in new_values.values())
             assert projected["rawRetention"]["items"] == []
             removals = projected["projectedRemovals"]["items"]
             assert len(removals) == 1
@@ -467,6 +554,7 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             assert offline["projectedCapacity"] == repeated["projectedCapacity"]
             assert offline["projectedRevocations"] == repeated["projectedRevocations"]
             assert offline["projectedRetention"] == repeated["projectedRetention"]
+            assert offline["projectedOrigins"] == repeated["projectedOrigins"]
             assert offline["projectedRemovals"] == repeated["projectedRemovals"]
             assert offline["projectedStorage"] == repeated["projectedStorage"]
             assert offline["rawCoordinator"] == projected["rawCoordinator"]

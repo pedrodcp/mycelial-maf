@@ -5329,5 +5329,91 @@
       "Final integrated native/Linux qualification, whole-ticket two-axis review and PR to develop"
     ],
     "qualificationLimit": "Local component evidence only; no whole-ticket, reference-host capacity/sandbox/workload or release qualification"
+  },
+  "postBaselineInlineReplay": {
+    "updated": "2026-11-17",
+    "sourceBase": "d114c31",
+    "status": "Confirmed inline original/derived historical controls reconstructed; whole-ticket replay/capture/live reconciliation incomplete",
+    "testedImage": "sha256:6eda5a3f6994a0383291b0eb23d05efa19ed40e52877fbaf72a946d408cd1912",
+    "testedSourceNote": "Image built from 31-inline-implementation.tar.gz. Subsequently renamed local creation variable plan to creation_plan to satisfy strict mypy; no control flow, values, calls or public interfaces changed. Final integrated runtime qualification remains pending.",
+    "preimplementationImage": "sha256:52124afb53c9c59102ff76fbc5b3ce57b649b24c78834c99878b1e63707a8cef",
+    "imageManifest": "31-inline-service-image-manifest.json",
+    "acceptanceIds": [
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "linux": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-inline-green.xml",
+      "install": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "build": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": "Existing local Linux compatibility VM, actual distinct source/target TLS PostgreSQL and protected independent custody. Trusted owner SDK compatibility harness uses provisioned human and owner-service principals/scopes; no IdP/OIDC or live restored-authority qualification.",
+    "results": {
+      "corrected-red": {
+        "junit": "31-inline-corrected-red.xml",
+        "rawGzip": "31-inline-corrected-red.xml.raw.gz",
+        "rawSha256": "072cdccad8e0fac81282055dd9d8daa1f188deccdb89acc7b03d19015e057798",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 78.951,
+        "passed": 0
+      },
+      "green": {
+        "junit": "31-inline-green.xml",
+        "rawGzip": "31-inline-green.xml.raw.gz",
+        "rawSha256": "ac1afc1a75507dcca85129274a5a324d0bd033496754f669b72108ae99e2ac42",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 85.293,
+        "passed": 1
+      },
+      "red": {
+        "junit": "31-inline-red.xml",
+        "rawGzip": "31-inline-red.xml.raw.gz",
+        "rawSha256": "d4ff8997bbe83b9fb732c10c46907e969a401334e105ecb4638632a2dee6a1bf",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 66.415,
+        "passed": 0
+      }
+    },
+    "interpretation": {
+      "red": "Test filter KeyError on generic intents without kind. Fixture-only failure preserved; corrected to optional discriminator lookup.",
+      "corrected-red": "Unchanged implementation reaches intended missing replay: 2 deferred post-baseline committed collections.",
+      "green": "Actual post-baseline original plus derived controls reconstructed from retained signed first plans and commits after source volume loss. Third creation SQL interrupted before terminal remains pending with no inferred control. Independent source SDK retention/digests/revision/consent match; flat ancestry and later revision cutoff preserved; no raw values. Existing changed-root, real COMMIT failure rollback, stale cursor and offline reader checks remain passing."
+    },
+    "bounds": "Validated baseline/history input caps plus 300s preparation guard; existing independent output100k rows/128MiB/1MiBframe/300s guard.",
+    "denials": "Baseline owner mismatch, duplicate first plans and existing-row collisions reject; older first intent with later terminal cannot resurrect missing pre-baseline row. These extra conflict branches are source-inspected, not separately runtime-qualified here.",
+    "staticChecks": {
+      ".venv/bin/mypy": "passed417 files after local-variable rename",
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed417 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed2289 files after docs/evidence updates; documentary check only; 31-inline-final-contracts.log"
+    },
+    "archivesSha256": {
+      "31-inline-implementation.tar.gz": "ca73ae13a0d85e4dd3ddcf3818f7a37d2a9a220ea50c45aecc8ff862aa265851",
+      "31-inline-test-corrected.tar.gz": "d692cf4aae4f4feba55221cdb04d0dd4459f6e7b1634a3daba2d3d1b067cbf7f",
+      "31-inline-test.tar.gz": "62eb2989ad2a4ee3a433c390633330bfa703bdc755543bba7d9c37e8cd0aaeb7"
+    },
+    "artifactEncoding": "Readable trailing whitespace normalized; deterministic gzip preserves exact raw bytes and hashes. Testcase identity and PEM/JWT scan checked; no private baseline/archive/payload or credentials committed.",
+    "deferred": [
+      "File reconstruction",
+      "Derived own eligible original-family floor",
+      "Consent changes and complete storage accounting",
+      "Other typed replay and concurrent publication qualification",
+      "Qualified epochs and complete owning capture",
+      "Live identity/membership/accounting/supervisor/child/effects reconciliation and proven-safe restored work",
+      "Final integrated native/Linux validation, whole-ticket two-axis review and PR to develop"
+    ],
+    "qualificationLimit": "Component evidence only; projectionComplete false, all scopes missing, readiness/dispatch/egress disabled; no whole-ticket/reference-host/workload/sandbox/release claim"
   }
 }

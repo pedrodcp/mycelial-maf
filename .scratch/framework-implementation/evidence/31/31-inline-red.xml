@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="66.415" timestamp="2026-11-17T11:21:59.554143+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_baseline_postgres" name="test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections" time="65.012"><failure message="KeyError: 'kind'">tests/integration/test_recovery_baseline_postgres.py:408: in test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_connections
+    and item["record"]["data"]["kind"]
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'kind'</failure></testcase></testsuite></testsuites>

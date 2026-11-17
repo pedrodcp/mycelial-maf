@@ -597,7 +597,7 @@ Retention replay preserves `collected_at`, metadata digests and frozen ancestry;
 floor is applied only when its coverage includes the matching committed original
 collection revision. Later policy increases cannot renew that ceiling. Every
 known ancestor's local ceiling also constrains descendants. Unknown collection
-revisions and missing post-baseline ledgers remain deferred; conflicting metadata
+revisions and unsupported post-baseline ledgers remain deferred; conflicting metadata
 or missing required ancestry rejects publication and preserves the previous view.
 Preparation validates the bounded baseline/history before target SQL locks and
 has its own300-second guard.
@@ -610,3 +610,15 @@ target capacity. `storage_usage` remains conservatively held pending current
 accounting reconciliation. The real fixture verifies shorter bounds before any
 completion proof, observed proof after source cleanup, no renewal on policy
 increase, and no partial proof or quota change escaping a failed replacement.
+
+Confirmed inline original and derived creations can add `origin_contents` and
+`retained_contents` controls when their first intent follows the registered
+baseline cut. A terminal after the cut with an older intent is insufficient to
+recreate a missing row: its SQL might already have preceded the baseline.
+Reconstruction checks the baseline owner, rejects duplicate/colliding first
+creations, preserves the first effective deadline and applies known restrictive
+history and flat ancestry. Initial revision and consent describe historical
+creation only; later consent changes and latest storage accounting still require
+capture and reconciliation. Neither payloads nor fresh authority are restored.
+Unterminated plans remain pending and create no control rows. File reconstruction
+and a derived item's own eligible original-family floor remain deferred.

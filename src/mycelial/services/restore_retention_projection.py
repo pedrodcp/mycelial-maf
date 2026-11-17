@@ -20,6 +20,7 @@ from mycelial.services.recovery_journal import (
     CollectionPlanIntent,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
+    DerivedCollectionPlanIntent,
     OriginalCollectionPlan,
     OriginalRetentionFloorCapsule,
 )
@@ -109,12 +110,16 @@ class RetentionReplay:
 
         self._bounds: dict[str, datetime] = {}
         self._removals: dict[str, dict[str, Any]] = {}
+        self._new_origins: dict[str, dict[str, Any]] = {}
+        self._new_ledgers: dict[str, dict[str, Any]] = {}
         self.deferred_count = 0
         records = snapshot.journal.records
         committed = {
             signed.record.transactionId for signed in records if signed.record.phase == "commit"
         }
         plans: dict[str, OriginalCollectionPlan] = {}
+        creations: dict[str, CollectionPlanIntent | DerivedCollectionPlanIntent] = {}
+        derived_contents: set[str] = set()
         obligations: dict[str, list[DeletionObligationCapsule]] = {}
         bindings: dict[str, DeletionObligationCapsule] = {}
         floors = [
@@ -129,21 +134,31 @@ class RetentionReplay:
             record, data = signed.record, signed.record.data
             if (
                 record.phase == "intent"
-                and isinstance(data, CollectionPlanIntent)
+                and isinstance(data, (CollectionPlanIntent, DerivedCollectionPlanIntent))
                 and record.transactionId in committed
             ):
-                plans[data.collectionPlan.contentId] = data.collectionPlan
+                content = data.collectionPlan.contentId
+                if content in plans:
+                    raise _conflict()
+                plans[content] = data.collectionPlan
+                if isinstance(data, DerivedCollectionPlanIntent):
+                    derived_contents.add(content)
+                # A delayed terminal alone cannot establish that creation SQL
+                # followed the baseline. Never resurrect omitted older rows.
+                if record.sequence > snapshot.baseline.baseline.manifest.headSequence:
+                    creations[content] = data
             elif record.phase == "commit":
                 if isinstance(data, DeletionObligationCapsule):
                     obligations.setdefault(data.contentId, []).append(data)
                     bindings[data.transition_binding()] = data
                 elif isinstance(data, DeletionRemovalCapsule):
                     removals.append(data)
-        if not obligations and not floors and not removals:
+        if not obligations and not floors and not removals and not creations:
             return
 
         ledgers: dict[str, dict[str, Any]] = {}
         origins: dict[str, dict[str, Any]] = {}
+        owner: str | None = None
         # The independently bounded file is fully consumed outside SQL. A
         # second validated pass during publication detects any file replacement.
         for family, row in snapshot.baseline.baseline.iter_records():
@@ -152,6 +167,33 @@ class RetentionReplay:
                 ledgers[row["content_id"]] = row
             elif family == "origin_contents":
                 origins[row["artifact_id"]] = row
+            elif family == "instance":
+                owner = row["owner_id"]
+
+        for content, intent in creations.items():
+            guard()
+            if content in origins or content in ledgers or intent.inputs.originalOwnerId != owner:
+                raise _conflict()
+            creation_plan = intent.collectionPlan
+            # These are the frozen first-creation SQL facts, not current
+            # consent. Uncaptured later changes still prohibit fresh use.
+            origin = {
+                "artifact_id": content,
+                "content_sha256": creation_plan.contentSha256,
+                "metadata_sha256": creation_plan.metadataSha256,
+                "revision": 1,
+                "control_retention_allowed": intent.inputs.allowMinimalControl,
+            }
+            ledger = {
+                "content_id": content,
+                "content_class": creation_plan.contentClass,
+                "collected_at": creation_plan.collectedAt,
+                "delete_by": creation_plan.effectiveDeleteBy,
+                "source_ids": list(creation_plan.sourceIds),
+                "metadata_sha256": creation_plan.metadataSha256,
+            }
+            origins[content] = self._new_origins[content] = origin
+            ledgers[content] = self._new_ledgers[content] = ledger
 
         floor_index = _floor_index(floors)
         deferred_classes: set[str] = set()
@@ -179,6 +221,13 @@ class RetentionReplay:
                 else:
                     seconds = series.minimum_seconds(plan.retentionPolicyRevision)
                     if seconds is not None:
+                        if content in derived_contents:
+                            # This floor's frozen family is original_collection.
+                            # A descendant still inherits ancestor reductions,
+                            # but its own eligible floor needs a typed contract.
+                            deferred_classes.add(row["content_class"])
+                            self._bounds[content] = own
+                            continue
                         period = timedelta(seconds=seconds)
                         # Add only when it shortens a representable bound; an
                         # extreme input clock cannot overflow before min().
@@ -259,6 +308,9 @@ class RetentionReplay:
         return row
 
     def additions(self) -> Iterator[tuple[str, dict[str, Any]]]:
-        """Yield only observed source proofs; absence and obligations create no completion."""
+        """Yield confirmed new controls and observed proofs, never payloads or capacity."""
+        for content in sorted(self._new_origins):
+            yield "origin_contents", self._new_origins[content]
+            yield "retained_contents", self.project("retained_contents", self._new_ledgers[content])
         for content in sorted(self._removals):
             yield "retention_removals", self._removals[content]

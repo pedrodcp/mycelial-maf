@@ -243,3 +243,21 @@ never creates proof or refunds restored storage. Missing post-baseline collectio
 ledgers and unknown original revisions remain deferred; conflicts/missing required
 ancestry reject projection. Other typed replay, all owning capture/epoch coverage
 and live safe activation remain pending. No capture scope is declared covered.
+
+## Post-baseline inline control reconstruction
+
+The passive projector now reconstructs confirmed inline original/derived first
+creations whose independently retained intent follows the registered baseline
+cut. It checks the baseline owner, rejects duplicate/colliding first plans and
+adds historical origin/retention controls through the existing bounded emitter.
+First effective deadlines and immutable digests/clocks/flat ancestry survive;
+existing restrictive history still applies. An old intent with a later terminal
+cannot recreate a missing pre-baseline row. Unterminated plans create no rows.
+The real source-volume-loss tracer passes85.293s with two new confirmed items
+and one post-SQL/pre-terminal uncertain item. Earlier fixture-filter and genuine
+missing-replay failures remain preserved in qualification.json's
+postBaselineInlineReplay. A subsequent local-variable-only rename fixes strict
+mypy without changing runtime behavior. File controls, eligible derived-own
+original-family floors, later consent and complete accounting remain missing.
+All scope coverage and fresh authority remain denied. Final integrated runtime
+validation and whole-ticket review remain pending.

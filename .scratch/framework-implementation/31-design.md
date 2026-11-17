@@ -336,8 +336,13 @@ successful changed-root replacement and rejection of the old valid cursor.
 Retained-content replay now joins full-prefix committed original plans and
 obligation/removal bindings to post-baseline floors. It preserves collection
 clocks/digests, only shortens local deadlines and propagates the frozen flat
-ancestry. Unknown revision coverage and missing new collection ledgers stay
-deferred. Observed source-local removal requires exact parent binding/deadline;
+ancestry. Unknown revision coverage and unsupported new collection ledgers stay
+deferred. Confirmed inline original/derived first intents after the baseline cut
+now reconstruct only historical control/retention facts, with baseline-owner and
+collision checks. A later terminal on an older intent cannot resurrect omitted
+rows. Unterminated plans remain unresolved, payloads stay absent and accounting
+stays conservative. Initial consent is historical, not current permission.
+Observed source-local removal requires exact parent binding/deadline;
 it neither follows from absent payloads nor releases restored quota. Preparation
 is bounded before SQL; class/revision floor indexing avoids repeated floor scans.
 

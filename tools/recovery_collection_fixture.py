@@ -84,6 +84,9 @@ try:
             allow_minimal_control=value['allowControl'],**ancestry)
         readable=origins.read(identity,UUID(value['contentId'])).data==value['privateValue'].encode()
         result={'retention':stored.retention,'originRef':stored.origin_ref,'readable':readable}
+        if value.get('describeControl'):
+            result['control']={'revision':stored.revision,
+                'allowed':stored.control_retention_allowed}
     else:
         raise ValueError('collection_fixture_operation_invalid')
     print(json.dumps(result))
