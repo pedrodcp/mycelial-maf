@@ -552,9 +552,15 @@ projection root and provenance publish in one target transaction. A failure
 preserves the previous projection. The root uses a projection-specific hash
 domain and is not the custodian's missing latest-state root.
 
-The current projector replays coordinator fencing. An exact generation/holder
-already present at the baseline means its source SQL preceded capture and only
-its independent terminal followed; that delta is not applied twice. A conflicting
+The current projector replays coordinator fencing and irreversible identity
+denials. An exact coordinator generation/holder already present at the baseline
+means its source SQL preceded capture and only its independent terminal followed;
+that delta is not applied twice. Identity revocations form an additive union of
+exact `(issuer, kind, reference)` keys. An existing baseline row keeps its original
+known `recorded_at`, including when the matching terminal follows the baseline.
+A denial known only from the current capsule uses `recorded_at: null`: that
+capsule carries no original SQL timestamp, and a local observation clock must
+not be substituted. Exact retries cannot erase, duplicate or refresh a denial. A conflicting
 generation rejects projection. Saved coordinator leases and worker sessions are
 revoked locally using the same sanitizer as effective archive inspection; job
 state, reservations and uncertain outcomes are not released. Other terminal
@@ -572,3 +578,14 @@ the projection to locally accepted evidence; it does not establish complete
 source capture or current live authority. Remaining terminal projection, qualified
 capture epochs/coverage and live reconciliation are required before safe work
 can leave quarantine.
+
+
+Materialized projection output is independently limited to100,000 records,
+128MiB of canonical frames and1MiB per frame. Adding journal-derived identities
+cannot exceed these limits by relying only on the separate baseline/input caps;
+an excess aborts the replacement and leaves prior rows/root intact. A real later
+denial can change the projection root. If publication fails at SQL COMMIT, status
+retains the old projection and reports `matchesAcceptedJournalHead: false` once
+newer evidence is accepted. Successful retry publishes the new root; an old valid
+cursor is then rejected. This local head match still grants no source coverage
+or execution authority.

@@ -5038,5 +5038,141 @@
     ],
     "qualificationLimit": "Local component evidence only; no whole-ticket completion, reference-host sandbox/workload or release qualification",
     "nativeLoopbackPermission": "Full native suite ran with existing loopback socket fixture permission; no retry or code change required"
+  },
+  "identityDenialProjection": {
+    "updated": "2026-11-17",
+    "status": "Identity-denial union materialized with truthful clocks and different-root failure/recovery qualification; ticket31 remains incomplete",
+    "sourceBase": "7e1a5aeb5c2524181aa1d8282bd6a7cf70ea5c95",
+    "image": "sha256:b53671a828879ae9080999fcbbc57ab30790317089fff2782f2d33649dc902b2",
+    "redImage": "sha256:d14088a560acf54a477bbf28621d8e58a6b35301c9c39d2d9b526d4ddfa6ce1d",
+    "imageManifest": "31-projection-revocation-service-image-manifest.json",
+    "acceptanceIds": [
+      "A55",
+      "A77",
+      "A82"
+    ],
+    "commands": {
+      "crossCutLinux": "MYCELIAL_AGE_BINARY=/tmp/mycelial-age-1.3.2 MYCELIAL_SERVICE_IMAGE=mycelial-backup-compat:local MYCELIAL_RECOVERY_BASELINE_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_baseline_postgres.py -x -vv --tb=short --no-showlocals --junitxml=/tmp/31-projection-revocation-crosscut.xml",
+      "earlierLinux": "Same command with red.xml,green.xml or final.xml JUnit path; separate stages preserved, not substituted for strongest cross-cut proof",
+      "installLinux": "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv sync --frozen --all-groups --no-editable --no-build-isolation --offline --reinstall-package mycelial-maf",
+      "buildLinux": ".venv/bin/python -c 'from tools.service_image import prepare_image; prepare_image(image=\"mycelial-backup-compat:local\")'"
+    },
+    "configuration": {
+      "platform": "Existing local4vCPU/6GiB Linux compatibility VM, actual TLS PostgreSQL source/target and independent custody",
+      "seams": [
+        "Public protected operator revoke_identity SDK with separately registered revocation-only UID10005/key",
+        "Existing captured coordinator SDK/fault harness",
+        "Public baseline/full-journal/projection SDK with target-only actor UID10004",
+        "Actual deferred target PostgreSQL COMMIT fault"
+      ],
+      "sourceIdentities": "Existing source-provisioned human client and registered issuer; no invented authority, receipt or execution outcome",
+      "scopeChanges": "Temporary all-scope reader disclosure permits older projection; revocation operator stays revocation-only. Later producer-role isolation grants all scopes only to original coordinator producer.",
+      "outputLimits": {
+        "rows": 100000,
+        "canonicalBytes": 134217728,
+        "frameBytes": 1048576,
+        "materializationGuardSeconds": 300
+      },
+      "readiness": false,
+      "coverageScopes": [],
+      "projectionComplete": false,
+      "custodianLatestStateRoot": null
+    },
+    "results": {
+      "crosscut": {
+        "junit": "31-projection-revocation-crosscut.xml",
+        "rawGzip": "31-projection-revocation-crosscut.xml.raw.gz",
+        "rawSha256": "9f6f30203e2273ede819f60c3e8a35ef2602bb166a54ab91ee7b6707d732d9cd",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 69.983,
+        "passed": 1,
+        "log": "31-projection-revocation-crosscut.log",
+        "rawLogSha256": "c21f49a9f2db5093e7593d0561c56f3dc1921827a16bedbdcc773266a569b174"
+      },
+      "final": {
+        "junit": "31-projection-revocation-final.xml",
+        "rawGzip": "31-projection-revocation-final.xml.raw.gz",
+        "rawSha256": "ae4cda174ec80788221bdab447a23fee59569c15e88781bc6bffad0cec90c1df",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 67.209,
+        "passed": 1,
+        "log": "31-projection-revocation-final.log",
+        "rawLogSha256": "af0f6a10df2e9047e95f99d79c77cd1fcb0ca05abdef05d430931e3987035c74"
+      },
+      "green": {
+        "junit": "31-projection-revocation-green.xml",
+        "rawGzip": "31-projection-revocation-green.xml.raw.gz",
+        "rawSha256": "6eabc54126b9f44ed09fe0b6d0d5ab4d6723a3e2e48fe33f20afb8da639af516",
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 67.015,
+        "passed": 1,
+        "log": "31-projection-revocation-green.log",
+        "rawLogSha256": "efc9dfa2d4d6eafab4542890f2159e9e6ad6a2f9a593ea42e1f4eb9d71d5beab"
+      },
+      "red": {
+        "junit": "31-projection-revocation-red.xml",
+        "rawGzip": "31-projection-revocation-red.xml.raw.gz",
+        "rawSha256": "e06ba3c566ac7ef9b45f5ea47e2909a7146fc74ee2ffd5a1afaea55ba7a7f103",
+        "tests": 1,
+        "failures": 1,
+        "errors": 0,
+        "skipped": 0,
+        "suiteSeconds": 48.861,
+        "passed": 0,
+        "log": "31-projection-revocation-red.log",
+        "rawLogSha256": "109d9e28c8cefb08c3c5b6887b6b6867971b6535af9801780365a64bb2eeccd4"
+      }
+    },
+    "interpretation": {
+      "red": "Actual later revocation remains deferred1 instead of projected0 after real archive/baseline/source loss",
+      "green": "First identity union, preserved baseline clock, capsule-only unknown clock, exact retry and prior same-root commit fault pass",
+      "final": "Older root published before actual later source revocation. Post-loss deferred COMMIT failure retains old status/coordinator/denials and marks mismatch with newer accepted head; normal retry different root and old valid cursor rejection pass.",
+      "crosscut": "Revocation-specific real SQL commit before baseline, source exit before actual terminal, exact same-target SDK retry afterward. Baseline SQL clock retained with no duplicate;3pending at cut ->1stillunknown. Different-root rollback/recovery, immutable archive, source-volume loss and offline reader checks retained."
+    },
+    "clockPolicy": "Existing exact baseline row keeps known recorded_at. Current IdentityRevokedCapsule contains no source SQL time; new row recorded_at=None explicitly unknown, not local observation or invented history.",
+    "review": {
+      "standards": "0 hard breaches/material findings; final clock-boundary fixture reviewed",
+      "spec": "0 actionable findings; initial revocation-specific cross-cut qualification gap closed in updated source and passing real run"
+    },
+    "staticChecks": {
+      ".venv/bin/ruff check src tests tools": "passed",
+      ".venv/bin/ruff format --check src tests tools": "passed416 files",
+      ".venv/bin/mypy": "passed416 files",
+      ".venv/bin/python tools/check_imports.py": "passed",
+      "UV_CACHE_DIR=.runtime/uv-cache .venv/bin/uv lock --check --offline": "passed111 packages",
+      ".venv/bin/python docs/contracts/v1/verify_spec.py": "passed2227 files; contract/document checks only;31-projection-revocation-contracts.log"
+    },
+    "nativeSuite": {
+      "status": "Not rerun for this focused replay addition; deferred to final integrated ticket qualification",
+      "precedingCheckpoint": "7e1a5ae",
+      "historicalJunit": "31-quarantine-projection-native.xml",
+      "historicalPassed": 239,
+      "historicalExplicitSkipped": 604,
+      "note": "Historical counts are not a claimed current rerun; modified behavior validated by actual installed Linux SDK tracer"
+    },
+    "archivesSha256": {
+      "31-projection-revocation-candidate.tar.gz": "a00879a89c0b4bebf469c7d099de763d3fec09d064f7da852fc7a0fc9939bade",
+      "31-projection-revocation-crosscut-oracle.tar.gz": "75f6069db4e1505a8a7b9524ff1f02546ba31b0c93ad5c67a7910a6fe17b659b",
+      "31-projection-revocation-final-oracle.tar.gz": "f74815b74a4545a5a990c9e1d6ab94b65619fc5bb4f6957efc2a583eac0c9bbe",
+      "31-projection-revocation-red.tar.gz": "b6f0a443f50dbeb2550befc2d4cae728896829f4a83b951ad66ca52bec5f3459"
+    },
+    "artifactEncoding": "Readable log/XML trailing whitespace normalized; exact bytes in deterministic raw gzip. Raw digests/testcase identity comparison/private-key+JWT scan checked. No actual archive, baseline data or credential committed.",
+    "remaining": [
+      "Other typed replay and conflict/dependency handling",
+      "Qualified epoch activation and complete owning capture",
+      "Concurrent projection publication and output-limit boundary validation; no reference-host capacity prerequisite added",
+      "Current live identity/membership/accounting/supervisor/child/effects reconciliation and proven-safe restored work",
+      "Final integrated native/Linux qualification, two-axis review and PR to develop"
+    ],
+    "qualificationLimit": "Component evidence only; no whole-ticket completion, reference-host sandbox/workload or release claim"
   }
 }

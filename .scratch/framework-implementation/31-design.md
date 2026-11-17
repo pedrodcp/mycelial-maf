@@ -325,6 +325,14 @@ or releasing holds. Unsupported suffix terminals are retained and explicitly
 counted as deferred, so projectionComplete remains false and no coverage scope
 is granted. Reader-only bounded pages bind their cursor to one projection root.
 
+Identity-denial replay now forms an additive exact identity-key union. Known
+baseline SQL timestamps survive a matching terminal after the cut; capsule-only
+denials expose an unknown timestamp rather than inventing history. Projection
+row/frame/aggregate bounds apply to the materialized union independently of
+input budgets. Actual later source revocation and a deferred PostgreSQL commit
+fault qualify preservation of an older root, explicit stale-head status,
+successful changed-root replacement and rejection of the old valid cursor.
+
 The remaining implementation chain is complete typed state projection,
 qualified capture/epoch closure and owning coverage, live dependency
 reconciliation and a proven-safe operation leaving quarantine, followed by

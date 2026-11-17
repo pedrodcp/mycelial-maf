@@ -223,3 +223,13 @@ counted as deferred. Projection rows/root/provenance are one SQL publication;
 root-bound reader pages use one statement snapshot. This is partial state
 projection, not complete source coverage or permission to resume work. Complete
 typed replay, qualified activation and live reconciliation remain pending.
+
+
+Identity-denial projection now merges signed `(issuer,kind,reference)` keys
+without duplicates or removal. An exact baseline row retains its known SQL
+clock when its terminal follows capture; a newly reconstructed denial has an
+explicitly unknown clock. The installed tracer also qualifies different-root
+replacement failure/retry after an actual later source revocation. Output has
+independent100,000-row/128MiB/1MiB-frame limits. Other typed replay, concurrent
+publication, complete capture/activation and live reconciliation remain pending;
+no owning scope becomes covered from this addition.

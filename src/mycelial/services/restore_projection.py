@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import Connection, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from mycelial.services.recovery_journal import FenceCapsule
+from mycelial.services.recovery_journal import FenceCapsule, IdentityRevokedCapsule
 from mycelial.services.restore_denials import (
     _persist,
     apply_restore_denials,
@@ -38,6 +38,8 @@ from mycelial.services.settings import ServiceFault
 
 _DIGEST = r"^[0-9a-f]{64}$"
 _ROOT_DOMAIN = b"mycelial.restore.projection.v1\x00"
+MAX_PROJECTION_ROWS = 100000
+MAX_PROJECTION_BYTES = 128 * 1024 * 1024
 
 
 class _Projection(BaseModel):
@@ -131,36 +133,42 @@ def _store_projection(
         text("DELETE FROM quarantine.projection_records WHERE restore_id=:restore"),
         {"restore": identifier},
     )
-    fences = [
-        signed.record.data
-        for signed in snapshot.suffix
-        if signed.record.phase == "commit" and isinstance(signed.record.data, FenceCapsule)
-    ]
-    deferred = sum(
-        signed.record.phase == "commit" and not isinstance(signed.record.data, FenceCapsule)
-        for signed in snapshot.suffix
-    )
+    fences: list[FenceCapsule] = []
+    revocations: dict[tuple[str, str, str], dict[str, Any]] = {}
+    deferred = 0
+    for signed in snapshot.suffix:
+        if signed.record.phase != "commit":
+            continue
+        capsule = signed.record.data
+        if isinstance(capsule, FenceCapsule):
+            fences.append(capsule)
+        elif isinstance(capsule, IdentityRevokedCapsule):
+            revocations[capsule.issuer, capsule.referenceKind, capsule.reference] = {
+                "issuer": capsule.issuer,
+                "kind": capsule.referenceKind,
+                "reference": capsule.reference,
+                # The capsule binds the irreversible denial but carries no
+                # source SQL clock. A local observation time is not its history.
+                "recorded_at": None,
+            }
+        else:
+            deferred += 1
     root = hashlib.sha256(_ROOT_DOMAIN)
-    count, coordinators = 0, 0
-    for family, source in baseline.iter_records():
-        if time.monotonic() - started >= 300:
+    count, output_bytes, coordinators = 0, 0, 0
+
+    def emit(family: str, record: dict[str, Any]) -> None:
+        """Bound every sanitized row and the full materialized replacement before SQL."""
+        nonlocal count, output_bytes
+        if time.monotonic() - started >= 300 or count >= MAX_PROJECTION_ROWS:
             raise ServiceFault("restore_projection_limit")
-        record = copy.deepcopy(source)
-        if family == "coordinator":
-            coordinators += 1
-            for fence in fences:
-                generation = record.get("generation")
-                if generation == fence.afterGeneration and record.get("holder") == fence.holderId:
-                    # Its SQL committed before the baseline and only its durable
-                    # terminal followed the cut. Applying the delta twice is wrong.
-                    continue
-                if type(generation) is not int or generation != fence.beforeGeneration:
-                    raise ServiceFault("restore_projection_conflict", 409)
-                record.update(generation=fence.afterGeneration, holder=fence.holderId)
         revoke_restored_credentials(family, record, revoked)
         record = validate_control_record(family, record)
+        frame = rfc8785.dumps({"family": family, "record": record}) + b"\n"
+        output_bytes += len(frame)
+        if len(frame) > 1048576 or output_bytes > MAX_PROJECTION_BYTES:
+            raise ServiceFault("restore_projection_limit")
         count += 1
-        root.update(rfc8785.dumps({"family": family, "record": record}) + b"\n")
+        root.update(frame)
         connection.execute(
             text("""
             INSERT INTO quarantine.projection_records VALUES
@@ -173,6 +181,27 @@ def _store_projection(
                 "record": rfc8785.dumps(record).decode(),
             },
         )
+
+    for family, source in baseline.iter_records():
+        record = copy.deepcopy(source)
+        if family == "coordinator":
+            coordinators += 1
+            for fence in fences:
+                generation = record.get("generation")
+                if generation == fence.afterGeneration and record.get("holder") == fence.holderId:
+                    # Its SQL committed before the baseline and only its durable
+                    # terminal followed the cut. Applying the delta twice is wrong.
+                    continue
+                if type(generation) is not int or generation != fence.beforeGeneration:
+                    raise ServiceFault("restore_projection_conflict", 409)
+                record.update(generation=fence.afterGeneration, holder=fence.holderId)
+        elif family == "identity_revocations":
+            # Preserve the original known clock rather than replacing a denial
+            # already present at the baseline with a later or invented clock.
+            revocations.pop((record["issuer"], record["kind"], record["reference"]), None)
+        emit(family, record)
+    for identity in sorted(revocations):
+        emit("identity_revocations", revocations[identity])
     if fences and coordinators != 1:
         raise ServiceFault("restore_projection_conflict", 409)
     checkpoint = snapshot.journal.checkpoint

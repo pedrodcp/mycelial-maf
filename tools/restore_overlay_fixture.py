@@ -55,7 +55,7 @@ try:
             cursor=first['nextCursor'])
         try:
             inspect_restore_projection(settings,'principals',limit=1,
-                cursor='0'*64+'.'+first['nextCursor'].split('.')[1])
+                cursor=sys.argv[3] or '0'*64+'.'+first['nextCursor'].split('.')[1])
         except ServiceFault as error:
             wrong_cursor=error.code
         else:
@@ -64,6 +64,8 @@ try:
             'projectionStatus':restore_projection_status(settings),
             'projectedCoordinator':inspect_restore_projection(settings,'coordinator'),
             'projectedCapacity':inspect_restore_projection(settings,'work_capacity'),
+            'projectedRevocations':inspect_restore_projection(settings,'identity_revocations'),
+            'rawRevocations':inspect_restore(settings,'identity_revocations'),
             'principalsPages':[first,following],'wrongCursor':wrong_cursor,
             'rawCoordinator':inspect_restore(settings,'coordinator')}))
         raise SystemExit(0)
@@ -107,15 +109,15 @@ class RestoreOverlayClient:
         """Read persisted effective denials without custody or writer credentials."""
         return self._call("inspect")
 
-    def snapshot(self) -> dict[str, Any]:
+    def snapshot(self, *, stale_cursor: str | None = None) -> dict[str, Any]:
         """Project independently fetched baseline and journal inputs into quarantine."""
-        return self._call("snapshot")
+        return self._call("snapshot", stale_cursor=stale_cursor)
 
     def inspect_snapshot(self) -> dict[str, Any]:
         """Inspect a persisted projection using only the target's reader identity."""
         return self._call("snapshot-inspect")
 
-    def _call(self, operation: str) -> dict[str, Any]:
+    def _call(self, operation: str, *, stale_cursor: str | None = None) -> dict[str, Any]:
         """Run one bounded public SDK operation in the isolated reader process."""
         result = self.journal._run(
             "run",
@@ -154,6 +156,7 @@ class RestoreOverlayClient:
             _CALL,
             str(self.root / "overlay-settings.json"),
             operation,
+            stale_cursor or "",
             check=False,
         )
         if result.returncode not in {0, 7} or len(result.stdout.encode()) > 1048576:

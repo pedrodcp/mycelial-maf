@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import secrets
+from contextlib import ExitStack
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -15,9 +16,11 @@ from sqlalchemy.exc import DBAPIError
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.database import create_pool
 from mycelial.services.recovery_journal import AuthorityRef, JournalCheckpoint
+from tools.human_fixture import HUMAN_CLIENT
 from tools.identity_fixture import write_private
 from tools.recovery_capture_fixture import acquire_as_producer, source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.recovery_revocation_fixture import revocation_producers
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.restore_overlay_fixture import overlay_client
 from tools.restore_snapshot_fixture import (
@@ -42,15 +45,19 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
     journal = RecoveryJournalFixture.start()
     source = target = None
     runtime_pool = None
+    clients = ExitStack()
     try:
         journal.start_custodian()
         source = RestoreDrillDatabase.start()
         assert isinstance(source, RestoreDrillDatabase)
-        settings, _ = source.provision(
+        settings, migrator = source.provision(
             "baseline_source",
             owner=uuid4().int,
             agent=UUID(journal.authority_id).int,
             network=uuid4().int,
+        )
+        revocations = clients.enter_context(
+            revocation_producers(journal, migrator, settings.database)
         )
         exporter_password = source.directory / "baseline-exporter.password"
         write_private(exporter_password, secrets.token_urlsafe(32))
@@ -66,6 +73,10 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert isinstance(target, RestoreDrillDatabase)
         target_root = tmp_path / "target"
         restore = restore_snapshot_target(target, archive, target_root)
+        straddled_revocation = revocations.revoke(
+            source.issuer, "client", HUMAN_CLIENT, "compromised", interrupt_before_terminal=True
+        )
+        assert straddled_revocation.get("interruptedBeforeTerminal") is True
         with source_profile(journal, settings) as volume:
             interrupted = acquire_as_producer(journal, volume, interrupt_after_intent=True)
             assert interrupted["interruptedAfterIntent"] is True
@@ -74,7 +85,7 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         checkpoint = JournalCheckpoint.model_validate(
             journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         )
-        assert checkpoint.unresolvedCount == 2
+        assert checkpoint.unresolvedCount == 3
         journal.stop_custodian()
         runtime_pool = create_pool(settings.database, 1, control=False)
         with runtime_pool.connect() as original_writer:
@@ -113,6 +124,9 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         assert baseline.manifest.fence.otherConnections == 0
         assert baseline.manifest.fence.preparedTransactions == 0
         records = list(baseline.iter_records())
+        original_revocations = [row for family, row in records if family == "identity_revocations"]
+        assert len(original_revocations) == 1
+        assert original_revocations[0]["recorded_at"] is not None
         instances = [row for family, row in records if family == "instance"]
         assert len(instances) == 1
         assert instances[0]["instance_id"] == settings.instance_id
@@ -145,6 +159,41 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         with source_profile(journal, settings) as volume:
             later = acquire_as_producer(journal, volume)
             assert "error" not in later, later
+        assert revocations.revoke(source.issuer, "client", HUMAN_CLIENT, "compromised") == {
+            "revoked": True
+        }
+        # Publish the older root before the second real denial exists. Grant
+        # only temporary reader disclosure; this enables no source/restored work.
+        registry = journal.read_registry()
+        registry["registryRevision"] += 1
+        for registration in registry["authorities"][0]["sources"]:
+            if registration["role"] == "reader":
+                registration["scopes"] = [
+                    "accounting",
+                    "action",
+                    "child",
+                    "deletion",
+                    "delivery",
+                    "fencing",
+                    "revocation",
+                    "session",
+                ]
+        journal.replace_registry(registry)
+        with overlay_client(journal, restore, target_root) as client:
+            before_revocation = client.snapshot()
+        assert "error" not in before_revocation, before_revocation
+        assert before_revocation["projectedRevocations"]["items"] == original_revocations
+        registry["registryRevision"] += 1
+        for registration in registry["authorities"][0]["sources"]:
+            if registration["role"] == "reader":
+                registration["scopes"] = ["fencing", "revocation"]
+        journal.replace_registry(registry)
+        assert revocations.revoke(source.issuer, "issuer", source.issuer, "compromised") == {
+            "revoked": True
+        }
+        assert revocations.revoke(source.issuer, "issuer", source.issuer, "compromised") == {
+            "revoked": True
+        }
         latest = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert latest["headSequence"] > enrolled["headSequence"]
         assert latest["unresolvedCount"] == 1
@@ -171,7 +220,7 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
-            if registration["role"] == "producer":
+            if registration["serviceId"] == journal.producer_service_id:
                 registration["scopes"] = all_scopes
         journal.replace_registry(registry)
         # All scopes alone do not grant a producer the independent reader role.
@@ -195,9 +244,11 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         pending = joined["pendingNow"]
         assert isinstance(pending, list) and len(pending) == 1
         at_baseline = joined["pendingAtBaseline"]
-        assert isinstance(at_baseline, list) and len(at_baseline) == 2
+        assert isinstance(at_baseline, list) and len(at_baseline) == 3
         assert straddled["transactionId"] in at_baseline
         assert straddled["transactionId"] not in pending
+        assert straddled_revocation["transactionId"] in at_baseline
+        assert straddled_revocation["transactionId"] not in pending
         assert pending[0] in at_baseline
         suffix = joined["suffix"]
         assert isinstance(suffix, list)
@@ -225,15 +276,51 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
         repaired = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
         assert repaired["baselineHash"] == captured.file_sha256
         with overlay_client(journal, restore, target_root) as client:
-            projected = client.snapshot()
+            with fail_projection_commit(restore):
+                assert client.snapshot() == {
+                    "error": "restore_projection_unavailable",
+                    "status": 503,
+                }
+                with overlay_client(
+                    journal, restore, target_root, reader_only=True
+                ) as reader_client:
+                    after_failure = reader_client.inspect_snapshot()
+                assert after_failure["projectionStatus"] == {
+                    **before_revocation["projectionStatus"],
+                    "matchesAcceptedJournalHead": False,
+                }
+                assert (
+                    after_failure["projectedRevocations"]
+                    == before_revocation["projectedRevocations"]
+                )
+                assert (
+                    after_failure["projectedCoordinator"]
+                    == before_revocation["projectedCoordinator"]
+                )
+            projected = client.snapshot(
+                stale_cursor=before_revocation["principalsPages"][0]["nextCursor"]
+            )
             assert "error" not in projected, projected
             report = projected["application"]
+            assert report["projectionRoot"] != before_revocation["application"]["projectionRoot"]
+            assert report["matchesAcceptedJournalHead"] is True
             assert report["baselineHash"] == captured.file_sha256
             assert report["acceptedHeadHash"] == latest["headHash"]
             assert report["unresolvedCount"] == 1
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
             assert report["missingEvidenceScopes"]
             assert report["deferredTransitions"] == 0
+            assert report["projectedRecords"] == captured.manifest.rows + 1
+            assert projected["rawRevocations"]["items"] == []
+            current_revocations = projected["projectedRevocations"]["items"]
+            assert len(current_revocations) == 2
+            assert original_revocations[0] in current_revocations
+            assert {
+                "issuer": source.issuer,
+                "kind": "issuer",
+                "reference": source.issuer,
+                "recorded_at": None,
+            } in current_revocations
             assert projected["rawCoordinator"]["items"][0]["generation"] == 0
             current = projected["projectedCoordinator"]["items"][0]
             expected = later["generation"] if later["acquired"] else straddled["generation"]
@@ -252,28 +339,15 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             assert projected["wrongCursor"] == "restore_projection_changed"
             repeated = client.snapshot()
             assert repeated.get("application", {}).get("projectionRoot") == report["projectionRoot"]
-            with fail_projection_commit(restore):
-                assert client.snapshot() == {
-                    "error": "restore_projection_unavailable",
-                    "status": 503,
-                }
-                with overlay_client(
-                    journal, restore, target_root, reader_only=True
-                ) as reader_client:
-                    after_failure = reader_client.inspect_snapshot()
-                assert after_failure["projectionStatus"] == repeated["projectionStatus"]
-                assert after_failure["projectedCoordinator"] == repeated["projectedCoordinator"]
-            recovered = client.snapshot()
-            assert (
-                recovered.get("application", {}).get("projectionRoot") == report["projectionRoot"]
-            )
+            assert repeated["projectedRevocations"] == projected["projectedRevocations"]
             journal.stop_custodian()
             assert "error" in client.snapshot()
             with overlay_client(journal, restore, target_root, reader_only=True) as reader_client:
                 offline = reader_client.inspect_snapshot()
-            assert offline["projectionStatus"] == recovered["projectionStatus"]
-            assert offline["projectedCoordinator"] == recovered["projectedCoordinator"]
-            assert offline["projectedCapacity"] == recovered["projectedCapacity"]
+            assert offline["projectionStatus"] == repeated["projectionStatus"]
+            assert offline["projectedCoordinator"] == repeated["projectedCoordinator"]
+            assert offline["projectedCapacity"] == repeated["projectedCapacity"]
+            assert offline["projectedRevocations"] == repeated["projectedRevocations"]
             assert offline["rawCoordinator"] == projected["rawCoordinator"]
     finally:
         if runtime_pool is not None:
@@ -282,4 +356,5 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             source.close()
         if target is not None:
             target.close()
+        clients.close()
         journal.close()

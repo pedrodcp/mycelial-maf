@@ -54,6 +54,14 @@ if request.get('interruptAfterIntent'):
         print(json.dumps({'interruptedAfterIntent':True}), flush=True)
         os._exit(8)
     JournalClient.reserve_intent = interrupted_reserve
+if request.get('interruptBeforeTerminal'):
+    # The genuine owning SQL commit is already durable. Lose the source before
+    # its real terminal append so recovery must preserve the baseline clock.
+    def interrupted_commit(self,receipt,capsule):
+        print(json.dumps({'interruptedBeforeTerminal':True,
+            'transactionId':receipt.transactionId}),flush=True)
+        os._exit(8)
+    JournalClient.commit_intent = interrupted_commit
 engine = create_pool(settings,1,control=False)
 try:
     revoke_identity(engine,request['issuer'],request['kind'],request['reference'],
@@ -93,6 +101,7 @@ class RevocationProducers:
         *,
         role: Literal["operator", "runtime"] = "operator",
         interrupt_after_intent: bool = False,
+        interrupt_before_terminal: bool = False,
         omit_profile: bool = False,
     ) -> dict[str, Any]:
         """Call the installed operator SDK under the real registered Unix UID."""
@@ -151,6 +160,7 @@ class RevocationProducers:
                     "reference": reference,
                     "reason": reason,
                     "interruptAfterIntent": interrupt_after_intent,
+                    "interruptBeforeTerminal": interrupt_before_terminal,
                     "omitProfile": omit_profile,
                 }
             ),
