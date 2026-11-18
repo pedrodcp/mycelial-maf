@@ -69,7 +69,7 @@ changing the approved scope or silently weakening security.
 | [30: Create authenticated control-only backups](issues/30-authenticated-control-backups.md) | M5 | [29](issues/29-retention-and-cleanup.md) | ready-for-agent |
 | [31: Restore verified control records into conservative quarantine](issues/31-quarantined-control-restore.md) | M5 | [30](issues/30-authenticated-control-backups.md) | ready-for-agent |
 | [32: Upgrade capabilities and recover administration safely](issues/32-controlled-upgrades-and-admin-recovery.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md) | ready-for-agent |
-| [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md) | ready-for-agent |
+| [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md), [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | ready-for-agent |
 | [34: Qualify supported deployment topologies](issues/34-supported-topology-qualification.md) | M6 | [32](issues/32-controlled-upgrades-and-admin-recovery.md), [33](issues/33-reference-application-examples.md) | ready-for-agent |
 | [35: Verify identity, policy, and disclosure security](issues/35-identity-policy-disclosure-security.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
 | [36: Verify concurrency, outages, and recovery](issues/36-concurrency-outage-recovery-qualification.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
@@ -101,6 +101,8 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [51: Run locked expand/backfill/contract schema migrations](issues/51-locked-schema-migrations.md) | M6 | 32 | ready-for-agent |
 | [52: Exercise image rollback, forward repair and drain/migration faults](issues/52-image-rollback-and-forward-repair.md) | M6 | 32, 51 | ready-for-agent |
 | [53: Recover sole-administrator access offline](issues/53-sole-admin-recovery.md) | M6 | 32 | ready-for-agent |
+| [54: Commit received artifacts as task-bound provider inputs](issues/54-received-artifact-ingress.md) | M5 | 26, 29 | ready-for-agent |
+| [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md) | M5 | 54 | ready-for-agent |
 
 The original32–40 dependency edges remain unchanged. They do not inherit complete
 scope coverage or positive restore from31: any downstream acceptance/release
@@ -121,7 +123,7 @@ qualification. No A55/A77/A82 or later gate is marked passed by this split.
 
 ## Execution progress
 
-- 2026-11-18 — [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md): reference-logic and independent-validator slice implemented in `examples/reference_apps/` ([guide](../../docs/toolchain/reference-applications.md)). Provider handler installation and criteria 3–5 wait on a framework worker artifact-input seam that needs a user design decision. No acceptance ID or later gate is claimed whole.
+- 2026-11-18 — [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md): reference-logic and independent-validator slice implemented in `examples/reference_apps/` ([guide](../../docs/toolchain/reference-applications.md)). Provider handler installation and criteria 3–5 wait on the user-approved artifact-input design ([proposal](33-artifact-input-proposal.md)): tickets 54 (received-artifact ingress) and 55 (staged read-only worker input). No acceptance ID or later gate is claimed whole.
 
 - 2026-11-06 — [05 — Enroll agents and discover exact capabilities](issues/05-membership-and-directory.md): implemented and independently reviewed at `c217544`, with zero remaining Standards/Spec findings. [Full real Linux service qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294582) passes 13/13; [real identity qualification](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294585) passes 31 tests; [Linux/macOS quality](https://github.com/pedrodcp/mycelial-maf/actions/runs/42222294584) passes. Local frozen checks pass 116 tests with 44 explicit Linux-only opt-in skips. [PR #6](https://github.com/pedrodcp/mycelial-maf/pull/6) targets `develop` and awaits user review/integration; 06 remains blocked until it lands. Acceptance mapping, exact configuration, evidence and remaining boundaries are in the ticket Answer and [directory guide](../../docs/toolchain/directory.md). M1 and integrated release gates remain pending.
 

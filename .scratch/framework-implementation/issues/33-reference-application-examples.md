@@ -2,9 +2,9 @@
 
 Type: task
 Status: ready-for-agent
-Blocked by: 28, 31
+Blocked by: 28, 31, 54, 55
 Milestone: M6
-Execution: Reference-application slice (criterion 2, criterion 1 in part) implemented; provider handler installation and criteria 3–5 blocked on a worker artifact-input seam (see Answer).
+Execution: Reference-application slice (criterion 2, criterion 1 in part) implemented; provider handler installation and criteria 3–5 blocked on tickets 54 and 55 (worker artifact-input seam, see Answer).
 Updated: 2026-11-18
 
 **What to build:** Developers can run the exact CSV-profiling and byte-checksum reference capabilities through the same general-purpose SDK/CLI collaboration flow.
@@ -66,9 +66,8 @@ Both contracts take an `artifactRef` input, but workers receive only bounded
 JSON task input; the job channel cannot read referenced artifact bytes, and
 `OriginStore.load` refuses file-backed objects. Installing provider handlers
 (rest of criterion 1) and the multi-agent demonstrations (criteria 3–5) need
-an authority-checked worker artifact-input stream in the framework. That design
-was not chosen silently; it should be agreed and ticketed before criteria 1 and
-3–5 continue.
+an authority-checked worker artifact-input stream in the framework. On 2026-11-18 the user chose staged read-only input ([proposal](../33-artifact-input-proposal.md)),
+tracked by [54](54-received-artifact-ingress.md) and [55](55-worker-artifact-input.md).
 
 ### Acceptance mapping (partial slices only)
 
@@ -80,3 +79,4 @@ was not chosen silently; it should be agreed and ticketed before criteria 1 and
 | A01, A03, A08, A09, A10 | none in this slice | criteria 3–5 |
 
 No whole acceptance ID or later gate is declared passed.
+- 2026-11-18: User decided the artifact-input design (Option A, budgets, task-deadline lifetime) and approved tickets 54 and 55. Ticket 33 is now blocked by both.

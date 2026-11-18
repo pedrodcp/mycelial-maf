@@ -134,9 +134,13 @@ because workers run with `-B` and otherwise recompile everything on every job.
   referenced artifact bytes. `OriginStore.load` refuses file-backed objects, and
   `ArtifactStore` reads are owner/disclosure operations, not worker input. This
   slice therefore ships tested provider logic but no installed provider handler
-  scripts or catalog entries. Adding a framework-level, authority-checked
-  artifact-input stream for workers is a framework change that needs a design
-  decision. It is recorded on the ticket rather than chosen here.
+  scripts or catalog entries. The user chose staged read-only worker
+  input ([proposal](../../.scratch/framework-implementation/33-artifact-input-proposal.md)),
+  tracked by tickets
+  [54](../../.scratch/framework-implementation/issues/54-received-artifact-ingress.md)
+  (received-artifact ingress) and
+  [55](../../.scratch/framework-implementation/issues/55-worker-artifact-input.md)
+  (staged read-only input).
 - Pre-acceptance `decisionMetadata` (`mediaType`, `sizeBytes`) is built by
   the requester's flow wiring, so it is part of the demonstrations below.
 - Criteria 3–5 (three agents and two owners with decline/fallback, approval,
