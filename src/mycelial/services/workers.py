@@ -10,9 +10,10 @@ from __future__ import annotations
 import hashlib
 import os
 import secrets
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -76,6 +77,7 @@ from mycelial.services.work import WorkStore, timestamp
 from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
 from mycelial.services.worker_launch_controls import LaunchStorage
 from mycelial.trusted_process import (
+    STAGING_MARGIN_BYTES,
     ArtifactSource,
     ProcessOutcome,
     StagedInput,
@@ -90,10 +92,22 @@ if TYPE_CHECKING:
     from mycelial.services.recovery import CheckpointLaunch
 
 
-# Contract maximum for one staged artifact input, and free space kept beyond
-# all staged bytes on the staging volume.
+# Contract maximum for one job's staged artifact input.
 MAX_ARTIFACT_INPUT_BYTES = 67108864
-STAGING_MARGIN_BYTES = 4194304
+
+
+def _json_path(value: Any, *keys: str) -> Any:
+    """Follow object keys through untrusted JSON; any non-object step yields None."""
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
+def _ref_key(reference: dict[str, Any]) -> bytes:
+    """Canonical identity of one artifact reference for set comparison."""
+    return rfc8785.dumps(reference)
 
 
 @dataclass(frozen=True, repr=False)
@@ -130,6 +144,10 @@ class WorkerStore:
         self.work, self.store, self.catalog = work, work.store, catalog
         self.input_refs = input_refs
         self.received, self.staging_root = received, staging_root
+        # Job roots this process is still inside; the sweep never touches them,
+        # even if the job's session was revoked meanwhile.
+        self.running_roots: set[str] = set()
+        self.running_lock = threading.Lock()
         if received is not None and staging_root is None:
             raise ValueError("artifact_staging_root_required")
         # Per-agent staged-input budget: concurrent transfers x 64 MiB (decision 2).
@@ -273,23 +291,15 @@ class WorkerStore:
         ``maxInputBytes`` maximum, and the accepted request may carry a tighter
         ``maxInputBytes`` constraint. Neither can widen the 64 MiB maximum.
         """
-
-        def child(value: Any, key: str) -> Any:
-            return value.get(key) if isinstance(value, dict) else None
-
         bound = MAX_ARTIFACT_INPUT_BYTES
         if self.received is not None:
             bound = min(bound, self.received.artifacts.limits.object_bytes)
-        contract = task.get("contract")
-        declared = child(
-            child(child(child(contract, "supportedConstraints"), "properties"), "maxInputBytes"),
-            "maximum",
+        declared = _json_path(
+            task.get("contract"), "supportedConstraints", "properties", "maxInputBytes", "maximum"
         )
         if type(declared) is int:
             bound = min(bound, declared)
-        requested = child(
-            child(child(request.get("message"), "payload"), "constraints"), "maxInputBytes"
-        )
+        requested = _json_path(request.get("message"), "payload", "constraints", "maxInputBytes")
         if type(requested) is int:
             bound = min(bound, requested)
         return max(bound, 0)
@@ -301,10 +311,13 @@ class WorkerStore:
         if self.received is None:
             return ()
         bound = self._artifact_bound(task, request)
-        resolved = []
+        resolved: list[ReceivedInput] = []
+        total = 0
         for source in self.received.task_sources(task):
             item = self.received.bound_input(connection, task, source)
-            if item.size > bound:
+            total += item.size
+            # The bound is per job: the total of all staged inputs, not each file.
+            if total > bound:
                 raise ServiceFault("artifact_input_too_large", 413)
             if datetime.now(UTC) >= item.delete_by:
                 raise ServiceFault("content_expired", 410)
@@ -407,11 +420,6 @@ class WorkerStore:
             handler, _ = self._requirements(connection, task, request, pinned=False)
             value = task["input"]
             input_refs, _ = self._registered_inputs(connection, task)
-            if self._received_inputs(connection, task, request) and isinstance(
-                handler.process, InstalledContainer
-            ):
-                # Restricted /input staging needs the launcher upload API (ticket 56).
-                raise ServiceFault("restricted_artifact_input_unavailable", 409)
             if recovery is not None:
                 if recovery.recovery.workers is not self:
                     raise ServiceFault("recovery_boundary_unavailable", 403)
@@ -429,6 +437,7 @@ class WorkerStore:
             input_refs, reference_expiry = self._registered_inputs(connection, task, input_refs)
             received = self._received_inputs(connection, task, request)
             if received and isinstance(handler.process, InstalledContainer):
+                # Restricted /input staging needs the launcher upload API (ticket 56).
                 raise ServiceFault("restricted_artifact_input_unavailable", 409)
             self.work._current(connection, permit)
             previous = None
@@ -651,10 +660,9 @@ class WorkerStore:
         task, request = self._task(connection, row["task_id"])
         handler, limits = self._requirements(connection, task, request, pinned=True)
         received = {
-            rfc8785.dumps(item.reference)
-            for item in self._received_inputs(connection, task, request)
+            _ref_key(item.reference) for item in self._received_inputs(connection, task, request)
         }
-        listed = {rfc8785.dumps(ref) for ref in job["inputRefs"]}
+        listed = {_ref_key(ref) for ref in job["inputRefs"]}
         if not received <= listed:
             raise ServiceFault("job_authority_unavailable", 403)
         # Received inputs are readable by the job but never forwardable as
@@ -662,7 +670,7 @@ class WorkerStore:
         registered_refs, _ = self._registered_inputs(
             connection,
             task,
-            tuple(ref for ref in job["inputRefs"] if rfc8785.dumps(ref) not in received),
+            tuple(ref for ref in job["inputRefs"] if _ref_key(ref) not in received),
         )
         sources = self.output_sources(connection, job)
         if sources is None or (sources[1] is not None and datetime.now(UTC) >= sources[1]):
@@ -780,20 +788,44 @@ class WorkerStore:
             StagedInput(item.reference, item.source, item.size, opener(item)) for item in items
         )
 
-    def _sweep_staging(self) -> None:
-        """Remove job roots left by a lost runtime; keep roots of this runtime's live jobs.
+    @contextmanager
+    def _running_root(self, job_id: str) -> Iterator[None]:
+        """Mark a job root as in use by this process for the whole run."""
+        with self.running_lock:
+            self.running_roots.add(job_id)
+        try:
+            yield
+        finally:
+            with self.running_lock:
+                self.running_roots.discard(job_id)
 
-        Each root is checked against its own job row after listing, so a job
-        prepared concurrently (its row commits before its root exists) is kept.
+    def _sweep_staging(self) -> None:
+        """Remove job roots left by a lost runtime; never one this process is using.
+
+        A root survives if this process is still running its job, or if its job
+        row is an active session of this runtime (a prepared job whose root is
+        about to be created). Each entry is checked after listing. Symlinks are
+        unlinked without following; regular files and non-UUID names are left
+        for the operator. Failures are retried on the next sweep.
         """
         if self.staging_root is None:
             return
-        for entry in os.scandir(self.staging_root):
+        try:
+            with os.scandir(self.staging_root) as listing:
+                entries = list(listing)
+        except OSError:
+            return
+        for entry in entries:
             try:
                 job_id = UUID(entry.name)
             except ValueError:
                 continue
             if str(job_id) != entry.name:
+                continue
+            with self.running_lock:
+                if entry.name in self.running_roots:
+                    continue
+            if not (entry.is_symlink() or entry.is_dir(follow_symlinks=False)):
                 continue
             with self.store.pools.ordinary.begin() as connection:
                 live = connection.execute(
@@ -885,10 +917,12 @@ class WorkerStore:
                 except ServiceFault as error:
                     # No process exists yet: this is a launch that never started.
                     raise WorkerNotStarted(error.code, error.status) from None
-                size = sum(item.size for item in inputs)
-                if size and self.staging is None:
-                    raise WorkerNotStarted("artifact_staging_unavailable", 409)
-                with self.staging.reserve(size) if self.staging else nullcontext():
+                reservation = (
+                    self.staging.reserve(sum(item.size for item in inputs))
+                    if self.staging is not None
+                    else nullcontext()
+                )
+                with reservation, self._running_root(job["jobId"]):
                     outcome = self.runner.run(
                         handler.process,
                         job,

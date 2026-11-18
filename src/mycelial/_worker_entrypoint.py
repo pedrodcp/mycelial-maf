@@ -17,6 +17,14 @@ def main() -> None:
         from mycelial.worker_channel import prepare_decision_channel
 
         prepare_decision_channel()
+    else:
+        from pathlib import Path
+
+        from mycelial import worker_channel
+
+        # The job directory is cwd; staged artifacts are its sibling. Resolve
+        # now, before handler code can change directory.
+        worker_channel.ARTIFACT_ROOT = Path.cwd().parent / "artifacts"
     runpy.run_path(sys.argv[1], run_name="__main__")
 
 

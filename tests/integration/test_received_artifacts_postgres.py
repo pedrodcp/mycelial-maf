@@ -17,7 +17,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -848,28 +848,81 @@ def test_authority_revoked_during_copy_never_starts_the_worker(
     assert not marker.exists() and list(staging.iterdir()) == []
 
 
+def worker_store(e: Environment, root: Path, staging: Path) -> WorkerStore:
+    """A real WorkerStore over the migrated schema; the coordinator fence is a stub."""
+    work = WorkStore(
+        e.store,
+        WorkContracts(e.settings.instance_id, None),
+        DisclosureInbox(e.store, {}, None),
+        cast(Any, None),  # peer clients are unused by these paths
+        None,
+        fence=lambda connection, generation: 1,
+    )
+    return WorkerStore(
+        work,
+        WorkerCatalog(None),
+        received=ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), TaskAuthority()),
+        staging_root=staging,
+    )
+
+
+def test_job_input_bound_applies_to_the_total_of_all_inputs(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root, staging = environment, volume(tmp_path), tmp_path / "staging"
+    staging.mkdir(mode=0o700)
+    first = accepted_task(e, b"a" * 600)
+    second_data = b"b" * 600
+    digest = hashlib.sha256(second_data).hexdigest()
+    second_source = {**first.source, "artifactId": str(uuid4()), "sha256": digest}
+    second_origin = {
+        **first.retention["originRefs"][0],
+        "artifactId": second_source["artifactId"],
+        "sha256": digest,
+    }
+    second = replace(
+        first,
+        source=second_source,
+        data=second_data,
+        retention={**first.retention, "originRefs": [second_origin]},
+    )
+    with e.operator.begin() as connection:
+        connection.execute(
+            text("UPDATE payload.work_tasks SET input=CAST(:input AS jsonb) WHERE task_id=:task"),
+            {
+                "task": first.task,
+                "input": rfc8785.dumps(
+                    {"artifactRef": first.source, "second": {"artifactRef": second_source}}
+                ).decode(),
+            },
+        )
+    workers = worker_store(e, root, staging)
+    try:
+        assert workers.received is not None
+        workers.received.receive(offer(e, first), stream(first))
+        workers.received.receive(offer(e, second), stream(second))
+        task = task_row(e, first.task)
+
+        def request(limit: int) -> dict[str, Any]:
+            return {"message": {"payload": {"constraints": {"maxInputBytes": limit}}}}
+
+        with e.pools.ordinary.begin() as connection:
+            assert len(workers._received_inputs(connection, task, request(1200))) == 2
+            # Each file fits on its own; together they exceed the job bound.
+            with pytest.raises(ServiceFault, match="artifact_input_too_large"):
+                workers._received_inputs(connection, task, request(1000))
+    finally:
+        workers.executor.shutdown(wait=False)
+
+
 def test_reconciliation_removes_staging_left_by_a_lost_runtime(
     environment: Environment, tmp_path: Path
 ) -> None:
     e, root, staging = environment, volume(tmp_path), tmp_path / "staging"
     staging.mkdir(mode=0o700)
-    artifacts = ArtifactStore(e.store, root)
-    work = WorkStore(
-        e.store,
-        WorkContracts(e.settings.instance_id, None),
-        DisclosureInbox(e.store, {}, None),
-        cast(Any, None),  # peer clients are unused by reconciliation
-        None,
-        fence=lambda connection, generation: 1,
-    )
-    workers = WorkerStore(
-        work,
-        WorkerCatalog(None),
-        received=ReceivedArtifacts(artifacts, Claims(), TaskAuthority()),
-        staging_root=staging,
-    )
+    workers = worker_store(e, root, staging)
     try:
-        live, stale = uuid4(), uuid4()
+        live, stale, in_use = uuid4(), uuid4(), uuid4()
         with e.operator.begin() as connection:
             connection.execute(
                 text(
@@ -887,7 +940,7 @@ def test_reconciliation_removes_staging_left_by_a_lost_runtime(
                     "delete": datetime.now(UTC) + timedelta(hours=1),
                 },
             )
-        for job_id in (live, stale):
+        for job_id in (live, stale, in_use):
             (staging / str(job_id) / "artifacts").mkdir(parents=True)
             sealed = staging / str(job_id) / "artifacts" / "input"
             sealed.write_bytes(b"left behind")
@@ -896,12 +949,16 @@ def test_reconciliation_removes_staging_left_by_a_lost_runtime(
         outside = tmp_path / "outside"
         outside.write_bytes(b"not staging")
         (staging / str(uuid4())).symlink_to(outside)
+        stray_file = staging / str(uuid4())
+        stray_file.write_bytes(b"operator file")
         (staging / "operator-notes").mkdir()
 
-        workers.interrupted()
+        # A job this process is still running survives even with no live session row.
+        with workers._running_root(str(in_use)):
+            workers.interrupted()
 
         assert sorted(path.name for path in staging.iterdir()) == sorted(
-            [str(live), "operator-notes"]
+            [str(live), str(in_use), stray_file.name, "operator-notes"]
         )
         assert outside.read_bytes() == b"not staging"
     finally:
@@ -911,3 +968,9 @@ def test_reconciliation_removes_staging_left_by_a_lost_runtime(
                 text("UPDATE control.worker_jobs SET session_active=false WHERE job_id=:id"),
                 {"id": live},
             )
+    # A missing staging root does not break reconciliation.
+    missing = worker_store(e, root, tmp_path / "absent")
+    try:
+        missing.interrupted()
+    finally:
+        missing.executor.shutdown(wait=False)

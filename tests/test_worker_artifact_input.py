@@ -8,6 +8,7 @@ PostgreSQL module covers the real task-bound reader.
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,6 +17,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from mycelial import worker_channel
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.broker import BrokerContext, _content_allowed
 from mycelial.services.settings import ServiceFault
@@ -25,6 +27,7 @@ from mycelial.trusted_process import (
     StagingBudget,
     TrustedProcess,
     WorkerNotStarted,
+    remove_job_root,
 )
 from mycelial.worker_channel import FrameStream, JobChannel
 
@@ -32,11 +35,13 @@ pytestmark = pytest.mark.acceptance("A19", "A52")
 
 READER = """
 import hashlib
+import os
 from pathlib import Path
 from mycelial.services.settings import ServiceFault
 from mycelial.worker_channel import JobChannel
 
 channel = JobChannel.connect()
+os.chdir("/")  # a handler changing directory must not redirect artifact lookups
 out = {}
 for name, reference in channel.input["refs"].items():
     try:
@@ -217,3 +222,94 @@ def test_received_input_refs_are_never_forwardable_broker_content() -> None:
     )
     assert _content_allowed(context, registered)
     assert not _content_allowed(context, received)
+
+
+def test_cleanup_never_follows_a_swapped_artifacts_symlink(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir(mode=0o755)
+    (outside / "keep").write_bytes(b"owner data")
+    root = tmp_path / "job-root"
+    (root / "job").mkdir(parents=True)
+    (root / "artifacts").symlink_to(outside)  # what a same-user worker could do
+    assert remove_job_root(root) is True
+    assert not root.exists()
+    assert (outside / "keep").read_bytes() == b"owner data"
+    assert (outside.stat().st_mode & 0o777) == 0o755
+
+
+def test_cleanup_failure_does_not_replace_a_completed_outcome(tmp_path: Path) -> None:
+    root = staging_root(tmp_path)
+    # The handler leaves an undeletable directory inside its working directory.
+    script = installed(
+        tmp_path,
+        "import os\n"
+        "from mycelial.worker_channel import JobChannel\n"
+        "channel = JobChannel.connect()\n"
+        "os.makedirs('stuck/inner')\n"
+        "open('stuck/inner/file', 'w').close()\n"
+        "os.chmod('stuck/inner', 0o500)\n"
+        "channel.result({'done': True})\n",
+    )
+    outcome = TrustedProcess(root).run(script, job(), {}, inputs=[staged(b"bytes")])
+    assert outcome.execution == "completed" and outcome.output == {"done": True}
+    leftover = next(root.iterdir())  # retried later by the reconciliation sweep
+    (leftover / "job" / "stuck" / "inner").chmod(0o700)
+    assert remove_job_root(leftover) is True
+
+
+def sealed_folder(tmp_path: Path, data: bytes, served: bytes) -> tuple[Path, dict[str, str]]:
+    folder = tmp_path / "artifacts"
+    folder.mkdir()
+    reference, name = ref(data), str(uuid4())
+    (folder / name).write_bytes(served)
+    (folder / name).chmod(0o400)
+    manifest = {
+        "version": 1,
+        "artifacts": [
+            {
+                "artifactRef": reference,
+                "sourceRef": reference,
+                "file": name,
+                "sizeBytes": len(served),
+            }
+        ],
+    }
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+    (folder / "manifest.json").chmod(0o400)
+    return folder, reference
+
+
+def test_replaced_staged_bytes_fail_at_end_of_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, reference = sealed_folder(tmp_path, b"original", b"replaced")
+    monkeypatch.setattr(worker_channel, "ARTIFACT_ROOT", folder)
+    channel = JobChannel(FrameStream(str(uuid4()), 1), {})
+    with channel.artifact(reference) as stream, pytest.raises(ServiceFault) as mismatch:
+        stream.read()
+    assert mismatch.value.code == "artifact_digest_mismatch"
+
+
+def test_malformed_manifest_entries_and_missing_root_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    channel = JobChannel(FrameStream(str(uuid4()), 1), {})
+    monkeypatch.setattr(worker_channel, "ARTIFACT_ROOT", None)
+    with pytest.raises(ServiceFault, match="artifact_input_unavailable"):
+        channel.artifact(ref(b"x"))
+    folder = tmp_path / "artifacts"
+    folder.mkdir()
+    reference = ref(b"x")
+    for entry in (
+        {"sourceRef": reference, "file": "../escape", "sizeBytes": 1},  # no artifactRef
+        {"artifactRef": reference, "sourceRef": reference, "file": "../escape", "sizeBytes": 1},
+        {"artifactRef": reference, "sourceRef": reference, "file": str(uuid4()), "sizeBytes": 1},
+    ):
+        manifest = folder / "manifest.json"
+        if manifest.exists():
+            manifest.chmod(0o600)
+        manifest.write_text(json.dumps({"version": 1, "artifacts": [entry]}))
+        manifest.chmod(0o400)
+        monkeypatch.setattr(worker_channel, "ARTIFACT_ROOT", folder)
+        with pytest.raises(ServiceFault, match="artifact_input_unavailable"):
+            channel.artifact(reference)

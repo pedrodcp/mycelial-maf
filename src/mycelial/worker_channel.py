@@ -25,16 +25,19 @@ from mycelial.worker_limits import OUTPUT_BYTES as OUTPUT_BYTES
 _DECISION_CHANNEL: JobChannel | None = None
 
 ARTIFACT_MANIFEST = "manifest.json"
+# Resolved by the worker entrypoint before handler code runs, so a handler's
+# chdir cannot redirect artifact lookups. None outside a trusted-process job.
+ARTIFACT_ROOT: Path | None = None
 _ARTIFACT_MANIFEST_BYTES = 65536
 _ARTIFACT_KEYS = ("ownerAgentId", "artifactId", "sha256")
 
 
 class ArtifactInput(io.RawIOBase):
-    """Read one staged artifact; the full read must match the runtime-verified digest.
+    """Read one staged artifact; the full read must match the recorded digest.
 
-    The runtime already verified the copy before launch. Rechecking here makes
-    a file replaced after launch fail at end of stream instead of silently
-    returning different bytes.
+    The runtime verified the copy before launch. The end-of-stream recheck
+    catches accidental change only: a trusted process runs as the same user
+    and could rewrite both the file and the manifest. It is not isolation.
     """
 
     def __init__(self, descriptor: int, size: int, sha256: str) -> None:
@@ -219,6 +222,35 @@ def read_frame(source: BinaryIO) -> bytes:
     return content
 
 
+def _open_staged(folder: Path, entry: dict[str, Any]) -> io.BufferedReader:
+    """Open one manifest entry's generated file, refusing anything malformed."""
+    name, size, local = entry.get("file"), entry.get("sizeBytes"), entry.get("artifactRef")
+    digest = local.get("sha256") if isinstance(local, dict) else None
+    try:
+        if (
+            not isinstance(name, str)
+            or str(UUID(name)) != name
+            or type(size) is not int
+            or not isinstance(digest, str)
+            or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+        ):
+            raise ValueError
+    except ValueError:
+        raise ServiceFault("artifact_input_unavailable", 404) from None
+    try:
+        descriptor = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except OSError:
+        raise ServiceFault("artifact_input_unavailable", 404) from None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+            raise OSError("unexpected_staged_file")
+    except OSError:
+        os.close(descriptor)
+        raise ServiceFault("artifact_input_unavailable", 404) from None
+    return io.BufferedReader(ArtifactInput(descriptor, size, digest))
+
+
 class JobChannel:
     """Expose only input, result and broker actions to an installed capability script."""
 
@@ -271,7 +303,9 @@ class JobChannel:
         """
         if os.environ.get("MYCELIAL_RESTRICTED_CHANNEL") == "1":
             raise ServiceFault("artifact_input_unavailable", 409)
-        folder = Path.cwd().parent / "artifacts"
+        folder = ARTIFACT_ROOT
+        if folder is None:
+            raise ServiceFault("artifact_input_unavailable", 404)
         try:
             manifest = decode_body(
                 _read_file(
@@ -292,22 +326,7 @@ class JobChannel:
                 or _same_artifact(reference, entry.get("artifactRef", {}))
             ):
                 continue
-            name, size = entry.get("file"), entry.get("sizeBytes")
-            try:
-                if not isinstance(name, str) or str(UUID(name)) != name:
-                    raise ValueError
-            except ValueError:
-                raise ServiceFault("artifact_input_unavailable", 404) from None
-            if type(size) is not int:
-                raise ServiceFault("artifact_input_unavailable", 404)
-            descriptor = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-            info = os.fstat(descriptor)
-            if not stat.S_ISREG(info.st_mode) or info.st_size != size:
-                os.close(descriptor)
-                raise ServiceFault("artifact_input_unavailable", 404)
-            return io.BufferedReader(
-                ArtifactInput(descriptor, size, entry["artifactRef"]["sha256"])
-            )
+            return _open_staged(folder, entry)
         raise ServiceFault("artifact_input_unavailable", 404)
 
     def action(self, proposal: dict[str, Any]) -> Any:

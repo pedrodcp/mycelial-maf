@@ -68,9 +68,10 @@ with channel.artifact(channel.input["artifactRef"]) as stream:  # read-only
   the job bound and expiry. The job's `completeBy` is capped at the object's
   deadline, and the local references are listed on the job's `inputRefs`. A
   checkpoint resume goes through the same checks.
-- **Job bound.** 64 MiB, tightened by the contract's `supportedConstraints`
-  `maxInputBytes` maximum and by the request's `maxInputBytes` constraint.
-  Larger inputs are `artifact_input_too_large`.
+- **Job bound.** The total of a job's staged inputs is at most 64 MiB,
+  tightened by the contract's `supportedConstraints` `maxInputBytes` maximum
+  and by the request's `maxInputBytes` constraint. Larger totals are
+  `artifact_input_too_large`.
 - **Agent budget.** `StagingBudget` holds at most `concurrent × 64 MiB` staged
   bytes (128 MiB by default) for the whole run, and requires that much free
   space plus a 4 MiB margin on the staging volume. Otherwise the job does not
@@ -85,13 +86,19 @@ with channel.artifact(channel.input["artifactRef"]) as stream:  # read-only
   read-only (files 0400, directory 0500) with a runtime-written manifest.
   `JobChannel.artifact(ref)` accepts the reference as the task input names it,
   or the job's local reference. It refuses anything else and exposes no path.
-  It rechecks the digest at end of stream. A same-user trusted process could
-  still change permissions; this is not isolation.
+  The root is resolved before handler code runs, so `chdir` cannot redirect
+  it. The end-of-stream digest recheck catches accidental change only: a
+  same-user trusted process could rewrite both file and manifest. This is not
+  isolation.
 - **Cleanup.** The job root is removed on completion, failure, stop, expiry
-  and failed staging. `interrupted()` (called from `poll()`) removes roots
-  whose job is not an active session of this runtime, so roots left by a lost
-  runtime are reclaimed. Symlinks are unlinked, never followed, and names that
-  are not UUIDs are left alone.
+  and failed staging. A cleanup failure never replaces the job's outcome; the
+  root is retried later. `interrupted()` (called from `poll()`) removes roots
+  that are neither in use by this process nor an active session of this
+  runtime, so roots left by a lost runtime are reclaimed. Symlinks are
+  unlinked, never followed; regular files and names that are not UUIDs are
+  left for the operator. The sweep can remove an orphaned process's input
+  while that process is still running; the trusted profile does not claim to
+  stop orphaned same-user processes.
 - **Broker.** Received inputs are readable but never forwardable. Protected
   operations accept only the context's `allowed_content_refs` (registered
   inputs), no longer anything in `job["inputRefs"]`.

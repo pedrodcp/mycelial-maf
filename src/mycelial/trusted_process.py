@@ -94,16 +94,41 @@ class StagedInput:
     open: Callable[[], ArtifactSource]
 
 
-def remove_job_root(root: Path) -> None:
-    """Delete one job root, including read-only staged input, without following links."""
-    if not root.exists() or root.is_symlink():
+def remove_job_root(root: Path) -> bool:
+    """Delete one job root, including sealed staged input, without following links.
+
+    Never raises, so a cleanup failure cannot replace a job's real outcome.
+    Returns ``False`` when something is left behind; ``WorkerStore``'s
+    reconciliation sweep retries later. The worker runs as the same user and
+    may have replaced paths inside the root, so only the runtime-created
+    ``artifacts`` directory is reopened (``O_NOFOLLOW``) and made writable by
+    descriptor. ``shutil.rmtree`` itself does not follow symlinks.
+    """
+    try:
         if root.is_symlink():
             root.unlink()
-        return
-    for directory, _, _ in os.walk(root, followlinks=False):
-        if not os.path.islink(directory):
-            os.chmod(directory, 0o700)
-    shutil.rmtree(root)
+            return True
+        if not root.exists():
+            return True
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        parent = os.open(root, flags)
+        try:
+            try:
+                sealed = os.open("artifacts", flags, dir_fd=parent)
+            except OSError:
+                # Absent, or replaced by a symlink/file: nothing of ours to unseal.
+                sealed = -1
+            if sealed >= 0:
+                try:
+                    os.fchmod(sealed, 0o700)
+                finally:
+                    os.close(sealed)
+        finally:
+            os.close(parent)
+        shutil.rmtree(root)
+        return True
+    except OSError:
+        return False
 
 
 def _write_all(descriptor: int, data: bytes) -> None:
@@ -137,7 +162,8 @@ def stage_inputs(
             0o600,
         )
         try:
-            digest, written = hashlib.sha256(), 0
+            digest = hashlib.sha256()
+            written = 0
             reader = item.open()
             try:
                 while data := reader.read():
@@ -173,14 +199,19 @@ def stage_inputs(
     folder.chmod(0o500)
 
 
+STAGING_MARGIN_BYTES = 4194304
+
+
 class StagingBudget:
     """Bound staged artifact bytes per agent and require free space on the staging volume.
 
     One instance serves one runtime incarnation (one coordinator per agent).
     Reservations are held for a job's whole run and released on every exit.
+    The free-space check subtracts bytes already reserved even though some may
+    already be on disk; this deliberately errs toward refusing.
     """
 
-    def __init__(self, root: Path, limit: int, *, margin: int = 4194304) -> None:
+    def __init__(self, root: Path, limit: int, *, margin: int = STAGING_MARGIN_BYTES) -> None:
         """``limit`` is the per-agent total; ``margin`` is free space kept beyond it."""
         if limit < 0 or margin < 0:
             raise ValueError("invalid_staging_budget")
@@ -252,7 +283,9 @@ class TrustedProcess:
         """Run trusted code, rechecking installed runtime authority before every action.
 
         ``inputs`` are copied and verified before any process is created; a
-        failed copy is ``WorkerNotStarted``. Every exit path removes the job root.
+        refused or mismatched copy is ``WorkerNotStarted``. A storage fault
+        during the copy propagates, and callers record it conservatively as
+        lost. Every exit path attempts to remove the job root.
         """
         try:
             if inputs and self.staging_root is None:
