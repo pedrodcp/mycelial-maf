@@ -47,9 +47,9 @@ code in `examples/reference_apps/`, tests in `tests/test_reference_apps.py`.
 
 - **Contracts:** both publications are re-identified through the public
   `CapabilityDefinition.from_publication`. A tampered bound is refused.
-- **`profile.csv`:** every Q7 CSV rule (encoding/BOM, LF/CRLF, strict quoting,
+- **`profile.csv`:** the Q7 CSV rules, plus two documented interpretations (`header_too_long` from the output schema's 128-character bound; strict RFC 4180 rejection of a quote after leading spaces). Covered: encoding/BOM, LF/CRLF, strict quoting,
   header, rows, empty records, numeric syntax, 40-digit decimal, half-even,
-  negative zero, bounds and tightening-only constraints). Fixed, value-free
+  negative zero, bounds and tightening-only constraints. Fixed, value-free
   rejection codes.
 - **`checksum.bytes`:** streaming SHA-256 and length, stopping at the bound,
   empty-content fixture, and refusal of non-regular local files.

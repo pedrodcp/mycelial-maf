@@ -36,15 +36,19 @@ def load_reference_contracts(
     digest, and ``ValueError`` when the document is oversized or does not hold
     exactly the two reference capabilities.
     """
-    content = path.read_bytes()
+    with path.open("rb") as source:
+        content = source.read(_MAX_DOCUMENT_BYTES + 1)
     if len(content) > _MAX_DOCUMENT_BYTES:
         raise ValueError("reference_document_too_large")
     document = json.loads(content)
+    candidates = document.get("capabilities") if isinstance(document, dict) else None
+    if not isinstance(candidates, list) or len(candidates) != len(_NAMES):
+        raise ValueError("unexpected_reference_capabilities")
     publications: dict[str, CapabilityPublication] = {}
-    for candidate in document["capabilities"]:
+    for candidate in candidates:
         definition = CapabilityDefinition.from_publication(rfc8785.dumps(candidate))
         publication = definition.publication()
         publications[publication["contractRef"]["name"]] = publication
-    if set(publications) != _NAMES or len(document["capabilities"]) != len(_NAMES):
+    if set(publications) != _NAMES:
         raise ValueError("unexpected_reference_capabilities")
     return publications

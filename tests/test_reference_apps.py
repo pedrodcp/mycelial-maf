@@ -463,3 +463,34 @@ def test_framework_core_carries_no_reference_application_behaviour() -> None:
                 assert module.split(".")[0] not in {"csv", "examples"}, path
         text = path.read_text()
         assert "profile.csv" not in text and "checksum.bytes" not in text, path
+
+
+def test_single_column_missing_cell_is_quoted_not_an_empty_record() -> None:
+    assert profile_csv(b'v\n1\n""\n3\n')["columns"][0] == {
+        "name": "v",
+        "missingCount": 1,
+        "kind": "numeric",
+        "numeric": {"count": 2, "min": "1.000000", "max": "3.000000", "mean": "2.000000"},
+    }
+
+
+def test_validators_distinguish_json_types() -> None:
+    expected = {"sha256": CHECKSUM_EXPECTED["sha256"], "sizeBytes": 1}
+    for wrong in (True, 1.0):
+        result = {**expected, "sizeBytes": wrong}
+        assert check(validate_checksum, result, expected)["state"] == "failed"
+    boolean_rows = {**PROFILE_EXPECTED, "rowCount": True}
+    assert check(validate_profile, boolean_rows, boolean_rows)["reasonCode"] == "inconsistent"
+    unknown_kind = json.loads(json.dumps(PROFILE_EXPECTED))
+    unknown_kind["columns"][0]["kind"] = "other"
+    assert check(validate_profile, unknown_kind, unknown_kind)["reasonCode"] == "inconsistent"
+
+
+def test_oversized_or_malformed_contract_documents_are_refused(tmp_path: Path) -> None:
+    path = tmp_path / "reference-applications.json"
+    path.write_bytes(b" " * 1048577)
+    with pytest.raises(ValueError, match="too_large"):
+        load_reference_contracts(path)
+    path.write_text('{"capabilities": {}}')
+    with pytest.raises(ValueError, match="unexpected_reference_capabilities"):
+        load_reference_contracts(path)

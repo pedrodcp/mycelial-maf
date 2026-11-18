@@ -53,6 +53,18 @@ as implemented:
   places with round-half-even, and negative zero becomes `0.000000`.
 - Nothing is evaluated: `=SUM(A1)` is text. The output contains no cell values.
 
+Two rules above are interpretations, not literal Q7 text, and are stated here so
+they can be revisited:
+
+- `header_too_long`: the Q7 rules set no name length, but the pinned output
+  schema limits `name` to 128 characters, so longer names are rejected rather
+  than producing schema-invalid output.
+- A quote after leading spaces (` "1"`) is `malformed_quoting`, following strict
+  RFC 4180 instead of guessing whether the spaces belong to the field.
+
+A record holding only `""` is not an empty physical record: it is one missing
+cell. This is how a single-column file expresses a missing value.
+
 Rejections raise `ProfileRejected` with a fixed reason code that never echoes
 input. Requester `supportedConstraints` map to the keyword limits. A value above
 a contract maximum is `invalid_constraints`, so a constraint can only tighten a
@@ -125,6 +137,8 @@ because workers run with `-B` and otherwise recompile everything on every job.
   scripts or catalog entries. Adding a framework-level, authority-checked
   artifact-input stream for workers is a framework change that needs a design
   decision. It is recorded on the ticket rather than chosen here.
+- Pre-acceptance `decisionMetadata` (`mediaType`, `sizeBytes`) is built by
+  the requester's flow wiring, so it is part of the demonstrations below.
 - Criteria 3–5 (three agents and two owners with decline/fallback, approval,
   disclosure, execution and validation; finite and standing goals; CLI/SDK
   parity with blocked/unverified/uncertain outcomes) depend on that seam and on

@@ -11,9 +11,15 @@ Install this file as a pinned trusted-process or restricted decision script;
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 _FIELDS = frozenset({"sha256", "sizeBytes"})
+
+
+def _same_json(left: Any, right: Any) -> bool:
+    """Compare as JSON values, so ``True``/``1`` and ``1.0``/``1`` are distinct."""
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
 
 
 def validate_checksum(payload: dict[str, Any]) -> dict[str, str]:
@@ -25,7 +31,7 @@ def validate_checksum(payload: dict[str, Any]) -> dict[str, str]:
     result = payload.get("result")
     if not isinstance(result, dict) or set(result) != _FIELDS:
         return {"state": "failed", "reasonCode": "inconsistent"}
-    if result != expected:
+    if not _same_json(result, expected):
         return {"state": "failed", "reasonCode": "mismatch"}
     return {"state": "passed", "reasonCode": "matches_expected"}
 

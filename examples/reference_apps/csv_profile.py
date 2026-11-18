@@ -40,7 +40,7 @@ _TRIM = " \t"
 _NUMERIC = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]{1,6})?")
 # Ten thousand 18-digit values sum to at most 23 significant digits; 40 digits
 # keeps every sum exact and the single division well beyond six places.
-_DECIMAL = Context(prec=40, rounding=ROUND_HALF_EVEN, traps=[])
+_EXACT = Context(prec=40, rounding=ROUND_HALF_EVEN, traps=[])
 _SIX_PLACES = Decimal("0.000001")
 
 
@@ -59,7 +59,7 @@ class _Column:
 
     name: str
     missing: int = 0
-    text: bool = False
+    is_text: bool = False
     count: int = 0
     total: Decimal = field(default_factory=lambda: Decimal(0))
     minimum: Decimal | None = None
@@ -71,26 +71,26 @@ class _Column:
         if not value:
             self.missing += 1
             return
-        if self.text:
+        if self.is_text:
             return
         number = _parse_numeric(value)
         if number is None:
-            self.text = True
+            self.is_text = True
             return
         self.count += 1
-        self.total = _DECIMAL.add(self.total, number)
+        self.total = _EXACT.add(self.total, number)
         self.minimum = number if self.minimum is None else min(self.minimum, number)
         self.maximum = number if self.maximum is None else max(self.maximum, number)
 
     def summary(self) -> dict[str, Any]:
         """Return the contract's column object; only numeric columns carry statistics."""
         result: dict[str, Any] = {"name": self.name, "missingCount": self.missing}
-        if self.text:
+        if self.is_text:
             result["kind"] = "text"
         elif self.count == 0 or self.minimum is None or self.maximum is None:
             result["kind"] = "empty"
         else:
-            mean = _DECIMAL.divide(self.total, Decimal(self.count))
+            mean = _EXACT.divide(self.total, Decimal(self.count))
             result["kind"] = "numeric"
             result["numeric"] = {
                 "count": self.count,
@@ -113,41 +113,53 @@ def _parse_numeric(value: str) -> Decimal | None:
 
 def _six_places(value: Decimal) -> str:
     """Format with six places, rounding half-even and normalising negative zero."""
-    rounded = value.quantize(_SIX_PLACES, rounding=ROUND_HALF_EVEN, context=_DECIMAL)
+    rounded = value.quantize(_SIX_PLACES, rounding=ROUND_HALF_EVEN, context=_EXACT)
     if rounded.is_zero():
         rounded = abs(rounded)
     return f"{rounded:f}"
 
 
+def _quoted_field(text: str, position: int) -> tuple[str, int]:
+    """Read a quoted field starting at its opening quote; return value and next index."""
+    parts: list[str] = []
+    position += 1
+    while True:
+        closing = text.find('"', position)
+        if closing < 0:
+            raise ProfileRejected("malformed_quoting")
+        parts.append(text[position:closing])
+        position = closing + 1
+        if not text.startswith('"', position):
+            return "".join(parts), position
+        parts.append('"')  # "" escapes one quote
+        position += 1
+
+
+def _unquoted_field(text: str, position: int) -> tuple[str, int]:
+    """Read an unquoted field; a quote anywhere inside it is malformed."""
+    end = position
+    while end < len(text) and text[end] not in ',\r\n"':
+        end += 1
+    if text.startswith('"', end):
+        raise ProfileRejected("malformed_quoting")
+    return text[position:end], end
+
+
 def _records(text: str) -> Iterator[list[str]]:
-    """Split strict RFC 4180 records; quoted fields may contain commas and newlines."""
+    """Split strict RFC 4180 records; quoted fields may contain commas and newlines.
+
+    A physical record with no characters before its terminator is rejected. A
+    record holding only ``""`` is not physically empty: it is one missing cell.
+    """
     position, length = 0, len(text)
     while position < length:
+        if text[position] in "\r\n":
+            raise ProfileRejected("empty_record")
         fields: list[str] = []
         while True:
-            if position < length and text[position] == '"':
-                position += 1
-                parts: list[str] = []
-                while True:
-                    closing = text.find('"', position)
-                    if closing < 0:
-                        raise ProfileRejected("malformed_quoting")
-                    parts.append(text[position:closing])
-                    position = closing + 1
-                    if position < length and text[position] == '"':
-                        parts.append('"')
-                        position += 1
-                        continue
-                    break
-                fields.append("".join(parts))
-            else:
-                end = position
-                while end < length and text[end] not in ',\r\n"':
-                    end += 1
-                if end < length and text[end] == '"':
-                    raise ProfileRejected("malformed_quoting")
-                fields.append(text[position:end])
-                position = end
+            reader = _quoted_field if text.startswith('"', position) else _unquoted_field
+            value, position = reader(text, position)
+            fields.append(value)
             if position >= length:
                 break
             separator = text[position]
@@ -157,15 +169,13 @@ def _records(text: str) -> Iterator[list[str]]:
             if separator == "\n":
                 position += 1
                 break
+            if text.startswith("\r\n", position):
+                position += 2
+                break
             if separator == "\r":
-                if text.startswith("\r\n", position):
-                    position += 2
-                    break
                 raise ProfileRejected("malformed_line_ending")
             # A closing quote followed by anything else, e.g. "a"b.
             raise ProfileRejected("malformed_quoting")
-        if fields == [""]:
-            raise ProfileRejected("empty_record")
         yield fields
 
 
