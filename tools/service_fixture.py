@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import threading
 import time
@@ -426,6 +427,23 @@ def write_config(path: Path, settings: ServiceSettings) -> None:
     write_private(path, "\n".join(lines) + "\n")
 
 
+AGENT_CPUS_VARIABLE = "MYCELIAL_FIXTURE_AGENT_CPUS"
+_AGENT_CPU_CHOICES = ("1", "2", "3", "4")
+
+
+def agent_cpus() -> str:
+    """Return the agent container CPU cap: 1 by default, or an opt-in test-host override.
+
+    Slower qualification hosts can miss the product's fixed 5 s freshness windows
+    with a single CPU. The override only raises this test fixture's container cap;
+    product time limits are unchanged, and runs using it must record the value.
+    """
+    value = os.environ.get(AGENT_CPUS_VARIABLE, "1")
+    if value not in _AGENT_CPU_CHOICES:
+        raise ValueError(f"{AGENT_CPUS_VARIABLE} must be one of {', '.join(_AGENT_CPU_CHOICES)}")
+    return value
+
+
 def start_service(
     fixture: ServiceFixture,
     settings: ServiceSettings,
@@ -560,7 +578,7 @@ def start_service(
     name = f"mycelial-service-{uuid4().hex}"
     fixture.containers.append(name)
     memory = "256m" if settings.kind == "agent" else "512m"
-    cpus = "1" if settings.kind == "agent" else "2"
+    cpus = agent_cpus() if settings.kind == "agent" else "2"
     scratch = "16m"
     if settings.worker_catalog is not None and settings.profile == "trusted_process":
         # This trusted-development fixture shares one cgroup across the runtime,
