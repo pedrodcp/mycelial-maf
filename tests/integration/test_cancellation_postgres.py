@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import platform
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import UUID, uuid4
@@ -19,7 +19,7 @@ from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.services.worker_client import WorkerClient
 from mycelial.services.workers import WorkerStore
-from mycelial.trusted_process import InstalledProcess, ProcessOutcome, TrustedProcess
+from mycelial.trusted_process import InstalledProcess, ProcessOutcome, StagedInput, TrustedProcess
 from tests.integration.test_scheduling_postgres import owner, task
 from tests.integration.test_work_postgres import (
     WorkEnvironment,
@@ -209,12 +209,13 @@ def test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity(
                 *,
                 guard: Callable[[], None] | None = None,
                 action: Callable[[dict[str, Any]], Any] | None = None,
+                inputs: Sequence[StagedInput] = (),
             ) -> ProcessOutcome:
                 current = workers.owner_read(identity, at_dispatch)
                 workers.work.cancellation.command(
                     identity, at_dispatch, command(at_dispatch, current["revision"])
                 )
-                return super().run(handler, job, value, guard=guard, action=action)
+                return super().run(handler, job, value, guard=guard, action=action, inputs=inputs)
 
         workers.runner = CancelAtDispatch()
         workers.execute(at_dispatch)

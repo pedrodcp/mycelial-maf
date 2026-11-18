@@ -103,6 +103,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [53: Recover sole-administrator access offline](issues/53-sole-admin-recovery.md) | M6 | 32 | ready-for-agent |
 | [54: Commit received artifacts as task-bound provider inputs](issues/54-received-artifact-ingress.md) | M5 | 26, 29 | ready-for-agent |
 | [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md) | M5 | 54 | ready-for-agent |
+| [56: Stage received artifacts into restricted worker /input](issues/56-restricted-artifact-input.md) | M5 | 55 | ready-for-agent |
 
 The original32–40 dependency edges remain unchanged. They do not inherit complete
 scope coverage or positive restore from31: any downstream acceptance/release
@@ -122,6 +123,8 @@ qualification. No A55/A77/A82 or later gate is marked passed by this split.
 | M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
 
 ## Execution progress
+
+- 2026-11-18 — [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md): trusted-process staging, `StagingBudget`, reconciliation sweep and broker content hardening implemented. 15 unit and 6 new PostgreSQL tests pass. End-to-end `WorkerStore` qualification needs the full service harness, and the in-process staging budget is a deviation awaiting user confirmation. Restricted staging split to [56](issues/56-restricted-artifact-input.md) at the user's direction.
 
 - 2026-11-18 — [54: Commit received artifacts as task-bound provider inputs](issues/54-received-artifact-ingress.md): `ReceivedArtifacts` implemented without a migration; 27 real-PostgreSQL component tests pass. Real-service authority integration remains with the Linux qualification harness. Ticket 55 is now unblocked once this lands.
 

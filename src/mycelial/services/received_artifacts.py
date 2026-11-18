@@ -38,6 +38,7 @@ import hashlib
 import os
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 from uuid import UUID, uuid4
@@ -62,6 +63,19 @@ _INPUT_DEPTH = 32
 _MANIFEST_BYTES = 16384
 _RESERVATION_CONTROL_BYTES = 4096
 _ORIGIN_CONTROL_BYTES = 2048
+
+_WORKER_INPUTS = 16
+
+
+@dataclass(frozen=True)
+class ReceivedInput:
+    """One committed received object a job may read, with its retention bound."""
+
+    reference: dict[str, Any]
+    source: dict[str, Any]
+    size: int
+    delete_by: datetime
+
 
 TaskAuthority = Callable[[Connection, dict[str, Any]], object]
 """Installed live check of an accepted task row; raises ``ServiceFault`` when not current."""
@@ -635,6 +649,58 @@ class ReceivedArtifacts:
             "deleteBy": stamp(row["delete_by"]),
             "receivedAt": manifest["availableAt"],
         }
+
+    # -- worker input resolution (ticket 55) ---------------------------------------
+
+    @staticmethod
+    def task_sources(task: dict[str, Any]) -> tuple[dict[str, Any], ...]:
+        """Return the requester-owned, digest-pinned references the task input names.
+
+        Once a ``ReceivedArtifacts`` store is installed, each of these is a
+        required received input: the task cannot launch until it is committed.
+        """
+        if task["input"] is None:
+            return ()
+        sources: dict[bytes, dict[str, Any]] = {}
+        for reference in _artifact_refs(task["input"]):
+            if reference["ownerAgentId"] == str(task["requester_id"]):
+                source = {key: reference[key] for key in ("ownerAgentId", "artifactId", "sha256")}
+                sources[rfc8785.dumps(source)] = source
+        if len(sources) > _WORKER_INPUTS:
+            raise ServiceFault("invalid_input_references", 400)
+        return tuple(sources.values())
+
+    def bound_input(
+        self, connection: Connection, task: dict[str, Any], source: dict[str, Any]
+    ) -> ReceivedInput:
+        """Resolve one task source to its committed, unexpired received object.
+
+        A source not yet delivered is ``received_input_missing`` (the task keeps
+        waiting). Any mismatch between the stored object and the task is
+        refused. Live task authority is checked by the caller's dispatch
+        transaction and again on every copied chunk (``open_for_task``).
+        """
+        artifact = received_artifact_id(self.store.settings.instance_id, task["task_id"], source)
+        present = connection.execute(
+            text("SELECT state FROM control.artifacts WHERE artifact_id=:id"), {"id": artifact}
+        ).scalar_one_or_none()
+        if present != "available":
+            raise ServiceFault("received_input_missing", 409)
+        row = self.artifacts._available(connection, artifact)
+        received = row["origin_metadata"].get("received")
+        if (
+            received is None
+            or received["taskId"] != str(task["task_id"])
+            or received["sourceRef"] != source
+            or row["content_sha256"] != source["sha256"]
+        ):
+            raise ServiceFault("input_reference_mismatch", 403)
+        return ReceivedInput(
+            reference=dict(row["manifest"]["artifactRef"]),
+            source=dict(source),
+            size=int(row["size_bytes"]),
+            delete_by=row["delete_by"],
+        )
 
     # -- task-bound read ---------------------------------------------------------
 

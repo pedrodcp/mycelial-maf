@@ -8,11 +8,15 @@ keeps its reservations; restart never repeats an uncertain launch.
 from __future__ import annotations
 
 import hashlib
+import os
 import secrets
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -30,6 +34,7 @@ from mycelial.services.broker import BrokerContext, ProtectedBroker
 from mycelial.services.contracts import validate_record
 from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
+from mycelial.services.received_artifacts import ReceivedArtifacts, ReceivedInput
 from mycelial.services.recovery_journal import WorkerCapacity
 from mycelial.services.recovery_work import require_work_profile
 from mycelial.services.recovery_worker_checkpoint import publish_pending_checkpoint
@@ -71,11 +76,38 @@ from mycelial.services.store import charge, check_disk
 from mycelial.services.work import WorkStore, timestamp
 from mycelial.services.worker_catalog import WorkerCatalog, WorkerHandler
 from mycelial.services.worker_launch_controls import LaunchStorage
-from mycelial.trusted_process import ProcessOutcome, TrustedProcess, WorkerNotStarted
+from mycelial.trusted_process import (
+    STAGING_MARGIN_BYTES,
+    ArtifactSource,
+    ProcessOutcome,
+    StagedInput,
+    StagingBudget,
+    TrustedProcess,
+    WorkerNotStarted,
+    remove_job_root,
+)
 from mycelial.worker_channel import OUTPUT_BYTES
 
 if TYPE_CHECKING:
     from mycelial.services.recovery import CheckpointLaunch
+
+
+# Contract maximum for one job's staged artifact input.
+MAX_ARTIFACT_INPUT_BYTES = 67108864
+
+
+def _json_path(value: Any, *keys: str) -> Any:
+    """Follow object keys through untrusted JSON; any non-object step yields None."""
+    for key in keys:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
+def _ref_key(reference: dict[str, Any]) -> bytes:
+    """Canonical identity of one artifact reference for set comparison."""
+    return rfc8785.dumps(reference)
 
 
 @dataclass(frozen=True, repr=False)
@@ -99,10 +131,35 @@ class WorkerStore:
         launcher: LauncherClient | None = None,
         input_refs: Callable[[Connection, dict[str, Any]], tuple[dict[str, Any], ...]]
         | None = None,
+        received: ReceivedArtifacts | None = None,
+        staging_root: Path | None = None,
     ) -> None:
-        """Bind one runtime incarnation to a finite installed catalog; default broker denies."""
+        """Bind one runtime incarnation to a finite installed catalog; default broker denies.
+
+        ``received`` and ``staging_root`` enable staged artifact input (ticket
+        55). With ``received`` installed, every requester-owned, digest-pinned
+        reference in a task's input is a required received input. Staged copies
+        live under the operator-provisioned private ``staging_root``.
+        """
         self.work, self.store, self.catalog = work, work.store, catalog
         self.input_refs = input_refs
+        self.received, self.staging_root = received, staging_root
+        # Job roots this process is still inside; the sweep never touches them,
+        # even if the job's session was revoked meanwhile.
+        self.running_roots: set[str] = set()
+        self.running_lock = threading.Lock()
+        if received is not None and staging_root is None:
+            raise ValueError("artifact_staging_root_required")
+        # Per-agent staged-input budget: concurrent transfers x 64 MiB (decision 2).
+        self.staging = (
+            StagingBudget(
+                staging_root,
+                received.artifacts.limits.concurrent * MAX_ARTIFACT_INPUT_BYTES,
+                margin=STAGING_MARGIN_BYTES,
+            )
+            if received is not None and staging_root is not None
+            else None
+        )
         self.holder = uuid4()
         self.broker: ProtectedBroker = ProtectedBroker(
             self.store,
@@ -112,7 +169,7 @@ class WorkerStore:
             context_authority=self.context,
             worker_sessions=True,
         )
-        self.runner = TrustedProcess()
+        self.runner = TrustedProcess(staging_root)
         # Physical executor capacity is independent of desired durable limits.
         # No queued capability job can borrow the control executor or DB pool.
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="capability")
@@ -227,6 +284,46 @@ class WorkerStore:
             copies.append(dict(reference))
         return tuple(copies), bound
 
+    def _artifact_bound(self, task: dict[str, Any], request: dict[str, Any]) -> int:
+        """Per-job input bound: 64 MiB, tightened by the contract and request ``maxInputBytes``.
+
+        The contract's ``supportedConstraints`` schema may declare a
+        ``maxInputBytes`` maximum, and the accepted request may carry a tighter
+        ``maxInputBytes`` constraint. Neither can widen the 64 MiB maximum.
+        """
+        bound = MAX_ARTIFACT_INPUT_BYTES
+        if self.received is not None:
+            bound = min(bound, self.received.artifacts.limits.object_bytes)
+        declared = _json_path(
+            task.get("contract"), "supportedConstraints", "properties", "maxInputBytes", "maximum"
+        )
+        if type(declared) is int:
+            bound = min(bound, declared)
+        requested = _json_path(request.get("message"), "payload", "constraints", "maxInputBytes")
+        if type(requested) is int:
+            bound = min(bound, requested)
+        return max(bound, 0)
+
+    def _received_inputs(
+        self, connection: Connection, task: dict[str, Any], request: dict[str, Any]
+    ) -> tuple[ReceivedInput, ...]:
+        """Resolve each required received input; refuse missing, mismatched or oversize ones."""
+        if self.received is None:
+            return ()
+        bound = self._artifact_bound(task, request)
+        resolved: list[ReceivedInput] = []
+        total = 0
+        for source in self.received.task_sources(task):
+            item = self.received.bound_input(connection, task, source)
+            total += item.size
+            # The bound is per job: the total of all staged inputs, not each file.
+            if total > bound:
+                raise ServiceFault("artifact_input_too_large", 413)
+            if datetime.now(UTC) >= item.delete_by:
+                raise ServiceFault("content_expired", 410)
+            resolved.append(item)
+        return tuple(resolved)
+
     def output_sources(
         self, connection: Connection, job: dict[str, Any]
     ) -> tuple[tuple[UUID, ...], datetime | None] | None:
@@ -338,6 +435,10 @@ class WorkerStore:
             task, request = self._task(connection, task_id)
             handler, limits = self._requirements(connection, task, request, pinned=False)
             input_refs, reference_expiry = self._registered_inputs(connection, task, input_refs)
+            received = self._received_inputs(connection, task, request)
+            if received and isinstance(handler.process, InstalledContainer):
+                # Restricted /input staging needs the launcher upload API (ticket 56).
+                raise ServiceFault("restricted_artifact_input_unavailable", 409)
             self.work._current(connection, permit)
             previous = None
             if recovery is not None:
@@ -372,6 +473,9 @@ class WorkerStore:
             )
             if reference_expiry is not None:
                 deadline = min(deadline, reference_expiry)
+            for item in received:
+                # A checkpoint resume restages only within the object's lifetime.
+                deadline = min(deadline, item.delete_by)
             if previous is not None:
                 deadline = min(deadline, datetime.fromisoformat(previous["job"]["completeBy"]))
             terms = task["record"]["acceptedTerms"]
@@ -409,7 +513,7 @@ class WorkerStore:
                 handlerRef=handler.registration["handlerRef"],
                 launchProfileRef=handler.registration["launchProfileRef"],
                 contractRef=terms["capabilityRef"],
-                inputRefs=list(input_refs),
+                inputRefs=[*input_refs, *(item.reference for item in received)],
                 state="starting",
                 createdAt=timestamp(now),
                 updatedAt=timestamp(now),
@@ -555,7 +659,19 @@ class WorkerStore:
         require_launch_publication(self.store, connection, row["task_id"])
         task, request = self._task(connection, row["task_id"])
         handler, limits = self._requirements(connection, task, request, pinned=True)
-        registered_refs, _ = self._registered_inputs(connection, task, tuple(job["inputRefs"]))
+        received = {
+            _ref_key(item.reference) for item in self._received_inputs(connection, task, request)
+        }
+        listed = {_ref_key(ref) for ref in job["inputRefs"]}
+        if not received <= listed:
+            raise ServiceFault("job_authority_unavailable", 403)
+        # Received inputs are readable by the job but never forwardable as
+        # broker content: only registered inputs become allowed content refs.
+        registered_refs, _ = self._registered_inputs(
+            connection,
+            task,
+            tuple(ref for ref in job["inputRefs"] if _ref_key(ref) not in received),
+        )
         sources = self.output_sources(connection, job)
         if sources is None or (sources[1] is not None and datetime.now(UTC) >= sources[1]):
             raise ServiceFault("job_content_expired", 403)
@@ -648,6 +764,80 @@ class WorkerStore:
                 previous.job_id, token, job["generation"], previous.coordinator_generation
             )
 
+    def _job_current(self, session: WorkerSession) -> None:
+        """Per-chunk copy guard: the job's session and context are still current."""
+        with self.store.pools.ordinary.begin() as connection:
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+            self.context(connection, session)
+
+    def _staged_inputs(self, session: WorkerSession, task_id: UUID) -> tuple[StagedInput, ...]:
+        """Describe each received input to copy; every chunk rechecks job and task authority."""
+        if self.received is None:
+            return ()
+        received = self.received
+        with self.store.pools.ordinary.begin() as connection:
+            task, request = self._task(connection, task_id)
+            items = self._received_inputs(connection, task, request)
+
+        def opener(item: ReceivedInput) -> Callable[[], ArtifactSource]:
+            return lambda: received.open_for_task(
+                task_id, item.source, lambda: self._job_current(session)
+            )
+
+        return tuple(
+            StagedInput(item.reference, item.source, item.size, opener(item)) for item in items
+        )
+
+    @contextmanager
+    def _running_root(self, job_id: str) -> Iterator[None]:
+        """Mark a job root as in use by this process for the whole run."""
+        with self.running_lock:
+            self.running_roots.add(job_id)
+        try:
+            yield
+        finally:
+            with self.running_lock:
+                self.running_roots.discard(job_id)
+
+    def _sweep_staging(self) -> None:
+        """Remove job roots left by a lost runtime; never one this process is using.
+
+        A root survives if this process is still running its job, or if its job
+        row is an active session of this runtime (a prepared job whose root is
+        about to be created). Each entry is checked after listing. Symlinks are
+        unlinked without following; regular files and non-UUID names are left
+        for the operator. Failures are retried on the next sweep.
+        """
+        if self.staging_root is None:
+            return
+        try:
+            with os.scandir(self.staging_root) as listing:
+                entries = list(listing)
+        except OSError:
+            return
+        for entry in entries:
+            try:
+                job_id = UUID(entry.name)
+            except ValueError:
+                continue
+            if str(job_id) != entry.name:
+                continue
+            with self.running_lock:
+                if entry.name in self.running_roots:
+                    continue
+            if not (entry.is_symlink() or entry.is_dir(follow_symlinks=False)):
+                continue
+            with self.store.pools.ordinary.begin() as connection:
+                live = connection.execute(
+                    text(
+                        "SELECT 1 FROM control.worker_jobs WHERE job_id=:id AND "
+                        "session_active AND holder=:holder"
+                    ),
+                    {"id": job_id, "holder": self.holder},
+                ).scalar_one_or_none()
+            if live is None:
+                remove_job_root(Path(entry.path))
+
     def guard(self, session: WorkerSession) -> None:
         """Recheck current local state and live membership while a process runs."""
         with self.store.pools.ordinary.begin() as connection:
@@ -722,13 +912,25 @@ class WorkerStore:
                     action=lambda proposal: self.action(session, proposal),
                 )
             else:
-                outcome = self.runner.run(
-                    handler.process,
-                    job,
-                    value,
-                    guard=lambda: self.guard(session),
-                    action=lambda proposal: self.action(session, proposal),
+                try:
+                    inputs = self._staged_inputs(session, task_id)
+                except ServiceFault as error:
+                    # No process exists yet: this is a launch that never started.
+                    raise WorkerNotStarted(error.code, error.status) from None
+                reservation = (
+                    self.staging.reserve(sum(item.size for item in inputs))
+                    if self.staging is not None
+                    else nullcontext()
                 )
+                with reservation, self._running_root(job["jobId"]):
+                    outcome = self.runner.run(
+                        handler.process,
+                        job,
+                        value,
+                        guard=lambda: self.guard(session),
+                        action=lambda proposal: self.action(session, proposal),
+                        inputs=inputs,
+                    )
             schema = "absent"
             if outcome.execution == "completed":
                 try:
@@ -995,6 +1197,8 @@ class WorkerStore:
                 if view["cancellation"]["state"] == "requested":
                     view["cancellation"].update(state="unconfirmed", updatedAt=now)
                 self.work._save_task(connection, task)
+        if job_id is None:
+            self._sweep_staging()
 
     def poll(self) -> None:
         """Observe readiness and start in durable owner order without waiting for completion."""

@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 54
 Milestone: M5
-Execution: Not started.
+Execution: Trusted-process staging implemented and component-validated; restricted staging split to ticket 56 (see Answer).
 Updated: 2026-11-18
 
 **What to build:** Option A from the [proposal](../33-artifact-input-proposal.md).
@@ -13,11 +13,11 @@ job's read-only input. A handler reads it through `channel.artifact(ref)`.
 
 ## Acceptance criteria
 
-- [ ] `WorkerStore.prepare` resolves the task input's `artifactRef` to the task-bound received object (54). Inside the existing dispatch transaction it checks task binding, digest, size against the contract `maxInputBytes`, retention, live authority and deadline. It then records the exact content-bearing `inputRefs` on the job.
-- [ ] Verified bytes are copied into job staging as read-only: the job directory for trusted-process workers, the existing read-only `/input` mount for restricted workers. Handlers never see a path. The SDK exposes only `JobChannel.artifact(ref)`, which returns a read-only binary stream for refs listed on the job; any other ref is refused.
-- [ ] Budgets: a separate per-job artifact-input budget equal to the contract `maxInputBytes` (at most 64 MiB), and a per-agent budget of `concurrentTransfers × 64 MiB`. Both are reserved through disk admission, separately from the 16 MiB JSON staging allowance.
-- [ ] Staged copies are removed on every exit path: completion, failure, stop, expiry, lost runtime and reconciliation. A checkpoint resume restages only while the received object is still within the task deadline.
-- [ ] Verify denial (wrong task, changed digest, expired, revoked before launch, oversize), the fault/restart cleanup cases, and both worker profiles. Record exact commands, configuration and results without claiming later gates.
+- [ ] (implemented; resolver level tested, end-to-end prepare unverified) `WorkerStore.prepare` resolves the task input's `artifactRef` to the task-bound received object (54). Inside the existing dispatch transaction it checks task binding, digest, size against the contract `maxInputBytes`, retention, live authority and deadline. It then records the exact content-bearing `inputRefs` on the job.
+- [x] (trusted-process; restricted → [56](56-restricted-artifact-input.md)) Verified bytes are copied into job staging as read-only: the job directory for trusted-process workers, the existing read-only `/input` mount for restricted workers. Handlers never see a path. The SDK exposes only `JobChannel.artifact(ref)`, which returns a read-only binary stream for refs listed on the job; any other ref is refused.
+- [ ] (implemented with a recorded deviation, see Answer) Budgets: a separate per-job artifact-input budget equal to the contract `maxInputBytes` (at most 64 MiB), and a per-agent budget of `concurrentTransfers × 64 MiB`. Both are reserved through disk admission, separately from the 16 MiB JSON staging allowance.
+- [ ] (implemented; stop/expiry rely on the same `finally` and are not separately tested; checkpoint resume untested) Staged copies are removed on every exit path: completion, failure, stop, expiry, lost runtime and reconciliation. A checkpoint resume restages only while the received object is still within the task deadline.
+- [ ] (trusted-process done; restricted → 56) Verify denial (wrong task, changed digest, expired, revoked before launch, oversize), the fault/restart cleanup cases, and both worker profiles. Record exact commands, configuration and results without claiming later gates.
 
 ## Design basis
 
@@ -27,3 +27,106 @@ job's read-only input. A handler reads it through `channel.artifact(ref)`.
 ## Comments
 
 - 2026-11-18: Created at the user's direction. Option B (channel streaming) remains a possible later extension for larger inputs or mid-read revocation.
+- 2026-11-18: The user chose to split restricted staging into ticket 56. Implemented trusted-process staging on `claude/55-worker-artifact-input`.
+
+## Answer
+
+Trusted-process staging: `WorkerStore(received=..., staging_root=...)`,
+`TrustedProcess(staging_root)`, `StagingBudget` and `JobChannel.artifact`
+([guide](../../../docs/toolchain/workers.md#staged-artifact-input)).
+
+- **Prepare.** Requester-owned, digest-pinned task-input references are resolved
+  to task-bound received objects in the dispatch transaction. The checks cover
+  binding, digest, the size bound (64 MiB tightened by contract/request
+  `maxInputBytes`), availability and expiry. The deadline is capped at the
+  object's expiry, and the local references are listed on the job.
+  `context()` revalidates them on every broker call.
+- **Staging.** Inputs are copied through `open_for_task` (per-chunk job, binding
+  and task checks) into a sealed read-only `artifacts/` beside the job's
+  working directory, with a manifest. A failed copy means the worker never
+  started. `JobChannel.artifact` resolves the source or local reference, refuses
+  anything else, and rechecks the digest at end of stream.
+- **Budgets.** Per job: the bound above. Per agent: `StagingBudget` of
+  `concurrent × 64 MiB` plus a free-space check, separate from the 16 MiB JSON
+  allowance.
+- **Cleanup.** The job root `staging_root/<jobId>` is removed on every exit
+  path. `interrupted()` sweeps roots that do not belong to an active session of
+  this runtime.
+- **Broker hardening.** Protected-operation content is now limited to
+  `allowed_content_refs`. Previously anything in `job["inputRefs"]` qualified,
+  which would have made received peer inputs forwardable.
+- **Restricted.** Fails closed (`restricted_artifact_input_unavailable`) and is
+  tracked in [56](56-restricted-artifact-input.md).
+
+### Verification
+
+- `pytest tests/test_worker_artifact_input.py`: **15 passed**, using real
+  supervised worker processes. Covered:
+  - reads by source and by local reference, including after a handler `chdir`;
+  - refusal of an unstaged reference, and the sealed directory;
+  - digest, short and long copies never start a process;
+  - no staging root, a refusing copy guard, and a failing handler all clean up;
+  - a cleanup failure does not replace a completed outcome;
+  - a swapped `artifacts` symlink is never followed;
+  - replaced staged bytes fail at end of stream, and malformed manifest entries
+    or an unset root are refused;
+  - restricted channel refusal;
+  - budget limit and release, and free-space refusal;
+  - received references are not broker content.
+- `MYCELIAL_RECEIVED_INTEGRATION=1 pytest tests/integration/test_received_artifacts_postgres.py`:
+  **33 passed** (27 from ticket 54 plus 6 new) against TLS PostgreSQL 17.11
+  with a private volume. The new cases cover:
+  - a real worker reading a committed object through the task-bound reader;
+  - undelivered and foreign-task inputs not resolving;
+  - expired inputs being refused;
+  - authority revoked mid-copy, so the worker never starts;
+  - the per-job bound applying to the total across two inputs;
+  - `WorkerStore.interrupted()` removing a lost runtime's roots while keeping a
+    live session's root and a root this process is still running; unlinking a
+    symlink without following it; leaving regular files and non-UUID names
+    alone; and tolerating a missing root.
+- **Not exercised here:** the `WorkerStore.prepare`/`context`/`run_prepared`
+  path end to end (resolution in the dispatch transaction, deadline cap,
+  `inputRefs` listing, restricted refusal, budget wiring, and `context()`
+  excluding received refs from broker content). It needs the full Keycloak and
+  service harness (`MYCELIAL_WORKER_INTEGRATION`), which is unavailable locally.
+  Checkpoint resume, stop and deadline-expiry cleanup are also not separately
+  tested; they go through the same `finally` and the same resolution.
+
+### Deviation to confirm
+
+Decision 2 says both budgets are "reserved through disk admission".
+`StagingBudget` is an in-process reservation plus a `statvfs` free-space check
+on the staging volume. It is lost on restart, where staging is empty anyway
+after the sweep, and it is reserved at run time, not inside the dispatch
+transaction. The repo's durable admission (`check_disk`/`charge`) measures the
+PostgreSQL node, not the runtime's local staging disk. This needs the user's
+confirmation, or a design for durable local-disk admission.
+
+### Review outcome
+
+Fixed:
+- the per-job bound now applies to the total;
+- cleanup never raises over an outcome, and the swapped-symlink race is fixed by
+  descriptor `fchmod`;
+- the sweep is robust and never removes a root this process is using;
+- `JobChannel.artifact` resolves its root before handler code runs and refuses
+  malformed entries without leaking a descriptor;
+- the digest-recheck limit is documented;
+- the duplicate restricted refusal and the impossible check are removed;
+- the JSON paths are named and the margin constant is shared.
+
+Accepted:
+- A storage fault during the copy is recorded as lost rather than not-started
+  (conservative).
+- The per-chunk copy guard takes the `storage_usage` lock, the same as the
+  existing job guard. Contention is not measured here.
+
+### Acceptance mapping (partial slices only)
+
+| ID | Evidence | Remaining |
+| --- | --- | --- |
+| A19 | staging denial and cleanup tests above | restricted (56), hostile isolation (37) |
+| A52 | worker never starts on unverified input; broker content restriction | restricted (56), 37 |
+
+No whole acceptance ID or later gate is claimed.

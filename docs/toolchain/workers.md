@@ -43,6 +43,72 @@ The catalog is loaded at service startup; changing installed code requires a new
 immutable definition and explicit activation. Exact security revocation still
 fences a pinned running handler.
 
+## Staged artifact input
+
+Ticket [55](../../.scratch/framework-implementation/issues/55-worker-artifact-input.md)
+lets a trusted-process handler read received artifacts committed under
+[ticket 54](artifacts.md#received-task-inputs). Install it by passing
+`received=ReceivedArtifacts(...)` and `staging_root=Path(...)` to `WorkerStore`.
+The staging root is an operator-provisioned private directory (mode 0700) on
+local disk. With `received` installed, every requester-owned, digest-pinned
+`ArtifactRef` in a task's input is a **required** received input, and the task
+does not launch until each one is committed.
+
+```python
+from mycelial.worker_channel import JobChannel
+
+channel = JobChannel.connect()
+with channel.artifact(channel.input["artifactRef"]) as stream:  # read-only
+    data = stream.read()
+```
+
+- **Prepare.** Inside the dispatch transaction, each input is resolved to its
+  task-bound received object. Missing inputs are `received_input_missing`, and
+  inputs belonging to another task don't resolve. Each input is checked against
+  the job bound and expiry. The job's `completeBy` is capped at the object's
+  deadline, and the local references are listed on the job's `inputRefs`. A
+  checkpoint resume goes through the same checks.
+- **Job bound.** The total of a job's staged inputs is at most 64 MiB,
+  tightened by the contract's `supportedConstraints` `maxInputBytes` maximum
+  and by the request's `maxInputBytes` constraint. Larger totals are
+  `artifact_input_too_large`.
+- **Agent budget.** `StagingBudget` holds at most `concurrent × 64 MiB` staged
+  bytes (128 MiB by default) for the whole run, and requires that much free
+  space plus a 4 MiB margin on the staging volume. Otherwise the job does not
+  start (`busy` / `storage_pressure`). This is separate from the 16 MiB JSON
+  staging allowance.
+- **Copy.** Before any process starts, each input is streamed through
+  `ReceivedArtifacts.open_for_task`. Every chunk rechecks the job session, the
+  task binding and the task authority, and the copy must match its exact size
+  and SHA-256. A failed copy means the worker never started.
+- **Layout.** The job root `staging_root/<jobId>` holds `job/` (the working
+  directory, unchanged) and a sibling `artifacts/`. That directory is sealed
+  read-only (files 0400, directory 0500) with a runtime-written manifest.
+  `JobChannel.artifact(ref)` accepts the reference as the task input names it,
+  or the job's local reference. It refuses anything else and exposes no path.
+  The root is resolved before handler code runs, so `chdir` cannot redirect
+  it. The end-of-stream digest recheck catches accidental change only: a
+  same-user trusted process could rewrite both file and manifest. This is not
+  isolation.
+- **Cleanup.** The job root is removed on completion, failure, stop, expiry
+  and failed staging. A cleanup failure never replaces the job's outcome; the
+  root is retried later. `interrupted()` (called from `poll()`) removes roots
+  that are neither in use by this process nor an active session of this
+  runtime, so roots left by a lost runtime are reclaimed. Symlinks are
+  unlinked, never followed; regular files and names that are not UUIDs are
+  left for the operator. The sweep can remove an orphaned process's input
+  while that process is still running; the trusted profile does not claim to
+  stop orphaned same-user processes.
+- **Broker.** Received inputs are readable but never forwardable. Protected
+  operations accept only the context's `allowed_content_refs` (registered
+  inputs), no longer anything in `job["inputRefs"]`.
+- **Restricted profile.** Not supported yet. A task with received input and a
+  container handler is refused at prepare time with
+  `restricted_artifact_input_unavailable`, and `JobChannel.artifact` refuses
+  inside restricted channels. Ticket
+  [56](../../.scratch/framework-implementation/issues/56-restricted-artifact-input.md)
+  owns the launcher upload API and `/input` staging.
+
 ## Runtime and broker boundaries
 
 Before dispatch the executor checks current identity, membership, owner policy,
