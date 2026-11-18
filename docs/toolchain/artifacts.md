@@ -97,8 +97,9 @@ offer must address this agent and an open accepted task (task context only)
 
 - **Identity.** The local artifact ID is derived from (agent, task, source
   owner, source artifact). A retried delivery returns the same receipt without
-  another claim or any byte read. Different bytes for that identity conflict.
-  A concurrent delivery of the same identity is `artifact_busy`.
+  another claim or any byte read. The task input pins the digest, so different
+  bytes are refused before commit. A concurrent delivery of the same identity is
+  `artifact_busy`. A retry after a failure keeps the first collection clock.
 - **Provenance.** The retention lists every remote `originRef` from the offer
   plus one local custody reference, with content class `input`. Onward-disclosure
   consent is false, so the disclosure broker refuses to forward it. The sender
@@ -111,10 +112,14 @@ offer must address this agent and an open accepted task (task context only)
   chunk rechecks the caller's guard, the task binding, the task authority, and
   availability. Ticket 55 wires this into worker staging.
 - **Faults.** Oversize, changed or truncated bytes, missing local or original
-  authority, task revocation mid-transfer, and storage faults all commit nothing
+  authority, and cancellation or revocation mid-transfer all commit nothing
   readable. A failed attempt releases its reservation, and the same identity can
-  be delivered again. Uncertain cleanup retains the reservation until
-  `reconcile`.
+  be delivered again. After a crash or uncertain cleanup the reservation stays
+  held, and the identity is busy until `reconcile` reclaims it after the fixed
+  transfer deadline.
+- **Bounds.** The full `max_bytes` bound (default 64 MiB) is reserved before
+  the first byte and settled to the actual size at commit. Pass the contract's
+  `maxInputBytes`. Transfers share the existing stream slots.
 - **Recovery capture.** If a recovery journal profile is configured, receiving
   fails closed with `received_capture_unavailable`. Journal capture of received
   files is not designed yet.

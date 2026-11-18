@@ -29,6 +29,7 @@ from joserfc.jwk import RSAKey
 from sqlalchemy import Connection, Engine, text
 
 from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.services.artifact_volume import ArtifactLimits
 from mycelial.services.artifacts import ArtifactStore
 from mycelial.services.database import DatabasePools, create_pool
 from mycelial.services.disclosure_broker import DisclosureOffer, InlineDisclosureStream
@@ -521,10 +522,8 @@ def test_recovery_journal_profile_fails_closed(environment: Environment, tmp_pat
         received.receive(offer(e, case), stream(case))
 
 
-def test_owner_artifact_reads_refuse_received_objects(
-    environment: Environment, tmp_path: Path
-) -> None:
-    e, root = environment, volume(tmp_path)
+def owner_identity(e: Environment) -> AuthenticatedIdentity:
+    """The provisioned owner principal, granted artifact management for these checks."""
     with e.operator.begin() as connection:
         connection.execute(
             text(
@@ -534,9 +533,16 @@ def test_owner_artifact_reads_refuse_received_objects(
             ),
             {"id": UUID(int=301)},
         )
-    owner = AuthenticatedIdentity(
+    return AuthenticatedIdentity(
         UUID(int=301), UUID(e.settings.instance_id), "explicit-harness", "fresh"
     )
+
+
+def test_owner_artifact_reads_refuse_received_objects(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root = environment, volume(tmp_path)
+    owner = owner_identity(e)
     case = accepted_task(e, b"abc")
     artifacts = ArtifactStore(e.store, root)
     received = ReceivedArtifacts(artifacts, Claims(), TaskAuthority())
@@ -564,3 +570,128 @@ def test_sender_retention_is_read_before_the_storage_lock(
 
     received.receive(offer(e, case), stream(case, guard=deliver_other_during_retention_check))
     assert nested and nested[0]["sizeBytes"] == 3
+
+
+def payload_manifest(e: Environment, artifact: UUID) -> dict[str, Any]:
+    with e.operator.begin() as connection:
+        manifest: dict[str, Any] = connection.execute(
+            text("SELECT manifest FROM payload.artifacts WHERE artifact_id=:id"),
+            {"id": artifact},
+        ).scalar_one()
+    return manifest
+
+
+def test_crash_mid_transfer_retains_the_reservation_until_reconciled(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root = environment, volume(tmp_path)
+    case = accepted_task(e, b"z" * 200000)
+    artifacts = ArtifactStore(e.store, root, limits=ArtifactLimits(total_seconds=2))
+    received = ReceivedArtifacts(artifacts, Claims(), TaskAuthority())
+    before = reserved(e)
+    reads = 0
+
+    def crash_after_first_chunk() -> None:
+        nonlocal reads
+        reads += 1
+        if reads == 3:  # retention read, first chunk, then the process "dies"
+            raise SystemExit("simulated crash")
+
+    # A crashed process never runs its cleanup; model that by skipping _finish.
+    artifacts._finish = lambda row, slot: None  # type: ignore[method-assign]
+    with pytest.raises(SystemExit):
+        received.receive(offer(e, case), stream(case, guard=crash_after_first_chunk))
+    artifact = received_artifact_id(e.settings.instance_id, case.task, case.source)
+    assert row_state(e, artifact) == "receiving" and reserved(e) > before
+    with pytest.raises(ServiceFault):
+        read_all(received, case)
+
+    restarted = ReceivedArtifacts(
+        ArtifactStore(e.store, root, limits=ArtifactLimits(total_seconds=2)),
+        Claims(),
+        TaskAuthority(),
+    )
+    with pytest.raises(ServiceFault, match="artifact_busy"):
+        restarted.receive(offer(e, case), stream(case))
+    time.sleep(2.2)  # past the fixed transfer deadline
+    assert restarted.artifacts.reconcile(owner_identity(e)) >= 1
+    assert row_state(e, artifact) == "failed" and reserved(e) == before
+    assert not list(root.glob("*"))
+    assert restarted.receive(offer(e, case), stream(case))["sizeBytes"] == 200000
+
+
+def test_retry_after_failure_keeps_the_first_collection_clock(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root = environment, volume(tmp_path)
+    case = accepted_task(e, b"abc")
+    received = ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), TaskAuthority())
+    with pytest.raises(ServiceFault):
+        received.receive(offer(e, case), stream(case, b"abd"))
+    artifact = received_artifact_id(e.settings.instance_id, case.task, case.source)
+    first = payload_manifest(e, artifact)["retention"]["collectedAt"]
+    time.sleep(1.1)
+    received.receive(offer(e, case), stream(case))
+    assert payload_manifest(e, artifact)["retention"]["collectedAt"] == first
+
+
+def test_original_retention_shorter_than_the_task_deadline_wins(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root = environment, volume(tmp_path)
+    case = accepted_task(e, b"abc", complete_by=datetime.now(UTC) + timedelta(hours=2))
+    original = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=30)
+    case.retention["deleteBy"] = stamp(original)
+    received = ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), TaskAuthority())
+    receipt = received.receive(offer(e, case), stream(case))
+    assert datetime.fromisoformat(receipt["deleteBy"]) == original
+
+
+def test_transfer_slots_bound_concurrent_receives_and_are_released(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root = environment, volume(tmp_path)
+    first, second = accepted_task(e, b"a" * 200000), accepted_task(e, b"b")
+    artifacts = ArtifactStore(e.store, root, limits=ArtifactLimits(concurrent=1))
+    received = ReceivedArtifacts(artifacts, Claims(), TaskAuthority())
+    outcomes: list[str] = []
+    calls = 0
+
+    def second_delivery_while_slot_held() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            with pytest.raises(ServiceFault) as full:
+                received.receive(offer(e, second), stream(second))
+            outcomes.append(full.value.code)
+
+    received.receive(offer(e, first), stream(first, guard=second_delivery_while_slot_held))
+    assert outcomes == ["artifact_capacity"]
+    assert received.receive(offer(e, second), stream(second))["sizeBytes"] == 1
+
+
+def test_cancellation_committed_mid_transfer_gets_no_input(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root = environment, volume(tmp_path)
+    case = accepted_task(e, b"c" * 200000)
+    received = ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), TaskAuthority())
+    before, calls = reserved(e), 0
+
+    def cancel_task() -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            with e.operator.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE control.work_tasks SET record=jsonb_set(record,'{lifecycle}',"
+                        "'\"cancelled\"') WHERE task_id=:task"
+                    ),
+                    {"task": case.task},
+                )
+
+    with pytest.raises(ServiceFault, match="received_input_unbound"):
+        received.receive(offer(e, case), stream(case, guard=cancel_task))
+    artifact = received_artifact_id(e.settings.instance_id, case.task, case.source)
+    assert row_state(e, artifact) == "failed" and reserved(e) == before

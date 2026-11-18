@@ -58,32 +58,66 @@ target transport.
 ### Verification
 
 - `MYCELIAL_RECEIVED_INTEGRATION=1 pytest tests/integration/test_received_artifacts_postgres.py`:
-  **22 passed** against TLS PostgreSQL 17.11 (pinned image, local Docker on
-  WSL2) with a real private volume. It covers:
-  - commit and receipt, idempotent retry and restart;
-  - six unbound-offer denials and four missing-authority denials, each with no
-    byte read and no quota change;
-  - changed, oversize and truncated bytes followed by a correct redelivery;
-  - task revocation mid-transfer;
+  **27 passed** against TLS PostgreSQL 17.11 (pinned image, local Docker on
+  WSL2) with a real private volume. Covered:
+  - commit and receipt; idempotent retry and restart after commit;
+  - six unbound-offer and four missing-authority denials, each with no byte
+    read and no quota change;
+  - changed, oversize and truncated bytes, then a correct redelivery that keeps
+    the first collection clock;
+  - authority revoked and cancellation committed mid-transfer;
+  - a crash mid-transfer with no cleanup: the reservation is retained, nothing
+    is readable, redelivery is busy, then `reconcile` reclaims it after the
+    fixed deadline and redelivery succeeds;
+  - original `deleteBy` earlier than the task deadline, and expiry at the task
+    deadline followed by `ArtifactCleanup` removal;
   - task-only reads with per-chunk authority, and owner-read refusal;
+  - transfer-slot exhaustion (`artifact_capacity`) and release;
   - concurrent same-identity delivery (`artifact_busy`);
-  - expiry at the task deadline followed by cleanup;
-  - fail-closed recovery profile;
-  - the storage-lock regression.
+  - fail-closed recovery profile, and the storage-lock regression.
 - `pytest tests/test_received_artifacts.py`: 4 passed (identity derivation,
   bounded input walk).
-- The online claim and live task check are explicit test doubles at their
-  installed seams. Production uses `DisclosureRecipient.claim` and
-  `WorkStore.continuation`, which have their own real-service qualification.
-  An end-to-end run with real Keycloak and the service image was not run here.
-- The "uncertain SQL fault retains reservation" case reuses
-  `ArtifactStore._finish` and `reconcile` from ticket 26. It is not separately
-  re-tested in this module.
+- The online claim and the live task check are explicit test doubles at their
+  installed seams. Production uses `DisclosureRecipient.claim` (which binds
+  `deleteBy` to the original-authority decision) and `WorkStore.continuation`.
+  Both have their own real-service qualification. An end-to-end run with real
+  Keycloak and the service image was not run here.
+- **Changed bytes** for an already-committed identity cannot reach storage. The
+  task's retained input pins the digest, so a different digest is refused as
+  `received_input_unbound`, and different bytes under the same digest fail
+  `artifact_digest_mismatch`. The `conflict` branch remains as a defensive check
+  for a foreign occupant of the derived ID.
+- A SQL fault during the final cleanup is not injected. That path reuses
+  `ArtifactStore._finish`, which keeps the reservation on uncertainty (ticket
+  26). A cleanup fault after a durable commit no longer turns the committed
+  receipt into an error.
+
+### Review outcome
+
+Fixed:
+- share-lock on the task row against a concurrent cancellation;
+- retries keep the first collection clock and never extend the deadline;
+- a retry charges any payload metadata growth;
+- a committed receipt survives a cleanup fault;
+- explicit post-fsync deadline recheck;
+- missing accepted terms fail closed;
+- named-column inserts, a shared conflict check, and `_reserve` split.
+
+Accepted or deferred:
+- The module uses `ArtifactStore` private helpers. A public staged-ingress
+  API on `ArtifactStore`, shared with `put`, is a worthwhile follow-up refactor.
+- Decision 2's per-agent input budget (`concurrentTransfers × 64 MiB`) is
+  staging, so it belongs to ticket 55. This ticket uses the existing
+  `agent_bytes` quota and transfer slots. Production wiring should pass the
+  contract's `maxInputBytes` as `max_bytes`.
+- Under a recovery journal profile, receiving fails closed
+  (`received_capture_unavailable`). Journal capture of received files is not
+  designed yet.
 
 ### Acceptance mapping (partial slices only)
 
 | ID | Evidence | Remaining |
 | --- | --- | --- |
-| A19 | denial, fault, expiry/cleanup and task-only read tests above | real multi-owner transport (55, 33), hostile input (37) |
+| A19 | denial, fault, crash/reconcile, expiry/cleanup and task-only read tests above | real multi-owner transport (55, 33), hostile input (37) |
 
 No whole acceptance ID or later gate is claimed.

@@ -57,6 +57,11 @@ from mycelial.services.store import charge
 _IDENTITY_PREFIX = b"mycelial.received-artifact.v1\x00"
 _INPUT_NODES = 4096
 _INPUT_DEPTH = 32
+# Same bounds as ArtifactStore uploads: provisional manifest size and the
+# fixed control-storage charges for a reservation and an origin registration.
+_MANIFEST_BYTES = 16384
+_RESERVATION_CONTROL_BYTES = 4096
+_ORIGIN_CONTROL_BYTES = 2048
 
 TaskAuthority = Callable[[Connection, dict[str, Any]], object]
 """Installed live check of an accepted task row; raises ``ServiceFault`` when not current."""
@@ -119,7 +124,9 @@ class ReceivedArtifacts:
         self, artifacts: ArtifactStore, claims: OriginalClaims, task_authority: TaskAuthority
     ) -> None:
         """Bind the installed store, recipient claim client and live task check."""
-        self.artifacts, self.claims, self.task_authority = artifacts, claims, task_authority
+        self.artifacts = artifacts
+        self.claims = claims
+        self.task_authority = task_authority
         self.store = artifacts.store
 
     # -- binding -----------------------------------------------------------------
@@ -127,7 +134,12 @@ class ReceivedArtifacts:
     def _task(
         self, connection: Connection, binding: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Return the open accepted task and the exact source reference this offer satisfies."""
+        """Return the open accepted task and the exact source reference this offer satisfies.
+
+        The task row is share-locked until the caller's transaction ends, so a
+        cancellation or completion cannot commit between this check and the
+        reservation or input commit that follows it.
+        """
         instance = self.store.settings.instance_id
         context = binding["context"]
         if (
@@ -140,7 +152,8 @@ class ReceivedArtifacts:
             connection.execute(
                 text(
                     "SELECT t.*,p.contract,p.input,p.provenance FROM control.work_tasks t "
-                    "LEFT JOIN payload.work_tasks p USING(task_id) WHERE task_id=:task"
+                    "LEFT JOIN payload.work_tasks p USING(task_id) WHERE task_id=:task "
+                    "FOR SHARE OF t"
                 ),
                 {"task": UUID(context["taskRef"]["taskId"])},
             )
@@ -158,6 +171,7 @@ class ReceivedArtifacts:
             or record.get("lifecycle") != "open"
             or any(terms.get(key) != context[key] for key in ("rootGoalRef", "requestId"))
             or terms.get("operationId") != context["operationId"]
+            or not isinstance(terms.get("completeBy"), str)
             or datetime.fromisoformat(terms["completeBy"])
             != datetime.fromisoformat(context["completeBy"])
             or not task["input_received"]
@@ -180,9 +194,31 @@ class ReceivedArtifacts:
                 return task, source
         raise ServiceFault("received_input_unbound", 403)
 
+    def _prior(
+        self, connection: Connection, artifact: UUID, source: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Return an existing row for this identity; any other occupant is a conflict.
+
+        A row whose private metadata was already removed by retention cleanup
+        fails closed (``content_expired``): an expired identity is never reused.
+        """
+        present = connection.execute(
+            text("SELECT 1 FROM control.artifacts WHERE artifact_id=:id"), {"id": artifact}
+        ).scalar_one_or_none()
+        if present is None:
+            return None
+        row = self.artifacts._row(connection, artifact)
+        received = row["origin_metadata"].get("received")
+        if received is None or received["sourceRef"] != source:
+            raise ServiceFault("conflict", 409)
+        return row
+
     @staticmethod
     def _retention(
-        sender: dict[str, Any], binding: dict[str, Any], delete_by: datetime
+        sender: dict[str, Any],
+        binding: dict[str, Any],
+        collected_at: str,
+        delete_by: datetime,
     ) -> dict[str, Any]:
         """Build local retention from guarded sender provenance that matches the offer."""
         validate_record("RetentionBinding", sender)
@@ -196,7 +232,7 @@ class ReceivedArtifacts:
             raise ServiceFault("disclosure_binding_changed", 403)
         return {
             "originalOwnerId": sender["originalOwnerId"],
-            "collectedAt": stamp(datetime.now(UTC)),
+            "collectedAt": collected_at,
             "deleteBy": stamp(delete_by),
             "classification": sender["classification"],
             "sourceRefs": [],
@@ -212,11 +248,11 @@ class ReceivedArtifacts:
     ) -> dict[str, Any]:
         """Verify, durably commit and acknowledge one disclosed task input artifact.
 
-        ``max_bytes`` tightens the installed object bound (for example to the
-        contract's ``maxInputBytes``). The full bound is reserved before any byte
-        is accepted and settled to the actual size on commit. Retrying the same
-        source identity after commit returns the same receipt; different bytes
-        for that identity are a conflict.
+        ``max_bytes`` tightens the installed object bound. Production wiring
+        should pass the contract's ``maxInputBytes``: the full bound is reserved
+        before any byte is accepted (then settled to the actual size), so the
+        64 MiB default can exhaust the agent quota under concurrent small inputs.
+        Retrying a committed source identity returns the same receipt.
         """
         limits = self.artifacts.limits
         limit = limits.object_bytes if max_bytes is None else max_bytes
@@ -229,64 +265,59 @@ class ReceivedArtifacts:
         binding = offer.binding
         row: dict[str, Any] | None = None
         slot: UUID | None = None
+        receipt: dict[str, Any] | None = None
         descriptor = -1
         try:
             with self.store.pools.ordinary.begin() as connection:
-                _, source = self._task(connection, binding)
-                existing = self._existing(connection, binding, source)
-                if existing is not None:
-                    return existing
+                task, source = self._task(connection, binding)
+                instance = self.store.settings.instance_id
+                prior = self._prior(
+                    connection, received_artifact_id(instance, task["task_id"], source), source
+                )
+                if prior is not None and prior["state"] == "available":
+                    return self._receipt(
+                        self.artifacts._available(connection, prior["artifact_id"])
+                    )
             # Online claims run outside any transaction; no byte is read before.
             claim_ends = self.claims.claim(offer)
             # The sender's guard performs online checks. Read it before taking
             # the shared storage lock so no remote I/O happens under that lock.
             sender_retention = stream.retention
-            row, slot, ends = self._reserve(offer, sender_retention, limit, claim_ends)
+            row, slot, ends = self._reserve(binding, sender_retention, limit, claim_ends)
             if slot is None:
                 return self._receipt(row)
             descriptor = self.artifacts.volume.create(row["token"])
             size = self._copy(stream, descriptor, row, limit, ends)
             os.fsync(descriptor)
-            self._transfer_guard(row, time.monotonic(), time.monotonic(), ends)
+            # fsync may block; recheck the fixed deadline and the reservation.
+            self._still_receiving(row, ends)
             self.artifacts.volume.publish(row["token"])
-            return self._commit(binding, row, size)
+            receipt = self._commit(binding, row, size)
+            return receipt
         except OSError, SQLAlchemyError:
             raise ServiceFault("artifact_storage_unavailable") from None
         finally:
             if descriptor >= 0:
                 os.close(descriptor)
             if slot is not None and row is not None:
-                # Re-reads before removal: a committed object always wins.
-                self.artifacts._finish(row, slot)
-
-    def _existing(
-        self, connection: Connection, binding: dict[str, Any], source: dict[str, Any]
-    ) -> dict[str, Any] | None:
-        """Return a committed receipt for this exact identity, or conflict on changed bytes."""
-        task = UUID(binding["context"]["taskRef"]["taskId"])
-        artifact = received_artifact_id(self.store.settings.instance_id, task, source)
-        present = connection.execute(
-            text("SELECT state FROM control.artifacts WHERE artifact_id=:id"), {"id": artifact}
-        ).scalar_one_or_none()
-        if present is None:
-            return None
-        row = self.artifacts._row(connection, artifact)
-        received = row["origin_metadata"].get("received")
-        if received is None or received["sourceRef"] != source:
-            raise ServiceFault("conflict", 409)
-        if row["state"] != "available":
-            return None
-        return self._receipt(self.artifacts._available(connection, artifact))
+                try:
+                    # Re-reads before removal: a committed object always wins.
+                    self.artifacts._finish(row, slot)
+                except ServiceFault:
+                    # After a durable commit only the transfer slot remains, and
+                    # it expires at its fixed deadline. Do not turn a committed
+                    # receipt into a failure; otherwise report the fault.
+                    if receipt is None:
+                        raise
 
     def _reserve(
         self,
-        offer: DisclosureOffer,
+        binding: dict[str, Any],
         sender_retention: dict[str, Any],
         limit: int,
         claim_ends: datetime,
     ) -> tuple[dict[str, Any], UUID | None, datetime]:
         """Reserve the full bound and one transfer slot under the shared storage lock."""
-        binding = offer.binding
         now = datetime.now(UTC)
         with self.store.pools.ordinary.begin() as connection:
             from mycelial.services.recovery_file_collection import require_file_collection_profile
@@ -294,17 +325,16 @@ class ReceivedArtifacts:
             require_file_collection_profile(self.store, connection)
             self.artifacts._lock(connection)
             task, source = self._task(connection, binding)
-            task_id = task["task_id"]
-            artifact = received_artifact_id(self.store.settings.instance_id, task_id, source)
-            delete_by = content_expiry(
-                self.store.settings,
-                "input",
-                now,
-                min(
-                    datetime.fromisoformat(task["record"]["acceptedTerms"]["completeBy"]),
-                    datetime.fromisoformat(binding["deleteBy"]),
-                ),
+            artifact = received_artifact_id(
+                self.store.settings.instance_id, task["task_id"], source
             )
+            prior = self._prior(connection, artifact, source)
+            if prior is not None:
+                if prior["state"] == "available":
+                    return self.artifacts._available(connection, artifact), None, now
+                if prior["reserved_bytes"] or prior["state"] == "receiving":
+                    raise ServiceFault("artifact_busy", 409)
+            delete_by, collected_at = self._lifetime(task, binding, prior, now)
             ends = min(
                 delete_by,
                 claim_ends,
@@ -313,133 +343,195 @@ class ReceivedArtifacts:
             )
             if now >= ends:
                 raise ServiceFault("authority_expired", 403)
-            retention = self._retention(sender_retention, binding, delete_by)
-            local_ref = {
-                "authorityAgentId": self.store.settings.instance_id,
-                "artifactId": str(artifact),
-                "sha256": binding["dataSha256"],
-                "originalOwnerId": self.store.settings.owner_id,
-            }
-            retention["originRefs"].append(local_ref)
-            if len(retention["originRefs"]) > 64:
-                raise ServiceFault("payload_too_large", 413)
-            validate_record("RetentionBinding", retention)
-            manifest = {
-                "artifactRef": {
-                    "ownerAgentId": self.store.settings.instance_id,
-                    "artifactId": str(artifact),
-                    "sha256": binding["dataSha256"],
-                },
-                "sizeBytes": limit,
-                "contentSha256": binding["dataSha256"],
-                "mediaType": source_media_type(task["input"], source),
-                "context": binding["context"],
-                "state": "receiving",
-                "retention": retention,
-                "createdAt": stamp(now),
-                "revision": 1,
-            }
-            validate_record("ArtifactManifest", manifest)
-            metadata: dict[str, Any] = {
-                "originRef": local_ref,
-                "retention": retention,
-                "initialControlRetentionAllowed": False,
-                "contentClass": "input",
-                "received": {
-                    "taskId": str(task_id),
-                    "sourceRef": source,
-                    "senderAgentId": binding["senderAgentId"],
-                    "transferId": binding["transferId"],
-                    "actionId": binding["actionId"],
-                    "purpose": binding["purpose"],
-                },
-            }
-            encoded = rfc8785.dumps(metadata)
-            if len(encoded) > ORIGIN_METADATA_BYTES or len(rfc8785.dumps(manifest)) > 16384:
-                raise ServiceFault("payload_too_large", 413)
-            prior: Any = (
-                connection.execute(
-                    text("SELECT * FROM control.artifacts WHERE artifact_id=:id"),
-                    {"id": artifact},
-                )
-                .mappings()
-                .one_or_none()
+            retention = self._retention(sender_retention, binding, collected_at, delete_by)
+            manifest, metadata = self._records(
+                artifact, task, source, binding, retention, limit, prior, now
             )
-            if prior is not None:
-                current = self.artifacts._row(connection, artifact)
-                received = current["origin_metadata"].get("received")
-                if received is None or received["sourceRef"] != source:
-                    raise ServiceFault("conflict", 409)
-                if prior["state"] == "available":
-                    return self.artifacts._available(connection, artifact), None, ends
-                if prior["reserved_bytes"] or prior["state"] == "receiving":
-                    raise ServiceFault("artifact_busy", 409)
             used = connection.execute(
                 text("SELECT coalesce(sum(reserved_bytes),0) FROM control.artifacts")
             ).scalar_one()
             if used + limit > self.artifacts.limits.agent_bytes:
                 raise ServiceFault("artifact_quota", 429)
             slot = self.artifacts._slot(connection, ends)
-            token = uuid4()
-            parameters = {
-                "id": artifact,
-                "token": token,
-                "size": limit,
-                "digest": binding["dataSha256"],
-                "binding": "0" * 64,  # replaced by the committed manifest binding
-                "ends": ends,
-                "delete_by": delete_by,
-                "manifest": rfc8785.dumps(manifest).decode(),
-                "metadata": encoded.decode(),
-            }
-            if prior is not None:
-                # A failed earlier attempt left no file and no reservation.
-                connection.execute(
-                    text(
-                        "UPDATE control.artifacts SET token=:token,size_bytes=:size,"
-                        "state='receiving',due_by=:ends,delete_by=:delete_by,"
-                        "reserved_bytes=:size WHERE artifact_id=:id"
-                    ),
-                    parameters,
-                )
-                connection.execute(
-                    text(
-                        "UPDATE payload.artifacts SET manifest=CAST(:manifest AS jsonb),"
-                        "origin_metadata=CAST(:metadata AS jsonb) WHERE artifact_id=:id"
-                    ),
-                    parameters,
-                )
-            else:
-                charge(connection, 4096, len(encoded) + len(parameters["manifest"]))
-                connection.execute(
-                    text(
-                        "INSERT INTO control.artifacts VALUES (:id,:token,:size,:digest,"
-                        ":binding,'receiving',:ends,:delete_by,:size)"
-                    ),
-                    parameters,
-                )
-                connection.execute(
-                    text(
-                        "INSERT INTO payload.artifacts VALUES "
-                        "(:id,CAST(:manifest AS jsonb),CAST(:metadata AS jsonb))"
-                    ),
-                    parameters,
-                )
+            self._write_reservation(
+                connection, artifact, limit, binding, ends, delete_by, manifest, metadata, prior
+            )
             return self.artifacts._row(connection, artifact), slot, ends
+
+    def _lifetime(
+        self,
+        task: dict[str, Any],
+        binding: dict[str, Any],
+        prior: dict[str, Any] | None,
+        now: datetime,
+    ) -> tuple[datetime, str]:
+        """Bound the object by the task deadline, original retention and input class.
+
+        A retry after a failed attempt keeps the first collection clock and can
+        only shorten the earlier deadline; retries never restart retention.
+        """
+        collected_at = (
+            prior["manifest"]["retention"]["collectedAt"] if prior is not None else stamp(now)
+        )
+        delete_by = content_expiry(
+            self.store.settings,
+            "input",
+            datetime.fromisoformat(collected_at),
+            min(
+                datetime.fromisoformat(task["record"]["acceptedTerms"]["completeBy"]),
+                datetime.fromisoformat(binding["deleteBy"]),
+            ),
+        )
+        if prior is not None:
+            delete_by = min(delete_by, prior["delete_by"])
+        return delete_by, collected_at
+
+    def _records(
+        self,
+        artifact: UUID,
+        task: dict[str, Any],
+        source: dict[str, Any],
+        binding: dict[str, Any],
+        retention: dict[str, Any],
+        limit: int,
+        prior: dict[str, Any] | None,
+        now: datetime,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Build the provisional manifest and private origin metadata for one attempt."""
+        local_ref = {
+            "authorityAgentId": self.store.settings.instance_id,
+            "artifactId": str(artifact),
+            "sha256": binding["dataSha256"],
+            "originalOwnerId": self.store.settings.owner_id,
+        }
+        retention["originRefs"].append(local_ref)
+        if len(retention["originRefs"]) > 64:
+            raise ServiceFault("payload_too_large", 413)
+        validate_record("RetentionBinding", retention)
+        manifest = {
+            "artifactRef": {
+                "ownerAgentId": self.store.settings.instance_id,
+                "artifactId": str(artifact),
+                "sha256": binding["dataSha256"],
+            },
+            "sizeBytes": limit,  # settled to the actual size at commit
+            "contentSha256": binding["dataSha256"],
+            "mediaType": source_media_type(task["input"], source),
+            "context": binding["context"],
+            "state": "receiving",
+            "retention": retention,
+            "createdAt": prior["manifest"]["createdAt"] if prior is not None else stamp(now),
+            "revision": 1,
+        }
+        validate_record("ArtifactManifest", manifest)
+        metadata: dict[str, Any] = {
+            "originRef": local_ref,
+            "retention": retention,
+            "initialControlRetentionAllowed": False,
+            "contentClass": "input",
+            "received": {
+                "taskId": str(task["task_id"]),
+                "sourceRef": source,
+                "senderAgentId": binding["senderAgentId"],
+                "transferId": binding["transferId"],
+                "actionId": binding["actionId"],
+                "purpose": binding["purpose"],
+            },
+        }
+        if (
+            len(rfc8785.dumps(metadata)) > ORIGIN_METADATA_BYTES
+            or len(rfc8785.dumps(manifest)) > _MANIFEST_BYTES
+        ):
+            raise ServiceFault("payload_too_large", 413)
+        return manifest, metadata
+
+    def _write_reservation(
+        self,
+        connection: Connection,
+        artifact: UUID,
+        limit: int,
+        binding: dict[str, Any],
+        ends: datetime,
+        delete_by: datetime,
+        manifest: dict[str, Any],
+        metadata: dict[str, Any],
+        prior: dict[str, Any] | None,
+    ) -> None:
+        """Insert, or reuse a failed attempt's row, charging every retained payload byte."""
+        encoded_manifest = rfc8785.dumps(manifest).decode()
+        encoded_metadata = rfc8785.dumps(metadata).decode()
+        parameters = {
+            "id": artifact,
+            "token": uuid4(),
+            "size": limit,
+            "digest": binding["dataSha256"],
+            # Placeholder until commit computes the final manifest binding.
+            "binding": "0" * 64,
+            "ends": ends,
+            "delete_by": delete_by,
+            "manifest": encoded_manifest,
+            "metadata": encoded_metadata,
+        }
+        payload_bytes = len(encoded_manifest) + len(encoded_metadata)
+        if prior is None:
+            charge(connection, _RESERVATION_CONTROL_BYTES, payload_bytes)
+            connection.execute(
+                text(
+                    "INSERT INTO control.artifacts(artifact_id,token,size_bytes,content_sha256,"
+                    "binding_sha256,state,due_by,delete_by,reserved_bytes) VALUES (:id,:token,"
+                    ":size,:digest,:binding,'receiving',:ends,:delete_by,:size)"
+                ),
+                parameters,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO payload.artifacts(artifact_id,manifest,origin_metadata) VALUES "
+                    "(:id,CAST(:manifest AS jsonb),CAST(:metadata AS jsonb))"
+                ),
+                parameters,
+            )
+            return
+        # A failed earlier attempt left no file and no reservation. Its new
+        # transfer identifiers may grow the private metadata; charge the growth.
+        previous = len(rfc8785.dumps(prior["manifest"])) + len(
+            rfc8785.dumps(prior["origin_metadata"])
+        )
+        if payload_bytes > previous:
+            charge(connection, 0, payload_bytes - previous)
+        connection.execute(
+            text(
+                "UPDATE control.artifacts SET token=:token,size_bytes=:size,"
+                "state='receiving',due_by=:ends,delete_by=:delete_by,"
+                "reserved_bytes=:size WHERE artifact_id=:id"
+            ),
+            parameters,
+        )
+        connection.execute(
+            text(
+                "UPDATE payload.artifacts SET manifest=CAST(:manifest AS jsonb),"
+                "origin_metadata=CAST(:metadata AS jsonb) WHERE artifact_id=:id"
+            ),
+            parameters,
+        )
+
+    def _still_receiving(self, row: dict[str, Any], ends: datetime) -> None:
+        """Refuse after the fixed deadline or once cleanup reclaimed this reservation."""
+        if datetime.now(UTC) >= ends:
+            raise ServiceFault("artifact_expired", 410)
+        with self.store.pools.ordinary.begin() as connection:
+            ArtifactStore._receiving(self.artifacts._row(connection, row["artifact_id"]), row)
 
     def _transfer_guard(
         self, row: dict[str, Any], started: float, last: float, ends: datetime
     ) -> None:
-        """Stop at the fixed deadline, idle bound, or once the reservation is reclaimed."""
+        """Stop at the total or idle transfer bound, then recheck deadline and reservation."""
         limits = self.artifacts.limits
         if (
-            datetime.now(UTC) >= ends
-            or time.monotonic() - started >= limits.total_seconds
+            time.monotonic() - started >= limits.total_seconds
             or time.monotonic() - last >= limits.idle_seconds
         ):
             raise ServiceFault("artifact_expired", 410)
-        with self.store.pools.ordinary.begin() as connection:
-            ArtifactStore._receiving(self.artifacts._row(connection, row["artifact_id"]), row)
+        self._still_receiving(row, ends)
 
     def _copy(
         self,
@@ -508,7 +600,11 @@ class ReceivedArtifacts:
                 {"id": row["artifact_id"], "manifest": rfc8785.dumps(manifest).decode()},
             )
             connection.execute(
-                text("INSERT INTO control.origin_contents VALUES (:id,:digest,:metadata,1,false)"),
+                text(
+                    "INSERT INTO control.origin_contents(artifact_id,content_sha256,"
+                    "metadata_sha256,revision,control_retention_allowed) "
+                    "VALUES (:id,:digest,:metadata,1,false)"
+                ),
                 {
                     "id": row["artifact_id"],
                     "digest": row["content_sha256"],
@@ -517,11 +613,12 @@ class ReceivedArtifacts:
             )
             connection.execute(
                 text(
-                    "INSERT INTO payload.origin_contents VALUES (:id,CAST(:metadata AS jsonb),NULL)"
+                    "INSERT INTO payload.origin_contents(artifact_id,metadata,data) "
+                    "VALUES (:id,CAST(:metadata AS jsonb),NULL)"
                 ),
                 {"id": row["artifact_id"], "metadata": encoded.decode()},
             )
-            charge(connection, 2048, len(encoded))
+            charge(connection, _ORIGIN_CONTROL_BYTES, len(encoded))
             return self._receipt(self.artifacts._available(connection, row["artifact_id"]))
 
     @staticmethod

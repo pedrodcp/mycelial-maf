@@ -123,7 +123,7 @@ qualification. No A55/A77/A82 or later gate is marked passed by this split.
 
 ## Execution progress
 
-- 2026-11-18 — [54: Commit received artifacts as task-bound provider inputs](issues/54-received-artifact-ingress.md): `ReceivedArtifacts` implemented without a migration; 22 real-PostgreSQL component tests pass. Real-service authority integration remains with the Linux qualification harness. Ticket 55 is now unblocked once this lands.
+- 2026-11-18 — [54: Commit received artifacts as task-bound provider inputs](issues/54-received-artifact-ingress.md): `ReceivedArtifacts` implemented without a migration; 27 real-PostgreSQL component tests pass. Real-service authority integration remains with the Linux qualification harness. Ticket 55 is now unblocked once this lands.
 
 - 2026-11-18 — [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md): reference-logic and independent-validator slice implemented in `examples/reference_apps/` ([guide](../../docs/toolchain/reference-applications.md)). Provider handler installation and criteria 3–5 wait on the user-approved artifact-input design ([proposal](33-artifact-input-proposal.md)): tickets 54 (received-artifact ingress) and 55 (staged read-only worker input). No acceptance ID or later gate is claimed whole.
 
