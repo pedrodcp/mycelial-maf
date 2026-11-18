@@ -160,6 +160,7 @@ from mycelial.services.recovery_journal import (
     validate_worker_session_parent,
     validate_worker_stop_parent,
     verify,
+    worker_checkpoint_removal_transaction_id,
     worker_checkpoint_transaction_id,
     worker_launch_transaction_id,
     worker_session_transaction_id,
@@ -1556,6 +1557,8 @@ class JournalCustodian:
                 if entity.family == "memberships":
                     if request.authorityRef.kind != "network":
                         raise ServiceFault("journal_identity_mismatch", 403)
+                elif entity.family == "worker_checkpoints":
+                    self._require_checkpoint_removal_intent(request, intent)
                 elif entity.family not in {"registered_content", "broker_actions"} and (
                     entity.id != request.authorityRef.id
                 ):
@@ -1733,6 +1736,24 @@ class JournalCustodian:
                 {other.jobId, other.attemptId, other.sessionId, other.resultId}
             ):
                 raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _require_checkpoint_removal_intent(request: RpcRequest, intent: IntentRequest) -> None:
+        """Admit a generic checkpoint-family intent only as its one removal observation.
+
+        Checkpoint creation uses its own typed intent. The only generic intent on
+        this family is the agent's single deletion-scoped removal transaction for
+        one checkpoint; any other shape is rejected before anything is appended.
+        The creation parent and producer are checked when the removal commits.
+        """
+        if (
+            request.authorityRef.kind != "agent"
+            or intent.scopes != ["deletion"]
+            or len(intent.entities) != 1
+            or intent.transactionId
+            != worker_checkpoint_removal_transaction_id(request.authorityRef, intent.entities[0].id)
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
 
     @staticmethod
     def _checkpoint_removal_parent(
