@@ -15,7 +15,7 @@ job's read-only input. A handler reads it through `channel.artifact(ref)`.
 
 - [ ] (implemented; resolver level tested, end-to-end prepare unverified) `WorkerStore.prepare` resolves the task input's `artifactRef` to the task-bound received object (54). Inside the existing dispatch transaction it checks task binding, digest, size against the contract `maxInputBytes`, retention, live authority and deadline. It then records the exact content-bearing `inputRefs` on the job.
 - [x] (trusted-process; restricted → [56](56-restricted-artifact-input.md)) Verified bytes are copied into job staging as read-only: the job directory for trusted-process workers, the existing read-only `/input` mount for restricted workers. Handlers never see a path. The SDK exposes only `JobChannel.artifact(ref)`, which returns a read-only binary stream for refs listed on the job; any other ref is refused.
-- [ ] (implemented with a recorded deviation, see Answer) Budgets: a separate per-job artifact-input budget equal to the contract `maxInputBytes` (at most 64 MiB), and a per-agent budget of `concurrentTransfers × 64 MiB`. Both are reserved through disk admission, separately from the 16 MiB JSON staging allowance.
+- [x] (in-memory budget approved by the user, see Answer) Budgets: a separate per-job artifact-input budget equal to the contract `maxInputBytes` (at most 64 MiB), and a per-agent budget of `concurrentTransfers × 64 MiB`. Both are reserved through disk admission, separately from the 16 MiB JSON staging allowance.
 - [ ] (implemented; stop/expiry rely on the same `finally` and are not separately tested; checkpoint resume untested) Staged copies are removed on every exit path: completion, failure, stop, expiry, lost runtime and reconciliation. A checkpoint resume restages only while the received object is still within the task deadline.
 - [ ] (trusted-process done; restricted → 56) Verify denial (wrong task, changed digest, expired, revoked before launch, oversize), the fault/restart cleanup cases, and both worker profiles. Record exact commands, configuration and results without claiming later gates.
 
@@ -93,7 +93,7 @@ Trusted-process staging: `WorkerStore(received=..., staging_root=...)`,
   Checkpoint resume, stop and deadline-expiry cleanup are also not separately
   tested; they go through the same `finally` and the same resolution.
 
-### Deviation to confirm
+### Deviation (approved)
 
 Decision 2 says both budgets are "reserved through disk admission".
 `StagingBudget` is an in-process reservation plus a `statvfs` free-space check
@@ -102,6 +102,9 @@ after the sweep, and it is reserved at run time, not inside the dispatch
 transaction. The repo's durable admission (`check_disk`/`charge`) measures the
 PostgreSQL node, not the runtime's local staging disk. This needs the user's
 confirmation, or a design for durable local-disk admission.
+
+**2026-11-18: the user approved the in-memory budget.** No durable local-disk
+admission is required.
 
 ### Review outcome
 
@@ -130,3 +133,4 @@ Accepted:
 | A52 | worker never starts on unverified input; broker content restriction | restricted (56), 37 |
 
 No whole acceptance ID or later gate is claimed.
+- 2026-11-18: User approved the in-process `StagingBudget` as meeting decision 2.
