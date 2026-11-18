@@ -644,7 +644,8 @@ class JournalCustodian:
         elif isinstance(record.data, WorkerCheckpointCreatedCapsule):
             raise ServiceFault("journal_unavailable")
         if isinstance(record.data, WorkerCheckpointStateRemovedCapsule):
-            if intent.record.data is not None:
+            # Its intent is the generic deletion IntentRequest, never a typed plan.
+            if type(intent.record.data) is not IntentRequest:
                 raise ServiceFault("journal_unavailable")
             self._checkpoint_removal_parent(
                 ledger, record.data, record.producerServiceId, record.producerKeyId
@@ -1615,7 +1616,7 @@ class JournalCustodian:
             elif isinstance(capsule, WorkerCheckpointCreatedCapsule):
                 raise ServiceFault("journal_conflict", 409)
             if isinstance(capsule, WorkerCheckpointStateRemovedCapsule):
-                if planned_commit is not None:
+                if type(planned_commit) is not IntentRequest:
                     raise ServiceFault("journal_conflict", 409)
                 self._checkpoint_removal_parent(ledger, capsule, source.serviceId, source.keyId)
             if isinstance(planned_commit, WorkerStopIntents):
