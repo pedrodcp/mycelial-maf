@@ -4,15 +4,15 @@ Type: task
 Status: ready-for-agent
 Blocked by: 28, 31
 Milestone: M6
-Execution: Not started.
-Updated: 2026-11-05
+Execution: Reference-application slice (criterion 2, criterion 1 in part) implemented; provider handler installation and criteria 3–5 blocked on a worker artifact-input seam (see Answer).
+Updated: 2026-11-18
 
 **What to build:** Developers can run the exact CSV-profiling and byte-checksum reference capabilities through the same general-purpose SDK/CLI collaboration flow.
 
 ## Acceptance criteria
 
 - [ ] Install the exact reference contracts/handlers with bounded artifact inputs and independent expected-output validators; keep CSV parsing and byte-checksum application behaviour outside the framework core.
-- [ ] Implement all specified CSV encoding/header/row/decimal/rounding and size rules, and checksum fixtures including empty content, using the approved immutable fixture identities.
+- [x] Implement all specified CSV encoding/header/row/decimal/rounding and size rules, and checksum fixtures including empty content, using the approved immutable fixture identities.
 - [ ] Demonstrate three agents/two owners discovering, declining/falling back, obtaining required approval, disclosing after acceptance, executing and retrieving/validating results.
 - [ ] Show a finite goal with independent capability steps and both pinned validators, plus a standing goal responding to events/periodic checks without implicit budget resets.
 - [ ] CLI/SDK examples expose blocked, unverified and uncertain outcomes and safe command/wait behaviour; incident/inventory probes remain synthetic with no production actions.
@@ -38,3 +38,45 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 ## Comments
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
+- 2026-11-18: Claimed after 28 and 31 (and 32) landed. The user asked to proceed with recommended defaults; implemented the reference-logic/validator slice and recorded the artifact-input gap below instead of choosing a framework design.
+
+## Answer
+
+Reference-application slice: [guide](../../../docs/toolchain/reference-applications.md),
+code in `examples/reference_apps/`, tests in `tests/test_reference_apps.py`.
+
+- **Contracts:** both publications are re-identified through the public
+  `CapabilityDefinition.from_publication`. A tampered bound is refused.
+- **`profile.csv`:** every Q7 CSV rule (encoding/BOM, LF/CRLF, strict quoting,
+  header, rows, empty records, numeric syntax, 40-digit decimal, half-even,
+  negative zero, bounds and tightening-only constraints). Fixed, value-free
+  rejection codes.
+- **`checksum.bytes`:** streaming SHA-256 and length, stopping at the bound,
+  empty-content fixture, and refusal of non-regular local files.
+- **Validators:** standalone `result_validator` scripts compare the result with
+  pinned, independently derived expectations. Missing criteria are
+  `unverified`. The scripts are run unchanged through
+  `WorkerCatalog` → `DecisionRunner`, including withdrawn authority.
+- **Core boundary:** a test asserts that `src/mycelial` has no CSV, `examples`
+  or reference-capability references. Only `src/mycelial` is packaged.
+
+### Open item (needs a design decision)
+
+Both contracts take an `artifactRef` input, but workers receive only bounded
+JSON task input; the job channel cannot read referenced artifact bytes, and
+`OriginStore.load` refuses file-backed objects. Installing provider handlers
+(rest of criterion 1) and the multi-agent demonstrations (criteria 3–5) need
+an authority-checked worker artifact-input stream in the framework. That design
+was not chosen silently; it should be agreed and ticketed before criteria 1 and
+3–5 continue.
+
+### Acceptance mapping (partial slices only)
+
+| ID | Evidence | Remaining |
+| --- | --- | --- |
+| A14 | `test_installed_validator_scripts_run_through_the_decision_runtime`, `test_validators_without_pinned_criteria_are_unverified` | end-to-end pinned validation of real provider results |
+| A16 | `test_framework_core_carries_no_reference_application_behaviour`; checksum logic built only on public SDK | second capability running through live collaboration |
+| A83 | fixture, rule and validator tests | SDK/CLI across separately controlled owners |
+| A01, A03, A08, A09, A10 | none in this slice | criteria 3–5 |
+
+No whole acceptance ID or later gate is declared passed.

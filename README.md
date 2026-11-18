@@ -186,7 +186,7 @@ and the profiles for [structured planning](docs/contracts/v1/structured-planning
 | Services and network | [Service foundation](docs/toolchain/services.md), [directory](docs/toolchain/directory.md), [delivery](docs/toolchain/delivery.md), [live authority](docs/toolchain/live-authority.md) |
 | Policy and authority | [Policies](docs/toolchain/policies.md), [broker](docs/toolchain/broker.md), [approvals](docs/toolchain/approvals.md), [goal budgets](docs/toolchain/goals.md), [disclosures](docs/toolchain/disclosures.md) |
 | Execution | [Asynchronous work](docs/toolchain/asynchronous-work.md), [workers](docs/toolchain/workers.md), [restricted workers](docs/toolchain/restricted-workers.md), [scheduling](docs/toolchain/scheduling.md), [cancellation](docs/toolchain/cancellation.md), [recovery](docs/toolchain/recovery.md), [delegation](docs/toolchain/delegation.md) |
-| Goals and knowledge | [Planning](docs/toolchain/planning.md), [knowledge](docs/toolchain/knowledge.md), [artifacts](docs/toolchain/artifacts.md), [validation](docs/toolchain/validation.md), [performance](docs/toolchain/performance.md) |
+| Goals and knowledge | [Planning](docs/toolchain/planning.md), [knowledge](docs/toolchain/knowledge.md), [artifacts](docs/toolchain/artifacts.md), [validation](docs/toolchain/validation.md), [performance](docs/toolchain/performance.md), [reference applications](docs/toolchain/reference-applications.md) |
 | Data lifecycle | [Retention](docs/toolchain/retention.md), [backups](docs/toolchain/backups.md) |
 
 ## Contributing and security
