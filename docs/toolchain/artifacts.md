@@ -74,6 +74,60 @@ A delivered sender receipt describes byte handoff, not remote durable commit,
 input delivery, execution, or deletion. The target transport must verify and
 commit its own received object before acknowledging durable input.
 
+## Received task inputs
+
+Ticket [54](../../.scratch/framework-implementation/issues/54-received-artifact-ingress.md)
+adds the provider side of a disclosure. The installed receiving transport passes
+the `DisclosureOffer` and its stream to `ReceivedArtifacts.receive(offer, stream,
+max_bytes=...)`. That call commits the bytes as a **received** object and returns
+the durable-input receipt. The receipt confirms byte custody only. It is neither
+acceptance nor execution, and it does not mark the task ready.
+
+```text
+offer must address this agent and an open accepted task (task context only)
+  sender == task requester; offer context == accepted terms (root, request, operation, completeBy)
+  task's retained input names {ownerAgentId, artifactId, sha256} == an offer originRef
+  installed task authority (WorkStore.continuation) passes
+→ recipient claims every original authority online (DisclosureRecipient.claim)
+→ read guarded sender retention (online), outside any storage lock
+→ reserve the full bound + one transfer slot; recheck the task
+→ stream ≤ bound, exact SHA-256 → fsync → rename
+→ one transaction: recheck task, settle quota to actual size, publish manifest + origin registration
+```
+
+- **Identity.** The local artifact ID is derived from (agent, task, source
+  owner, source artifact). A retried delivery returns the same receipt without
+  another claim or any byte read. The task input pins the digest, so different
+  bytes are refused before commit. A concurrent delivery of the same identity is
+  `artifact_busy`. A retry after a failure keeps the first collection clock.
+- **Provenance.** The retention lists every remote `originRef` from the offer
+  plus one local custody reference, with content class `input`. Onward-disclosure
+  consent is false, so the disclosure broker refuses to forward it. The sender
+  cannot assert local ownership or extend retention.
+- **Lifetime.** The object expires at the task deadline (`completeBy`), capped
+  by the original `deleteBy` and the local input-class bound. The ordinary
+  retention ledger then proves expiry, and `ArtifactCleanup` removes the file.
+- **Reads.** Owner `manifest`/`open` refuse received objects. Only
+  `ReceivedArtifacts.open_for_task(task, sourceRef, guard)` can read them. Every
+  chunk rechecks the caller's guard, the task binding, the task authority, and
+  availability. Ticket 55 wires this into worker staging.
+- **Faults.** Oversize, changed or truncated bytes, missing local or original
+  authority, and cancellation or revocation mid-transfer all commit nothing
+  readable. A failed attempt releases its reservation, and the same identity can
+  be delivered again. After a crash or uncertain cleanup the reservation stays
+  held, and the identity is busy until `reconcile` reclaims it after the fixed
+  transfer deadline.
+- **Bounds.** The full `max_bytes` bound (default 64 MiB) is reserved before
+  the first byte and settled to the actual size at commit. Pass the contract's
+  `maxInputBytes`. Transfers share the existing stream slots.
+- **Recovery capture.** If a recovery journal profile is configured, receiving
+  fails closed with `received_capture_unavailable`. Journal capture of received
+  files is not designed yet.
+
+There is no migration. Received objects use the existing artifact, payload and
+origin tables, so control-only backups and restore projection treat them like
+other artifacts.
+
 ## Bounds, faults and restart
 
 `ArtifactLimits` defaults to the approved data profile and allows tighter

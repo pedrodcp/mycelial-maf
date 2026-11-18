@@ -541,7 +541,12 @@ class ArtifactStore:
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self.origins._owner(connection, identity)
-                return cast(dict[str, Any], self._available(connection, artifact)["manifest"])
+                row = self._available(connection, artifact)
+                if "received" in row["origin_metadata"]:
+                    # A peer's disclosed input is readable only by its bound
+                    # task (ReceivedArtifacts.open_for_task), not by the owner.
+                    raise ServiceFault("not_found", 404)
+                return cast(dict[str, Any], row["manifest"])
         except SQLAlchemyError:
             raise ServiceFault("artifact_storage_unavailable") from None
 
