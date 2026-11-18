@@ -9,22 +9,32 @@ from __future__ import annotations
 import hashlib
 import os
 import selectors
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
+from uuid import uuid4
 
 import rfc8785
 
 from mycelial.services.settings import ServiceFault, _read_file
-from mycelial.worker_channel import FRAME_BYTES, OUTPUT_BYTES, FrameStream, stage, unstage
+from mycelial.worker_channel import (
+    ARTIFACT_MANIFEST,
+    FRAME_BYTES,
+    OUTPUT_BYTES,
+    FrameStream,
+    stage,
+    unstage,
+)
 
 
 @dataclass(frozen=True)
@@ -56,8 +66,178 @@ class WorkerNotStarted(ServiceFault):
     """Attest that this invocation failed before issuing any process/launcher command."""
 
 
+class ArtifactSource(Protocol):
+    """A guarded, bounded byte stream for one received artifact (``ArtifactReader``)."""
+
+    def read(self, size: int | None = None) -> bytes:
+        """Return the next chunk after fresh authority checks; empty at the end."""
+        ...
+
+    def close(self) -> None:
+        """Release the stream and its transfer slot."""
+        ...
+
+
+@dataclass(frozen=True)
+class StagedInput:
+    """One verified received artifact the runtime copies into a job before launch.
+
+    ``reference`` is the local content-bearing reference listed on the job;
+    ``source`` is the same artifact as the task input names it. The handler may
+    ask for either through ``JobChannel.artifact``. ``open`` returns a guarded
+    reader; the copy is checked against ``size`` and ``reference["sha256"]``.
+    """
+
+    reference: dict[str, Any]
+    source: dict[str, Any]
+    size: int
+    open: Callable[[], ArtifactSource]
+
+
+def remove_job_root(root: Path) -> None:
+    """Delete one job root, including read-only staged input, without following links."""
+    if not root.exists() or root.is_symlink():
+        if root.is_symlink():
+            root.unlink()
+        return
+    for directory, _, _ in os.walk(root, followlinks=False):
+        if not os.path.islink(directory):
+            os.chmod(directory, 0o700)
+    shutil.rmtree(root)
+
+
+def _write_all(descriptor: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        written = os.write(descriptor, view)
+        if written <= 0:
+            raise OSError("short_write")
+        view = view[written:]
+
+
+def stage_inputs(
+    root: Path, inputs: Sequence[StagedInput], guard: Callable[[], None] | None
+) -> None:
+    """Copy verified bytes into ``root/artifacts`` and seal it read-only with a manifest.
+
+    The directory is a sibling of the job's working directory, so it never
+    counts against the 16 MiB JSON staging allowance. File names are generated
+    here; nothing in task input or peer content chooses a path.
+    """
+    folder = root / "artifacts"
+    folder.mkdir(mode=0o700)
+    entries: list[Any] = []
+    for item in inputs:
+        if guard is not None:
+            guard()
+        name = str(uuid4())
+        descriptor = os.open(
+            folder / name,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            0o600,
+        )
+        try:
+            digest, written = hashlib.sha256(), 0
+            reader = item.open()
+            try:
+                while data := reader.read():
+                    written += len(data)
+                    if written > item.size:
+                        raise ServiceFault("artifact_length_mismatch", 409)
+                    digest.update(data)
+                    _write_all(descriptor, data)
+            finally:
+                reader.close()
+            if written != item.size or digest.hexdigest() != item.reference["sha256"]:
+                raise ServiceFault("artifact_digest_mismatch", 409)
+        finally:
+            os.close(descriptor)
+        (folder / name).chmod(0o400)
+        entries.append(
+            {
+                "artifactRef": item.reference,
+                "sourceRef": item.source,
+                "file": name,
+                "sizeBytes": written,
+            }
+        )
+    manifest = folder / ARTIFACT_MANIFEST
+    descriptor = os.open(
+        manifest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600
+    )
+    try:
+        _write_all(descriptor, rfc8785.dumps({"version": 1, "artifacts": entries}))
+    finally:
+        os.close(descriptor)
+    manifest.chmod(0o400)
+    folder.chmod(0o500)
+
+
+class StagingBudget:
+    """Bound staged artifact bytes per agent and require free space on the staging volume.
+
+    One instance serves one runtime incarnation (one coordinator per agent).
+    Reservations are held for a job's whole run and released on every exit.
+    """
+
+    def __init__(self, root: Path, limit: int, *, margin: int = 4194304) -> None:
+        """``limit`` is the per-agent total; ``margin`` is free space kept beyond it."""
+        if limit < 0 or margin < 0:
+            raise ValueError("invalid_staging_budget")
+        self.root, self.limit, self.margin = root, limit, margin
+        self.reserved = 0
+        self._lock = threading.Lock()
+
+    @contextmanager
+    def reserve(self, size: int) -> Iterator[None]:
+        """Hold ``size`` bytes, or raise ``WorkerNotStarted`` (busy / storage pressure)."""
+        if size == 0:
+            yield
+            return
+        with self._lock:
+            if size < 0 or self.reserved + size > self.limit:
+                raise WorkerNotStarted("busy", 429)
+            try:
+                disk = os.statvfs(self.root)
+            except OSError:
+                raise WorkerNotStarted("artifact_staging_unavailable", 409) from None
+            if disk.f_bavail * disk.f_frsize < self.reserved + size + self.margin:
+                raise WorkerNotStarted("storage_pressure", 503)
+            self.reserved += size
+        try:
+            yield
+        finally:
+            with self._lock:
+                self.reserved -= size
+
+
 class TrustedProcess:
     """Execute one bound job with bounded streams and an independent deadline watchdog."""
+
+    def __init__(self, staging_root: Path | None = None) -> None:
+        """Use an operator-provisioned private staging root when jobs carry artifact input.
+
+        Each job root is ``staging_root/<jobId>``, so reconciliation can find
+        and remove the roots of jobs a lost runtime left behind. Without a root,
+        jobs use a system temporary directory and cannot receive artifacts.
+        """
+        self.staging_root = staging_root
+
+    @contextmanager
+    def _job_root(self, job: dict[str, Any]) -> Iterator[Path]:
+        if self.staging_root is None:
+            with tempfile.TemporaryDirectory(prefix="mycelial-job-") as directory:
+                yield Path(directory)
+            return
+        root = self.staging_root / job["jobId"]
+        try:
+            root.mkdir(mode=0o700)
+        except FileExistsError:
+            raise WorkerNotStarted("job_already_dispatched", 409) from None
+        try:
+            yield root
+        finally:
+            remove_job_root(root)
 
     def run(
         self,
@@ -67,9 +247,16 @@ class TrustedProcess:
         *,
         guard: Callable[[], None] | None = None,
         action: Callable[[dict[str, Any]], Any] | None = None,
+        inputs: Sequence[StagedInput] = (),
     ) -> ProcessOutcome:
-        """Run trusted code, rechecking installed runtime authority before every action."""
+        """Run trusted code, rechecking installed runtime authority before every action.
+
+        ``inputs`` are copied and verified before any process is created; a
+        failed copy is ``WorkerNotStarted``. Every exit path removes the job root.
+        """
         try:
+            if inputs and self.staging_root is None:
+                raise ServiceFault("artifact_staging_unavailable", 409)
             content = handler.content()
             stream = FrameStream(job["jobId"], job["generation"])
             remaining = (
@@ -85,7 +272,16 @@ class TrustedProcess:
                 guard()
         except ServiceFault as error:
             raise WorkerNotStarted(error.code, error.status) from None
-        with tempfile.TemporaryDirectory(prefix="mycelial-job-") as directory:
+        with self._job_root(job) as root:
+            directory = root / "job"
+            directory.mkdir(mode=0o700)
+            try:
+                if inputs:
+                    stage_inputs(root, inputs, guard)
+            except ServiceFault as error:
+                raise WorkerNotStarted(error.code, error.status) from None
+            except OSError:
+                raise WorkerNotStarted("artifact_staging_failed", 503) from None
             initial = stream.encode(
                 "checkpoint_input" if "checkpointRef" in job else "input",
                 stage(value, Path(directory)),

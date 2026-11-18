@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import io
 import os
 import re
 import stat
@@ -22,6 +23,55 @@ from mycelial.worker_limits import FRAME_BYTES as FRAME_BYTES
 from mycelial.worker_limits import OUTPUT_BYTES as OUTPUT_BYTES
 
 _DECISION_CHANNEL: JobChannel | None = None
+
+ARTIFACT_MANIFEST = "manifest.json"
+_ARTIFACT_MANIFEST_BYTES = 65536
+_ARTIFACT_KEYS = ("ownerAgentId", "artifactId", "sha256")
+
+
+class ArtifactInput(io.RawIOBase):
+    """Read one staged artifact; the full read must match the runtime-verified digest.
+
+    The runtime already verified the copy before launch. Rechecking here makes
+    a file replaced after launch fail at end of stream instead of silently
+    returning different bytes.
+    """
+
+    def __init__(self, descriptor: int, size: int, sha256: str) -> None:
+        """Own one read-only descriptor opened by ``JobChannel.artifact``."""
+        super().__init__()
+        self._descriptor, self._size, self._sha256 = descriptor, size, sha256
+        self._digest, self._position = hashlib.sha256(), 0
+
+    def readable(self) -> bool:
+        """Staged input is read-only."""
+        return True
+
+    def readinto(self, buffer: Any) -> int:
+        """Fill ``buffer`` from the staged file, verifying length and digest at the end."""
+        view = memoryview(buffer).cast("B")
+        data = os.read(self._descriptor, min(len(view), self._size - self._position))
+        if data:
+            self._digest.update(data)
+            self._position += len(data)
+            view[: len(data)] = data
+            return len(data)
+        if len(view) and (self._position != self._size or self._digest.hexdigest() != self._sha256):
+            raise ServiceFault("artifact_digest_mismatch", 409)
+        return 0
+
+    def close(self) -> None:
+        """Release the descriptor."""
+        if not self.closed and self._descriptor >= 0:
+            os.close(self._descriptor)
+            self._descriptor = -1
+        super().close()
+
+
+def _same_artifact(left: Any, right: Any) -> bool:
+    return isinstance(left, dict) and all(
+        isinstance(left.get(key), str) and left.get(key) == right.get(key) for key in _ARTIFACT_KEYS
+    )
 
 
 def prepare_decision_channel() -> None:
@@ -210,6 +260,55 @@ class JobChannel:
             reply = self.stream.decode(read_frame(sys.stdin.buffer))
             if reply["kind"] != "stop":
                 raise ServiceFault("invalid_worker_frame", 400)
+
+    def artifact(self, reference: dict[str, Any]) -> io.BufferedReader:
+        """Open a staged received artifact named by this job, as a read-only stream.
+
+        ``reference`` may be the artifact reference exactly as the task input
+        names it (owner, artifact ID and SHA-256), or the job's local reference.
+        Anything not staged for this job is refused. Handlers never see a path.
+        Restricted workers cannot receive artifact input yet.
+        """
+        if os.environ.get("MYCELIAL_RESTRICTED_CHANNEL") == "1":
+            raise ServiceFault("artifact_input_unavailable", 409)
+        folder = Path.cwd().parent / "artifacts"
+        try:
+            manifest = decode_body(
+                _read_file(
+                    folder / ARTIFACT_MANIFEST,
+                    _ARTIFACT_MANIFEST_BYTES,
+                    private=True,
+                    integrity=True,
+                )
+            )
+        except ServiceFault:
+            raise ServiceFault("artifact_input_unavailable", 404) from None
+        entries = manifest.get("artifacts") if isinstance(manifest, dict) else None
+        if not isinstance(entries, list):
+            raise ServiceFault("artifact_input_unavailable", 404)
+        for entry in entries:
+            if not isinstance(entry, dict) or not (
+                _same_artifact(reference, entry.get("sourceRef", {}))
+                or _same_artifact(reference, entry.get("artifactRef", {}))
+            ):
+                continue
+            name, size = entry.get("file"), entry.get("sizeBytes")
+            try:
+                if not isinstance(name, str) or str(UUID(name)) != name:
+                    raise ValueError
+            except ValueError:
+                raise ServiceFault("artifact_input_unavailable", 404) from None
+            if type(size) is not int:
+                raise ServiceFault("artifact_input_unavailable", 404)
+            descriptor = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_size != size:
+                os.close(descriptor)
+                raise ServiceFault("artifact_input_unavailable", 404)
+            return io.BufferedReader(
+                ArtifactInput(descriptor, size, entry["artifactRef"]["sha256"])
+            )
+        raise ServiceFault("artifact_input_unavailable", 404)
 
     def action(self, proposal: dict[str, Any]) -> Any:
         """Ask the broker; the runtime supplies authority and rechecks every operation."""

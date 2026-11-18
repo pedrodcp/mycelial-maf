@@ -85,13 +85,18 @@ def _digest(value: Any) -> str:
 
 
 def _content_allowed(context: BrokerContext, reference: dict[str, Any]) -> bool:
-    """Compare exact content identity; optional media labels cannot grant access."""
+    """Compare exact content identity; optional media labels cannot grant access.
+
+    Only the context's explicitly allowed refs qualify. A job's ``inputRefs``
+    can also list received peer artifacts (ticket 55), which the job may read
+    but must never forward through a protected operation.
+    """
     return any(
         all(
             reference.get(key) == candidate.get(key)
             for key in ("ownerAgentId", "artifactId", "sha256")
         )
-        for candidate in (*context.job["inputRefs"], *context.allowed_content_refs)
+        for candidate in context.allowed_content_refs
     )
 
 

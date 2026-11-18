@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -33,10 +33,16 @@ from mycelial.services.artifact_volume import ArtifactLimits
 from mycelial.services.artifacts import ArtifactStore
 from mycelial.services.database import DatabasePools, create_pool
 from mycelial.services.disclosure_broker import DisclosureOffer, InlineDisclosureStream
+from mycelial.services.disclosure_offers import DisclosureInbox
 from mycelial.services.received_artifacts import ReceivedArtifacts, received_artifact_id
 from mycelial.services.retention_files import ArtifactCleanup
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore
+from mycelial.services.work import WorkStore
+from mycelial.services.work_contracts import WorkContracts
+from mycelial.services.worker_catalog import WorkerCatalog
+from mycelial.services.workers import WorkerStore
+from mycelial.trusted_process import InstalledProcess, StagedInput, TrustedProcess, WorkerNotStarted
 from tools.identity_fixture import available_port, create_tls_files
 from tools.service_fixture import ServiceFixture
 
@@ -695,3 +701,213 @@ def test_cancellation_committed_mid_transfer_gets_no_input(
         received.receive(offer(e, case), stream(case, guard=cancel_task))
     artifact = received_artifact_id(e.settings.instance_id, case.task, case.source)
     assert row_state(e, artifact) == "failed" and reserved(e) == before
+
+
+# -- ticket 55: staging received input for trusted-process workers -------------
+
+STAGED_READER = """
+import hashlib
+from mycelial.worker_channel import JobChannel
+channel = JobChannel.connect()
+with channel.artifact(channel.input["artifactRef"]) as stream:
+    data = stream.read()
+channel.result({"sha256": hashlib.sha256(data).hexdigest(), "sizeBytes": len(data)})
+"""
+
+
+def handler(tmp_path: Path, source: str = STAGED_READER) -> InstalledProcess:
+    script = tmp_path / f"{uuid4().hex}.py"
+    script.write_text(source)
+    script.chmod(0o600)
+    return InstalledProcess(script, hashlib.sha256(script.read_bytes()).hexdigest())
+
+
+def worker_job() -> dict[str, Any]:
+    return {
+        "jobId": str(uuid4()),
+        "generation": 1,
+        "completeBy": stamp(datetime.now(UTC) + timedelta(seconds=60)),
+    }
+
+
+def task_row(e: Environment, task: UUID) -> dict[str, Any]:
+    with e.operator.begin() as connection:
+        found = (
+            connection.execute(
+                text(
+                    "SELECT t.*,p.input FROM control.work_tasks t LEFT JOIN payload.work_tasks p "
+                    "USING(task_id) WHERE task_id=:task"
+                ),
+                {"task": task},
+            )
+            .mappings()
+            .one()
+        )
+    return dict(found)
+
+
+def staged_inputs(e: Environment, received: ReceivedArtifacts, case: Case) -> list[StagedInput]:
+    task = task_row(e, case.task)
+    with e.pools.ordinary.begin() as connection:
+        items = [
+            received.bound_input(connection, task, source) for source in received.task_sources(task)
+        ]
+
+    def opener(source: dict[str, Any]) -> Callable[[], Any]:
+        return lambda: received.open_for_task(case.task, source, lambda: None)
+
+    return [
+        StagedInput(item.reference, item.source, item.size, opener(item.source)) for item in items
+    ]
+
+
+def test_received_input_is_staged_and_read_by_a_real_worker(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root, staging = environment, volume(tmp_path), tmp_path / "staging"
+    staging.mkdir(mode=0o700)
+    case = accepted_task(e, b"record_id,value\n" + b"r,1\n" * 40000)
+    received = ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), TaskAuthority())
+    received.receive(offer(e, case), stream(case))
+    inputs = staged_inputs(e, received, case)
+    assert [item.source for item in inputs] == [case.source]
+    outcome = TrustedProcess(staging).run(
+        handler(tmp_path), worker_job(), {"artifactRef": case.source}, inputs=inputs
+    )
+    assert outcome.execution == "completed", outcome
+    assert outcome.output == {
+        "sha256": case.source["sha256"],
+        "sizeBytes": len(case.data),
+    }
+    assert list(staging.iterdir()) == []
+
+
+def test_undelivered_or_foreign_inputs_do_not_resolve(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root = environment, volume(tmp_path)
+    case, other = accepted_task(e, b"abc"), accepted_task(e, b"abc")
+    received = ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), TaskAuthority())
+    with e.pools.ordinary.begin() as connection, pytest.raises(ServiceFault) as missing:
+        received.bound_input(connection, task_row(e, case.task), case.source)
+    assert missing.value.code == "received_input_missing"
+    received.receive(offer(e, case), stream(case))
+    # Another task naming the same source cannot reach this task's object.
+    with e.pools.ordinary.begin() as connection, pytest.raises(ServiceFault) as foreign:
+        received.bound_input(connection, task_row(e, other.task), case.source)
+    assert foreign.value.code == "received_input_missing"
+
+
+def test_expired_received_input_cannot_be_staged(environment: Environment, tmp_path: Path) -> None:
+    e, root = environment, volume(tmp_path)
+    case = accepted_task(e, b"abc", complete_by=datetime.now(UTC) + timedelta(seconds=3))
+    received = ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), TaskAuthority())
+    received.receive(offer(e, case), stream(case))
+    time.sleep(max(0.0, (case.complete_by - datetime.now(UTC)).total_seconds()) + 0.5)
+    with e.pools.ordinary.begin() as connection, pytest.raises(ServiceFault) as expired:
+        received.bound_input(connection, task_row(e, case.task), case.source)
+    assert expired.value.code == "content_expired"
+
+
+def test_authority_revoked_during_copy_never_starts_the_worker(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root, staging = environment, volume(tmp_path), tmp_path / "staging"
+    staging.mkdir(mode=0o700)
+    case = accepted_task(e, b"q" * 300000)
+    authority = TaskAuthority()
+    received = ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), authority)
+    received.receive(offer(e, case), stream(case))
+    inputs = staged_inputs(e, received, case)
+    marker = tmp_path / "started"
+    reads = 0
+    original = inputs[0].open
+
+    def revoking_open() -> Any:
+        reader = original()
+        real_read = reader.read
+
+        def read(size: int | None = None) -> bytes:
+            nonlocal reads
+            reads += 1
+            if reads == 2:
+                authority.current = False
+            return real_read(size)
+
+        reader.read = read  # type: ignore[method-assign]
+        return reader
+
+    inputs[0] = StagedInput(inputs[0].reference, inputs[0].source, inputs[0].size, revoking_open)
+    with pytest.raises(WorkerNotStarted):
+        TrustedProcess(staging).run(
+            handler(tmp_path, f"open({str(marker)!r}, 'w').close()\n"),
+            worker_job(),
+            {},
+            inputs=inputs,
+        )
+    assert not marker.exists() and list(staging.iterdir()) == []
+
+
+def test_reconciliation_removes_staging_left_by_a_lost_runtime(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e, root, staging = environment, volume(tmp_path), tmp_path / "staging"
+    staging.mkdir(mode=0o700)
+    artifacts = ArtifactStore(e.store, root)
+    work = WorkStore(
+        e.store,
+        WorkContracts(e.settings.instance_id, None),
+        DisclosureInbox(e.store, {}, None),
+        cast(Any, None),  # peer clients are unused by reconciliation
+        None,
+        fence=lambda connection, generation: 1,
+    )
+    workers = WorkerStore(
+        work,
+        WorkerCatalog(None),
+        received=ReceivedArtifacts(artifacts, Claims(), TaskAuthority()),
+        staging_root=staging,
+    )
+    try:
+        live, stale = uuid4(), uuid4()
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO control.worker_jobs(job_id,task_id,holder,"
+                    "coordinator_generation,session_sha256,session_active,job,session,"
+                    "result_id,delete_by) VALUES (:job,:task,:holder,1,:sha,true,'{}','{}',"
+                    ":result,:delete)"
+                ),
+                {
+                    "job": live,
+                    "task": uuid4(),
+                    "holder": workers.holder,
+                    "sha": "c" * 64,
+                    "result": uuid4(),
+                    "delete": datetime.now(UTC) + timedelta(hours=1),
+                },
+            )
+        for job_id in (live, stale):
+            (staging / str(job_id) / "artifacts").mkdir(parents=True)
+            sealed = staging / str(job_id) / "artifacts" / "input"
+            sealed.write_bytes(b"left behind")
+            sealed.chmod(0o400)
+            (staging / str(job_id) / "artifacts").chmod(0o500)
+        outside = tmp_path / "outside"
+        outside.write_bytes(b"not staging")
+        (staging / str(uuid4())).symlink_to(outside)
+        (staging / "operator-notes").mkdir()
+
+        workers.interrupted()
+
+        assert sorted(path.name for path in staging.iterdir()) == sorted(
+            [str(live), "operator-notes"]
+        )
+        assert outside.read_bytes() == b"not staging"
+    finally:
+        workers.executor.shutdown(wait=False)
+        with e.operator.begin() as connection:
+            connection.execute(
+                text("UPDATE control.worker_jobs SET session_active=false WHERE job_id=:id"),
+                {"id": live},
+            )
