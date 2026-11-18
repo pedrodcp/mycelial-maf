@@ -407,6 +407,12 @@ class RetentionStore:
         result = self._poll_local()
         try:
             capture_pending = DeletionCapture(self.store).pending()
+            if self.store.settings.kind == "agent" and not capture_pending:
+                from mycelial.services.recovery_worker_checkpoint import (
+                    checkpoint_removals_pending,
+                )
+
+                capture_pending = checkpoint_removals_pending(self.store)
         except ServiceFault, SQLAlchemyError, ValidationError:
             capture_pending = True
         if capture_pending:
@@ -417,11 +423,18 @@ class RetentionStore:
     def publish_recovery(self) -> dict[str, bool]:
         """Retry observed removal evidence separately, without blocking cleanup polls."""
         from mycelial.services.recovery_deletion import DeletionCapture
+        from mycelial.services.recovery_worker_checkpoint import (
+            checkpoint_removals_pending,
+            publish_checkpoint_removals,
+        )
 
         capture = DeletionCapture(self.store)
         try:
             capture.publish_removals()
             pending = capture.pending()
+            if self.store.settings.kind == "agent":
+                publish_checkpoint_removals(self.store)
+                pending = pending or checkpoint_removals_pending(self.store)
         except ServiceFault, SQLAlchemyError, ValidationError:
             self._capture_fault()
             raise ServiceFault("journal_capture_pending") from None

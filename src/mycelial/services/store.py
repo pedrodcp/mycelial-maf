@@ -208,6 +208,7 @@ class ControlStore:
                         ('control.recovery_allocation_observations',ARRAY['SELECT','INSERT']),
                         ('control.recovery_work_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_worker_checkpoints',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_worker_checkpoint_removals',ARRAY['SELECT','INSERT']),
                         ('control.recovery_worker_stops',ARRAY['SELECT','INSERT']),
                         ('control.recovery_worker_sessions',ARRAY['SELECT','INSERT']),
                         ('control.recovery_worker_launches',ARRAY['SELECT','INSERT']),
