@@ -13,9 +13,15 @@ import resource
 import sys
 from typing import Any
 
-from jsonschema import Draft202012Validator, FormatChecker
-from referencing import Registry, Resource
-from referencing.jsonschema import DRAFT202012
+from mycelial import _iri_syntax
+
+# Must run before jsonschema loads its format checkers; see _iri_syntax.
+_iri_syntax.install()
+
+# These imports must follow the deferred IRI stand-in above.
+from jsonschema import Draft202012Validator, FormatChecker  # noqa: E402
+from referencing import Registry, Resource  # noqa: E402
+from referencing.jsonschema import DRAFT202012  # noqa: E402
 
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
@@ -72,7 +78,12 @@ def main() -> int:
     # second, rounded up to the kernel's integral-second granularity.
     usage = resource.getrusage(resource.RUSAGE_SELF)
     cpu_limit = math.ceil(usage.ru_utime + usage.ru_stime + 1)
-    resource.setrlimit(resource.RLIMIT_CPU, (cpu_limit, cpu_limit))
+    # The hard limit leaves room only for the trusted one-time IRI grammar import,
+    # which _iri_syntax adds back to the soft limit; validation keeps its 1 s budget.
+    resource.setrlimit(
+        resource.RLIMIT_CPU,
+        (cpu_limit, cpu_limit + _iri_syntax.IMPORT_CPU_ALLOWANCE_SECONDS),
+    )
     if sys.platform.startswith("linux"):
         # The parent selects libc malloc before startup so allocator reservations
         # cannot evade or exhaust this fixed address-space budget before parsing.
