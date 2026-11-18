@@ -531,6 +531,12 @@ def start_service(
         data["launcher_connection"] = "/service/launcher.json"
     journal_mounts: list[str] = []
     service_uid = f"{os.getuid()}:{os.getgid()}"
+    if os.environ.get("MYCELIAL_FIXTURE_ROOTLESS") == "1":
+        # Local development on a rootless engine only: container UID 0 maps to
+        # the unprivileged host user, the only identity that can read these
+        # mode-0600 bind mounts. Capabilities stay dropped. Evidence produced
+        # this way is not supported-topology qualification (ticket 34).
+        service_uid = "0:0"
     service_mounts = ["--volume", f"{directory}:/service:ro"]
     if recovery_journal is not None:
         from tools.recovery_journal_fixture import PRODUCER_UID

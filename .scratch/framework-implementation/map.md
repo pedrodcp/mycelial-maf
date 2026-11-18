@@ -104,6 +104,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [54: Commit received artifacts as task-bound provider inputs](issues/54-received-artifact-ingress.md) | M5 | 26, 29 | ready-for-agent |
 | [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md) | M5 | 54 | ready-for-agent |
 | [56: Stage received artifacts into restricted worker /input](issues/56-restricted-artifact-input.md) | M5 | 55 | ready-for-agent |
+| [57: Keep schema-check subprocesses within their limit on slower hosts](issues/57-schema-check-startup-cost.md) | M6 | None | ready-for-agent |
 
 The original32–40 dependency edges remain unchanged. They do not inherit complete
 scope coverage or positive restore from31: any downstream acceptance/release
@@ -123,6 +124,8 @@ qualification. No A55/A77/A82 or later gate is marked passed by this split.
 | M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
 
 ## Execution progress
+
+- 2026-11-18 — [57](issues/57-schema-check-startup-cost.md): lazy IRI grammar cuts the schema-check import from 2.15 s to 0.38 s, and the 9 local `test_decisions` failures now pass. Rootless fixture opt-in added. Ticket 33 resumes after this lands.
 
 - 2026-11-18 — [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md): trusted-process staging, `StagingBudget`, reconciliation sweep and broker content hardening implemented. 15 unit and 6 new PostgreSQL tests pass. End-to-end `WorkerStore` qualification needs the full service harness, and the in-process staging budget is a deviation awaiting user confirmation. Restricted staging split to [56](issues/56-restricted-artifact-input.md) at the user's direction.
 
