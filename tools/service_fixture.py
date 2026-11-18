@@ -579,7 +579,7 @@ def start_service(
         # supervisor and worker/schema helper. It is not the production layout
         # of separately bounded agent and worker containers. Keep room for each
         # process and staged content; the worker's own limits still apply.
-        memory, cpus, scratch = "768m", "2", "64m"
+        memory, cpus, scratch = "768m", str(max(2, int(agent_cpus()))), "64m"
     entrypoint: list[str] = []
     command = ["serve", "--config", "/service/service.toml"]
     if work_acceptance_fault is not None:

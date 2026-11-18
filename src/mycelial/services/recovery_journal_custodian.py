@@ -113,6 +113,7 @@ from mycelial.services.recovery_journal import (
     WorkerCheckpointCreatedCapsule,
     WorkerCheckpointIntent,
     WorkerCheckpointPlan,
+    WorkerCheckpointStateRemovedCapsule,
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
     WorkerLaunchTransactionState,
@@ -641,6 +642,12 @@ class JournalCustodian:
             )
         elif isinstance(record.data, WorkerCheckpointCreatedCapsule):
             raise ServiceFault("journal_unavailable")
+        if isinstance(record.data, WorkerCheckpointStateRemovedCapsule):
+            if intent.record.data is not None:
+                raise ServiceFault("journal_unavailable")
+            self._checkpoint_removal_parent(
+                ledger, record.data, record.producerServiceId, record.producerKeyId
+            )
         if isinstance(intent.record.data, WorkerStopIntents):
             if (
                 not isinstance(record.data, WorkerStoppedCapsules)
@@ -1604,6 +1611,10 @@ class JournalCustodian:
                 )
             elif isinstance(capsule, WorkerCheckpointCreatedCapsule):
                 raise ServiceFault("journal_conflict", 409)
+            if isinstance(capsule, WorkerCheckpointStateRemovedCapsule):
+                if planned_commit is not None:
+                    raise ServiceFault("journal_conflict", 409)
+                self._checkpoint_removal_parent(ledger, capsule, source.serviceId, source.keyId)
             if isinstance(planned_commit, WorkerStopIntents):
                 if (
                     not isinstance(capsule, WorkerStoppedCapsules)
@@ -1722,6 +1733,34 @@ class JournalCustodian:
                 {other.jobId, other.attemptId, other.sessionId, other.resultId}
             ):
                 raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _checkpoint_removal_parent(
+        ledger: _Ledger,
+        removal: WorkerCheckpointStateRemovedCapsule,
+        service_id: str | None,
+        key_id: str | None,
+    ) -> None:
+        """Require the exact committed creation from the same producer before its removal."""
+        creations = [
+            t.terminal.signed
+            for t in ledger.transactions.values()
+            if t.terminal is not None
+            and isinstance(t.terminal.signed.record.data, WorkerCheckpointCreatedCapsule)
+            and t.terminal.signed.record.data.checkpointId == removal.checkpointId
+        ]
+        if len(creations) != 1:
+            raise ServiceFault("journal_conflict", 409)
+        creation = creations[0]
+        data = creation.record.data
+        if (
+            not isinstance(data, WorkerCheckpointCreatedCapsule)
+            or creation.recordHash != removal.creationRecordHash
+            or (creation.record.producerServiceId, creation.record.producerKeyId)
+            != (service_id, key_id)
+            or not removal.matches_creation(data)
+        ):
+            raise ServiceFault("journal_conflict", 409)
 
     @staticmethod
     def _checkpoint_parent(
