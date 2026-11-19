@@ -17,8 +17,13 @@ Frozen install:
 uv sync --frozen --all-groups --offline --no-editable --no-build-isolation --reinstall-package mycelial-maf
 ```
 
+The profiled branch is verified at the public `OriginStore` method with a
+stubbed store that fails if any pool is touched, not on the installed
+compatibility harness: the guard runs before any SQL. A second case confirms
+invalid `sources` still return `invalid_request` (400) under capture.
+
 Red (before the guard): failed because execution reached the `ordinary` pool.
-Green: 1 passed, 2.19s.
+Green: 1 passed, 2.19s; after review, 2 passed, 1.97s.
 
 ```sh
 .venv/bin/python -m pytest tests/test_task_derivation_capture.py -q --tb=short --no-showlocals
@@ -33,8 +38,10 @@ MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_RETENTION_INTEGRA
 ```
 
 Full native quality (lock, format, lint, mypy, import boundaries, contracts,
-tests): exit 0, **449 passed / 674 explicit opt-in skips**, 294.39s
-([log](native-quality.log), [xml](native-quality.xml)).
+tests): initial run exit 0, 449 passed / 674 skips, 294.39s. After review
+fixes, the first rerun failed ruff F821 (missing `UUID` import in the new test);
+the corrected final run: exit 0, **450 passed / 674 explicit opt-in skips**, 280.41s
+([log](native-quality.log.raw.gz), [xml](native-quality.xml)).
 
 ```sh
 PYTEST_ADDOPTS='--tb=short --no-showlocals -p no:cacheprovider --junitxml=.scratch/framework-implementation/evidence/41/native-quality.xml' .venv/bin/python tools/check.py

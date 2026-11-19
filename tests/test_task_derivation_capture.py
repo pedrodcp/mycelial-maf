@@ -7,7 +7,7 @@ payload is consulted, rather than writing content that restore cannot account fo
 
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -22,8 +22,7 @@ class _NoDatabase:
         raise AssertionError(f"database pool {name!r} consulted before capture refusal")
 
 
-@pytest.mark.acceptance("A55", "A82")
-def test_task_derivation_refuses_capture_enabled_store_before_any_database_use() -> None:
+def _capture_enabled_origins() -> OriginStore:
     store = SimpleNamespace(
         settings=SimpleNamespace(
             recovery_journal_profile="installed",
@@ -31,16 +30,33 @@ def test_task_derivation_refuses_capture_enabled_store_before_any_database_use()
         ),
         pools=_NoDatabase(),
     )
-    origins = OriginStore(store)  # type: ignore[arg-type]
+    return OriginStore(store)  # type: ignore[arg-type]
+
+
+def _derive(origins: OriginStore, sources: tuple[UUID, ...] = ()) -> None:
+    origins.register_task_derivation(
+        None,  # type: ignore[arg-type]
+        uuid4(),
+        uuid4(),
+        b"{}",
+        sources=sources,
+        classification="internal",
+        delete_by=datetime.now(UTC) + timedelta(hours=1),
+        content_class="result",
+    )
+
+
+@pytest.mark.acceptance("A55", "A82")
+def test_task_derivation_refuses_capture_enabled_store_before_any_database_use() -> None:
     with pytest.raises(ServiceFault) as refused:
-        origins.register_task_derivation(
-            None,  # type: ignore[arg-type]
-            uuid4(),
-            uuid4(),
-            b"{}",
-            classification="internal",
-            delete_by=datetime.now(UTC) + timedelta(hours=1),
-            content_class="result",
-        )
+        _derive(_capture_enabled_origins())
     assert refused.value.code == "task_derivation_capture_unavailable"
     assert refused.value.status == 409
+
+
+@pytest.mark.acceptance("A82")
+def test_invalid_task_sources_are_still_rejected_as_invalid_under_capture() -> None:
+    duplicate = uuid4()
+    with pytest.raises(ServiceFault) as refused:
+        _derive(_capture_enabled_origins(), (duplicate, duplicate))
+    assert (refused.value.code, refused.value.status) == ("invalid_request", 400)

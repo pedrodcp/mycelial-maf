@@ -126,8 +126,8 @@ offer must address this agent and an open accepted task (task context only)
   fails closed with `received_capture_unavailable`. Journal capture of received
   files is not designed yet. Direct task-derived registration through
   `OriginStore.register_task_derivation` likewise fails closed with
-  `task_derivation_capture_unavailable` (409) until its deletion capture lands
-  (ticket 41, D6).
+  `task_derivation_capture_unavailable` (409) until its deletion capture is
+  implemented. Result export refuses earlier with `received_capture_unavailable`.
 
 There is no migration. Received objects use the existing artifact, payload and
 origin tables, so control-only backups and restore projection treat them like

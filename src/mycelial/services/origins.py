@@ -455,6 +455,10 @@ class OriginStore:
         This installed ingestion seam reads authenticated retained provenance;
         received origin assertions cannot replace it. It grants no additional
         recipient permission. Every original authority is still checked online.
+
+        While a recovery journal profile is configured, this refuses with
+        ``task_derivation_capture_unavailable`` after input validation and before
+        any SQL: task-derived collection has no deletion capture yet.
         """
         if (
             len(sources) > 64
@@ -463,9 +467,9 @@ class OriginStore:
         ):
             raise ServiceFault("invalid_request", 400)
         if self.store.settings.recovery_journal_profile is not None:
-            # Task-derived collection has no deletion capture yet (ticket 41, D6).
-            # Refuse before any SQL rather than create content that a restore
-            # cannot account for; skipping the profile check here failed open.
+            # Without capture, a restore could not account for this content.
+            # Unlike original/derived registration, there is no capture path to
+            # route to, so fail closed rather than write uncaptured content.
             raise ServiceFault("task_derivation_capture_unavailable", 409)
         return self._register_content(
             identity,

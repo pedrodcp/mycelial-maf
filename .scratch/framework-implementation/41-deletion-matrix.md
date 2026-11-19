@@ -37,7 +37,7 @@ denial/expiry that still runs during a custody outage, with pending proof explic
 
 | ID | Transition | Owning boundary | Dependent guards | Current state |
 | --- | --- | --- | --- | --- |
-| D6 | Task-derived registration | `OriginStore.register_task_derivation` (`result_export`) | `describe/load/read`, work/broker/planner resolution | **Fails open:** skips `require_collection_profile` and writes uncaptured content when a journal profile is configured |
+| D6 | Task-derived registration | `OriginStore.register_task_derivation` (`result_export`) | `describe/load/read`, work/broker/planner resolution | **Fails open at the direct `OriginStore` seam:** skips `require_collection_profile` and writes uncaptured content under a journal profile. `result_export` already refuses first (`received_capture_unavailable`) |
 | D7 | Received artifact first collection | `ReceivedArtifacts.receive` | `open_for_task`, `bound_input`, worker staging | Fails closed: `received_capture_unavailable` |
 | D8 | Transitive derived (derived/file/received/task parents) | `register_derived` → `DerivedCollectionCapture` | As R2 | Fails closed: `source_evidence_missing` |
 | D9 | Configuration-body first bound | `ConfigurationRetention.bind`; `pin_configuration`/`retain_configuration_clock` | Configuration claim/read/export, recipient copy checks | Not captured |
@@ -52,7 +52,7 @@ denial/expiry that still runs during a custody outage, with pending proof explic
 | --- | --- | --- | --- | --- |
 | D14 | Consent change (allow/revoke control retention) | `OriginStore.set_consent` | `describe/load/read`, export/backup eligibility | Not captured; plain CAS UPDATE |
 | D15 | Restrictive floor/access denial from consent revocation | `set_consent` + retention SQL | Disclosure, manifest/open, export | Not captured |
-| D16 | Physical-removal obligation and completion for each remaining SQL cleanup kind: `work_request`, `task_input`, `worker_result`, `checkpoint`, `plan_body`, `broker_action`, `broker_result`, `work_attempt`, `validation`, `disclosure_decision`, `disclosure_send`, `disclosure_offer`, `membership_event`, `membership_reason`, `command_result`, `safety_result`, `performance`, `inbox`, `outbox`, `configuration_body`, `event_configuration`, `network_configuration` | `control.retention_cleanup` loop; `RetentionStore._poll_local`; configuration cleanup | Restore denial/retention projections | Only `registered_content` (R4), files (R6) and checkpoints (R7) are published |
+| D16 | Physical-removal obligation and completion for each remaining SQL cleanup kind: `work_request`, `task_input`, `worker_result`, `plan_body`, `broker_action` (with its bound `broker_result`), `work_attempt`, `validation`, `disclosure_decision`, `disclosure_send`, `disclosure_offer`, `membership_event`, `membership_reason`, `command_result`, `safety_result`, `performance`, `inbox`, `outbox`, `configuration_body`, `event_configuration`, `network_configuration` | `control.retention_cleanup` loop; `RetentionStore._poll_local`; configuration cleanup | Restore denial/retention projections | Only `registered_content` (R4), files (R6) and the SQL `checkpoint` kind (`payload.worker_checkpoints`, R7) are published |
 
 ## Proposed slice order
 
@@ -76,3 +76,4 @@ retry/restart, concurrent conflicting use, and source-loss.
 - Matrix D1–D16 approved as written as the finite exit set.
 - `register_task_derivation` fails closed with a typed 409 while a journal profile is configured, until D6 capture lands.
 - D12/D13/D16 use one closed capsule per phase (`first_retention_bound`, `record_local_removed`) with an enumerated `recordKind`.
+- 2026-11-19 review correction (no scope change): D6 exposure narrowed to the direct seam; D16 drops `checkpoint` (already R7) and folds `broker_result` into its `broker_action` binding.
