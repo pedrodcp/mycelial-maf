@@ -494,8 +494,20 @@ not supervisor stopping evidence and does not authorize checkpoint continuation.
 Component checks cover lost replies, actual custody failure, source exits on
 both sides of publication, concurrent retries, owner cancellation and expiry of
 the independently observed original session deadline. Source loss preserves
-unknown execution and the full running/return holds. Retained-state cleanup,
-checkpoint continuation and broader recovery qualification remain pending.
+unknown execution and the full running/return holds. Checkpoint continuation and
+broader recovery qualification remain pending.
+
+Mandatory cleanup of saved checkpoint state is observed separately. After expiry
+removes the state, the retention evidence task publishes a commit-only
+`worker_checkpoint_state_removed` record under the generic deletion intent, one per
+checkpoint. It binds the exact committed creation record, producer, state digest,
+original and effective bounds and reclaimed bytes, and attests only the source's
+logical SQL removal: never remote erasure, stopping or permission to continue.
+Schema58 retains its immutable terminal receipt. Cleanup never waits for custody;
+an unpublished removal stays owner-visible as pending, and each checkpoint is
+published independently so one failure does not block the others. Restore
+verifies the join to the one creation, and the checkpoint projection shortens the
+restored `delete_by` to the removal's bound while keeping storage holds held.
 
 Other stopping/revocation paths, checkpoint continuation and
 other roles/generations still need their own capture. Full source coverage,

@@ -8,10 +8,13 @@ import platform
 import time
 from contextlib import closing
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy import text
 
+from mycelial.services.operator import configure_retention
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
 from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
@@ -398,3 +401,108 @@ def test_checkpoint_source_recheck_denies_changed_authority_in_original_live_sup
         and item["record"]["data"].get("kind") == "worker_checkpoint_created"
         for item in replay["records"]
     )
+
+
+def _commits(journal: Any, kind: str) -> list[dict[str, Any]]:
+    """Read independently retained commits of one kind through the public reader SDK."""
+    found: list[dict[str, Any]] = []
+    after = 0
+    for _ in range(64):  # Bounded: at most 4,096 records in this fixture stream.
+        page = read_record_page(journal, after_sequence=after, limit=64)
+        assert "records" in page, page
+        records = page["records"]
+        found += [
+            item
+            for item in records
+            if item["record"]["phase"] == "commit" and item["record"]["data"].get("kind") == kind
+        ]
+        if len(records) < 64:
+            return found
+        after = records[-1]["record"]["sequence"]
+    raise AssertionError("journal_fixture_record_limit")
+
+
+@pytest.mark.parametrize(
+    "work_environment",
+    [
+        {
+            "acceptance": 60,
+            "candidates": 3,
+            "capture_provider": True,
+            "capture_provider_worker": True,
+            "capture_provider_checkpoint": True,
+        }
+    ],
+    indirect=True,
+)
+def test_checkpoint_state_expiry_publishes_removal_bound_to_original_creation(
+    work_environment: WorkEnvironment,
+) -> None:
+    """Mandatory cleanup is independently observed; creation is never recreated."""
+    e = work_environment
+    fixture, journal = e.disclosure.case[0].fixture, e.provider_journal
+    assert journal is not None
+    settings, task_id = prepared_session_driver(
+        e, "checkpoint_created", source=RECONCILE_WORKER_SOURCE
+    )
+    boundary = wait_session_driver(fixture, e.container, boundary=True)
+    assert boundary["phase"] == "checkpoint_acknowledged"
+    checkpoint = boundary["checkpoint"]
+    release_session_boundary(fixture, e.container)
+    assert wait_session_driver(fixture, e.container)["status"] == "checkpointed"
+    e.container = start_service(
+        fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
+    )
+    (creation,) = _commits(journal, "worker_checkpoint_created")
+    assert creation["record"]["data"]["checkpointId"] == checkpoint["checkpointId"]
+    checkpoint_id = UUID(checkpoint["checkpointId"])
+    with e.operator.begin() as connection:
+        stored = connection.execute(
+            text(
+                "SELECT octet_length(content) FROM payload.worker_checkpoints "
+                "WHERE checkpoint_id=:id"
+            ),
+            {"id": checkpoint_id},
+        ).scalar_one()
+    assert stored == creation["record"]["data"]["stateBytes"]
+    # A genuine operator retention restriction (not enrolled in captured floors
+    # here) shortens the stored bound; the service's own maintenance then removes
+    # the state. The test never deletes payload or writes custody itself.
+    with e.operator.begin() as connection:
+        configure_retention(
+            connection, settings.model_copy(update={"knowledge_retention_seconds": 1})
+        )
+    deadline = time.monotonic() + 150
+    removals: list[dict[str, Any]] = []
+    while time.monotonic() < deadline:
+        removals = _commits(journal, "worker_checkpoint_state_removed")
+        if removals:
+            break
+        time.sleep(2)
+    with e.operator.begin() as connection:
+        remaining = connection.execute(
+            text("SELECT count(*) FROM payload.worker_checkpoints WHERE checkpoint_id=:id"),
+            {"id": checkpoint_id},
+        ).scalar_one()
+        removal_proof = connection.execute(
+            text(
+                "SELECT count(*) FROM control.retention_removals "
+                "WHERE kind='checkpoint' AND record_key=:key"
+            ),
+            {"key": str(checkpoint_id)},
+        ).scalar_one()
+    assert (remaining, removal_proof) == (0, 1), "mandatory checkpoint cleanup did not run"
+    assert len(removals) == 1, "checkpoint state removal retained no independent evidence"
+    data = removals[0]["record"]["data"]
+    assert data["checkpointId"] == checkpoint["checkpointId"]
+    assert data["jobId"] == creation["record"]["data"]["jobId"]
+    assert data["creationRecordHash"] == creation["recordHash"]
+    assert data["stateSha256"] == checkpoint["stateSha256"]
+    assert data["payloadBytesReclaimed"] == stored
+    assert data["originalDeleteBy"] == creation["record"]["data"]["deleteBy"]
+    assert removals[0]["record"]["scopes"] == ["deletion"]
+    assert "state" not in data and "content" not in data
+    # Publication after removal never recreates or re-signs the original creation.
+    assert _commits(journal, "worker_checkpoint_created") == [creation]
+    view = e.client.task(task_id)
+    assert view["lifecycle"] == "open" and "resultRef" not in view

@@ -26,6 +26,7 @@ from mycelial.services.recovery_journal import (
     IdentityRevokedCapsule,
     MembershipChangedCapsule,
     WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointStateRemovedCapsule,
     WorkerLaunchClaimedCapsule,
 )
 from mycelial.services.restore_action_projection import ACTION_CAPSULE_TYPES, ActionReplay
@@ -187,6 +188,7 @@ def _store_projection(
                 *ACTION_CAPSULE_TYPES,
                 MembershipChangedCapsule,
                 WorkerCheckpointCreatedCapsule,
+                WorkerCheckpointStateRemovedCapsule,
             ),
         ):
             continue  # The separate reducer joins full history, clocks and lineage.

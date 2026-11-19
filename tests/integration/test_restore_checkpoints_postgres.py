@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import text
 
 from mycelial.services.database import create_pool
+from mycelial.services.operator import configure_retention
 from mycelial.services.recovery_baseline import FencedBaseline, capture_fenced_baseline
 from mycelial.services.recovery_journal import AuthorityRef, JournalCheckpoint
 from mycelial.services.settings import ServiceSettings
@@ -50,7 +51,7 @@ pytestmark = [
 ]
 
 
-@pytest.mark.parametrize("cut", ["before_creation", "after_sql"])
+@pytest.mark.parametrize("cut", ["before_creation", "after_sql", "removed_after_creation"])
 @pytest.mark.parametrize(
     "work_environment",
     [
@@ -137,8 +138,9 @@ def test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_s
         set_source_database_connections_allowed(True)
 
     try:
+        after_baseline = cut in {"before_creation", "removed_after_creation"}
         mode: WorkerSessionMode = (
-            "checkpoint_created" if cut == "before_creation" else "checkpoint_before_terminal"
+            "checkpoint_created" if after_baseline else "checkpoint_before_terminal"
         )
         settings, task = prepared_session_driver(
             e,
@@ -147,10 +149,10 @@ def test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_s
             accept_seconds=120,
             input_seconds=140,
             complete_seconds=220,
-            before_launch=baseline if cut == "before_creation" else None,
+            before_launch=baseline if after_baseline else None,
         )
         boundary = wait_session_driver(fixture, e.container, boundary=True)
-        if cut == "before_creation":
+        if after_baseline:
             assert boundary["phase"] == "checkpoint_acknowledged", boundary
             expected = boundary["checkpoint"]
         else:
@@ -188,6 +190,30 @@ def test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_s
         cap = commits[0]
         assert cap["checkpointId"] == expected["checkpointId"]
         assert cap["stateSha256"] == expected["stateSha256"]
+        removal = None
+        if cut == "removed_after_creation":
+            # A genuine operator retention restriction lets the running service's
+            # own maintenance remove the saved state and publish the observation.
+            with e.operator.begin() as connection:
+                configure_retention(
+                    connection, settings.model_copy(update={"knowledge_retention_seconds": 1})
+                )
+            deadline = time.monotonic() + 150
+            while removal is None:
+                prefix = read_restore_prefix(journal)
+                assert "error" not in prefix, prefix
+                removal = next(
+                    (
+                        item["record"]["data"]
+                        for item in prefix["records"]
+                        if item["record"]["phase"] == "commit"
+                        and item["record"]["data"].get("kind") == "worker_checkpoint_state_removed"
+                    ),
+                    None,
+                )
+                assert time.monotonic() < deadline, "checkpoint state removal not published"
+                time.sleep(2)
+            assert removal["checkpointId"] == cap["checkpointId"]
         # Preserve baseline reservations. Later worker transitions still remain
         # deferred; a validated snapshot is not supervisor stopping evidence.
         fixture.docker("stop", "--time", "1", e.container)
@@ -210,13 +236,17 @@ def test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_s
             assert row["input_sha256"] == cap["inputSha256"]
             assert row["ledger_sha256"] == cap["ledgerSha256"]
             assert row["profile_sha256"] == cap["validatorRef"]["sha256"]
-            assert datetime.fromisoformat(row["delete_by"]) == datetime.fromisoformat(
+            # A later observed removal shortens the bound; it never extends it.
+            bound = removal["deleteBy"] if removal is not None else cap["deleteBy"]
+            assert datetime.fromisoformat(row["delete_by"]) == datetime.fromisoformat(bound)
+            assert datetime.fromisoformat(row["delete_by"]) <= datetime.fromisoformat(
                 cap["deleteBy"]
             )
             assert row["consumed"] is False
             assert row["source_ids"] == cap["sourceIds"]
             held = projected["projectedStorage"]["items"][0]
             if stored:
+                assert removal is None
                 assert row == stored[0]
                 assert held == storage, "already-in-baseline checkpoint charged twice"
                 assert projected["projectedCapacity"]["items"][0] == capacity
