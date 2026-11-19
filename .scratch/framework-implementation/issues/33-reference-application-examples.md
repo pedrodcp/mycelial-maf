@@ -37,6 +37,13 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 
 ## Comments
 
+- 2026-11-19: Continuation handoff (branch `codex/33-reference-applications`). Done: criterion 1 for the trusted-process profile; blocker 58 implemented (approved peer artifact routes, sender transport, service wiring; see its Answer). Remaining: criteria 3–7. Suggested next steps:
+  1. Criterion 3: extend `tests/integration/test_artifact_transfer_postgres.py`'s harness (`work_environment` with `{"artifact_input": True, "acceptance": 120, "candidates": 3}`) to three agents and two owners: one provider declines (`provider_acceptance_fault` or a policy decline) and the requester falls back; require owner approval; transfer the input after acceptance with `ArtifactTransferClient`/`send_task_input`; run the installed reference handler; pin and run the independent validator (`examples/reference_apps/*_validator.py`, `ValidationStore.pin`).
+  2. The pinned reference contracts name a fixed `providerAgentId`; the harness republishes the same body under its own provider (`artifact_input`). Decide with the user whether the demo must provision the exact pinned provider identity.
+  3. Criterion 4: a finite goal with both capabilities as independent steps and both validators, plus a standing goal reacting to events/periodic checks without budget resets (see `docs/contracts/v1/standing-goals.md`, tickets 21–24 harnesses).
+  4. Criterion 5: CLI/SDK examples (`examples/`) showing blocked, unverified and uncertain outcomes and safe command/wait behaviour; synthetic probes only.
+  5. Criteria 6–7: public-surface denial/race/fault/restart cases and the quality pass; record evidence and an acceptance mapping.
+  Local environment used: rootful Docker, CPython 3.14.7, uv 0.13.7, Temurin 21.0.13+9 on PATH, age v1.3.2, image `mycelial-backup-compat:local` via `tools.service_image`, `MYCELIAL_FIXTURE_AGENT_CPUS=2`, `MYCELIAL_FIXTURE_DATABASE_MEMORY=512m`. Known local-only failure: `test_cleanup_failure_does_not_replace_a_completed_outcome` when run as root.
 - 2026-11-19: Criterion 1 implemented for the trusted-process profile on `codex/33-reference-applications`: handlers now receive validated request constraints (`JobChannel.constraints`); both module files install unchanged through `examples.reference_apps.catalog` and run end to end on genuine task-bound received artifacts. Restricted execution stays with 56. Criteria 3–5 need artifacts to cross between agent services, which has no transport or service wiring; user chose to build it first as [58](58-peer-artifact-transfer.md).
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
