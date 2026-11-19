@@ -1,0 +1,309 @@
+"""Carry a requester's disclosed task-input bytes over the approved peer artifact routes.
+
+Implements ``declareArtifactPeer`` and ``uploadArtifactPeer`` (scope
+``peer:artifact:transfer``) for received task inputs only. The route layer adds
+nothing to trust: every binding, original-authority, quota, length and digest
+check stays in ``ReceivedArtifacts.receive``. This module only
+
+- matches a declaration to the sender's already stored ``DisclosureOffer``;
+- holds that declaration briefly in memory (it is not a commitment);
+- bridges the HTTP request body into a bounded blocking stream, with an idle
+  deadline and a small dedicated pool of concurrent transfers.
+
+Errors are fixed reason codes. No content, path or peer-supplied text is echoed.
+"""
+
+from __future__ import annotations
+
+import queue
+import threading
+import time
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import rfc8785
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mycelial.identity.models import AuthenticatedIdentity
+from mycelial.services.artifacts import stamp
+from mycelial.services.contracts import validate_record
+from mycelial.services.disclosure_broker import CHUNK_BYTES, DisclosureOffer
+from mycelial.services.peer_access import require_peer
+from mycelial.services.received_artifacts import ReceivedArtifacts, received_artifact_id
+from mycelial.services.settings import ServiceFault
+from mycelial.services.wire import decode_body
+
+SCOPE = "peer:artifact:transfer"
+DECLARATION_BYTES = 65536
+DECLARATION_SECONDS = 120
+IDLE_SECONDS = 30
+DEFAULT_CONCURRENCY = 2
+MAX_DECLARATIONS = 256
+
+
+@dataclass(frozen=True)
+class _Declaration:
+    """One authenticated sender's intended transfer, matched to its stored offer."""
+
+    sender: UUID
+    offer: DisclosureOffer
+    declaration: dict[str, Any]
+    expires: float
+
+
+class _BodyStream:
+    """Present request-body chunks to ``ReceivedArtifacts`` as a bounded disclosure stream.
+
+    The HTTP side ``feed``s chunks; the receiving thread ``read``s them. A gap
+    longer than the idle deadline fails the transfer. ``complete`` reports only
+    that every declared byte arrived; the receiver still checks the digest.
+    """
+
+    def __init__(self, size: int, retention: dict[str, Any], idle_seconds: float) -> None:
+        self.size, self.position = size, 0
+        self._retention = rfc8785.dumps(retention)
+        self._idle = idle_seconds
+        self._chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=8)
+        self._buffer = b""
+        self._ended = False
+        self.closed = threading.Event()
+
+    @property
+    def retention(self) -> dict[str, Any]:
+        """The sender's retention binding from its declaration, as a fresh copy."""
+        import json
+
+        value: dict[str, Any] = json.loads(self._retention)
+        return value
+
+    @property
+    def complete(self) -> bool:
+        """Report that the declared length arrived and the body ended."""
+        return self._ended and not self._buffer and self.position == self.size
+
+    def feed(self, chunk: bytes | None) -> None:
+        """Queue one body chunk (``None`` ends the body); waits at most the idle deadline."""
+        if self.closed.is_set():
+            raise ServiceFault("transfer_closed", 409)
+        try:
+            self._chunks.put(chunk, timeout=self._idle)
+        except queue.Full:
+            raise ServiceFault("transfer_idle", 408) from None
+
+    def read(self, size: int = CHUNK_BYTES) -> bytes:
+        """Return at most ``size`` bytes, or ``b""`` at the end of the body."""
+        if type(size) is not int or not 1 <= size <= CHUNK_BYTES:
+            raise ServiceFault("invalid_request", 400)
+        while not self._buffer and not self._ended:
+            try:
+                chunk = self._chunks.get(timeout=self._idle)
+            except queue.Empty:
+                raise ServiceFault("transfer_idle", 408) from None
+            if chunk is None:
+                self._ended = True
+            else:
+                self._buffer = chunk
+        data, self._buffer = self._buffer[:size], self._buffer[size:]
+        self.position += len(data)
+        return data
+
+    def close(self) -> None:
+        """Stop accepting chunks; the receiving side has finished or failed."""
+        self.closed.set()
+
+    def abort(self) -> None:
+        """End the body early (client disconnect or refused chunk); never blocks."""
+        self.closed.set()
+        try:
+            self._chunks.put_nowait(None)
+        except queue.Full:
+            # The reader is behind; it ends at the idle deadline instead.
+            pass
+
+
+class ReceivedUpload:
+    """One admitted transfer: the HTTP side feeds chunks, ``run`` commits in a worker thread."""
+
+    def __init__(
+        self, transfers: ReceivedTransfers, declared: _Declaration, stream: _BodyStream
+    ) -> None:
+        """Hold one admitted declaration and its body stream until ``run`` finishes."""
+        self._transfers, self._declared, self.stream = transfers, declared, stream
+
+    def run(self) -> dict[str, Any]:
+        """Commit through ``ReceivedArtifacts.receive`` and return the available manifest."""
+        try:
+            declaration = self._declared.declaration
+            self._transfers.received.receive(
+                self._declared.offer, self.stream, max_bytes=declaration["sizeBytes"]
+            )
+            return self._transfers.manifest(self._declared)
+        finally:
+            self.stream.close()
+            self._transfers.release(self._declared)
+
+
+class ReceivedTransfers:
+    """Admit bounded peer uploads of disclosed task inputs into ``ReceivedArtifacts``."""
+
+    def __init__(
+        self,
+        received: ReceivedArtifacts,
+        *,
+        concurrency: int = DEFAULT_CONCURRENCY,
+        idle_seconds: float = IDLE_SECONDS,
+    ) -> None:
+        """Bind the installed received-artifact store and a fixed transfer pool."""
+        if type(concurrency) is not int or not 1 <= concurrency <= 16:
+            raise ValueError("invalid_transfer_concurrency")
+        self.received, self.store = received, received.store
+        self._slots = threading.BoundedSemaphore(concurrency)
+        self._idle = idle_seconds
+        self._lock = threading.Lock()
+        self._declarations: dict[tuple[UUID, str], _Declaration] = {}
+        self._active: set[tuple[UUID, str]] = set()
+
+    # -- declaration ---------------------------------------------------------------
+
+    def declare(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
+        """Match a declaration to the sender's stored offer; return a reserved manifest."""
+        if len(content) > DECLARATION_BYTES:
+            raise ServiceFault("payload_too_large", 413)
+        declaration = decode_body(content)
+        validate_record("ArtifactDeclaration", declaration)
+        validate_record("RetentionBinding", declaration["retention"])
+        context = declaration["context"]
+        instance = self.store.settings.instance_id
+        if context["kind"] != "task" or context["taskRef"]["agentId"] != instance:
+            raise ServiceFault("received_input_unbound", 403)
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                sender = require_peer(self.store, connection, identity, SCOPE)
+                rows = (
+                    connection.execute(
+                        text(
+                            "SELECT p.offer,c.expires_at FROM control.disclosure_offers c "
+                            "JOIN payload.disclosure_offers p USING(receipt_id) "
+                            "WHERE c.sender_id=:sender AND c.expires_at>clock_timestamp() "
+                            "AND p.offer->'binding'->>'dataSha256'=:digest "
+                            "AND p.offer->'binding'->>'recipientAgentId'=:recipient "
+                            "ORDER BY c.received_at DESC LIMIT 16"
+                        ),
+                        {
+                            "sender": sender,
+                            "digest": declaration["contentSha256"],
+                            "recipient": instance,
+                        },
+                    )
+                    .mappings()
+                    .all()
+                )
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+        offers = [row["offer"] for row in rows if row["offer"]["binding"]["context"] == context]
+        if len(offers) != 1:
+            # No or ambiguous offer: the sender must first submit exactly one offer.
+            raise ServiceFault("disclosure_offer_required", 409)
+        stored = offers[0]
+        offer = DisclosureOffer(
+            rfc8785.dumps(stored["binding"]), rfc8785.dumps(stored["decisions"])
+        )
+        declared = _Declaration(sender, offer, declaration, time.monotonic() + DECLARATION_SECONDS)
+        key = (sender, declaration["artifactId"])
+        with self._lock:
+            self._expire()
+            if key in self._active:
+                raise ServiceFault("artifact_busy", 409)
+            if key not in self._declarations and len(self._declarations) >= MAX_DECLARATIONS:
+                raise ServiceFault("busy", 429)
+            self._declarations[key] = declared
+        manifest = self._view(declaration, sender, "reserved")
+        validate_record("ArtifactManifest", manifest)
+        return manifest
+
+    def _expire(self) -> None:
+        now = time.monotonic()
+        for key in [key for key, value in self._declarations.items() if value.expires <= now]:
+            del self._declarations[key]
+
+    @staticmethod
+    def _view(declaration: dict[str, Any], sender: UUID, state: str) -> dict[str, Any]:
+        """Describe the declared transfer without claiming custody of any byte."""
+        return {
+            "artifactRef": {
+                "ownerAgentId": str(sender),
+                "artifactId": declaration["artifactId"],
+                "sha256": declaration["contentSha256"],
+                "mediaType": declaration["mediaType"],
+            },
+            "sizeBytes": declaration["sizeBytes"],
+            "contentSha256": declaration["contentSha256"],
+            "mediaType": declaration["mediaType"],
+            "context": declaration["context"],
+            "state": state,
+            "retention": declaration["retention"],
+            "createdAt": stamp(datetime.now(UTC)),
+            "revision": 1,
+        }
+
+    # -- upload --------------------------------------------------------------------
+
+    def begin(
+        self, identity: AuthenticatedIdentity, artifact_id: UUID, content_length: int | None
+    ) -> ReceivedUpload:
+        """Admit one upload for a live declaration, or refuse before reading any byte."""
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                sender = require_peer(self.store, connection, identity, SCOPE)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+        key = (sender, str(artifact_id))
+        with self._lock:
+            self._expire()
+            declared = self._declarations.get(key)
+            if declared is None:
+                raise ServiceFault("artifact_declaration_required", 409)
+            size = declared.declaration["sizeBytes"]
+            if content_length is not None and content_length > size:
+                raise ServiceFault("payload_too_large", 413)
+            if content_length is not None and content_length != size:
+                raise ServiceFault("invalid_request", 400)
+            if key in self._active:
+                raise ServiceFault("artifact_busy", 409)
+            if not self._slots.acquire(blocking=False):
+                raise ServiceFault("busy", 429)
+            self._active.add(key)
+        stream = _BodyStream(size, declared.declaration["retention"], self._idle)
+        return ReceivedUpload(self, declared, stream)
+
+    def release(self, declared: _Declaration) -> None:
+        """Free the transfer slot; a committed declaration is no longer needed."""
+        with self._lock:
+            key = (declared.sender, declared.declaration["artifactId"])
+            if key in self._active:
+                self._active.discard(key)
+                self._slots.release()
+
+    def manifest(self, declared: _Declaration) -> dict[str, Any]:
+        """Return the committed received object's manifest (``available``)."""
+        binding = declared.offer.binding
+        task = UUID(binding["context"]["taskRef"]["taskId"])
+        source = {
+            "ownerAgentId": str(declared.sender),
+            "artifactId": declared.declaration["artifactId"],
+            "sha256": declared.declaration["contentSha256"],
+        }
+        local = received_artifact_id(self.store.settings.instance_id, task, source)
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                row = self.received.artifacts._available(connection, local)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+        manifest = dict(row["manifest"])
+        validate_record("ArtifactManifest", manifest)
+        with self._lock:
+            self._declarations.pop((declared.sender, declared.declaration["artifactId"]), None)
+        return manifest

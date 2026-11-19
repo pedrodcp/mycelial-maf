@@ -24,6 +24,7 @@ from uvicorn.server import ServerState
 from mycelial.services.agent_configuration import load_agent_profile
 from mycelial.services.allocations import AllocationStore
 from mycelial.services.approvals import ApprovalStore
+from mycelial.services.artifacts import ArtifactStore
 from mycelial.services.authority import AuthorityStore, LiveAuthority
 from mycelial.services.configuration_claims import ConfigurationClaimStore
 from mycelial.services.coordinator import DeliveryCoordinator
@@ -42,6 +43,8 @@ from mycelial.services.network_configuration import NetworkConfigurationSourceFa
 from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
+from mycelial.services.received_artifacts import ReceivedArtifacts
+from mycelial.services.received_transfer import ReceivedTransfers
 from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -371,6 +374,7 @@ def serve(settings: ServiceSettings) -> None:
     peer_clients = None
     work = None
     workers = None
+    received_transfers: ReceivedTransfers | None = None
     publisher = None
     configuration_sources = None
     applications: tuple[BoundedIngress, BoundedIngress] | None = None
@@ -449,6 +453,21 @@ def serve(settings: ServiceSettings) -> None:
                 authority,
                 fence=coordinator.fence,
             )
+        received: ReceivedArtifacts | None = None
+        if (
+            work is not None
+            and disclosure_inbox is not None
+            and settings.artifact_volume is not None
+            and settings.worker_staging_root is not None
+        ):
+            # Ticket 58: disclosed task-input bytes arrive over the approved peer
+            # artifact routes and are staged read-only for installed handlers.
+            received = ReceivedArtifacts(
+                ArtifactStore(store, Path(settings.artifact_volume)),
+                disclosure_inbox.recipient,
+                work.continuation,
+            )
+            received_transfers = ReceivedTransfers(received)
         if work is not None:
             workers = WorkerStore(
                 work,
@@ -456,6 +475,12 @@ def serve(settings: ServiceSettings) -> None:
                     settings.worker_catalog, restricted=settings.profile == "restricted_linux"
                 ),
                 launcher=launcher,
+                received=received,
+                staging_root=(
+                    Path(settings.worker_staging_root)
+                    if received is not None and settings.worker_staging_root is not None
+                    else None
+                ),
             )
         retention = RetentionStore(store)
         capacity = IngressCapacity(log_descriptor=1)
@@ -477,6 +502,7 @@ def serve(settings: ServiceSettings) -> None:
                 disclosure_inbox=disclosure_inbox,
                 work=work,
                 workers=workers,
+                received_transfers=received_transfers,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
                 configuration_claims=ConfigurationClaimStore(store, authority)
                 if settings.kind == "agent"
@@ -504,6 +530,7 @@ def serve(settings: ServiceSettings) -> None:
                 disclosure_inbox=disclosure_inbox,
                 work=work,
                 workers=workers,
+                received_transfers=received_transfers,
                 disclosures=DisclosureStore(store, authority) if settings.kind == "agent" else None,
                 configuration_claims=ConfigurationClaimStore(store, authority)
                 if settings.kind == "agent"

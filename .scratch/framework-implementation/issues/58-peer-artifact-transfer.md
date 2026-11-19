@@ -13,7 +13,7 @@ service commits it as task-bound received input and stages it for its workers.
 
 ## Acceptance criteria
 
-- [ ] A provider route streams an authenticated, authorised requester's bytes into `ReceivedArtifacts.receive`, bounded by size, transfer slots, idle/total deadlines and a dedicated small concurrency pool, returning the durable-input receipt or fixed value-free errors.
+- [ ] The approved `declareArtifactPeer` and `uploadArtifactPeer` routes (scope `peer:artifact:transfer`) stream an authenticated, authorised requester's bytes into `ReceivedArtifacts.receive`, bounded by size, transfer slots, idle/total deadlines and a dedicated small concurrency pool, returning the durable-input receipt or fixed value-free errors.
 - [ ] An installed sender transport delivers `DisclosureStream` chunks through the operator-pinned peer client only; every chunk passes the sender's fresh authority guard, and withdrawal stops the next chunk.
 - [ ] The service wires `ArtifactStore`, `ReceivedArtifacts` and staged worker input from new optional settings, and fails closed (`artifact_transfer_unavailable`, no received-input launch) when they are unset.
 - [ ] Retries are idempotent (same receipt after commit), interrupted transfers commit nothing, and acceptance, disclosure, input delivery and execution remain separate facts.
@@ -30,3 +30,4 @@ service commits it as task-bound received input and stages it for its workers.
 
 - 2026-11-19: Created as a ticket 33 blocker by user direction (option B). Ticket 33's criteria 3–5 need artifacts to cross between separately controlled agent services; no transport or service wiring exists. Status needs-info until the proposal's three decisions are made.
 - 2026-11-19: User accepted all three recommendations: two-step offer then `PUT` carrying `Mycelial-Offer-Receipt`; scope `peer:artifact:deliver`; 2 concurrent transfers per agent by default. Implementation started.
+- 2026-11-19: Correction approved by the user: the v1 API contract already specifies peer artifact transfer (`POST /v1/agents/{agentId}/artifacts`, `PUT .../artifacts/{artifactId}/content`, scope `peer:artifact:transfer`). The new route and scope from the first draft are dropped; the proposal now implements the approved routes.

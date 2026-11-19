@@ -148,6 +148,7 @@ class ServiceSettings(BaseModel):
     worker_catalog: str | None = None
     launcher_connection: str | None = None
     artifact_volume: str | None = None
+    worker_staging_root: str | None = None
     recovery_journal_profile: str | None = None
     input_retention_seconds: int = Field(default=86400, ge=1, le=2147483647)
     result_retention_seconds: int = Field(default=604800, ge=1, le=2147483647)
@@ -178,6 +179,15 @@ class ServiceSettings(BaseModel):
             raise ValueError("network_publisher_required")
         if self.worker_catalog is not None and self.work_contract_profile is None:
             raise ValueError("worker_contract_profile_required")
+        if self.worker_staging_root is not None and (
+            self.kind != "agent"
+            or self.artifact_volume is None
+            or self.worker_catalog is None
+            or not self.worker_staging_root.startswith("/")
+        ):
+            # Received task inputs (ticket 58) need the agent's private artifact
+            # volume, installed handlers and an absolute private staging root.
+            raise ValueError("received_input_configuration_required")
         if self.profile == "restricted_linux" and (
             self.kind != "agent" or self.launcher_connection is None or self.worker_catalog is None
         ):

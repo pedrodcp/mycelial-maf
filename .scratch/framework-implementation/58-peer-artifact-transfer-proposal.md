@@ -1,6 +1,6 @@
 # Proposal: peer artifact transfer between agent services (ticket 33 blocker)
 
-Status: decided by the user on 2026-11-19: two-step offer then `PUT` with `Mycelial-Offer-Receipt`; new scope `peer:artifact:deliver`; default 2 concurrent transfers per agent. Tracked by [58](issues/58-peer-artifact-transfer.md).
+Status: decided by the user on 2026-11-19, then corrected the same day to use the routes and scope already in the approved v1 API contract: offer through `disclosure-offers`, then `declareArtifactPeer` and `uploadArtifactPeer` with `peer:artifact:transfer`; default 2 concurrent transfers per agent. Tracked by [58](issues/58-peer-artifact-transfer.md).
 
 ## Problem
 
@@ -28,33 +28,32 @@ The gaps:
 
 ## Proposed design
 
-### 1. Provider route
+### 1. Provider routes (already in the approved v1 API contract)
 
-`PUT /v1/agents/{agentId}/tasks/{taskId}/inputs/{artifactId}`, body
-`application/octet-stream`.
+Implement the existing `declareArtifactPeer` and `uploadArtifactPeer` operations
+(`docs/contracts/v1/api-routes.json`), scope `peer:artifact:transfer`, for received
+task inputs:
 
-- **Authentication:** the existing peer identity check (mTLS-bound access token plus
-  DPoP, current membership), with a new scope `peer:artifact:deliver`. The
-  authenticated peer must be the task's requester; `ReceivedArtifacts` already
-  enforces sender == requester and the full offer binding.
-- **Offer:** see decision 1. The offer is the existing signed `DisclosureOffer`
-  record. It carries no URL, path or endpoint.
-- **Streaming:** the body is read in fixed chunks straight into
-  `ReceivedArtifacts.receive`; it is never buffered whole. The existing receive
-  bounds apply: the task's input bound (≤ 64 MiB, tightened by contract and request
-  `maxInputBytes`), the shared transfer slots, and the 30 s idle / 120 s total
-  deadlines. A declared `Content-Length` above the bound is refused before reading.
-- **Ingress limits:** a dedicated small pool (default 2 concurrent transfers per
-  agent) so slow uploads cannot exhaust ordinary request capacity; per-principal
-  rate limits as for other peer routes.
-- **Responses:** the durable-input receipt on commit; fixed, value-free error codes
-  otherwise (`received_input_unbound`, `artifact_digest_mismatch`,
-  `artifact_input_too_large`, `busy`, ...). No content, path or diagnostic is echoed
-  or logged.
-- **Retry:** delivery identity is derived from (agent, task, source owner, source
-  artifact), so a retried transfer after commit returns the same receipt without
-  reading bytes. A transfer interrupted mid-stream commits nothing and keeps the
-  existing reservation/reconcile behaviour.
+- `POST /v1/agents/{agentId}/artifacts` with an `ArtifactDeclaration`: the task
+  `context`, `artifactId` (the requester's source artifact), `sizeBytes`,
+  `contentSha256`, `mediaType` and the sender's `retention` binding. The provider
+  authenticates the peer (mTLS-bound token, DPoP, current membership), finds the
+  sender's stored `DisclosureOffer` for that task context and digest (submitted
+  earlier through `POST .../disclosure-offers`), and returns a `reserved`
+  `ArtifactManifest`. A declaration is held in memory for at most 120 seconds; it
+  is not a commitment and a lost declaration is simply re-sent.
+- `PUT /v1/agents/{agentId}/artifacts/{artifactId}/content` with the raw bytes. The
+  body is streamed in fixed chunks straight into
+  `ReceivedArtifacts.receive(offer, stream, max_bytes=...)`, never buffered whole,
+  and the response is the received object's `available` `ArtifactManifest`.
+  `ReceivedArtifacts` still enforces sender == requester, the full offer binding,
+  online original-authority claims, exact length and SHA-256, quota and the 120 s
+  total deadline. The route adds a 30 s idle deadline, early refusal of a
+  `Content-Length` above the declared size, and a dedicated pool of 2 concurrent
+  transfers per agent (`busy` beyond it).
+- Errors are fixed and value-free; no content, path or diagnostic is echoed or
+  logged. A retry after commit returns the same manifest without reading bytes; an
+  interrupted transfer commits nothing.
 
 ### 2. Sender transport
 
@@ -110,15 +109,11 @@ Two real agent services over HTTPS with the existing identity fixture:
 - concurrent duplicate delivery (`busy`), slow sender (idle deadline);
 - service with transfer not configured fails closed.
 
-## Decisions needed
+## Decisions
 
-1. **How the offer travels with the bytes.**
-   - **(a) Two-step (recommended).** The sender submits the offer through the existing
-     `POST .../disclosure-offers` route, which stores it and returns its receipt ID; the
-     `PUT` carries that ID in a `Mycelial-Offer-Receipt` header. Reuses the existing
-     offer validation and keeps the byte route raw.
-   - (b) One request: a bounded framed body whose first frame is the canonical offer
-     JSON, then raw bytes. One round trip, but a new framing format on a public route.
-2. **Scope name:** `peer:artifact:deliver` (recommended) or reuse
-   `peer:disclosure:request`.
-3. **Default transfer concurrency:** 2 per agent (recommended).
+1. **Offer then declaration then bytes**, using the approved routes (corrected from a
+   new `PUT .../tasks/{taskId}/inputs/{artifactId}` route, which would have duplicated
+   the approved contract).
+2. **Scope:** the approved `peer:artifact:transfer` (corrected from a new
+   `peer:artifact:deliver`).
+3. **Transfer concurrency:** 2 per agent by default.
