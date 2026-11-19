@@ -118,6 +118,10 @@ The installed compatibility seam is exercised by
 original-authority services, the real received-artifact store and supervised
 processes. The artifact receiving transport is installed by the harness; this
 does not add an artifact-ingress HTTP route or qualify restricted execution.
+The local multi-database cohort uses `MYCELIAL_FIXTURE_DATABASE_MIB=512` after
+the original 256 MiB database fixture was OOM-killed. This bounded test option
+also accepts 256 or 1024; omission preserves the 256 MiB default. Product
+deadlines, permissions and deployment sizing are unchanged.
 
 ## Runtime and broker boundaries
 

@@ -8,6 +8,7 @@ for variable in ${!MYCELIAL_@}; do
     unset "$variable"
 done
 export MYCELIAL_SERVICE_IMAGE=mycelial-ticket55-compat:local
+export MYCELIAL_FIXTURE_DATABASE_MIB=512
 mode=${1:?choose artifact, received, workers, unit or quality}
 output=/tmp/mycelial-ticket55-evidence
 mkdir -p "$output"
