@@ -1,0 +1,331 @@
+"""Run the reference application's public collaboration and installed SDK seams."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID, uuid4
+
+import rfc8785
+from sqlalchemy import Connection
+
+from mycelial.policy import definition_reference
+from mycelial.services.artifact_transfer_client import (
+    artifact_input_target,
+    send_task_input,
+)
+from mycelial.services.disclosure_broker import DisclosureBroker, DisclosureScope
+from mycelial.services.origins import RegisteredContent
+from mycelial.services.requester import WorkRequester, WorkSearchScope
+from mycelial.services.settings import ServiceFault
+from tests.integration.reference_environment import ReferenceEnvironment
+from tests.integration.test_artifact_transfer_postgres import (
+    task_context,
+    transfer_client,
+)
+from tests.integration.test_work_postgres import WorkEnvironment
+
+
+def allow_reference_requests(demo: ReferenceEnvironment) -> None:
+    e = demo.work
+    policies = e.disclosure.policies
+    active = next(
+        item
+        for item in policies.activations()["items"]
+        if item["kind"] == "policy" and item["state"] == "active"
+    )
+    body = policies.read(active["definitionRef"])["body"]
+    body.update(name="reference-requests-" + uuid4().hex, allowInlineInput=True)
+    for name in ("profile.csv", "checksum.bytes"):
+        body["rules"].append(
+            {
+                "ruleId": "request-" + name,
+                "operations": ["work.request"],
+                "when": {
+                    "fact": "/contract/name",
+                    "op": "eq",
+                    "valueType": "string",
+                    "value": name,
+                },
+                "effect": "allow",
+                "reasonCode": "owner_policy",
+            }
+        )
+    policies.register("policy", body, command_id=uuid4())
+    policies.change("policy", definition_reference(body), active["revision"], command_id=uuid4())
+
+
+def requester(
+    demo: ReferenceEnvironment, context: Callable[[Connection, object], WorkSearchScope]
+) -> WorkRequester:
+    e = demo.work
+    base = e.disclosure.case[0]
+    return WorkRequester(
+        base.authority.store,
+        network=base.agent,
+        peers=demo.peers(),
+        units={UUID(base.fixture.agent_id): e.units},
+        originals={UUID(base.fixture.agent_id): e.source},
+        authority=base.gate,
+        context_authority=context,
+        compatibility_only=True,
+    )
+
+
+def request_artifact(
+    demo: ReferenceEnvironment,
+    provider: WorkEnvironment,
+    planner: Any,
+    goal: UUID,
+    step: str,
+    content: RegisteredContent,
+    *,
+    on_poll: Callable[[], None] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any], tuple[str, ...]]:
+    """Dispatch an independent plan step and only reconcile its stable request."""
+    base, _, owner, _, _, _ = provider.disclosure.case
+    value = {
+        "artifactRef": {
+            "ownerAgentId": base.fixture.agent_id,
+            "artifactId": str(content.artifact_id),
+            "sha256": content.origin_ref["sha256"],
+            "mediaType": "application/octet-stream",
+        }
+    }
+    staged = provider.disclosure.origins.register_original(
+        owner,
+        uuid4(),
+        rfc8785.dumps(
+            {
+                "decisionMetadata": {
+                    "mediaType": "application/octet-stream",
+                    "sizeBytes": len(content.data),
+                },
+                "inputDelivery": {"mode": "inline", "input": value},
+                "constraints": {},
+            }
+        ),
+        classification="internal",
+        delete_by=datetime.fromisoformat(content.retention["deleteBy"]),
+        allow_minimal_control=True,
+    )
+    session = planner.prepare_step(owner, goal, step, staged.artifact_id)
+    installed = requester(demo, planner.scope)
+    record = planner.dispatch(session, installed)
+    observed = [record["state"]]
+    deadline = time.monotonic() + 90
+    while record["state"] != "accepted" and time.monotonic() < deadline:
+        if record["state"] == "unfulfilled":
+            raise AssertionError(record)
+        if on_poll is not None:
+            on_poll()
+        time.sleep(0.2)
+        installed = requester(demo, planner.scope)
+        record = installed.advance(session)
+        observed.append(record["state"])
+    assert record["state"] == "accepted", record
+    assert record["taskRef"]["agentId"] == provider.settings.instance_id, record
+    assert planner.dispatch(session, installed)["taskRef"] == record["taskRef"]
+    return provider.client.task(UUID(record["taskRef"]["taskId"])), record, tuple(observed)
+
+
+def stream_input(
+    provider: WorkEnvironment, task: dict[str, Any], content: RegisteredContent
+) -> dict[str, Any]:
+    """Use the actual sender broker, with fresh authority before every outgoing chunk."""
+    base, goals, _, peer, _, _ = provider.disclosure.case
+    opaque = object()
+    started = datetime.now(UTC)
+    scope = DisclosureScope(
+        uuid4(),
+        peer,
+        task_context(task),
+        UUID(provider.settings.instance_id),
+        started,
+        datetime.fromisoformat(task["acceptedTerms"]["completeBy"]),
+        frozenset({content.artifact_id}),
+        frozenset({"task.input"}),
+    )
+
+    def authority(connection: Connection, supplied: object) -> DisclosureScope:
+        if supplied is not opaque:
+            raise ServiceFault("context_unavailable", 403)
+        goals.load(connection, UUID(task["acceptedTerms"]["rootGoalRef"]["goalId"]))
+        return scope
+
+    manifests: list[dict[str, Any]] = []
+    transfer = transfer_client(provider, provider.settings)
+    target = artifact_input_target(
+        transfer,
+        artifact_id=content.artifact_id,
+        size_bytes=len(content.data),
+        media_type="application/octet-stream",
+        on_manifest=manifests.append,
+    )
+    broker = DisclosureBroker(
+        base.authority.store,
+        {UUID(base.fixture.agent_id): provider.source},
+        target=target,
+        authority=base.gate,
+        context_authority=authority,
+        compatibility_only=True,
+    )
+    try:
+        sent = send_task_input(
+            broker, provider.preflight, opaque, uuid4(), content.artifact_id, purpose="task.input"
+        )
+        assert sent.state == "settled" and sent.outcome == "delivered"
+        assert len(manifests) == 1
+        return manifests[0]
+
+    finally:
+        transfer.close()
+
+
+def return_result(
+    demo: ReferenceEnvironment,
+    provider: WorkEnvironment,
+    task: dict[str, Any],
+    workers: Any,
+) -> dict[str, Any]:
+    """Export under the provider owner, then disclose over HTTPS to the actual requester."""
+    from sqlalchemy import text
+
+    from mycelial.identity.models import AuthenticatedIdentity
+    from mycelial.services.artifact_transfer_client import ArtifactTransferClient
+    from mycelial.services.authority import AuthorityStore, LiveAuthority
+    from mycelial.services.database import DatabasePools
+    from mycelial.services.disclosure_client import DisclosureClient
+    from mycelial.services.origins import OriginStore
+    from mycelial.services.peer_configuration import PeerAuthorityClients
+    from mycelial.services.result_export import export_task_result
+    from mycelial.services.store import ControlStore
+
+    e = demo.work
+    base = e.disclosure.case[0]
+    task_id = UUID(task["taskRef"]["taskId"])
+    pools = DatabasePools(provider.settings.database, "agent")
+    store = ControlStore(pools, provider.settings)
+    peers = PeerAuthorityClients(store)
+    network = e.network if provider is e else demo.checksum_network
+    principal = (
+        base.fixture.second_principal_id
+        if provider is e
+        else "00000000-0000-4000-8000-000000000314"
+    )
+    authority = LiveAuthority(
+        AuthorityStore(store), network, issuer=base.fixture.issuer, principal=UUID(principal)
+    )
+    try:
+        with provider.operator.begin() as connection:
+            identifier = connection.execute(
+                text(
+                    "SELECT principal_id FROM control.principals "
+                    "WHERE kind='owner_service' AND enabled"
+                )
+            ).scalar_one()
+        owner = AuthenticatedIdentity(
+            identifier, UUID(provider.settings.instance_id), "installed-compatibility", "fresh"
+        )
+        origins = OriginStore(store)
+        exported = export_task_result(
+            store, owner, workers, task_id, classification="internal", allow_minimal_control=True
+        )
+        # The provider's owner explicitly permits onward disclosure of each local
+        # received custody record. It is not inherited from input acceptance.
+        for reference in exported.retention["sourceRefs"]:
+            artifact = UUID(reference["artifactId"])
+            with pools.ordinary.begin() as connection:
+                source = origins.describe(connection, artifact)
+            if not source.control_retention_allowed:
+                origins.set_consent(
+                    owner, artifact, expected_revision=source.revision, allowed=True
+                )
+        opaque = object()
+        context = task_context(task)
+        started = datetime.now(UTC)
+        scope = DisclosureScope(
+            uuid4(),
+            AuthenticatedIdentity(
+                UUID(principal),
+                UUID(provider.settings.instance_id),
+                "installed-compatibility",
+                "fresh",
+            ),
+            context,
+            UUID(base.fixture.agent_id),
+            started,
+            datetime.fromisoformat(context["completeBy"]),
+            frozenset({exported.artifact_id}),
+            frozenset({"task.result"}),
+        )
+
+        def current(connection: Connection, supplied: object) -> DisclosureScope:
+            if supplied is not opaque:
+                raise ServiceFault("context_unavailable", 403)
+            row = connection.execute(
+                text("SELECT record FROM control.work_tasks WHERE task_id=:id"), {"id": task_id}
+            ).scalar_one()
+            if (
+                row["lifecycle"] != "completed"
+                or row.get("resultRef", {}).get("sha256") != exported.origin_ref["sha256"]
+            ):
+                raise ServiceFault("result_unavailable", 403)
+            return scope
+
+        manifests: list[dict[str, Any]] = []
+        transfer = ArtifactTransferClient(
+            e.root_settings.public_origin,
+            UUID(base.fixture.agent_id),
+            peers.session,
+            tls=base.fixture.tls,
+            on_token=peers.check_token,
+        )
+        target = artifact_input_target(
+            transfer,
+            artifact_id=exported.artifact_id,
+            size_bytes=len(exported.data),
+            media_type="application/json",
+            on_manifest=manifests.append,
+        )
+        broker = DisclosureBroker(
+            store,
+            peers.clients,
+            target=target,
+            authority=authority,
+            context_authority=current,
+            compatibility_only=True,
+        )
+        offers = DisclosureClient(
+            e.root_settings.public_origin,
+            UUID(base.fixture.agent_id),
+            peers.session,
+            tls=base.fixture.tls,
+            on_token=peers.check_token,
+        )
+        try:
+            action = uuid4()
+            offer = broker.prepare(
+                opaque, action, action, exported.artifact_id, purpose="task.result"
+            )
+            from tests.integration.reference_result_faults import ResultTransferProbe
+
+            probe = ResultTransferProbe(
+                demo, task, exported, origins, owner, broker, opaque, offers, transfer
+            )
+            action, previous_manifest = probe.run(action, offer, revoke=provider is not e)
+            record = broker.dispatch(opaque, action)
+            assert broker.dispatch(opaque, action) == record
+            assert record.state == "settled" and record.outcome == "delivered"
+            assert len(manifests) == 1
+            if previous_manifest is not None:
+                assert manifests[0] == previous_manifest
+            return manifests[0]
+        finally:
+            offers.close()
+            transfer.close()
+    finally:
+        peers.close()
+        pools.close()

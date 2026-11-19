@@ -251,15 +251,51 @@ def _open_staged(folder: Path, entry: dict[str, Any]) -> io.BufferedReader:
     return io.BufferedReader(ArtifactInput(descriptor, size, digest))
 
 
+def initial_frame(
+    job: dict[str, Any], value: Any, constraints: dict[str, Any] | None = None
+) -> tuple[str, Any]:
+    """Choose the initial frame kind and payload for one job launch.
+
+    ``constraints`` are the accepted request's constraints, already validated
+    against the contract's ``supportedConstraints`` at acceptance. They travel
+    beside the application input, never inside it, so a handler cannot confuse
+    a requester limit with task data. Without constraints the frame is
+    unchanged from earlier versions.
+    """
+    if constraints is not None and not isinstance(constraints, dict):
+        raise ServiceFault("invalid_request", 400)
+    if "checkpointRef" in job:
+        if constraints:
+            if not isinstance(value, dict) or set(value) != {"input", "checkpoint"}:
+                raise ServiceFault("invalid_request", 400)
+            value = {**value, "constraints": constraints}
+        return "checkpoint_input", value
+    if constraints:
+        return "constrained_input", {"input": value, "constraints": constraints}
+    return "input", value
+
+
 class JobChannel:
-    """Expose only input, result and broker actions to an installed capability script."""
+    """Expose only input, constraints, result and broker actions to an installed script."""
 
     def __init__(
-        self, stream: FrameStream, value: Any, *, checkpoint: Any = None, resuming: bool = False
+        self,
+        stream: FrameStream,
+        value: Any,
+        *,
+        checkpoint: Any = None,
+        resuming: bool = False,
+        constraints: dict[str, Any] | None = None,
     ) -> None:
-        """Construct from the runtime's initial input frame using connect()."""
+        """Construct from the runtime's initial input frame using connect().
+
+        ``constraints`` holds the accepted request's validated constraints, or an
+        empty mapping when the request set none. Handlers apply them as limits
+        that may only tighten the contract's own maxima.
+        """
         self.stream, self.input = stream, value
         self.checkpoint, self.resuming = checkpoint, resuming
+        self.constraints: dict[str, Any] = dict(constraints or {})
 
     @classmethod
     def connect(cls) -> JobChannel:
@@ -270,16 +306,34 @@ class JobChannel:
         frame = decode_body(content)
         stream = FrameStream(frame["jobId"], frame["generation"])
         frame = stream.decode(content)
-        if frame["kind"] not in {"input", "checkpoint_input"}:
+        if frame["kind"] not in {"input", "checkpoint_input", "constrained_input"}:
             raise ServiceFault("invalid_worker_frame", 400)
         directory = (
             Path("/input") if os.environ.get("MYCELIAL_RESTRICTED_CHANNEL") == "1" else Path.cwd()
         )
         value = unstage(frame["payload"], directory, readonly=directory == Path("/input"))
         if frame["kind"] == "checkpoint_input":
-            if not isinstance(value, dict) or set(value) != {"input", "checkpoint"}:
+            if (
+                not isinstance(value, dict)
+                or set(value) - {"constraints"} != {"input", "checkpoint"}
+                or not isinstance(value.get("constraints", {}), dict)
+            ):
                 raise ServiceFault("invalid_worker_frame", 400)
-            return cls(stream, value["input"], checkpoint=value["checkpoint"], resuming=True)
+            return cls(
+                stream,
+                value["input"],
+                checkpoint=value["checkpoint"],
+                resuming=True,
+                constraints=value.get("constraints"),
+            )
+        if frame["kind"] == "constrained_input":
+            if (
+                not isinstance(value, dict)
+                or set(value) != {"input", "constraints"}
+                or not isinstance(value["constraints"], dict)
+            ):
+                raise ServiceFault("invalid_worker_frame", 400)
+            return cls(stream, value["input"], constraints=value["constraints"])
         return cls(stream, value)
 
     def result(self, value: Any) -> None:

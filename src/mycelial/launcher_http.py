@@ -126,8 +126,13 @@ class RestrictedProcess:
         *,
         guard: Callable[[], None] | None = None,
         action: Callable[[dict[str, Any]], Any] | None = None,
+        constraints: dict[str, Any] | None = None,
     ) -> ProcessOutcome:
-        """Re-authorise every broker action; failed observation keeps reservations unknown."""
+        """Re-authorise every broker action; failed observation keeps reservations unknown.
+
+        Non-empty ``constraints`` are sent beside the input so the launcher can
+        deliver them to the handler; an empty set keeps the original request body.
+        """
         from datetime import UTC, datetime
 
         if handler.registration["handlerRef"] != job["handlerRef"]:
@@ -167,7 +172,10 @@ class RestrictedProcess:
         ready = job["role"] == "capability"
         execution, reason = "failed", None
         try:
-            launched = self.client.call("launch", {"job": job, "input": value})
+            body: dict[str, Any] = {"job": job, "input": value}
+            if constraints:
+                body["constraints"] = constraints
+            launched = self.client.call("launch", body)
             token = launched.get("session")
             if not isinstance(token, str) or re.fullmatch(r"[A-Za-z0-9_-]{43}", token) is None:
                 raise ServiceFault("launcher_unavailable")

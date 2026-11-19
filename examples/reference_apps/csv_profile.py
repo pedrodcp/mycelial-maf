@@ -235,3 +235,38 @@ def profile_csv(
         "columnCount": len(columns),
         "columns": [column.summary() for column in columns],
     }
+
+
+def main() -> None:
+    """Run as an installed ``profile.csv`` handler over the bound job channel.
+
+    Requester ``maxRows``, ``maxColumns`` and ``maxInputBytes`` constraints may only
+    tighten the contract maxima; a larger value is ``invalid_constraints``. At most
+    the byte bound plus one byte is read. On rejection the handler exits non-zero
+    without printing input data, so the runtime reports a fixed failure.
+    """
+    import sys
+
+    from mycelial.worker_channel import JobChannel
+
+    channel = JobChannel.connect()
+    limits = channel.constraints
+    try:
+        max_bytes = limits.get("maxInputBytes", MAX_INPUT_BYTES)
+        if type(max_bytes) is not int or not 0 <= max_bytes <= MAX_INPUT_BYTES:
+            raise ProfileRejected("invalid_constraints")
+        with channel.artifact(channel.input["artifactRef"]) as stream:
+            data = stream.read(max_bytes + 1)
+        result = profile_csv(
+            data,
+            max_rows=limits.get("maxRows", MAX_ROWS),
+            max_columns=limits.get("maxColumns", MAX_COLUMNS),
+            max_input_bytes=max_bytes,
+        )
+    except ProfileRejected, TypeError:
+        sys.exit(1)
+    channel.result(result)
+
+
+if __name__ == "__main__":
+    main()

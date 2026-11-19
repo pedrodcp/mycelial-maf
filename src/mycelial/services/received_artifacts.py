@@ -146,7 +146,10 @@ class ReceivedArtifacts:
     # -- binding -----------------------------------------------------------------
 
     def _task(
-        self, connection: Connection, binding: dict[str, Any]
+        self,
+        connection: Connection,
+        binding: dict[str, Any],
+        source_artifact: UUID | None = None,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Return the open accepted task and the exact source reference this offer satisfies.
 
@@ -197,16 +200,20 @@ class ReceivedArtifacts:
             (origin["authorityAgentId"], origin["artifactId"], origin["sha256"])
             for origin in binding["originRefs"]
         }
+        matches: dict[bytes, dict[str, Any]] = {}
         for reference in _artifact_refs(task["input"]):
             if (
                 reference["ownerAgentId"] == binding["senderAgentId"]
                 and reference["sha256"] == binding["dataSha256"]
+                and (source_artifact is None or reference["artifactId"] == str(source_artifact))
                 and (reference["ownerAgentId"], reference["artifactId"], reference["sha256"])
                 in origins
             ):
                 source = {key: reference[key] for key in ("ownerAgentId", "artifactId", "sha256")}
-                return task, source
-        raise ServiceFault("received_input_unbound", 403)
+                matches[rfc8785.dumps(source)] = source
+        if len(matches) != 1:
+            raise ServiceFault("received_input_unbound", 403)
+        return task, next(iter(matches.values()))
 
     def _prior(
         self, connection: Connection, artifact: UUID, source: dict[str, Any]
@@ -258,7 +265,12 @@ class ReceivedArtifacts:
     # -- receive -----------------------------------------------------------------
 
     def receive(
-        self, offer: DisclosureOffer, stream: DisclosureStream, *, max_bytes: int | None = None
+        self,
+        offer: DisclosureOffer,
+        stream: DisclosureStream,
+        *,
+        max_bytes: int | None = None,
+        source_artifact: UUID | None = None,
     ) -> dict[str, Any]:
         """Verify, durably commit and acknowledge one disclosed task input artifact.
 
@@ -283,7 +295,7 @@ class ReceivedArtifacts:
         descriptor = -1
         try:
             with self.store.pools.ordinary.begin() as connection:
-                task, source = self._task(connection, binding)
+                task, source = self._task(connection, binding, source_artifact)
                 instance = self.store.settings.instance_id
                 prior = self._prior(
                     connection, received_artifact_id(instance, task["task_id"], source), source
@@ -297,7 +309,9 @@ class ReceivedArtifacts:
             # The sender's guard performs online checks. Read it before taking
             # the shared storage lock so no remote I/O happens under that lock.
             sender_retention = stream.retention
-            row, slot, ends = self._reserve(binding, sender_retention, limit, claim_ends)
+            row, slot, ends = self._reserve(
+                binding, sender_retention, limit, claim_ends, source_artifact
+            )
             if slot is None:
                 return self._receipt(row)
             descriptor = self.artifacts.volume.create(row["token"])
@@ -305,8 +319,14 @@ class ReceivedArtifacts:
             os.fsync(descriptor)
             # fsync may block; recheck the fixed deadline and the reservation.
             self._still_receiving(row, ends)
+            # The HTTP body is not the sender's in-process guarded stream.
+            # Reclaim every original outside the transaction so withdrawal
+            # after admission cannot become a durable received input.
+            checked_at = time.monotonic()
+            ends = min(ends, self.claims.claim(offer))
+            self._still_receiving(row, ends)
             self.artifacts.volume.publish(row["token"])
-            receipt = self._commit(binding, row, size)
+            receipt = self._commit(binding, row, size, checked_at=checked_at, ends=ends)
             return receipt
         except OSError, SQLAlchemyError:
             raise ServiceFault("artifact_storage_unavailable") from None
@@ -330,6 +350,7 @@ class ReceivedArtifacts:
         sender_retention: dict[str, Any],
         limit: int,
         claim_ends: datetime,
+        source_artifact: UUID | None = None,
     ) -> tuple[dict[str, Any], UUID | None, datetime]:
         """Reserve the full bound and one transfer slot under the shared storage lock."""
         now = datetime.now(UTC)
@@ -338,7 +359,7 @@ class ReceivedArtifacts:
 
             require_file_collection_profile(self.store, connection)
             self.artifacts._lock(connection)
-            task, source = self._task(connection, binding)
+            task, source = self._task(connection, binding, source_artifact)
             artifact = received_artifact_id(
                 self.store.settings.instance_id, task["task_id"], source
             )
@@ -581,14 +602,25 @@ class ReceivedArtifacts:
             raise ServiceFault("artifact_digest_mismatch", 400)
         return received
 
-    def _commit(self, binding: dict[str, Any], row: dict[str, Any], size: int) -> dict[str, Any]:
+    def _commit(
+        self,
+        binding: dict[str, Any],
+        row: dict[str, Any],
+        size: int,
+        *,
+        checked_at: float,
+        ends: datetime,
+    ) -> dict[str, Any]:
         """Publish the manifest, origin registration and actual quota in one transaction."""
         with self.store.pools.ordinary.begin() as connection:
             self.artifacts._lock(connection)
             current = self.artifacts._row(connection, row["artifact_id"])
             ArtifactStore._receiving(current, row)
             # A task cancelled, expired or revoked during transfer gets no input.
-            self._task(connection, binding)
+            selected = UUID(current["origin_metadata"]["received"]["sourceRef"]["artifactId"])
+            self._task(connection, binding, selected)
+            if time.monotonic() - checked_at >= 5 or datetime.now(UTC) >= ends:
+                raise ServiceFault("authority_expired", 403)
             manifest: dict[str, Any] = dict(current["manifest"], sizeBytes=size)
             immutable: dict[str, Any] = dict(manifest)
             manifest.update(state="available", availableAt=stamp(datetime.now(UTC)))

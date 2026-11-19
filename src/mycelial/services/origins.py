@@ -279,7 +279,9 @@ class OriginStore:
 
                     require_collection_profile(self.store, connection)
                 policy, _ = self.policy.current(connection, "policy")
-                source_contents = [self.load(connection, source) for source in sources]
+                # Derivation needs current provenance and lifetime, including
+                # file-backed received inputs; it never reads their bytes here.
+                source_contents = [self.describe(connection, source) for source in sources]
                 source_refs: list[dict[str, Any]] = []
                 source_delete_by: list[str] = []
                 all_origins: dict[bytes, dict[str, Any]] = {}
@@ -442,6 +444,7 @@ class OriginStore:
         artifact: UUID,
         data: bytes,
         *,
+        sources: tuple[UUID, ...] = (),
         classification: str,
         delete_by: datetime,
         allow_minimal_control: bool = False,
@@ -453,10 +456,17 @@ class OriginStore:
         received origin assertions cannot replace it. It grants no additional
         recipient permission. Every original authority is still checked online.
         """
+        if (
+            len(sources) > 64
+            or len(set(sources)) != len(sources)
+            or any(type(source) is not UUID or source.version != 4 for source in sources)
+        ):
+            raise ServiceFault("invalid_request", 400)
         return self._register_content(
             identity,
             artifact,
             data,
+            sources=sources,
             classification=classification,
             delete_by=delete_by,
             allow_minimal_control=allow_minimal_control,

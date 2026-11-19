@@ -110,6 +110,16 @@ def _ref_key(reference: dict[str, Any]) -> bytes:
     return rfc8785.dumps(reference)
 
 
+def _request_constraints(request: dict[str, Any]) -> dict[str, Any]:
+    """Return the accepted request's constraints, validated at acceptance, or ``{}``.
+
+    The provider checks them against the contract's ``supportedConstraints``
+    before accepting the task, so the handler receives only permitted limits.
+    """
+    constraints = _json_path(request.get("message"), "payload", "constraints")
+    return dict(constraints) if isinstance(constraints, dict) else {}
+
+
 @dataclass(frozen=True, repr=False)
 class WorkerSession:
     """Keep opaque channel authority in the runtime, never in worker JSON or logs."""
@@ -891,7 +901,7 @@ class WorkerStore:
                     text("UPDATE control.worker_jobs SET job=CAST(:job AS jsonb) WHERE job_id=:id"),
                     {"id": session.job_id, "job": rfc8785.dumps(job).decode()},
                 )
-                task, _ = self._task(connection, task_id)
+                task, request = self._task(connection, task_id)
                 observed_at = timestamp(datetime.now(UTC))
                 task["record"]["executionObservation"].update(
                     state="running", observedAt=observed_at
@@ -901,6 +911,7 @@ class WorkerStore:
                 )
                 self.work._save_task(connection, task)
             dispatch_attempted = True
+            constraints = _request_constraints(request)
             if isinstance(handler.process, InstalledContainer):
                 if self.restricted is None:
                     raise ServiceFault("restricted_profile_unavailable")
@@ -910,6 +921,7 @@ class WorkerStore:
                     value,
                     guard=lambda: self.guard(session),
                     action=lambda proposal: self.action(session, proposal),
+                    constraints=constraints,
                 )
             else:
                 try:
@@ -930,6 +942,7 @@ class WorkerStore:
                         guard=lambda: self.guard(session),
                         action=lambda proposal: self.action(session, proposal),
                         inputs=inputs,
+                        constraints=constraints,
                     )
             schema = "absent"
             if outcome.execution == "completed":

@@ -10,7 +10,8 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from collections.abc import AsyncIterator, Callable
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -19,6 +20,10 @@ import httpx2
 
 from mycelial.identity._wire import load_object
 from mycelial.identity.models import IdentityUnavailable
+
+# Streamed artifact uploads (ticket 58): one artifact object within one transfer.
+UPLOAD_BYTES = 67108864
+UPLOAD_SECONDS = 120
 
 
 @dataclass(frozen=True)
@@ -56,6 +61,7 @@ class IdentityHttp:
         self._transport = transport
         self._workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="identity-http")
         self._slots = threading.BoundedSemaphore(4)
+        self._source_slots = threading.BoundedSemaphore(4)
         self._state_lock = threading.Lock()
         self._closed = False
 
@@ -102,6 +108,136 @@ class IdentityHttp:
             raise IdentityUnavailable("identity_transport_closed") from None
         finally:
             self._slots.release()
+
+    def upload(
+        self,
+        uri: str,
+        next_chunk: Callable[[], bytes],
+        length: int,
+        *,
+        headers: dict[str, str],
+        deadline_seconds: float = UPLOAD_SECONDS,
+    ) -> IdentityResponse:
+        """Stream one bounded ``PUT`` body pulled chunk by chunk from ``next_chunk``.
+
+        Each chunk is produced on demand, so a sender-side guard runs before every
+        byte leaves. The body must be exactly ``length`` bytes. The same TLS, address
+        and no-redirect rules apply as ``request``, with one total deadline (at most
+        120 seconds) instead of the short JSON deadline. An uncertain upload is never
+        retried here.
+        """
+        if (
+            type(length) is not int
+            or not 0 <= length <= UPLOAD_BYTES
+            or not 0 < deadline_seconds <= UPLOAD_SECONDS
+        ):
+            raise ValueError("invalid_transport_upload")
+        deadline = time.monotonic() + deadline_seconds
+        if not self._slots.acquire(timeout=min(1, max(0, deadline - time.monotonic()))):
+            raise IdentityUnavailable("identity_connection_capacity")
+        try:
+            with self._state_lock:
+                if self._closed:
+                    raise IdentityUnavailable("identity_transport_closed")
+                result = self._workers.submit(
+                    lambda: asyncio.run(self._upload(uri, next_chunk, length, headers, deadline))
+                )
+            return result.result()
+        except CancelledError:
+            raise IdentityUnavailable("identity_transport_closed") from None
+        finally:
+            self._slots.release()
+
+    async def _upload(
+        self,
+        uri: str,
+        next_chunk: Callable[[], bytes],
+        length: int,
+        headers: dict[str, str],
+        deadline: float,
+    ) -> IdentityResponse:
+        sent = 0
+
+        async def body() -> AsyncIterator[bytes]:
+            nonlocal sent
+            while True:
+                chunk = await asyncio.wrap_future(self._start_chunk(next_chunk))
+                if type(chunk) is not bytes or len(chunk) > 65536:
+                    raise ValueError("invalid_upload_chunk")
+                if not chunk:
+                    break
+                sent += len(chunk)
+                if sent > length:
+                    raise ValueError("upload_exceeds_declared_length")
+                yield chunk
+            if sent != length:
+                raise ValueError("upload_shorter_than_declared_length")
+
+        try:
+            async with asyncio.timeout(max(0, deadline - time.monotonic())):
+                original = httpx2.URL(uri)
+                addresses = (
+                    [original.host]
+                    if self._transport is not None
+                    else await _resolve_addresses(original.host, original.port or 443)
+                )
+                async with httpx2.AsyncClient(
+                    verify=self._tls,
+                    transport=self._transport,
+                    trust_env=False,
+                    follow_redirects=False,
+                    timeout=httpx2.Timeout(10, pool=1, read=30, write=30),
+                    limits=httpx2.Limits(max_connections=1, max_keepalive_connections=0),
+                ) as client:
+                    # One address only: a body stream cannot be replayed safely.
+                    async with client.stream(
+                        "PUT",
+                        original.copy_with(host=addresses[0]),
+                        content=body(),
+                        headers={
+                            "Accept-Encoding": "identity",
+                            **headers,
+                            "Content-Length": str(length),
+                            "Content-Type": "application/octet-stream",
+                            "Host": original.netloc.decode("ascii"),
+                        },
+                        extensions={"sni_hostname": original.host},
+                    ) as response:
+                        return await _read_response(response, self._response_limit)
+        except TimeoutError, OSError, httpx2.HTTPError, ValueError, UnicodeError, RecursionError:
+            raise IdentityUnavailable("identity_endpoint_unavailable") from None
+
+    def _start_chunk(self, next_chunk: Callable[[], bytes]) -> Future[bytes]:
+        """Quarantine at most four blocked sources, following the broker guard boundary.
+
+        A timeout cannot kill Python code. A daemon retains its permit until it
+        actually returns, but cannot hold up transport close or process shutdown.
+        It can only produce a chunk; the cancelled HTTP coroutine owns the socket,
+        so a late callback cannot restart an expired upload or release more bytes.
+        """
+        with self._state_lock:
+            if self._closed:
+                raise IdentityUnavailable("identity_transport_closed")
+            if not self._source_slots.acquire(blocking=False):
+                raise IdentityUnavailable("identity_source_capacity")
+        pending: Future[bytes] = Future()
+
+        def read() -> None:
+            try:
+                if pending.set_running_or_notify_cancel():
+                    try:
+                        pending.set_result(next_chunk())
+                    except BaseException:
+                        pending.set_exception(IdentityUnavailable("identity_source_unavailable"))
+            finally:
+                self._source_slots.release()
+
+        try:
+            threading.Thread(target=read, name="identity-upload-source", daemon=True).start()
+        except RuntimeError:
+            self._source_slots.release()
+            raise IdentityUnavailable("identity_source_unavailable") from None
+        return pending
 
     def _run_request(
         self,

@@ -159,13 +159,22 @@ def allocation_case(authority_environment: AuthorityEnvironment) -> Iterator[All
     e = authority_environment
     store = e.authority.store
     goals = GoalStore(store)
+    owner_principal = UUID(str(getattr(e.fixture, "goal_owner_principal_id", UUID(int=301))))
     owner = AuthenticatedIdentity(
-        UUID(int=301), UUID(e.agent_settings.instance_id), "harness", "fresh"
+        owner_principal, UUID(e.agent_settings.instance_id), "harness", "fresh"
     )
     peer = AuthenticatedIdentity(
         UUID(e.fixture.agent_principal_id), UUID(e.agent_settings.instance_id), "harness", "fresh"
     )
     with e.operator.begin() as connection:
+        if owner_principal != UUID(int=301):
+            # The public reference harness uses UUIDv4 principals throughout.
+            # Provision this identity before creating any goal/activation record;
+            # never rewrite already-retained historical attribution.
+            connection.execute(
+                text("UPDATE control.principals SET principal_id=:id WHERE principal_id=:legacy"),
+                {"id": owner_principal, "legacy": UUID(int=301)},
+            )
         connection.execute(
             text(
                 "UPDATE control.principals SET "

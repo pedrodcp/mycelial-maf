@@ -10,6 +10,7 @@ boundary of the ingress path is exercised against real PostgreSQL and files.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import platform
 import secrets
@@ -304,7 +305,7 @@ def test_commits_verified_bytes_as_task_bound_input_with_durable_receipt(
     assert receipt["sizeBytes"] == len(case.data)
     # Lifetime: the task deadline, not the longer original retention.
     assert datetime.fromisoformat(receipt["deleteBy"]) == case.complete_by
-    assert claims.calls == 1 and case.task in authority.seen
+    assert claims.calls == 2 and case.task in authority.seen
     # Quota settles to the actual size, not the reserved 64 MiB bound.
     assert reserved(e) - before == len(case.data)
     assert read_all(received, case) == case.data
@@ -325,7 +326,7 @@ def test_retried_delivery_is_idempotent_and_restart_keeps_the_object(
     # A retried transfer of the same source identity returns the same receipt
     # without claiming again or consuming any byte.
     assert restarted.receive(offer(e, case), retry) == receipt
-    assert retry.position == 0 and claims.calls == 1
+    assert retry.position == 0 and claims.calls == 2
     assert read_all(restarted, case) == b"abc"
 
 
@@ -974,3 +975,77 @@ def test_reconciliation_removes_staging_left_by_a_lost_runtime(
         missing.interrupted()
     finally:
         missing.executor.shutdown(wait=False)
+
+
+@pytest.mark.parametrize("name", ["profile.csv", "checksum.bytes"])
+def test_installed_reference_handler_reads_its_received_artifact(
+    environment: Environment, tmp_path: Path, name: str
+) -> None:
+    """Ticket 33: each catalog-installed reference handler runs on genuine received input."""
+    from examples.reference_apps.catalog import write_catalog
+    from examples.reference_apps.contracts import load_reference_contracts
+
+    e, root, staging = environment, volume(tmp_path), tmp_path / "staging"
+    staging.mkdir(mode=0o700)
+    fixtures = json.loads(
+        (
+            Path(__file__).resolve().parents[2] / "docs/contracts/v1/reference-applications.json"
+        ).read_text()
+    )
+    dataset = Path(__file__).resolve().parents[2] / "docs/contracts/v1/reference-dataset.csv"
+    data, expected = (
+        (dataset.read_bytes(), fixtures["csvFixture"]["expected"])
+        if name == "profile.csv"
+        else (b"abc", fixtures["checksumFixtures"][1]["expected"])
+    )
+    case = accepted_task(e, data)
+    received = ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), TaskAuthority())
+    received.receive(offer(e, case), stream(case))
+    catalog = WorkerCatalog(str(write_catalog(tmp_path / "handlers")))
+    contract = dict(load_reference_contracts()[name]["contractRef"])
+    installed = catalog.select(contract).process
+    assert isinstance(installed, InstalledProcess)
+    outcome = TrustedProcess(staging).run(
+        installed,
+        worker_job(),
+        {"artifactRef": {**case.source, "mediaType": "text/csv"}},
+        inputs=staged_inputs(e, received, case),
+        constraints={"maxInputBytes": len(data)},
+    )
+    assert outcome.execution == "completed", outcome
+    assert outcome.output == expected
+    assert list(staging.iterdir()) == []
+
+
+def test_declared_source_identity_distinguishes_equal_content_artifacts(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e = environment
+    case = accepted_task(e, b"same bytes, distinct artifact identities")
+    other = {**case.source, "artifactId": str(uuid4())}
+    original = case.retention["originRefs"][0]
+    case.retention["originRefs"].append({**original, "artifactId": other["artifactId"]})
+    with e.operator.begin() as connection:
+        connection.execute(
+            text("UPDATE payload.work_tasks SET input=CAST(:input AS jsonb) WHERE task_id=:task"),
+            {
+                "task": case.task,
+                "input": rfc8785.dumps({"first": case.source, "second": other}).decode(),
+            },
+        )
+    received = ReceivedArtifacts(
+        ArtifactStore(e.store, volume(tmp_path)), Claims(), TaskAuthority()
+    )
+    try:
+        for source in (case.source, other):
+            receipt = received.receive(
+                offer(e, case),
+                stream(case),
+                max_bytes=len(case.data),
+                source_artifact=UUID(source["artifactId"]),
+            )
+            assert receipt["sourceRef"] == source
+            with received.open_for_task(case.task, source, lambda: None) as value:
+                assert value.read() == case.data
+    finally:
+        received.artifacts.close()

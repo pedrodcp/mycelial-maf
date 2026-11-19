@@ -1,0 +1,111 @@
+{
+  "schemaVersion": 1,
+  "tickets": [
+    33,
+    58,
+    59
+  ],
+  "status": "component_verified",
+  "recordedAt": "2026-11-19T17:17:38.328665+00:00",
+  "branch": "codex/33-reference-applications",
+  "baseCommit": "484cd4edb84a69e950ad87adff4d83772cd19085",
+  "matchingRuntimeCommit": "0a814057ac6775cbd06fe55524131c57dac735d0",
+  "sourceManifest": "source-qualified.json",
+  "sourceManifestSha256": "f123252bc552a5a25f3a589078cc67d9906fd654c4ef3877d561dfc89543c218",
+  "sourceInputs": 523,
+  "matchingInstalledPackageFiles": 280,
+  "image": {
+    "name": "mycelial-ticket33-compat:local",
+    "id": "sha256:f7c7feb099b151025eeabaffbef62d28aa763b90d9e8efb062736628f682e0ea",
+    "platform": "linux/arm64",
+    "buildManifest": "linux/service-image-manifest.json"
+  },
+  "configuration": {
+    "fixtureDatabaseMiB": 512,
+    "fixtureAgentCpus": 2,
+    "vmVcpus": 4,
+    "vmMemoryGiB": 6,
+    "vmDiskGiB": 32,
+    "referenceAcceptanceSeconds": 120,
+    "referenceInputSeconds": 150,
+    "referenceCompletionSeconds": 480,
+    "referenceCandidates": 3,
+    "referencePlannerSeconds": 10,
+    "agents": 3,
+    "owners": 2,
+    "sharedRealmAndDatabaseCluster": true,
+    "executionProfile": "trusted-process compatibility"
+  },
+  "defaultQuality": {
+    "native": {
+      "passed": 448,
+      "skipped": 674,
+      "failed": 0,
+      "seconds": 172.68,
+      "log": "native-quality-verified.log.gz"
+    },
+    "linux": {
+      "passed": 448,
+      "skipped": 674,
+      "failed": 0,
+      "seconds": 103.27,
+      "log": "linux/linux-quality.log.gz"
+    },
+    "command": [
+      ".venv/bin/python",
+      "tools/check.py"
+    ],
+    "environment": {
+      "UV_CACHE_DIR": "<checkout>/.runtime/uv-cache"
+    },
+    "integrationFlags": "unset; explicit opt-in skips retained"
+  },
+  "components": {
+    "distinctPassed": 44,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "runs": [
+      {
+        "tests": 1,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "junit": "linux/reference-matrix-7.xml",
+        "seconds": 248.532
+      },
+      {
+        "tests": 43,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "junit": "linux/component-final.xml",
+        "seconds": 315.25
+      }
+    ]
+  },
+  "reviews": {
+    "standardsRemaining": 0,
+    "specRemaining": 0,
+    "originalStandardsFindings": 3,
+    "originalSpecFindings": 2,
+    "record": "../../reviews/33-code-review.md"
+  },
+  "evidenceIndex": "INDEX.md",
+  "acceptanceMapping": "acceptance-mapping.md",
+  "publication": {
+    "pullRequest": "https://github.com/pedrodcp/mycelial-maf/pull/42",
+    "base": "develop",
+    "keepDraft": true,
+    "merged": false
+  },
+  "limits": [
+    "Component compatibility only; default profile performance unqualified",
+    "Restricted artifact staging remains ticket 56",
+    "Separate issuer/two-host topology remains ticket 34",
+    "Whole security/concurrency/isolation qualification remains tickets 35-37",
+    "Reference-host workloads/soak/release remain tickets 38-40",
+    "Uncovered recovery capture/reconciliation/reenablement remains tickets 41-50",
+    "No hosted Actions dispatched"
+  ]
+}

@@ -210,12 +210,21 @@ def test_cancel_fences_queued_launch_and_unknown_stop_retains_capacity(
                 guard: Callable[[], None] | None = None,
                 action: Callable[[dict[str, Any]], Any] | None = None,
                 inputs: Sequence[StagedInput] = (),
+                constraints: dict[str, Any] | None = None,
             ) -> ProcessOutcome:
                 current = workers.owner_read(identity, at_dispatch)
                 workers.work.cancellation.command(
                     identity, at_dispatch, command(at_dispatch, current["revision"])
                 )
-                return super().run(handler, job, value, guard=guard, action=action, inputs=inputs)
+                return super().run(
+                    handler,
+                    job,
+                    value,
+                    guard=guard,
+                    action=action,
+                    inputs=inputs,
+                    constraints=constraints,
+                )
 
         workers.runner = CancelAtDispatch()
         workers.execute(at_dispatch)

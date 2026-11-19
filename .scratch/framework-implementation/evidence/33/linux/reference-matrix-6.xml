@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="96.471" timestamp="2026-11-19T16:59:46.658104+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_reference_collaboration" name="test_finite_goal_fallback_approval_inputs_results_and_pinned_validation[ReferenceFixture-work_environment0]" time="95.831"><failure message="mycelial.services.settings.ServiceFault: not_found">tests/integration/test_reference_collaboration.py:162: in test_finite_goal_fallback_approval_inputs_results_and_pinned_validation
+    standing_monitor(demo, goal["inputRef"])
+tests/integration/reference_monitor.py:141: in standing_monitor
+    receipt = client.publish_event(rfc8785.dumps(body))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/delivery_client.py:91: in publish_event
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/delivery_client.py:73: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: not_found</failure></testcase></testsuite></testsuites>

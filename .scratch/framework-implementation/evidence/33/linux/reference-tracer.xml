@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="77.053" timestamp="2026-11-19T14:57:17.260226+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_reference_collaboration" name="test_exact_reference_handlers_execute_across_owner_services[ReferenceFixture-work_environment0]" time="75.604"><error message="failed on setup with &quot;mycelial.services.settings.ServiceFault: unauthenticated&quot;">tests/integration/reference_environment.py:152: in reference_environment
+    network.enroll(
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:150: in enroll
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:126: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: unauthenticated</error></testcase></testsuite></testsuites>

@@ -172,6 +172,7 @@ class ServiceRuntime:
             "peer:budget:claim",
             "peer:disclosure:request",
             "peer:disclosure:claim",
+            "peer:artifact:transfer",
             "peer:disclosure:read",
             "peer:message:deliver",
             "peer:work:request",

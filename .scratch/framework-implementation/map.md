@@ -1,13 +1,14 @@
 # Mycelial v0.1 implementation tickets
 
 Updated: 2026-11-19. Original approved breakdown: 40 implementation tickets;
-recovery follow-ups 41–50 and later follow-ups 51–57 are recorded below.
+recovery follow-ups 41–50 and later follow-ups 51–59 are recorded below.
 Status: 01–30 are integrated. Conservative 31 (PR #33), the upgrade slice of 32
 (PR #34), reference logic for 33 (PR #35), received ingress 54 (PR #36), initial
 trusted staging 55 (PR #37) and startup fix 57 (PR #38) have merged. Ticket 55's
-remaining integration/lifecycle closeout is locally verified on
-`codex/55-worker-input-integration`; its PR integration remains pending. Full
-reference applications and restricted artifact input remain with 33 and 56.
+integration/lifecycle closeout merged in PR #41 at `484cd4e`. Full reference
+applications, peer input transfer and bounded result return are implemented and
+component-verified on draft PR #42 (33, 58, 59), pending integration. Restricted
+artifact input remains with 56.
 Complete recovery capture/reconciliation/reenablement remains with 41–50.
 Historical progress entries retain their original evidence and limits. No hosted
 Actions are used.
@@ -78,7 +79,7 @@ changing the approved scope or silently weakening security.
 | [30: Create authenticated control-only backups](issues/30-authenticated-control-backups.md) | M5 | [29](issues/29-retention-and-cleanup.md) | ready-for-agent |
 | [31: Restore verified control records into conservative quarantine](issues/31-quarantined-control-restore.md) | M5 | [30](issues/30-authenticated-control-backups.md) | ready-for-agent |
 | [32: Upgrade capabilities and recover administration safely](issues/32-controlled-upgrades-and-admin-recovery.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md) | ready-for-agent |
-| [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md), [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | ready-for-agent |
+| [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md), [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md), [58](issues/58-peer-artifact-transfer.md), [59](issues/59-peer-result-return.md) | ready-for-agent |
 | [34: Qualify supported deployment topologies](issues/34-supported-topology-qualification.md) | M6 | [32](issues/32-controlled-upgrades-and-admin-recovery.md), [33](issues/33-reference-application-examples.md) | ready-for-agent |
 | [35: Verify identity, policy, and disclosure security](issues/35-identity-policy-disclosure-security.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
 | [36: Verify concurrency, outages, and recovery](issues/36-concurrency-outage-recovery-qualification.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
@@ -114,11 +115,32 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md) | M5 | 54 | ready-for-agent |
 | [56: Stage received artifacts into restricted worker /input](issues/56-restricted-artifact-input.md) | M5 | 55 | ready-for-agent |
 | [57: Keep schema-check subprocesses within their limit on slower hosts](issues/57-schema-check-startup-cost.md) | M6 | None | ready-for-agent |
+| [58: Transfer disclosed artifacts between agent services](issues/58-peer-artifact-transfer.md) | M5 | [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | ready-for-agent |
+| [59: Return bounded task results with original-authority provenance](issues/59-peer-result-return.md) | M6 | [55](issues/55-worker-artifact-input.md), [58](issues/58-peer-artifact-transfer.md) | ready-for-agent |
 
-The original32–40 dependency edges remain unchanged. They do not inherit complete
+The recovery split adds no dependency edges to original32–40; the explicitly
+approved artifact/application blockers 54, 55, 58 and 59 are listed above.
+Downstream tickets do not inherit complete
 scope coverage or positive restore from31: any downstream acceptance/release
 claim requiring the deferred behavior remains gated on41–50 and its own required
 qualification. No A55/A77/A82 or later gate is marked passed by this split.
+
+## Ticket 33 reference application component result
+
+Draft [PR #42](https://github.com/pedrodcp/mycelial-maf/pull/42) completes
+[33](issues/33-reference-application-examples.md) and approved blockers
+[58](issues/58-peer-artifact-transfer.md) / [59](issues/59-peer-result-return.md)
+at runtime source `0a81405`. Both exact Q7 capabilities run through guarded
+cross-owner collaboration and pinned requester validation. Finite/standing goals,
+events, command replay and restart preserve authority and cumulative budgets.
+Native/default Linux quality each passes **448 / 674 explicit opt-in skips**;
+**44 distinct component cases** pass. All 280 package hashes match both hosts;
+Standards and Spec reviews each finish with zero findings.
+[Evidence](evidence/33/INDEX.md), [qualification](evidence/33/qualification.json),
+[mapping](evidence/33/acceptance-mapping.md) and [review](reviews/33-code-review.md)
+retain exact commands, all original failures and the explicit compatibility
+profile. No Actions ran. The PR remains a draft, unmerged; default performance,
+34–40, restricted staging 56 and uncovered recovery 41–50 remain separate.
 
 ## Source milestone grouping
 

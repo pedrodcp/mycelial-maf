@@ -1,14 +1,17 @@
 # Reference applications
 
-Ticket [33](../../.scratch/framework-implementation/issues/33-reference-application-examples.md),
-reference-application slice (criteria 1, in part, and 2). This slice ships the two
-Q7 synthetic capabilities, `profile.csv` and `checksum.bytes`, as application code
-in [`examples/reference_apps/`](../../examples/reference_apps/), outside the
-`mycelial` package. The framework core gains no CSV, checksum or dataset
-behaviour, and a test enforces that. The wheel still packages only `src/mycelial`.
+Ticket [33](../../.scratch/framework-implementation/issues/33-reference-application-examples.md)
+ships the Q7 `profile.csv` and `checksum.bytes` applications in
+[`examples/reference_apps/`](../../examples/reference_apps/), outside the
+`mycelial` package. Contracts, provider scripts, independent validators, finite
+and standing goal examples use the same general-purpose collaboration interfaces.
+The wheel still packages only `src/mycelial`; a test enforces that boundary.
 
-The multi-agent demonstrations (criteria 3–5) are **not** in this slice. Their
-blocking gap is described under [Remaining work](#remaining-work).
+The executable cross-owner example is the explicitly installed Linux compatibility
+harness below. Its three agent services share a local PostgreSQL cluster and
+management realm, with separate agent database roles, service identities and
+artifact volumes. It does not qualify separate issuers/hosts, restricted artifact
+staging, default resource/deadline performance or release readiness.
 
 ## Modules
 
@@ -19,6 +22,9 @@ blocking gap is described under [Remaining work](#remaining-work).
 | `byte_checksum.py` | Provider logic for `checksum.bytes` v1: `checksum_chunks(chunks, max_bytes=)` and `checksum_file(path)` | stdlib only |
 | `profile_validator.py` | Requester `result_validator` for profile results | stdlib; `mycelial.worker_channel` in `main` |
 | `checksum_validator.py` | Requester `result_validator` for checksum results | stdlib; `mycelial.worker_channel` in `main` |
+| `workflow.py` | Installs requester checks, builds independent finite/standing method steps, consumes exact pinned validation bindings | public SDK / installed compatibility interfaces |
+| `goal_check.py`, `monitor_check.py` | Bounded goal checks of registered validation or synthetic health facts | job channel |
+| `probes.py` | Synthetic incident DAG, approval policy and versioned inventory reservation fixture | public planner/policy interfaces; no external actions |
 
 The provider modules are self-contained, so they can be vendored unchanged into
 an installed handler image.
@@ -99,6 +105,31 @@ execution), register it as a `result_validator` definition, and pin it through
 `ValidationStore.pin` ([validation guide](validation.md)). Its two-second
 budget and five-second startup cap are enforced by the runtime.
 
+## Installing the provider handlers
+
+Each capability module runs unchanged as a trusted-process handler. Install both
+and write their worker catalog with:
+
+```sh
+python -m examples.reference_apps.catalog /protected/reference-handlers
+```
+
+This copies `csv_profile.py` and `byte_checksum.py` into the private directory
+(mode 0600) and writes `workers.json`. Each entry binds the exact pinned
+`contractRef`, the contract's own input and output schemas and the installed
+script's SHA-256. Point the service's `worker_catalog` at that file, install
+`WorkerStore(received=..., staging_root=...)` for staged input
+([workers guide](workers.md#staged-artifact-input)), then register and activate
+each printed `handlerRef` with `mycelial definition register --kind custom_handler`
+and `mycelial definition activate`.
+
+At run time the handler reads the received artifact through
+`JobChannel.artifact` and applies the requester's constraints from
+`JobChannel.constraints` (`maxRows`, `maxColumns`, `maxInputBytes`), which may
+only tighten the contract maxima. A rejection exits without echoing input, so the
+requester sees the fixed `worker_failed` outcome. Restricted-container
+execution is not available yet ([ticket 56](../../.scratch/framework-implementation/issues/56-restricted-artifact-input.md)).
+
 ## Fixtures
 
 - `reference-dataset.csv` is regenerated in the test from the written rule
@@ -126,27 +157,141 @@ decision startup cap. About 1.7 s of it is `rfc3987_syntax` building its grammar
 at import. Install with compiled bytecode (`python -m compileall .venv/lib`),
 because workers run with `-B` and otherwise recompile everything on every job.
 
-## Remaining work
+## Running the cross-owner example
 
-- **Provider handlers need a worker artifact-input seam.** Both contracts take an
-  `artifactRef` input. A trusted-process or restricted worker currently receives
-  only the bounded JSON task input, and the job channel has no way to read the
-  referenced artifact bytes. `OriginStore.load` refuses file-backed objects, and
-  `ArtifactStore` reads are owner/disclosure operations, not worker input. This
-  slice therefore ships tested provider logic but no installed provider handler
-  scripts or catalog entries. The user chose staged read-only worker
-  input ([proposal](../../.scratch/framework-implementation/33-artifact-input-proposal.md)),
-  tracked by tickets
-  [54](../../.scratch/framework-implementation/issues/54-received-artifact-ingress.md)
-  (received-artifact ingress) and
-  [55](../../.scratch/framework-implementation/issues/55-worker-artifact-input.md)
-  (staged read-only input).
-- Pre-acceptance `decisionMetadata` (`mediaType`, `sizeBytes`) is built by
-  the requester's flow wiring, so it is part of the demonstrations below.
-- Criteria 3–5 (three agents and two owners with decline/fallback, approval,
-  disclosure, execution and validation; finite and standing goals; CLI/SDK
-  parity with blocked/unverified/uncertain outcomes) depend on that seam and on
-  real multi-owner deployments.
-- No acceptance ID is claimed whole. Supported topologies (34), security (35),
-  outages (36), hostile input and isolation (37), and workload gates remain
-  separate.
+On the existing local Linux compatibility host, install the frozen toolchain and
+build the service image from this checkout:
+
+```sh
+.venv/bin/python -c 'from tools.service_image import prepare_image; print(prepare_image(image="mycelial-ticket33-compat:local"))'
+MYCELIAL_SERVICE_IMAGE=mycelial-ticket33-compat:local \
+MYCELIAL_FIXTURE_DATABASE_MIB=512 MYCELIAL_FIXTURE_AGENT_CPUS=2 \
+MYCELIAL_REFERENCE_INTEGRATION=1 MYCELIAL_WORK_INTEGRATION=1 \
+.venv/bin/python -m pytest tests/integration/test_reference_collaboration.py \
+  -q -s --tb=short --no-showlocals -o faulthandler_timeout=240
+```
+
+This profile explicitly selects a 512 MiB disposable database, two CPUs per
+agent, 120 s acceptance, 150 s input delivery, 480 s completion, three candidates
+and a 10 s planner budget. These are component-test allowances. Fixed deadlines,
+original collection clocks, cumulative request spending and owner approvals
+remain enforced; retries and process restarts do not refresh them.
+
+The fixture provisions the exact immutable reference providers:
+
+| Agent | Owner | Role |
+| --- | --- | --- |
+| `…0402` | A | Requester, original synthetic inputs, root budgets and requester validators |
+| `…0501` | B | Exact pinned `profile.csv` v1 |
+| `…0502` | B | Exact pinned `checksum.bytes` v1; separately identified profile candidate that declines |
+
+The declining publication has its own canonical contract digest. It never
+replaces either pinned Q7 publication. The finite method explicitly permits
+bounded profile discovery for fallback; its actual accepted contract and both
+validation bindings must match the pinned reference identities.
+
+```text
+independent plan steps: profile, checksum
+  → discover profile candidate → decline → next provider → owner approval
+  → accepted task → disclose artifact bytes → installed handler
+  → owner-authorised result export → original-authority claims → HTTPS result return
+  → requester custody (control consent false) → explicit owner consent
+  → pin both exact validators/criteria/results → execute both checks
+  → finite satisfaction only after both pinned checks pass
+```
+
+The method enables owner-approved inline delivery of the small synthetic artifact
+references. Its decision metadata contains only media type and size. Actual
+artifact bytes are withheld until acceptance and pass the disclosure broker's
+fresh guard before every chunk. Receipt, acceptance, execution, schema checking,
+application validation and goal satisfaction remain separate records.
+
+The requester installs its scripts with
+`workflow.write_requester_catalog(absolute_private_directory)`, registers and
+activates each handler, and uses `workflow.goal_definitions(check_ref, ...)` for
+its owner-approved type and method. A requester-only service uses an explicit
+empty work-contract profile (`{"version":1,"capabilities":[]}`), alongside its
+worker catalog and private artifact/staging directories.
+
+The harness calls the installed `PlanningStore.prepare_step` / `dispatch`,
+`WorkRequester`, `send_task_input`, `export_task_result`, `ReceivedResults`,
+`ValidationStore.pin` / `execute` and `ReferenceEvidence` seams. See
+[`reference_flow.py`](../../tests/integration/reference_flow.py) for the actual
+operator wiring. No remote response chooses a URL, code, owner credential or
+trusted evidence adapter. The requester never receives provider owner credentials.
+
+`ReferenceEvidence` binds both settled reference results before validators run.
+It consumes the exact immutable validation IDs and binding digests on every goal
+check. Pending, rejected, absent or unverified checks cannot produce achievement;
+changing criteria/check identity requires explicit new dependent wiring. Fresh
+`ReceivedResults.permission` observations fence all original authorities before
+consuming returned content; an observation older than five seconds is refused.
+The installed harness's `ReferenceClaims` refreshes the two results independently
+outside SQL transactions throughout decision execution, schedules from the
+observation's start, and awaits fresh snapshots before spending a check attempt.
+It enables this result-consumption guard only after both independent tasks have
+returned; their request/transfer/execution guards remain separate. Its local transaction
+guards consume only current snapshots; a failed refresh denies consumption.
+
+The standing monitor uses a separately registered synthetic observer. Its event
+contains only a `changed` hint, never a health value or management authority.
+Authenticated events and real periodic checks consult the registered observation;
+replayed events, controller restart and explicit suspension preserve cumulative
+request/revision usage. No renewal policy is installed. The example deliberately
+issues one request unit without sending its request, demonstrating that issuance,
+acceptance, execution and renewal are separate facts.
+
+## CLI and SDK inspection; commands and waits
+
+The owner's existing CLI reads the same HTTPS records as `GoalClient`,
+`ValidationClient` and `WorkerClient`:
+
+```sh
+mycelial goal show --profile owner.json --url "$REQUESTER_CONTROL" \
+  --agent-id "$REQUESTER_AGENT" --goal-id "$GOAL_ID" --json
+mycelial goal work --profile owner.json --url "$REQUESTER_CONTROL" \
+  --agent-id "$REQUESTER_AGENT" --goal-id "$GOAL_ID" --json
+mycelial validation show --profile owner.json --url "$REQUESTER_CONTROL" \
+  --agent-id "$REQUESTER_AGENT" --validation-id "$VALIDATION_ID" --json
+mycelial task show --profile provider-owner.json --url "$PROVIDER_CONTROL" \
+  --agent-id "$PROVIDER_AGENT" --task-id "$TASK_ID" --json
+```
+
+The harness verifies the CLI dispatch adapters against their real authenticated
+SDK clients. Native human login/MFA/keychain setup remains the
+[human-login workflow](human-login.md); the harness does not replace it.
+
+- **Blocked:** inspect the goal's blockers and satisfaction evidence. A completed
+  provider task alone cannot clear a missing or unsuccessful requester check.
+- **Unverified:** provider execution and schema conformance may pass while a
+  validation with no suitable validator remains `unverified` / `no_validator`.
+- **Uncertain:** retain request, operation, unit and completion identities. Poll
+  the existing decision/task and reconcile it; do not manufacture another request
+  or declare non-execution because a reply or wait timed out. Explicit declines
+  permit bounded fallback; uncertainty does not.
+- **Commands:** save a command's ID, exact body and expected revision before
+  sending. After a lost reply, resend that same command or inspect its outcome;
+  SDK retries obtain fresh proofs while preserving business identity. An explicit
+  suspend/grant/cancel is never implied by polling. Suspension and cancellation
+  outcomes remain separate from confirmation that outstanding tasks stopped.
+
+## Synthetic design probes
+
+```sh
+.venv/bin/python -m examples.reference_apps.probes
+```
+
+This local CLI expands an incident `gather → mitigate → verify` method, evaluates
+an actual `require_approval` policy for the disruptive step, and exercises an
+in-memory authoritative inventory adapter. Inventory reservations bind command
+ID, expected version and quantity: exact replay returns the original receipt;
+stale versions and changed intent fail without another stock decrement. The
+inventory method is `read → reserve → confirm`. Both use application-validated
+dependency edges. No emergency, device, warehouse or production action is sent.
+These are design probes, not installed production integrations.
+
+Restricted artifact input (56), separate-owner topology qualification (34), broad
+security/outage/isolation gates (35–37), workload/soak (38–39), recovery capture and
+release evidence remain independent. No whole acceptance ID is established by
+this component example. Exact final commands, configuration, results, failures
+and skips are recorded in the ticket/PR evidence.

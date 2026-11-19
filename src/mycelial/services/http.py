@@ -24,6 +24,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from mycelial.services.allocations import AllocationStore
 from mycelial.services.approvals import ApprovalStore
+from mycelial.services.artifact_volume import ArtifactLimits
 from mycelial.services.authority import AuthorityStore
 from mycelial.services.configuration_claims import ConfigurationClaimStore
 from mycelial.services.delivery import DeliveryStore
@@ -36,6 +37,7 @@ from mycelial.services.network import NetworkStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
+from mycelial.services.received_transfer import ReceivedTransfers
 from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault
@@ -43,6 +45,10 @@ from mycelial.services.validation import ValidationStore
 from mycelial.services.wire import capability_path_parts, definition_path_parts, error_body
 from mycelial.services.work import WorkStore
 from mycelial.services.workers import WorkerStore
+
+# Streaming peer task-input uploads (ticket 58) may carry one whole artifact object.
+MAX_UPLOAD_BYTES = ArtifactLimits().object_bytes
+MAX_UPLOAD_SECONDS = ArtifactLimits().total_seconds
 
 
 class RateGate:
@@ -224,9 +230,25 @@ class BoundedIngress:
             if not length_bytes.isdigit() or len(length_bytes) > 10:
                 raise ServiceFault("invalid_request", 400)
             length = int(length_bytes)
-            if length > 1048576:
-                raise ServiceFault("payload_too_large", 413)
             path = scope.get("path", "")
+            # Peer task-input uploads (ticket 58) stream up to the artifact object
+            # bound instead of being buffered; every other body stays <= 1 MiB.
+            artifact_upload = (
+                self.listener == "public"
+                and self.runtime.settings.kind == "agent"
+                and scope.get("method") == "PUT"
+                and re.fullmatch(
+                    rf"/v1/agents/{re.escape(self.runtime.settings.instance_id)}/artifacts/"
+                    r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/content",
+                    path,
+                )
+                is not None
+            )
+            if artifact_upload:
+                if b"content-length" not in values or length > MAX_UPLOAD_BYTES:
+                    raise ServiceFault("payload_too_large", 413)
+            elif length > 1048576:
+                raise ServiceFault("payload_too_large", 413)
             raw_path = scope.get("raw_path", path.encode())
             if len(raw_path) > 2048:
                 raise ServiceFault("invalid_request", 400)
@@ -328,6 +350,22 @@ class BoundedIngress:
                 raise ServiceFault("rate_limited", 429)
             self.active += 1
             admitted = True
+            if artifact_upload:
+                scope["state"] = state
+                streamed = 0
+
+                async def counted_receive() -> Message:
+                    # Pass chunks through unbuffered; never accept more than declared.
+                    nonlocal streamed
+                    message = await receive()
+                    if message["type"] == "http.request":
+                        streamed += len(message.get("body", b""))
+                        if streamed > length:
+                            raise ServiceFault("payload_too_large", 413)
+                    return message
+
+                await self.app(scope, counted_receive, send)
+                return
             if length > 65536:
                 body_budget = (
                     self.capacity.large_control_bodies
@@ -402,6 +440,7 @@ def create_app(
     disclosure_inbox: DisclosureInbox | None = None,
     work: WorkStore | None = None,
     workers: WorkerStore | None = None,
+    received_transfers: ReceivedTransfers | None = None,
 ) -> BoundedIngress:
     """Expose implemented management/health routes only on the reserved control listener."""
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
@@ -920,6 +959,69 @@ def create_app(
                 ),
                 status_code=202,
             )
+
+        @app.post("/v1/agents/{agent_id}/artifacts")
+        async def declare_artifact(request: Request, agent_id: str) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:artifact:transfer")
+            if received_transfers is None:
+                raise ServiceFault("artifact_transfer_unavailable")
+            return JSONResponse(
+                await shared.run(
+                    received_transfers.declare, identity, await request.body(), control=False
+                ),
+                status_code=201,
+            )
+
+        @app.put("/v1/agents/{agent_id}/artifacts/{artifact_id}/content")
+        async def upload_artifact(
+            request: Request, agent_id: str, artifact_id: UUID
+        ) -> JSONResponse:
+            identity = await peer_identity(request, agent_id, "peer:artifact:transfer")
+            if received_transfers is None:
+                raise ServiceFault("artifact_transfer_unavailable")
+            length = request.headers.get("content-length")
+            upload = await shared.run(
+                received_transfers.begin,
+                identity,
+                artifact_id,
+                int(length) if length is not None and length.isdigit() else None,
+                control=False,
+            )
+
+            # The commit runs in a worker thread while this task feeds it the body,
+            # so neither side ever holds the whole artifact in memory.
+            async def commit() -> dict[str, Any]:
+                try:
+                    return await shared.run(upload.run, control=False)
+                finally:
+                    upload.discard_unstarted()
+
+            async def feed() -> None:
+                async for chunk in request.stream():
+                    if chunk:
+                        await asyncio.to_thread(upload.stream.feed, chunk)
+                await asyncio.to_thread(upload.stream.feed, None)
+
+            committed = asyncio.create_task(commit())
+            # A disconnected caller can leave bounded cleanup in progress. Its
+            # eventual exception is observed without logging private backend data.
+            committed.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            feeding = asyncio.create_task(feed())
+            try:
+                async with asyncio.timeout(MAX_UPLOAD_SECONDS):
+                    await asyncio.wait({feeding, committed}, return_when=asyncio.FIRST_COMPLETED)
+                    if feeding.done() and not committed.done():
+                        await feeding
+                    return JSONResponse(await asyncio.shield(committed), status_code=200)
+            except TimeoutError:
+                raise ServiceFault("transfer_expired", 408) from None
+            finally:
+                # Receiver completion (including its idle timeout) ends a silent
+                # ASGI body read too. The commit task keeps its actual worker slot
+                # until it stops; do not cancel it or free a running reservation.
+                upload.stream.abort()
+                feeding.cancel()
+                await asyncio.gather(feeding, return_exceptions=True)
 
         @app.post("/v1/agents/{agent_id}/disclosures")
         async def request_disclosure(request: Request, agent_id: str) -> JSONResponse:

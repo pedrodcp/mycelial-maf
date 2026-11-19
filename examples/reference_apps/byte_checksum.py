@@ -64,3 +64,28 @@ def checksum_file(path: Path, *, max_bytes: int = MAX_INPUT_BYTES) -> dict[str, 
         raise ChecksumRejected("unsafe_input")
     with os.fdopen(descriptor, "rb") as source:
         return checksum_chunks(iter(lambda: source.read(CHUNK_BYTES), b""), max_bytes=max_bytes)
+
+
+def main() -> None:
+    """Run as an installed ``checksum.bytes`` handler over the bound job channel.
+
+    The staged artifact is streamed in fixed chunks. A requester ``maxInputBytes``
+    constraint may only tighten the contract bound. On rejection the handler exits
+    non-zero without printing input data, so the runtime reports a fixed failure.
+    """
+    import sys
+
+    from mycelial.worker_channel import JobChannel
+
+    channel = JobChannel.connect()
+    try:
+        limit = channel.constraints.get("maxInputBytes", MAX_INPUT_BYTES)
+        with channel.artifact(channel.input["artifactRef"]) as stream:
+            result = checksum_chunks(iter(lambda: stream.read(CHUNK_BYTES), b""), max_bytes=limit)
+    except ChecksumRejected, TypeError:
+        sys.exit(1)
+    channel.result(result)
+
+
+if __name__ == "__main__":
+    main()

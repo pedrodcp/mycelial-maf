@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="96.386" timestamp="2026-11-19T16:56:46.480596+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_reference_collaboration" name="test_finite_goal_fallback_approval_inputs_results_and_pinned_validation[ReferenceFixture-work_environment0]" time="95.654"><failure message="mycelial.services.settings.ServiceFault: invalid_event_signal">tests/integration/test_reference_collaboration.py:162: in test_finite_goal_fallback_approval_inputs_results_and_pinned_validation
+    standing_monitor(demo, goal["inputRef"])
+tests/integration/reference_monitor.py:107: in standing_monitor
+    register_event_source(
+.venv/lib/python3.14/site-packages/mycelial/services/operator.py:502: in register_event_source
+    validate_signal_source(payload_schema)
+.venv/lib/python3.14/site-packages/mycelial/services/signal_events.py:29: in validate_signal_source
+    raise ServiceFault("invalid_event_signal", 400)
+E   mycelial.services.settings.ServiceFault: invalid_event_signal</failure></testcase></testsuite></testsuites>

@@ -74,6 +74,7 @@ PEER_SCOPES = (
     "peer:task:cancel",
     "peer:budget:allocate",
     "peer:budget:claim",
+    "peer:artifact:transfer",
 )
 
 
@@ -90,7 +91,7 @@ def session(
     scope_ids = {role: scope_id(base, role) for role in roles}
     configuration = client_config(name, key, framework=True)
     configuration["id"] = str(uuid4())
-    defaults = list(roles[:3]) if audience == PEER_AUDIENCE else ["owner:records:read"]
+    defaults = list(roles[:3]) if audience != HUMAN_AUDIENCE else ["owner:records:read"]
     configuration["defaultClientScopes"] = defaults
     for mapper in configuration["protocolMappers"]:
         if mapper["protocolMapper"] == "oidc-audience-mapper":
@@ -175,7 +176,12 @@ def register_peer(
 
 
 def configure_work_configuration_sources(
-    e: DisclosureEnvironment, root: ServiceSettings, provider: ServiceSettings, operator: Engine
+    e: DisclosureEnvironment,
+    root: ServiceSettings,
+    provider: ServiceSettings,
+    operator: Engine,
+    *,
+    provider_principal: str | None = None,
 ) -> None:
     """Opt existing owner databases into the real network configuration exchange.
 
@@ -195,7 +201,7 @@ def configure_work_configuration_sources(
     network = UUID(root.network_id)
     for source, engine, agent_principal in (
         (root, base.operator, fixture.agent_principal_id),
-        (provider, operator, fixture.second_principal_id),
+        (provider, operator, provider_principal or fixture.second_principal_id),
     ):
         with engine.begin() as connection:
             configure_retention(connection, source)
@@ -539,6 +545,12 @@ def work_environment(
         )
     )
     configuration = getattr(request, "param", 15)
+    if isinstance(configuration, dict) and configuration.get("reference_contract"):
+        from examples.reference_apps.contracts import load_reference_contracts
+
+        contract = CapabilityDefinition.from_publication(
+            json.dumps(load_reference_contracts()[configuration["reference_contract"]]).encode()
+        )
     if isinstance(configuration, dict) and configuration.get("wide_metadata"):
         wide: dict[str, Any] = dict(contract.publication()["body"])
         wide["version"] = "metadata-bound-" + case_version
@@ -553,19 +565,38 @@ def work_environment(
         wide_input["inputSchema"]["properties"]["message"]["maxLength"] = 200000
         contract = CapabilityDefinition.from_body(rfc8785.dumps(wide_input))
     if isinstance(configuration, dict) and configuration.get("artifact_input"):
-        artifact_contract: dict[str, Any] = dict(contract.publication()["body"])
-        artifact_contract["inputSchema"] = {
-            "type": "object",
-            "properties": {"artifactRef": {"type": "object"}},
-            "required": ["artifactRef"],
-            "additionalProperties": False,
-        }
-        artifact_contract["supportedConstraints"] = {
-            "type": "object",
-            "properties": {"maxInputBytes": {"type": "integer", "minimum": 0, "maximum": 65536}},
-            "additionalProperties": False,
-        }
-        contract = CapabilityDefinition.from_body(rfc8785.dumps(artifact_contract))
+        if configuration["artifact_input"] is True:
+            artifact_contract: dict[str, Any] = dict(contract.publication()["body"])
+            artifact_contract["inputSchema"] = {
+                "type": "object",
+                "properties": {"artifactRef": {"type": "object"}},
+                "required": ["artifactRef"],
+                "additionalProperties": False,
+            }
+            artifact_contract["supportedConstraints"] = {
+                "type": "object",
+                "properties": {
+                    "maxInputBytes": {"type": "integer", "minimum": 0, "maximum": 65536}
+                },
+                "additionalProperties": False,
+            }
+            contract = CapabilityDefinition.from_body(rfc8785.dumps(artifact_contract))
+        else:
+            # Ticket 58: an artifact-input contract shaped like the reference
+            # checksum.bytes contract, published by this harness's provider.
+            reference = next(
+                item["body"]
+                for item in json.loads(
+                    Path("docs/contracts/v1/reference-applications.json").read_text()
+                )["capabilities"]
+                if item["contractRef"]["name"] == "checksum.bytes"
+            )
+            artifact_body: dict[str, Any] = {
+                **reference,
+                "providerAgentId": fixture.second_agent_id,
+                "version": "artifact-" + case_version,
+            }
+            contract = CapabilityDefinition.from_body(rfc8785.dumps(artifact_body))
     if isinstance(configuration, dict) and "retry_safety" in configuration:
         retry_contract: dict[str, Any] = dict(contract.publication()["body"])
         retry_contract["retrySafety"] = configuration["retry_safety"]
@@ -672,7 +703,12 @@ def work_environment(
         {
             "ruleId": "accept-echo",
             "operations": ["work.accept"],
-            "when": {"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
+            "when": {
+                "fact": "/contract/name",
+                "op": "eq",
+                "valueType": "string",
+                "value": contract.publication()["contractRef"]["name"],
+            },
             "effect": "allow",
             "reasonCode": "owner_policy",
         }
@@ -764,7 +800,11 @@ def work_environment(
                 name="composite-work-" + uuid4().hex,
                 acceptanceSeconds=acceptance_seconds,
                 inputDeliverySeconds=acceptance_seconds + 30,
-                completionSeconds=acceptance_seconds + 120,
+                completionSeconds=(
+                    configuration.get("completion", acceptance_seconds + 120)
+                    if isinstance(configuration, dict)
+                    else acceptance_seconds + 120
+                ),
                 candidateProviderLimit=candidate_limit,
                 plannerSeconds=(
                     configuration.get("planner", 2) if isinstance(configuration, dict) else 2

@@ -43,6 +43,25 @@ The catalog is loaded at service startup; changing installed code requires a new
 immutable definition and explicit activation. Exact security revocation still
 fences a pinned running handler.
 
+## Request constraints
+
+`channel.constraints` holds the accepted request's constraints, or `{}` when the
+request set none. The provider validated them against the contract's
+`supportedConstraints` before accepting the task. They travel beside the
+application input, never inside it: a request with constraints starts the handler
+with a `constrained_input` frame (`{input, constraints}`), and a resumed
+checkpoint's `checkpoint_input` frame carries an optional `constraints` member.
+Without constraints both frames are unchanged. The restricted launcher receives
+them in an optional `constraints` member of its launch body.
+
+A handler applies constraints as limits that may only tighten the contract's own
+maxima. The runtime itself still enforces `maxInputBytes` when staging artifacts.
+
+```python
+channel = JobChannel.connect()
+max_rows = channel.constraints.get("maxRows", 10000)
+```
+
 ## Staged artifact input
 
 Ticket [55](../../.scratch/framework-implementation/issues/55-worker-artifact-input.md)
