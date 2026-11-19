@@ -2,6 +2,8 @@
 
 Fixed point: `10152e52f9eada3a8ae8c6adfabb4b20f406482d` (starting `develop`).
 Initial review: `fc74866`, using `git diff 10152e52f9eada3a8ae8c6adfabb4b20f406482d...HEAD`.
+Separate follow-up reviews cover `1cf5af1` (test setup/ownership) and `58fdb20`
+(bounded disposable-database memory configuration).
 Two fresh read-only reviewers inspected Standards and Spec separately. They did
 not run tests or modify files. Final validation and evidence updates follow.
 
@@ -21,6 +23,10 @@ Follow-up: the shared `receive_input` helper now provides that exact setup.
 The harness also closes the artifact volume it creates, after worker shutdown;
 `WorkerStore` continues to borrow its installed received store.
 
+The Standards rechecks at `1cf5af1` and `58fdb20` each report **0 actionable
+findings**. The exact memory allowlist preserves the 256 MiB default, rejects
+malformed values before Docker invocation, and documents its test-only purpose.
+
 ## Spec
 
 No actionable findings in the reviewed diff.
@@ -38,5 +44,11 @@ No actionable findings in the reviewed diff.
 Validation limits: this was source inspection; no reviewer ran tests. Final
 cohort results and evidence updates remain separate. The review establishes no
 restricted-execution, workload or release qualification.
+
+The Spec rechecks at `1cf5af1` and `58fdb20` each report **0 actionable findings**.
+The test-helper extraction preserves real original-authority verification and
+explicit byte bounds. Artifact-volume cleanup follows worker shutdown. Test
+synchronization does not refresh retained clocks. The bounded fixture memory
+option changes no production sizing, permission or deadline.
 
 Standards: 0 hard findings, 1 optional P3 addressed. Spec: 0 actionable findings.

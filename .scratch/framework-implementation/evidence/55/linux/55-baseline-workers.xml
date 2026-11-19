@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="1" time="6.814" timestamp="2026-11-19T12:13:38.319029+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_workers_postgres" name="test_session_replacement_and_duplicate_launch_are_fenced[60]" time="5.125"><error message="failed on setup with &quot;RuntimeError: identity_fixture_start_failed&quot;">tests/integration/test_live_authority.py:67: in environment
+    fixture = AuthorityFixture.start()
+              ^^^^^^^^^^^^^^^^^^^^^^^^
+tools/identity_fixture.py:260: in start
+    raise RuntimeError("identity_fixture_start_failed") from None
+E   RuntimeError: identity_fixture_start_failed</error></testcase></testsuite></testsuites>

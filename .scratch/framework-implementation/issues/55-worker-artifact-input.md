@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 54
 Milestone: M5
-Execution: Trusted-process integration/lifecycle closeout in progress on `codex/55-worker-input-integration`; restricted staging remains ticket 56.
+Execution: Trusted-process closeout implemented and locally verified on `codex/55-worker-input-integration`; PR integration pending. Restricted staging remains ticket 56.
 Updated: 2026-11-19
 
 **What to build:** Option A from the [proposal](../33-artifact-input-proposal.md).
@@ -13,11 +13,11 @@ job's read-only input. A handler reads it through `channel.artifact(ref)`.
 
 ## Acceptance criteria
 
-- [ ] (implemented; resolver level tested, end-to-end prepare unverified) `WorkerStore.prepare` resolves the task input's `artifactRef` to the task-bound received object (54). Inside the existing dispatch transaction it checks task binding, digest, size against the contract `maxInputBytes`, retention, live authority and deadline. It then records the exact content-bearing `inputRefs` on the job.
+- [x] (real authenticated service / installed dispatch seam verified) `WorkerStore.prepare` resolves the task input's `artifactRef` to the task-bound received object (54). Inside the existing dispatch transaction it checks task binding, digest, size against the contract `maxInputBytes`, retention, live authority and deadline. It then records the exact content-bearing `inputRefs` on the job.
 - [x] (trusted-process; restricted → [56](56-restricted-artifact-input.md)) Verified bytes are copied into job staging as read-only: the job directory for trusted-process workers, the existing read-only `/input` mount for restricted workers. Handlers never see a path. The SDK exposes only `JobChannel.artifact(ref)`, which returns a read-only binary stream for refs listed on the job; any other ref is refused.
 - [x] (in-memory budget approved by the user, see Answer) Budgets: a separate per-job artifact-input budget equal to the contract `maxInputBytes` (at most 64 MiB), and a per-agent budget of `concurrentTransfers × 64 MiB`. Both are reserved through disk admission, separately from the 16 MiB JSON staging allowance.
-- [ ] (implemented; stop/expiry rely on the same `finally` and are not separately tested; checkpoint resume untested) Staged copies are removed on every exit path: completion, failure, stop, expiry, lost runtime and reconciliation. A checkpoint resume restages only while the received object is still within the task deadline.
-- [ ] (trusted-process done; restricted → 56) Verify denial (wrong task, changed digest, expired, revoked before launch, oversize), the fault/restart cleanup cases, and both worker profiles. Record exact commands, configuration and results without claiming later gates.
+- [x] (trusted-process process, dispatch and checkpoint cases verified) Staged copies are removed on every exit path: completion, failure, stop, expiry, lost runtime and reconciliation. A checkpoint resume restages only while the received object is still within the task deadline.
+- [x] (trusted-process verified; restricted → 56) Verify denial (wrong task, changed digest, expired, revoked before launch, oversize), the fault/restart cleanup cases, and both worker profiles. Record exact commands, configuration and results without claiming later gates.
 
 ## Design basis
 
@@ -59,7 +59,7 @@ Trusted-process staging: `WorkerStore(received=..., staging_root=...)`,
 - **Restricted.** Fails closed (`restricted_artifact_input_unavailable`) and is
   tracked in [56](56-restricted-artifact-input.md).
 
-### Verification
+### Initial component verification (2026-11-18)
 
 - `pytest tests/test_worker_artifact_input.py`: **15 passed**, using real
   supervised worker processes. Covered:
@@ -86,13 +86,51 @@ Trusted-process staging: `WorkerStore(received=..., staging_root=...)`,
     live session's root and a root this process is still running; unlinking a
     symlink without following it; leaving regular files and non-UUID names
     alone; and tolerating a missing root.
-- **Not exercised here:** the `WorkerStore.prepare`/`context`/`run_prepared`
-  path end to end (resolution in the dispatch transaction, deadline cap,
-  `inputRefs` listing, restricted refusal, budget wiring, and `context()`
-  excluding received refs from broker content). It needs the full Keycloak and
-  service harness (`MYCELIAL_WORKER_INTEGRATION`), which is unavailable locally.
-  Checkpoint resume, stop and deadline-expiry cleanup are also not separately
-  tested; they go through the same `finally` and the same resolution.
+- **Initial limit, superseded by the closeout below:** this component pass did
+  not exercise `WorkerStore.prepare/context/run_prepared` end to end, nor
+  checkpoint resume, stop and deadline-expiry cleanup. The local Linux
+  Keycloak/service harness now exercises those trusted-process boundaries.
+
+### Trusted-process integration closeout (2026-11-19)
+
+Two real behavior reds show that authority withdrawn after the final copied
+chunk, or a deadline reached during the copy, still allowed a process-creation
+command. A final current-authority and original-monotonic-deadline check now
+refuses immediately before `Popen`. Refusal remains `WorkerNotStarted`, with
+staged files and the staging reservation released.
+
+The new installed-harness module uses real authenticated work, original-owner
+disclosure claims, the migrated received-artifact store and supervised processes.
+Its eight cases cover missing inputs, exact refs and deadline caps, broker content
+restrictions, contract/request bounds, budget wiring, cancellation, real expiry,
+same-attempt checkpoint restaging and expired-checkpoint denial. No production
+artifact-ingress route or restricted input staging is added.
+
+| Validation | Final result |
+| --- | --- |
+| New Linux dispatch/lifecycle module | 8 passed / 0 skipped, 566.08 s |
+| Linux received-artifact module | 33 passed / 0 skipped, 16.05 s |
+| Existing Linux worker module | 8 passed / 0 skipped, 402.53 s |
+| Focused Linux worker unit files | 43 passed, 27.63 s |
+| Native full quality pytest portion | 391 passed / 663 explicit opt-in skips, 124.95 s |
+| Linux full quality pytest portion | 391 passed / 663 explicit opt-in skips, 88.03 s |
+
+All frozen lock, format/lint, strict mypy (457 files), import and contract checks
+pass on both hosts. The 49 integration identities are distinct. The native,
+Linux and service-image wheel SHA-256 values match. Standards and Spec finish
+with zero actionable findings; the optional setup-duplication suggestion is fixed.
+
+Exact commands, source phases, configuration, hashes, skips and retained failures
+are in the [evidence index](../evidence/55/README.md),
+[qualification record](../evidence/55/qualification.json) and
+[separate review axes](../reviews/55-code-review.md). Original short-lived-fixture,
+256 MiB database OOM, umask and source-copy setup failures remain explicit.
+The final database fixture uses the bounded 512 MiB opt-in; default resource and
+product deadline settings are unchanged. No hosted Actions were dispatched.
+
+The user requests stopping after PR creation into `develop`, without merging or
+starting ticket 33. Restricted artifact input remains 56; topology, isolation,
+workload, soak and release qualification remain separate.
 
 ### Deviation (approved)
 
@@ -101,8 +139,8 @@ Decision 2 says both budgets are "reserved through disk admission".
 on the staging volume. It is lost on restart, where staging is empty anyway
 after the sweep, and it is reserved at run time, not inside the dispatch
 transaction. The repo's durable admission (`check_disk`/`charge`) measures the
-PostgreSQL node, not the runtime's local staging disk. This needs the user's
-confirmation, or a design for durable local-disk admission.
+PostgreSQL node, not the runtime's local staging disk. The user's approval below
+resolves this local-disk admission choice.
 
 **2026-11-18: the user approved the in-memory budget.** No durable local-disk
 admission is required.
@@ -132,6 +170,9 @@ Accepted:
 | --- | --- | --- |
 | A19 | staging denial and cleanup tests above | restricted (56), hostile isolation (37) |
 | A52 | worker never starts on unverified input; broker content restriction | restricted (56), 37 |
+| A55 | real same-attempt checkpoint restaging, fixed refs/generations/deadline and expired continuation denial | other recovery slices and integrated qualification |
+| A76 | received-input expiry caps dispatch/checkpoint lifetime and removes staged copies | other retention and integrated qualification |
 
 No whole acceptance ID or later gate is claimed.
 - 2026-11-18: User approved the in-process `StagingBudget` as meeting decision 2.
+- 2026-11-19: Trusted-process closeout locally verified and independently reviewed. The feature branch is prepared for an unmerged PR into `develop`; no later ticket was claimed. Source and validation details are in the closeout evidence above.

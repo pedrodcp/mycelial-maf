@@ -3,8 +3,8 @@
 Ticket [14](../../.scratch/framework-implementation/issues/14-trusted-process-workers.md)
 adds local trusted-development execution. Select `profile = "trusted_process"`
 and an operator-owned `worker_catalog` JSON path alongside `work_contract_profile`.
-The restricted Linux profile remains unavailable until ticket 15. A Python
-process with the same OS identity can independently access that identity's host
+The Linux container profile is described in the [restricted worker guide](restricted-workers.md).
+A Python process with the same OS identity can independently access that identity's host
 resources; the minimal job context is not a host security sandbox.
 
 ## Install and activate

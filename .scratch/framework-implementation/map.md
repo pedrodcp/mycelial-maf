@@ -1,7 +1,16 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-17. Original approved breakdown:40 implementation tickets; user-authorized recovery follow-ups41–50 added after preview in chat.
-Status: tickets 01–30 integrated; ticket 30 merged through PR #31 at `21f93ad`. Ticket31 has [draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) open with terminal local results and broader regressions explicit. It is scoped to conservative read-only/quarantined restore; complete capture, epoch/latest/live closure and positive fresh work are explicitly deferred to41–50. Later tickets remain dependency-ordered. No hosted Actions are used.
+Updated: 2026-11-19. Original approved breakdown: 40 implementation tickets;
+recovery follow-ups 41–50 and later follow-ups 51–57 are recorded below.
+Status: 01–30 are integrated. Conservative 31 (PR #33), the upgrade slice of 32
+(PR #34), reference logic for 33 (PR #35), received ingress 54 (PR #36), initial
+trusted staging 55 (PR #37) and startup fix 57 (PR #38) have merged. Ticket 55's
+remaining integration/lifecycle closeout is locally verified on
+`codex/55-worker-input-integration`; its PR integration remains pending. Full
+reference applications and restricted artifact input remain with 33 and 56.
+Complete recovery capture/reconciliation/reenablement remains with 41–50.
+Historical progress entries retain their original evidence and limits. No hosted
+Actions are used.
 
 ## Source and working rules
 
@@ -124,6 +133,8 @@ qualification. No A55/A77/A82 or later gate is marked passed by this split.
 | M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
 
 ## Execution progress
+
+- 2026-11-19 — [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md): closed the remaining trusted-process dispatch and lifecycle checks, including a final pre-launch authority/deadline refusal. All 49 distinct selected Linux integration cases pass; focused Linux worker units pass 43; native/Linux full quality each passes 391 with 663 explicit opt-in skips. Native/Linux/service-image wheel hashes match; independent Standards/Spec have zero actionable findings. [Evidence](evidence/55/README.md), [qualification](evidence/55/qualification.json) and [review](reviews/55-code-review.md) preserve exact commands/configuration, original failures and separate gates. Prepared for a PR into `develop`; stop after creation without merging or starting 33. Restricted input remains 56.
 
 - 2026-11-18 — [57](issues/57-schema-check-startup-cost.md): lazy IRI grammar cuts the schema-check import from 2.15 s to 0.38 s, and the 9 local `test_decisions` failures now pass. Rootless fixture opt-in added. Ticket 33 resumes after this lands.
 
@@ -569,6 +580,10 @@ No hosted Actions dispatched. Ticket 31 follows integration.
 
 
 ## Ticket31 conservative component result
+
+Historical 2026-11-17 closeout snapshot: PR #33 subsequently merged. The original
+validation failures and conservative scope below remain historical evidence;
+the merge does not establish that every broader regression passed.
 
 [Draft PR33](https://github.com/pedrodcp/mycelial-maf/pull/33) targets develop and remains unmerged. All9 conservative restore modules pass14/14; native239pass/616explicit skips and format/lint/strict types/imports/frozen lock/contracts pass. Actual disk loss measures control RPO2.987445s/read-only RTO13.594212s against separate3600s gates.
 

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="5" time="295.054" timestamp="2026-11-19T12:29:48.194787+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_worker_artifact_input_postgres" name="test_received_artifact_dispatch_is_bound_guarded_and_cleans_up[work_environment0]" time="106.331" /><testcase classname="tests.integration.test_worker_artifact_input_postgres" name="test_dispatch_releases_staging_after_owner_cancel_or_input_deadline[cancel-work_environment0]" time="45.849"><failure message="mycelial.services.settings.ServiceFault: content_expired">tests/integration/test_worker_artifact_input_postgres.py:225: in test_dispatch_releases_staging_after_owner_cancel_or_input_deadline
+    prepared = workers.prepare(identifier)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/workers.py:394: in prepare
+    result = self._prepare(task_id, recovery=recovery)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/workers.py:438: in _prepare
+    received = self._received_inputs(connection, task, request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/workers.py:317: in _received_inputs
+    item = self.received.bound_input(connection, task, source)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/received_artifacts.py:689: in bound_input
+    row = self.artifacts._available(connection, artifact)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/artifacts.py:88: in _available
+    raise ServiceFault("content_expired", 410)
+E   mycelial.services.settings.ServiceFault: content_expired</failure></testcase><testcase classname="tests.integration.test_worker_artifact_input_postgres" name="test_dispatch_releases_staging_after_owner_cancel_or_input_deadline[expiry-work_environment0]" time="45.987"><failure message="mycelial.services.settings.ServiceFault: content_expired">tests/integration/test_worker_artifact_input_postgres.py:225: in test_dispatch_releases_staging_after_owner_cancel_or_input_deadline
+    prepared = workers.prepare(identifier)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/workers.py:394: in prepare
+    result = self._prepare(task_id, recovery=recovery)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/workers.py:438: in _prepare
+    received = self._received_inputs(connection, task, request)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/workers.py:317: in _received_inputs
+    item = self.received.bound_input(connection, task, source)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/received_artifacts.py:689: in bound_input
+    row = self.artifacts._available(connection, artifact)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/artifacts.py:88: in _available
+    raise ServiceFault("content_expired", 410)
+E   mycelial.services.settings.ServiceFault: content_expired</failure></testcase><testcase classname="tests.integration.test_worker_artifact_input_postgres" name="test_checkpoint_continuation_restages_only_unexpired_received_input[False-work_environment0]" time="49.259" /><testcase classname="tests.integration.test_worker_artifact_input_postgres" name="test_checkpoint_continuation_restages_only_unexpired_received_input[True-work_environment0]" time="46.752"><failure message="mycelial.trusted_process.WorkerNotStarted: content_expired">tests/integration/test_worker_artifact_input_postgres.py:306: in test_checkpoint_continuation_restages_only_unexpired_received_input
+    observed = workers.runner.run(
+.venv/lib/python3.14/site-packages/mycelial/trusted_process.py:315: in run
+    raise WorkerNotStarted(error.code, error.status) from None
+E   mycelial.trusted_process.WorkerNotStarted: content_expired</failure></testcase></testsuite></testsuites>
