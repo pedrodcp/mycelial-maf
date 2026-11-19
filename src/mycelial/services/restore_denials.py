@@ -193,6 +193,20 @@ def _report(connection: Connection, restore: str) -> dict[str, Any]:
     """),
         {"restore": UUID(restore)},
     ).scalar_one()
+    expired_approvals = connection.execute(
+        text("""
+        SELECT count(*) FROM quarantine.control_records WHERE restore_id=:restore
+        AND family='approvals' AND record->'record'->>'state' IN ('pending','granted')
+    """),
+        {"restore": UUID(restore)},
+    ).scalar_one()
+    expired_allocations = connection.execute(
+        text("""
+        SELECT count(*) FROM quarantine.control_records WHERE restore_id=:restore
+        AND family='request_allocations'
+    """),
+        {"restore": UUID(restore)},
+    ).scalar_one()
     return {
         "restoreId": restore,
         "state": "quarantined",
@@ -209,6 +223,10 @@ def _report(connection: Connection, restore: str) -> dict[str, Any]:
         "appliedDeletionObligations": counts.get("content_expiry_obligated", 0),
         "appliedDeletionRemovals": counts.get("content_local_removed", 0),
         "appliedOriginalFloors": counts.get("original_retention_floor", 0),
+        "appliedCheckpointRemovals": counts.get("worker_checkpoint_state_removed", 0),
+        "appliedMembershipChanges": counts.get("membership_changed", 0),
+        "expiredApprovals": expired_approvals,
+        "expiredAllocations": expired_allocations,
         "revokedSessions": sessions,
         "revokedCoordinatorClaims": coordinators,
     }
@@ -298,42 +316,147 @@ def inspect_restore_denials(
         raise ServiceFault("restore_denials_unavailable") from None
 
 
+# Committed evidence kinds that the effective view projects onto restored rows.
+_PROJECTED_KINDS = (
+    "content_expiry_obligated",
+    "content_local_removed",
+    "worker_checkpoint_state_removed",
+    "identity_revoked",
+    "membership_changed",
+)
+
+
+def _committed_evidence(connection: Connection, restore: str) -> list[dict[str, Any]]:
+    """Return verified committed capsules of the projected kinds in journal order.
+
+    Rows were authenticated and joined by ``apply_restore_denials``; the accepted
+    prefix is bounded by MAX_RECORDS, so this read is bounded as well.
+    """
+    return [
+        dict(value)
+        for value in connection.execute(
+            text("""
+            SELECT signed_record->'record'->'data' FROM quarantine.recovery_records
+            WHERE restore_id=:restore AND signed_record->'record'->>'phase'='commit'
+            AND signed_record->'record'->'data'->>'kind' = ANY(:kinds)
+            ORDER BY sequence
+        """),
+            {"restore": UUID(restore), "kinds": list(_PROJECTED_KINDS)},
+        ).scalars()
+    ]
+
+
+def _earliest(current: Any, bound: datetime) -> str:
+    """Return the earlier of an archived instant and a bound, never extending it."""
+    if current in (None, "infinity"):
+        return bound.isoformat()
+    if current == "-infinity":
+        return str(current)
+    return min(datetime.fromisoformat(str(current)), bound).isoformat()
+
+
+def _deletion_bounds(evidence: list[dict[str, Any]]) -> dict[str, datetime]:
+    """Collect the earliest current deletion bound for each content or checkpoint ID."""
+    bounds: dict[str, datetime] = {}
+    for data in evidence:
+        if data["kind"] == "content_expiry_obligated":
+            key, value = data["contentId"], data["effectiveDeleteBy"]
+        elif data["kind"] == "content_local_removed":
+            key, value = data["contentId"], data["deleteBy"]
+        elif data["kind"] == "worker_checkpoint_state_removed":
+            key, value = data["checkpointId"], data["deleteBy"]
+        else:
+            continue
+        instant = datetime.fromisoformat(value)
+        bounds[key] = min(bounds.get(key, instant), instant)
+    return bounds
+
+
+def _project(
+    family: str, record: dict[str, Any], revoked: datetime, evidence: list[dict[str, Any]]
+) -> None:
+    """Apply current denials and expire restored authority on one archived row.
+
+    Every change only narrows authority: lifetimes are shortened, never extended,
+    and spent state (consumed approvals, claimed allocations, charged units, held
+    reservations) is preserved. Revocation is not stopping evidence.
+    """
+    if family in {"worker_jobs", "worker_history"}:
+        if "session_active" in record:
+            record["session_active"] = False
+        session = record.get("session")
+        if isinstance(session, dict):
+            session.update(state="revoked", revokedAt=revoked.isoformat())
+            if session.get("expiresAt") is not None:
+                session["expiresAt"] = _earliest(session["expiresAt"], revoked)
+    elif family == "coordinator":
+        record["holder"] = None
+        record["expires_at"] = _earliest(record.get("expires_at"), revoked)
+    elif family == "approvals":
+        # A restored grant is not live authority: it expires at local revocation.
+        body = record.get("record")
+        if isinstance(body, dict):
+            if body.get("state") in {"pending", "granted"}:
+                body["state"] = "expired"
+            body["expiresAt"] = _earliest(body.get("expiresAt"), revoked)
+    elif family == "request_allocations":
+        # Claims, charged units and held reservations stay; only the lifetime ends.
+        body = record.get("record")
+        if isinstance(body, dict):
+            body["expiresAt"] = _earliest(body.get("expiresAt"), revoked)
+    elif family == "disclosure_decisions":
+        for field in ("expires_at", "authority_ends_at"):
+            if field in record:
+                record[field] = _earliest(record[field], revoked)
+    elif family in {"retained_contents", "worker_checkpoints"}:
+        key = str(record.get("content_id") or record.get("checkpoint_id"))
+        bound = _deletion_bounds(evidence).get(key)
+        if bound is not None and "delete_by" in record:
+            record["delete_by"] = _earliest(record["delete_by"], bound)
+    elif family == "principals":
+        for data in evidence:
+            if data["kind"] != "identity_revoked" or data["issuer"] != record.get("issuer"):
+                continue
+            if data["referenceKind"] == "issuer" or (
+                data["referenceKind"] == "client" and data["reference"] == record.get("client_id")
+            ):
+                record["enabled"] = False
+    elif family == "memberships":
+        changes = [
+            data
+            for data in evidence
+            if data["kind"] == "membership_changed"
+            and data["agentId"] == str(record.get("agent_id"))
+            and data["afterRevision"] > int(record.get("revision") or 0)
+        ]
+        if changes:
+            latest = max(changes, key=lambda data: data["afterRevision"])
+            record["state"], record["revision"] = latest["afterState"], latest["afterRevision"]
+            body = record.get("record")
+            if isinstance(body, dict):
+                body.update(state=latest["afterState"], revision=latest["afterRevision"])
+
+
 def inspect_effective_restore(
     settings: RestoreSettings, family: str, *, limit: int = 25, cursor: str | None = None
 ) -> dict[str, Any]:
-    """Project local session/lease denial while preserving work state and all holds.
+    """Project current denials and expired restored authority onto archived rows.
 
-    Revocation is not stopping evidence. This read-only view never changes the
-    job lifecycle, cumulative accounting, approval consumption or action claims.
+    Old worker sessions and coordinator claims are revoked; restored approvals,
+    allocations and disclosure grants expire at the local revocation instant;
+    current deletion, identity-revocation and membership evidence narrows the
+    affected rows. This read-only view never changes the job lifecycle, cumulative
+    accounting, approval consumption or action claims, and grants no fresh work.
     Current independent denials remain separately inspectable with provenance.
     """
     result = inspect_restore(settings, family, limit=limit, cursor=cursor)
     try:
         with open_restore_target(settings) as (connection, metadata):
             revoked = _state(connection, metadata.restore_id)["revoked_at"].astimezone(UTC)
+            evidence = _committed_evidence(connection, metadata.restore_id)
         items = copy.deepcopy(result["items"])
         for record in items:
-            if family in {"worker_jobs", "worker_history"}:
-                if "session_active" in record:
-                    record["session_active"] = False
-                session = record.get("session")
-                if isinstance(session, dict):
-                    session.update(state="revoked", revokedAt=revoked.isoformat())
-                    if session.get("expiresAt") is not None:
-                        session["expiresAt"] = min(
-                            datetime.fromisoformat(session["expiresAt"]), revoked
-                        ).isoformat()
-            elif family == "coordinator":
-                record["holder"] = None
-                previous = record.get("expires_at")
-                if previous == "-infinity":
-                    record["expires_at"] = previous
-                elif previous is None or previous == "infinity":
-                    record["expires_at"] = revoked.isoformat()
-                else:
-                    record["expires_at"] = min(
-                        datetime.fromisoformat(previous), revoked
-                    ).isoformat()
+            _project(family, record, revoked, evidence)
         return {**result, "items": items}
-    except SQLAlchemyError, OSError, ValueError, TypeError, ValidationError:
+    except SQLAlchemyError, OSError, ValueError, TypeError, KeyError, ValidationError:
         raise ServiceFault("restore_denials_unavailable") from None

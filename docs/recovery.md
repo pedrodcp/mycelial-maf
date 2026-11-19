@@ -138,11 +138,24 @@ to 100,000 records, 128 MiB of encoded records and 120 seconds. Source capture
 coverage and a trusted baseline remain separate requirements.
 
 `inspect_restore_denials(settings, ...)` exposes bounded committed evidence.
-`inspect_effective_restore(settings, family, ...)` applies local session and lease
-invalidation to the inspection view. Every restored worker session is unusable
-and every coordinator holder is cleared. Job lifecycle, capacity holds, spent
-accounting and uncertain action claims remain preserved. Existing raw inspection
-continues exposing the immutable imported DTOs.
+`inspect_effective_restore(settings, family, ...)` applies current denials and
+expires restored authority in the inspection view, all at the instant local
+revocation was recorded:
+
+- Every restored worker session is unusable and every coordinator holder is cleared.
+- Pending or granted approvals become expired. Restored allocation and disclosure
+  lifetimes end. Consumed approvals, allocation claims, charged units and held
+  reservations stay as archived.
+- Current deletion obligations, observed content removals and checkpoint state
+  removals shorten the matching content or checkpoint `delete_by`.
+- A current issuer or client identity revocation disables the matching restored
+  principals. A newer membership revision replaces the archived state.
+
+Every change only narrows authority: no lifetime is extended and no spent state is
+reset. Job lifecycle and uncertain action claims remain preserved, because
+revocation is not stopping evidence. Existing raw inspection continues exposing the
+immutable imported DTOs. The application report counts the applied evidence of
+each kind and the approvals and allocations it expired.
 
 Local invalidation persists before custody I/O. A custody failure preserves
 previously accepted denials and effective inspection. This step grants no source

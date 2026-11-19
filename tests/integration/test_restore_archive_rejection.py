@@ -29,12 +29,13 @@ import pytest
 import rfc8785
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from mycelial.services.backup_creation import create_backup
 from mycelial.services.backup_exporter_operator import provision_backup_exporter
 from mycelial.services.backup_settings import BackupSettings
 from mycelial.services.control_exports import StreamingSnapshot
-from mycelial.services.database import create_pool
+from mycelial.services.database import create_pool, require_schema
 from mycelial.services.operator import provision_database
 from mycelial.services.settings import DatabaseSettings
 from tools.identity_fixture import write_private
@@ -445,3 +446,31 @@ def test_unaltered_archive_restores_into_quarantine_after_all_rejections(
     assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
     status = _cli("restore-status", "--config", str(attempt.config))
     assert status.returncode == 0 and json.loads(status.stdout) == report
+    assert report["payloadsUnavailable"] is True
+    assert set(report["missingEvidenceScopes"]) == {
+        "deletion",
+        "revocation",
+        "fencing",
+        "accounting",
+        "action",
+        "child",
+        "session",
+        "delivery",
+    }
+    # Quarantine is not an ordinary service database: it has no control or payload
+    # schema, so the service's own startup schema gate refuses it and no service
+    # writer, dispatcher or worker launcher can run against the restored target.
+    engine = create_pool(archive.writer, 1, control=False)
+    try:
+        with engine.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT nspname FROM pg_namespace WHERE nspname IN ('control','payload')")
+                ).all()
+                == []
+            )
+        with pytest.raises(DBAPIError) as refused, engine.begin() as connection:
+            require_schema(connection, runtime=True)
+        assert getattr(refused.value.orig, "sqlstate", None) == "42P01"
+    finally:
+        engine.dispose()

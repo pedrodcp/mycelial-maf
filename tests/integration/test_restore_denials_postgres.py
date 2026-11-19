@@ -176,6 +176,22 @@ def test_current_revocation_applies_without_releasing_unknown_work(
                 for signed in applied["denials"]["items"]
             )
             assert report["revokedSessions"] == 1 and report["revokedCoordinatorClaims"] == 1
+            assert report["appliedCheckpointRemovals"] == report["appliedMembershipChanges"] == 0
+            assert report["expiredApprovals"] == report["expiredAllocations"] == 0
+            # The current client denial disables exactly the restored principals of
+            # that issuer/client; the immutable archived rows stay enabled.
+            revoked_clients = [
+                row
+                for row in applied["rawPrincipals"]["items"]
+                if row["issuer"] == e.fixture.issuer and row["client_id"] == HUMAN_CLIENT
+            ]
+            assert revoked_clients and all(row["enabled"] for row in revoked_clients)
+            effective_principals = {
+                row["principal_id"]: row for row in applied["principals"]["items"]
+            }
+            for row in applied["rawPrincipals"]["items"]:
+                expected = row["enabled"] and row not in revoked_clients
+                assert effective_principals[row["principal_id"]]["enabled"] is expected
             assert report["missingEvidenceScopes"]
             effective_job = applied["jobs"]["items"][0]
             assert effective_job["session_active"] is False
