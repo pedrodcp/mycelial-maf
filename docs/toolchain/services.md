@@ -223,7 +223,10 @@ Agent service containers default to one CPU. On a slower test host, the fixed 5 
 cross-service freshness windows can expire under that cap and surface as 403/503.
 `MYCELIAL_FIXTURE_AGENT_CPUS` (one of `1`–`4`) raises only the fixture's agent
 container caps (trusted-process agents keep at least their usual 2); product time limits are unchanged. Record the value with any
-results that use it; such runs do not qualify single-CPU behaviour. The fixture
+results that use it; such runs do not qualify single-CPU behaviour. Likewise,
+`MYCELIAL_FIXTURE_DATABASE_MEMORY` (`256m`, `512m` or `1g`) raises only the
+fixture PostgreSQL container's 256 MiB cap, for multi-service modules that
+otherwise get PostgreSQL killed for memory on some hosts; record it too. The fixture
 also requires rootful Docker: rootless UID remapping fails its configuration
 ownership check (`unsafe_configuration_file`).
 

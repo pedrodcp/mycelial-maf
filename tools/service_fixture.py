@@ -573,6 +573,15 @@ def start_service(
             "--volume",
             f"{recovery_journal.volumes[3]}:/producer:ro",
         ]
+    # Ticket 58: received task inputs need a private writable artifact volume and
+    # staging root. The host directories must be private (0700) to the service UID.
+    for key, target in (("artifact_volume", "/artifacts"), ("worker_staging_root", "/staging")):
+        host = getattr(settings, key)
+        if host is not None:
+            if recovery_journal is not None:
+                raise ValueError("fixture_received_input_without_journal_only")
+            service_mounts += ["--volume", f"{host}:{target}:rw"]
+            data[key] = target
     configuration = ServiceSettings.model_validate(data)
     write_config(directory / "service.toml", configuration)
     name = f"mycelial-service-{uuid4().hex}"

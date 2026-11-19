@@ -74,6 +74,7 @@ PEER_SCOPES = (
     "peer:task:cancel",
     "peer:budget:allocate",
     "peer:budget:claim",
+    "peer:artifact:transfer",
 )
 
 
@@ -552,6 +553,22 @@ def work_environment(
         wide_input["version"] = "input-bound-" + case_version
         wide_input["inputSchema"]["properties"]["message"]["maxLength"] = 200000
         contract = CapabilityDefinition.from_body(rfc8785.dumps(wide_input))
+    if isinstance(configuration, dict) and configuration.get("artifact_input"):
+        # Ticket 58: an artifact-input contract shaped like the reference
+        # checksum.bytes contract, published by this harness's provider.
+        reference = next(
+            item["body"]
+            for item in json.loads(
+                Path("docs/contracts/v1/reference-applications.json").read_text()
+            )["capabilities"]
+            if item["contractRef"]["name"] == "checksum.bytes"
+        )
+        artifact_body: dict[str, Any] = {
+            **reference,
+            "providerAgentId": fixture.second_agent_id,
+            "version": "artifact-" + case_version,
+        }
+        contract = CapabilityDefinition.from_body(rfc8785.dumps(artifact_body))
     if isinstance(configuration, dict) and "retry_safety" in configuration:
         retry_contract: dict[str, Any] = dict(contract.publication()["body"])
         retry_contract["retrySafety"] = configuration["retry_safety"]
@@ -658,7 +675,12 @@ def work_environment(
         {
             "ruleId": "accept-echo",
             "operations": ["work.accept"],
-            "when": {"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
+            "when": {
+                "fact": "/contract/name",
+                "op": "eq",
+                "valueType": "string",
+                "value": contract.publication()["contractRef"]["name"],
+            },
             "effect": "allow",
             "reasonCode": "owner_policy",
         }

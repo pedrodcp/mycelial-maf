@@ -176,6 +176,25 @@ def client_config(client_id: str, key: RSAKey, *, framework: bool) -> dict[str, 
     }
 
 
+DATABASE_MEMORY_VARIABLE = "MYCELIAL_FIXTURE_DATABASE_MEMORY"
+_DATABASE_MEMORY_CHOICES = ("256m", "512m", "1g")
+
+
+def database_memory() -> str:
+    """Return the fixture PostgreSQL memory cap: 256m by default, or an opt-in override.
+
+    Multi-service modules can exhaust 256 MiB on some test hosts, and the kernel then
+    kills PostgreSQL mid-test. The override raises only this fixture container's cap;
+    product limits are unchanged, and runs using it must record the value.
+    """
+    value = os.environ.get(DATABASE_MEMORY_VARIABLE, "256m")
+    if value not in _DATABASE_MEMORY_CHOICES:
+        raise ValueError(
+            f"{DATABASE_MEMORY_VARIABLE} must be one of {', '.join(_DATABASE_MEMORY_CHOICES)}"
+        )
+    return value
+
+
 @dataclass
 class IdentityFixture:
     """Own only this invocation's containers, keys and private temporary files."""
@@ -276,7 +295,7 @@ class IdentityFixture:
             "--publish",
             f"127.0.0.1:{self.database_port}:5432",
             "--memory",
-            "256m",
+            database_memory(),
             "--cpus",
             "1",
             "--pids-limit",

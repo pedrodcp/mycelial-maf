@@ -128,6 +128,38 @@ There is no migration. Received objects use the existing artifact, payload and
 origin tables, so control-only backups and restore projection treat them like
 other artifacts.
 
+## Peer task-input transfer
+
+Ticket [58](../../.scratch/framework-implementation/issues/58-peer-artifact-transfer.md)
+carries a disclosed task input between agent services over the approved peer routes
+(scope `peer:artifact:transfer`). Set both `artifact_volume` and `worker_staging_root`
+on the provider. Without them the routes return `artifact_transfer_unavailable` and
+received-input tasks do not launch.
+
+```text
+requester: DisclosureBroker.prepare → POST .../disclosure-offers (original decisions)
+  → POST /v1/agents/{provider}/artifacts        ArtifactDeclaration → reserved manifest
+  → PUT  /v1/agents/{provider}/artifacts/{id}/content   raw bytes  → available manifest
+provider:  declaration matched to the sender's stored offer (same task context and digest)
+  → body streamed, unbuffered, into ReceivedArtifacts.receive → staged for the task's worker
+```
+
+- **Sender.** `artifact_transfer_client.send_task_input` prepares the disclosure,
+  submits the offer and dispatches it through `artifact_input_target`. Each chunk is
+  pulled through the broker's guarded stream, so withdrawn authority stops the next
+  chunk. The endpoint comes only from the pinned peer authority.
+- **Provider.** The declaration is held in memory for at most 120 seconds and is not
+  a commitment. The upload needs an exact `Content-Length` equal to the declared size
+  (at most 64 MiB) and bypasses the 1 MiB buffered-body limit only on this route.
+  A 30 s idle deadline, the 120 s transfer deadline and a pool of 2 concurrent
+  transfers apply. `ReceivedArtifacts` still enforces the full offer binding, online
+  claims, quota, length and SHA-256.
+- **Outcomes.** A retry after commit returns the same manifest without reading bytes.
+  Changed, short or oversized bodies commit nothing. Errors reach the peer as the API's
+  allowlisted categories with a meaningful HTTP status; internal reason codes, content,
+  paths and peer text are never echoed or logged. The manifest is byte custody only,
+  not acceptance or execution.
+
 ## Bounds, faults and restart
 
 `ArtifactLimits` defaults to the approved data profile and allows tighter
