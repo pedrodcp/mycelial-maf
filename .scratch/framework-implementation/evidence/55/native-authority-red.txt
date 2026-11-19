@@ -9,4 +9,3 @@ E   Failed: DID NOT RAISE WorkerNotStarted
 =========================== short test summary info ============================
 FAILED tests/test_worker_artifact_input.py::test_authority_withdrawn_after_copy_prevents_process_creation
 1 failed in 1.16s
-

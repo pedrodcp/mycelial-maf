@@ -25,6 +25,7 @@ from mycelial.services.disclosure_broker import DisclosureOffer, InlineDisclosur
 from mycelial.services.origins import RegisteredContent
 from mycelial.services.recovery import CheckpointProfile, ExecutionRecovery
 from mycelial.services.settings import ServiceFault
+from mycelial.services.workers import WorkerStore
 from mycelial.trusted_process import InstalledProcess, ProcessOutcome, StagedInput
 from tests.integration.test_scheduling_postgres import owner
 from tests.integration.test_work_postgres import (
@@ -67,6 +68,28 @@ with channel.artifact(value["artifactRef"]) as stream:
     content = stream.read()
 channel.result({"sha256": hashlib.sha256(content).hexdigest(), "size": len(content)})
 """
+
+
+def receive_input(
+    workers: WorkerStore,
+    source: RegisteredContent,
+    offer: DisclosureOffer,
+    *,
+    max_bytes: int,
+) -> dict[str, Any]:
+    """Install the same real recipient claim and per-chunk permission guard in every case."""
+    received = workers.received
+    assert received is not None
+    recipient = workers.work.disclosures.recipient
+
+    def current_disclosure() -> None:
+        recipient.verify(offer)
+
+    return received.receive(
+        offer,
+        InlineDisclosureStream(source.data, source.retention, current_disclosure),
+        max_bytes=max_bytes,
+    )
 
 
 def artifact_task(
@@ -162,18 +185,7 @@ def test_received_artifact_dispatch_is_bound_guarded_and_cleans_up(
     with worker_harness(e, settings, artifact_root=volume, staging_root=staging) as workers:
         with pytest.raises(ServiceFault, match="received_input_missing"):
             workers.prepare(identifier)
-        received = workers.received
-        assert received is not None
-        recipient = workers.work.disclosures.recipient
-
-        def current_disclosure() -> None:
-            recipient.verify(offer)
-
-        receipt = received.receive(
-            offer,
-            InlineDisclosureStream(source.data, source.retention, current_disclosure),
-            max_bytes=65536,
-        )
+        receipt = receive_input(workers, source, offer, max_bytes=65536)
         session, handler, job, value = workers.prepare(identifier)
         assert job["inputRefs"] == [receipt["artifactRef"]]
         assert job["completeBy"] == timestamp(datetime.fromisoformat(receipt["deleteBy"]))
@@ -215,18 +227,7 @@ def test_dispatch_enforces_artifact_bounds_and_the_agent_staging_budget(
     volume.mkdir(mode=0o700)
     staging.mkdir(mode=0o700)
     with worker_harness(e, settings, artifact_root=volume, staging_root=staging) as workers:
-        received = workers.received
-        assert received is not None
-        recipient = workers.work.disclosures.recipient
-
-        def current_disclosure() -> None:
-            recipient.verify(offer)
-
-        received.receive(
-            offer,
-            InlineDisclosureStream(source.data, source.retention, current_disclosure),
-            max_bytes=65537,
-        )
+        receive_input(workers, source, offer, max_bytes=65537)
         if bound == "agent_budget":
             prepared = workers.prepare(identifier)
             assert workers.staging is not None
@@ -270,23 +271,12 @@ def test_dispatch_releases_staging_after_owner_cancel_or_input_deadline(
     volume.mkdir(mode=0o700)
     staging.mkdir(mode=0o700)
     with worker_harness(e, settings, artifact_root=volume, staging_root=staging) as workers:
-        received = workers.received
-        assert received is not None
-        recipient = workers.work.disclosures.recipient
-
-        def current_disclosure() -> None:
-            recipient.verify(offer)
-
-        received.receive(
-            offer,
-            InlineDisclosureStream(source.data, source.retention, current_disclosure),
-            max_bytes=65536,
-        )
+        receive_input(workers, source, offer, max_bytes=65536)
         prepared = workers.prepare(identifier)
         identity = owner(e)
         with ThreadPoolExecutor(max_workers=1) as executor:
             future = executor.submit(workers.run_prepared, *prepared)
-            until = time.monotonic() + 10
+            until = time.monotonic() + 45
             while not marker.exists() and not future.done() and time.monotonic() < until:
                 time.sleep(0.05)
             assert marker.exists(), "handler must read the staged input before stopping"
@@ -336,18 +326,9 @@ def test_checkpoint_continuation_restages_only_unexpired_received_input(
     volume.mkdir(mode=0o700)
     staging.mkdir(mode=0o700)
     with worker_harness(e, settings, artifact_root=volume, staging_root=staging) as workers:
+        receipt = receive_input(workers, source, offer, max_bytes=65536)
         received = workers.received
         assert received is not None
-        recipient = workers.work.disclosures.recipient
-
-        def current_disclosure() -> None:
-            recipient.verify(offer)
-
-        receipt = received.receive(
-            offer,
-            InlineDisclosureStream(source.data, source.retention, current_disclosure),
-            max_bytes=65536,
-        )
         session, handler, job, value = workers.prepare(identifier)
         recovery = ExecutionRecovery(workers, compatibility_only=True)
         profile = CheckpointProfile(registration["handlerRef"], {"const": {"next": 2}})

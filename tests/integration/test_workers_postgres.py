@@ -320,6 +320,8 @@ def worker_harness(
             heartbeat.join(timeout=3)
     finally:
         workers.close()
+        if received is not None:
+            received.artifacts.close()
         work.close()
         peers.close()
         pools.close()
