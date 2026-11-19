@@ -1,0 +1,78 @@
+# Ticket 41: frozen deletion transition matrix
+
+Status: **frozen; user-approved 2026-11-19**. Base: `develop` at `829cf69`.
+This matrix is the finite exit set for [ticket 41](issues/41-recovery-deletion-capture.md).
+Anything not listed here needs a separate issue. It grants no epoch/scope coverage
+(ticket 49) and enables no restored work (ticket 50).
+
+## Retained ticket 31 evidence (not work to redo)
+
+| Ref | Transition | Owner | Evidence |
+| --- | --- | --- | --- |
+| R1 | First owner-original inline collection | `OriginStore.register_original` → `OriginalCollectionCapture` | `original_collection_planned/…transaction`, `test_recovery_collection_postgres.py` |
+| R2 | Inline derived from committed local-original parents | `register_derived` → `DerivedCollectionCapture` | `derived_collection_planned/…transaction`, `test_recovery_derived_collection_postgres.py` |
+| R3 | Revision-scoped original-content floor (inline) | `operator.reconfigure_retention` → `recovery_retention_floor` | `original_retention_floor(_planned)`, `test_recovery_retention_floor_postgres.py` |
+| R4 | Inline content expiry obligation + local removal | `RetentionStore.publish_recovery` → `DeletionCapture` | `content_expiry_obligated`, `content_local_removed`, `test_recovery_deletion_postgres.py` |
+| R5 | First owner-original file plan + verified availability | `ArtifactStore.put` → `FileCollectionCapture` | `file_collection_planned/available`, `test_recovery_file_collection_postgres.py` |
+| R6 | Unchanged first-available file removal | `ArtifactCleanup` + file removal publisher | `test_recovery_file_removal_postgres.py` |
+| R7 | Worker checkpoint state removal | `recovery_worker_checkpoint` | `worker_checkpoint_state_removed`, ticket 31 follow-up PR #40 |
+
+## Remaining entries (complete every row)
+
+Each row needs: independent intent before mutation, atomic owning SQL + relay,
+terminal before acknowledgement or dependent fresh use, and mandatory
+denial/expiry that still runs during a custody outage, with pending proof explicit.
+
+### Group 1: files, staging and removal
+
+| ID | Transition | Owning boundary | Dependent guards | Current state |
+| --- | --- | --- | --- | --- |
+| D1 | Retention floor shortening a **file-backed** original's effective bound | `reconfigure_retention`; `zz_pin_file_origin_floor` trigger | `ArtifactStore.manifest/open`, per-chunk guard, `RetentionLedger.bound` | R3 capsule binds inline originals only; file bounds change in SQL without capture |
+| D2 | First-file staging **failed** (checksum/size/IO) after a plan | `ArtifactStore.put` failure path (`state='failed'`) | Plan reuse on retry; `require_file_collection_publication` | Plan stays unterminated; no terminal abort/failed record |
+| D3 | Staging **abandoned** (reservation past `due_by`) | `ArtifactStore.reconcile` | Same as D2 | Not captured |
+| D4 | Removal of failed/receiving staging files | `retention_cleanup` kind `artifact` (receiving/failed) + `ArtifactCleanup` | Restore file projection | Not captured |
+| D5 | Removal of available files outside R6 (floor-shortened, derived, received-backed) | `ArtifactCleanup.clean` | Restore file projection | Only R6's unchanged first-available case is published |
+
+### Group 2: provenance and first-retention bounds
+
+| ID | Transition | Owning boundary | Dependent guards | Current state |
+| --- | --- | --- | --- | --- |
+| D6 | Task-derived registration | `OriginStore.register_task_derivation` (`result_export`) | `describe/load/read`, work/broker/planner resolution | **Fails open:** skips `require_collection_profile` and writes uncaptured content when a journal profile is configured |
+| D7 | Received artifact first collection | `ReceivedArtifacts.receive` | `open_for_task`, `bound_input`, worker staging | Fails closed: `received_capture_unavailable` |
+| D8 | Transitive derived (derived/file/received/task parents) | `register_derived` → `DerivedCollectionCapture` | As R2 | Fails closed: `source_evidence_missing` |
+| D9 | Configuration-body first bound | `ConfigurationRetention.bind`; `pin_configuration`/`retain_configuration_clock` | Configuration claim/read/export, recipient copy checks | Not captured |
+| D10 | Event-source configuration first bound | `EventSourceRetention.bind`; `pin_event_configuration` | Event schema/require | Not captured |
+| D11 | Network configuration first bound (network authority) | `network_configuration_retention` writers | Network claim/copy checks | Not captured |
+| D12 | History first bound | `retain_first_history`/`pin_history` on commands, disclosure decisions/offers/sends, inbox, outbox, membership events/reasons, work attempts | `history_available/require_history` | Not captured |
+| D13 | Payload first bound | Owning stores of work requests, task inputs, worker results, checkpoints, plan bodies, broker actions/results, validations, command/safety results, performance, observations | Their read/resolution guards | Not captured |
+
+### Group 3: consent, denials and physical removal
+
+| ID | Transition | Owning boundary | Dependent guards | Current state |
+| --- | --- | --- | --- | --- |
+| D14 | Consent change (allow/revoke control retention) | `OriginStore.set_consent` | `describe/load/read`, export/backup eligibility | Not captured; plain CAS UPDATE |
+| D15 | Restrictive floor/access denial from consent revocation | `set_consent` + retention SQL | Disclosure, manifest/open, export | Not captured |
+| D16 | Physical-removal obligation and completion for each remaining SQL cleanup kind: `work_request`, `task_input`, `worker_result`, `checkpoint`, `plan_body`, `broker_action`, `broker_result`, `work_attempt`, `validation`, `disclosure_decision`, `disclosure_send`, `disclosure_offer`, `membership_event`, `membership_reason`, `command_result`, `safety_result`, `performance`, `inbox`, `outbox`, `configuration_body`, `event_configuration`, `network_configuration` | `control.retention_cleanup` loop; `RetentionStore._poll_local`; configuration cleanup | Restore denial/retention projections | Only `registered_content` (R4), files (R6) and checkpoints (R7) are published |
+
+## Proposed slice order
+
+1. **D6 fail-closed guard first** (one line; strengthens, never weakens), then D6 capture.
+2. D14/D15 consent: small surface, unblocks backup/export eligibility.
+3. D2/D3/D4 staging terminals and removal; then D1 and D5.
+4. D8, then D7 (received depends on transitive provenance).
+5. D9–D13 first bounds, using one closed `first_retention_bound` capsule with an enumerated `recordKind` from the fixed retention catalogue.
+6. D16 removal, using one closed `record_local_removed` capsule over the same enumerated kinds.
+
+## Verification seam
+
+Same as ticket 31: installed SDK/CLI on the real-PostgreSQL/custody compatibility
+harness (`tools/recovery_*_fixture.py`), opt-in `MYCELIAL_*_INTEGRATION=1`
+Linux cases. This host is Linux x86-64 with Docker 29 and cgroup v2. Each entry
+covers: normal, unavailable custody, interrupted SQL/publication, exact
+retry/restart, concurrent conflicting use, and source-loss.
+
+## Decisions (2026-11-19, user)
+
+- Matrix D1–D16 approved as written as the finite exit set.
+- `register_task_derivation` fails closed with a typed 409 while a journal profile is configured, until D6 capture lands.
+- D12/D13/D16 use one closed capsule per phase (`first_retention_bound`, `record_local_removed`) with an enumerated `recordKind`.

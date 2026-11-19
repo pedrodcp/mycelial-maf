@@ -462,6 +462,11 @@ class OriginStore:
             or any(type(source) is not UUID or source.version != 4 for source in sources)
         ):
             raise ServiceFault("invalid_request", 400)
+        if self.store.settings.recovery_journal_profile is not None:
+            # Task-derived collection has no deletion capture yet (ticket 41, D6).
+            # Refuse before any SQL rather than create content that a restore
+            # cannot account for; skipping the profile check here failed open.
+            raise ServiceFault("task_derivation_capture_unavailable", 409)
         return self._register_content(
             identity,
             artifact,

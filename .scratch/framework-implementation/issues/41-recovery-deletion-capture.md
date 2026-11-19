@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: Claimed; matrix frozen; slice 1 (D6 fail-closed guard) in progress.
+Updated: 2026-11-19
 
 **What to build:** Complete the finite missing `deletion` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -53,5 +53,7 @@ passed. Existing source specification requirements remain authoritative.
 - [Independent recovery evidence ADR](../../../docs/adr/0002-independent-recovery-evidence.md).
 
 ## Comments
+
+- 2026-11-19: Claimed after ticket 33 merged (PR #42, `829cf69`). User approved the [frozen matrix](../41-deletion-matrix.md) D1–D16, an immediate fail-closed guard on task derivation under capture, and one closed capsule per phase for SQL history/payload kinds.
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
