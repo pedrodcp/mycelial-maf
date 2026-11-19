@@ -324,6 +324,8 @@ def test_received_input_refs_are_never_forwardable_broker_content() -> None:
 def test_cleanup_never_follows_a_swapped_artifacts_symlink(tmp_path: Path) -> None:
     outside = tmp_path / "outside"
     outside.mkdir(mode=0o755)
+    # The target's starting permission must not depend on the caller's umask.
+    outside.chmod(0o755)
     (outside / "keep").write_bytes(b"owner data")
     root = tmp_path / "job-root"
     (root / "job").mkdir(parents=True)
