@@ -74,6 +74,8 @@ they establish only their recorded component slices.
 
 ## Comments
 
+- 2026-11-19: Follow-up on `codex/checkpoint-removal-and-restore-expiry`: the shared passive/persisted revocation (`revoke_restored_credentials`) now also expires pending/granted approvals and ends restored allocation and disclosure lifetimes at local revocation, preserving consumption, claims, charges and holds. A concurrent-restore race test shows two operators racing one fresh target commit exactly once. No scope coverage or fresh work is granted.
+
 - 2026-11-17: User explicitly redirected31 to conservative restore, retained finished reviewed slices, deferred full capture/epochs/latest/live/positive work to41–50, and requested local integrated validation plus an unmerged PR into develop. Breakdown shown before follow-up file creation. All earlier comments below are historical and do not expand the active scope.
 
 - 2026-11-17: At the user scope redirect, the pending recoverable first-launch slice has completed its review and four-case Linux run (4/4 in644.623s on image5e362773). Retain that exact validated implementation: signed safe before-task facts, actual capacity revision transfer, passive task/job/request controls and joint checkpoint/worker byte holds; no tokens/inputs/validation bodies, execution or stopping inference. Static432/imports/frozen111/contracts/catalogue pass. Earlier fixture/source-model/availability failures remain separately recorded. No new capture family or migration will be started. Remaining scope capture and live positive recovery will move to proposed follow-ups41–50; conservative ticket31 scope and final integrated closeout are being documented.
