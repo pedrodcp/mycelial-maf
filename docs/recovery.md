@@ -149,13 +149,15 @@ revocation was recorded:
 - Current deletion obligations, observed content removals and checkpoint state
   removals shorten the matching content or checkpoint `delete_by`.
 - A current issuer or client identity revocation disables the matching restored
-  principals. A newer membership revision replaces the archived state.
+  principals. A newer membership change applies only when it suspends or removes
+  the member; a later approval never widens an archived membership.
 
 Every change only narrows authority: no lifetime is extended and no spent state is
 reset. Job lifecycle and uncertain action claims remain preserved, because
 revocation is not stopping evidence. Existing raw inspection continues exposing the
-immutable imported DTOs. The application report counts the applied evidence of
-each kind and the approvals and allocations it expired.
+immutable imported DTOs. The application report counts the accepted committed
+evidence of each kind, and the pending or granted approvals and allocations whose
+still-open lifetimes the view ends.
 
 Local invalidation persists before custody I/O. A custody failure preserves
 previously accepted denials and effective inspection. This step grants no source

@@ -196,8 +196,12 @@ def _report(connection: Connection, restore: str) -> dict[str, Any]:
     ).scalar_one()
     expired_approvals = connection.execute(
         text("""
-        SELECT count(*) FROM quarantine.control_records WHERE restore_id=:restore
-        AND family='approvals' AND record->'record'->>'state' IN ('pending','granted')
+        SELECT count(*) FROM quarantine.control_records c
+        JOIN quarantine.recovery_state s USING(restore_id)
+        WHERE c.restore_id=:restore AND c.family='approvals'
+        AND c.record->'record'->>'state' IN ('pending','granted')
+        AND (c.record->'record'->>'expiresAt' IS NULL
+             OR (c.record->'record'->>'expiresAt')::timestamptz>s.revoked_at)
     """),
         {"restore": UUID(restore)},
     ).scalar_one()
@@ -369,6 +373,10 @@ class _EvidenceIndex:
     narrowed_memberships: dict[str, dict[str, Any]]
 
 
+# Restored families whose projection depends on current committed evidence.
+_EVIDENCE_FAMILIES = frozenset(
+    {"retained_contents", "worker_checkpoints", "principals", "memberships"}
+)
 # Membership states a current change may impose: they only remove authority.
 _NARROWING_MEMBERSHIP = frozenset({"suspended", "removed"})
 
@@ -418,9 +426,13 @@ def _index(evidence: list[dict[str, Any]]) -> _EvidenceIndex:
 def _project(family: str, record: dict[str, Any], revoked: datetime, index: _EvidenceIndex) -> None:
     """Apply current denials and expire restored authority on one archived row.
 
-    Every change only narrows authority: lifetimes are shortened, never extended or
-    invented, and spent state (consumed approvals, claimed allocations, charged
-    units, held reservations) is preserved. Revocation is not stopping evidence.
+    Every change only narrows authority and spent state (consumed approvals,
+    claimed allocations, charged units, held reservations) is preserved. Lifetimes
+    are shortened, never extended. A missing approval, allocation, session or lease
+    lifetime means "until ended", so it ends at local revocation; a NULL disclosure
+    window means no authority was held, so it stays NULL. The view does not advance
+    record revisions: it is a projection, not a new source transition. Revocation
+    is not stopping evidence.
     """
     if family in {"worker_jobs", "worker_history"}:
         if "session_active" in record:
@@ -486,7 +498,12 @@ def inspect_effective_restore(
     try:
         with open_restore_target(settings) as (connection, metadata):
             revoked = _state(connection, metadata.restore_id)["revoked_at"].astimezone(UTC)
-            index = _index(_committed_evidence(connection, metadata.restore_id))
+            # Only these families read current evidence; others skip the scan.
+            index = (
+                _index(_committed_evidence(connection, metadata.restore_id))
+                if family in _EVIDENCE_FAMILIES
+                else _index([])
+            )
         items = copy.deepcopy(result["items"])
         for record in items:
             _project(family, record, revoked, index)

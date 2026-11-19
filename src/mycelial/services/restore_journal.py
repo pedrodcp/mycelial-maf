@@ -259,7 +259,7 @@ def _checkpoint_removal_parent(
     authority: AuthorityRef,
     intent: SignedRecord,
     record: JournalRecord,
-    terminals: dict[str, SignedRecord],
+    creations: dict[str, list[SignedRecord]],
 ) -> None:
     """Join a state-removal observation to its one earlier committed creation.
 
@@ -275,15 +275,10 @@ def _checkpoint_removal_parent(
         != worker_checkpoint_removal_transaction_id(authority, removal.checkpointId)
     ):
         raise ServiceFault("restore_journal_unavailable")
-    creations = [
-        r
-        for r in terminals.values()
-        if isinstance(r.record.data, WorkerCheckpointCreatedCapsule)
-        and r.record.data.checkpointId == removal.checkpointId
-    ]
-    if len(creations) != 1:
+    matching = creations.get(removal.checkpointId, [])
+    if len(matching) != 1:
         raise ServiceFault("restore_journal_unavailable")
-    creation = creations[0]
+    creation = matching[0]
     if (
         not isinstance(creation.record.data, WorkerCheckpointCreatedCapsule)
         or creation.recordHash != removal.creationRecordHash
@@ -444,6 +439,8 @@ def _read(
     records: list[SignedRecord] = []
     intents: dict[str, SignedRecord] = {}
     terminals: dict[str, SignedRecord] = {}
+    # Committed checkpoint creations by checkpoint ID, so a removal joins in O(1).
+    creations: dict[str, list[SignedRecord]] = {}
     size, previous = 0, ZERO_HASH
     with JournalClient(profile_path) as client:
         challenge = secrets.token_hex(32)
@@ -710,10 +707,12 @@ def _read(
                     if isinstance(record.data, WorkerStoppedCapsules):
                         _stop_parent(record, record.data.plan(), terminals)
                     if isinstance(record.data, WorkerCheckpointStateRemovedCapsule):
-                        _checkpoint_removal_parent(authority, intent, record, terminals)
+                        _checkpoint_removal_parent(authority, intent, record, creations)
                     if isinstance(record.data, AllocationTaskReconciledCapsule):
                         _task_parent(record, record.data, terminals)
                     terminals[record.transactionId] = signed
+                    if isinstance(record.data, WorkerCheckpointCreatedCapsule):
+                        creations.setdefault(record.data.checkpointId, []).append(signed)
                 previous = signed.recordHash
                 records.append(signed)
         if previous != checkpoint.headHash:

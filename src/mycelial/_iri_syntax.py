@@ -11,7 +11,9 @@ unchanged. The helper's CPU and address-space budgets deliberately exclude
 trusted import work: before deferral it ran before the limits were set. During
 the import the soft limits are raised to the hard limits chosen at startup, which
 bound the allowance; afterwards each soft limit is set to its previous value plus
-the measured import cost, so validation keeps exactly its original budget.
+the measured import cost. CPU limits are whole seconds, so rounding the import
+cost up can leave validation up to one further CPU second. The parent's fixed
+5 s wall-clock timeout still bounds the helper; the CPU hard limit is only a cap.
 """
 
 from __future__ import annotations
