@@ -176,6 +176,8 @@ def test_current_revocation_applies_without_releasing_unknown_work(
                 for signed in applied["denials"]["items"]
             )
             assert report["revokedSessions"] == 1 and report["revokedCoordinatorClaims"] == 1
+            assert report["appliedCheckpointRemovals"] == 0
+            assert report["expiredApprovals"] == report["expiredAllocations"] == 0
             assert report["missingEvidenceScopes"]
             effective_job = applied["jobs"]["items"][0]
             assert effective_job["session_active"] is False
