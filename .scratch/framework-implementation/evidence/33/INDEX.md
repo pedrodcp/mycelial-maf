@@ -17,8 +17,10 @@ Ticket 55's integration closeout (`484cd4e`) is included through merge `7538cb4`
   `/tmp/mycelial-ticket33-evidence`. No hosted Actions were dispatched.
 - Current image: `mycelial-ticket33-compat:local`,
   `sha256:f7c7feb099b151025eeabaffbef62d28aa763b90d9e8efb062736628f682e0ea`,
-  Linux/ARM64. `source-final.json` binds 523 code/test/toolchain inputs before
-  the standing fixture's schema/listener corrections. Core package hashes match
+  Linux/ARM64. `source-qualified.json` binds the 523 final code/test/toolchain
+  inputs, matching runtime source `0a81405`; every entry was compared on Linux.
+  `source-final.json` preserves the earlier matrix-5 snapshot before the standing
+  fixture's schema/listener corrections. Core package hashes match
   on native and Linux. Evidence/prose are outside that hash set.
 - Earlier image phases remain explicit: `source-manifest.json` (521 inputs,
   image `85bc344e…`) predates the independent-review fixes;
@@ -94,7 +96,9 @@ MYCELIAL_FIXTURE_DATABASE_MIB=512 MYCELIAL_RECEIVED_INTEGRATION=1 \
 
 ## Original observations retained
 
-Logs are preserved byte-for-byte as gzip files; JUnit remains readable XML.
+Logs are preserved byte-for-byte as gzip files. JUnit remains XML, except four
+historical failures stored as `.xml.gz` to preserve pytest's trailing whitespace
+without changing the evidence. Raw originals remain in the VM/archive too.
 An error in teardown does not count as a second independently failing test.
 
 | Phase | Observation and response |
@@ -124,8 +128,51 @@ An error in teardown does not count as a second independently failing test.
 | `result-clock-red-2` | Corrected fixture: future peer collection time improperly extended recipient retention (one failure); pending request and withdrawn-before-commit denials passed. |
 | `received-final` | **39 passed**, 20.08 s: all 36 artifact cases plus result local-clock/retry/restart and pending/withdrawn cases on real PostgreSQL. Source is the review-fix phase above. |
 | `native-quality-final` | Reviewed transport/retention source: all static gates and **448 passed / 674 explicit skips**, 155.63 s. |
-| `native-quality-verified` | Subsequent existing-claim verification source: final full default run retained separately. |
+| `native-quality-verified` | Final existing-claim verification runtime: all gates and **448 passed / 674 explicit skips**, 172.68 s. Only the subsequently corrected, opt-in standing fixture differs from this native run. |
+| `reference-matrix-7` | **1 passed**, 248.53 s: complete standing/finite flow, both exact handlers, result faults, pinned validators, real service restart and CLI/SDK parity. Background refresh correctly reports temporary unavailability during the deliberate restart, after terminal achievement; no new check or work consumes those failed observations. |
+| `component-final` | **43 passed**, 315.25 s, zero skips/errors: four HTTPS input cases plus 36 input-store and three result-store cases on the final image/source. |
+| `linux-quality` | Every static gate and complete default pytest **448 passed / 674 explicit skips**, 103.27 s. |
 
-Earlier provider-handler and ticket 58 evidence in their original PR description
-remains historical; final results and the acceptance mapping are recorded below
-after the affected cohorts finish.
+The two final component JUnit files contain **44 distinct case identities**;
+the earlier 36/39-case cohorts overlap them and are not counted again.
+[Qualification](qualification.json) and [acceptance mapping](acceptance-mapping.md)
+record final source/configuration and contributing acceptance IDs. Both axes in
+the [independent review](../../reviews/33-code-review.md) finish with zero findings.
+All 280 installed package source/resource hashes match both hosts. Logs contain
+synthetic data; no private-key or JWT blobs were found in archived logs.
+
+## Final commands and primary evidence
+
+The complete application command above uses
+`--junitxml=/tmp/mycelial-ticket33-evidence/reference-matrix-7.xml` for the passing
+run. [JUnit](linux/reference-matrix-7.xml),
+[log](linux/reference-matrix-7.log.gz).
+
+The final affected cohort uses the same image and toolchain environment:
+
+```sh
+MYCELIAL_SERVICE_IMAGE=mycelial-ticket33-compat:local \
+MYCELIAL_FIXTURE_DATABASE_MIB=512 MYCELIAL_FIXTURE_AGENT_CPUS=2 \
+MYCELIAL_RECEIVED_INTEGRATION=1 MYCELIAL_ARTIFACT_TRANSFER_INTEGRATION=1 \
+MYCELIAL_WORK_INTEGRATION=1 \
+.venv/bin/python -m pytest \
+  tests/integration/test_artifact_transfer_postgres.py \
+  tests/integration/test_artifact_transfer_faults_postgres.py \
+  tests/integration/test_received_artifacts_postgres.py \
+  tests/integration/test_received_results_postgres.py \
+  -q --tb=short --no-showlocals \
+  --junitxml=/tmp/mycelial-ticket33-evidence/component-final.xml
+UV_CACHE_DIR="$PWD/.runtime/uv-cache" .venv/bin/python tools/check.py
+```
+
+[Component JUnit](linux/component-final.xml),
+[component log](linux/component-final.log.gz),
+[Linux quality](linux/linux-quality.log.gz),
+[native quality](native-quality-verified.log.gz),
+[image/wheel manifest](linux/service-image-manifest.json),
+[native package](installed-final-native.json) and
+[Linux package](linux/installed-final-linux.json) are retained.
+
+Earlier handler/ticket 58 snapshots in the original PR description remain
+historical. This update keeps PR #42 in draft, targeting `develop`, unmerged.
+No Actions or paid infrastructure were used.

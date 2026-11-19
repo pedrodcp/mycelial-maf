@@ -4,20 +4,20 @@ Type: task
 Status: ready-for-agent
 Blocked by: 28, 31, 54, 55, 58, 59
 Milestone: M6
-Execution: Claimed on codex/33-reference-applications, draft PR 42. Trusted handler installation and input transport implemented; cross-owner goals and the user-approved result-return blocker 59 are under component verification.
+Execution: Implemented and component-verified on codex/33-reference-applications (draft PR 42), including blockers 58 and 59. Pending integration; later qualification gates remain separate.
 Updated: 2026-11-19
 
 **What to build:** Developers can run the exact CSV-profiling and byte-checksum reference capabilities through the same general-purpose SDK/CLI collaboration flow.
 
 ## Acceptance criteria
 
-- [ ] Install the exact reference contracts/handlers with bounded artifact inputs and independent expected-output validators; keep CSV parsing and byte-checksum application behaviour outside the framework core.
+- [x] Install the exact reference contracts/handlers with bounded artifact inputs and independent expected-output validators; keep CSV parsing and byte-checksum application behaviour outside the framework core.
 - [x] Implement all specified CSV encoding/header/row/decimal/rounding and size rules, and checksum fixtures including empty content, using the approved immutable fixture identities.
-- [ ] Demonstrate three agents/two owners discovering, declining/falling back, obtaining required approval, disclosing after acceptance, executing and retrieving/validating results.
-- [ ] Show a finite goal with independent capability steps and both pinned validators, plus a standing goal responding to events/periodic checks without implicit budget resets.
-- [ ] CLI/SDK examples expose blocked, unverified and uncertain outcomes and safe command/wait behaviour; incident/inventory probes remain synthetic with no production actions.
-- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
-- [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
+- [x] Demonstrate three agents/two owners discovering, declining/falling back, obtaining required approval, disclosing after acceptance, executing and retrieving/validating results.
+- [x] Show a finite goal with independent capability steps and both pinned validators, plus a standing goal responding to events/periodic checks without implicit budget resets.
+- [x] CLI/SDK examples expose blocked, unverified and uncertain outcomes and safe command/wait behaviour; incident/inventory probes remain synthetic with no production actions.
+- [x] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
+- [x] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
 ## Verification scope
 
@@ -99,3 +99,34 @@ artifact staging remains with 56.
 
 No whole acceptance ID or later gate is declared passed.
 - 2026-11-18: User decided the artifact-input design (Option A, budgets, task-deadline lifetime) and approved tickets 54 and 55. Ticket 33 is now blocked by both.
+
+### Completed continuation, 2026-11-19
+
+Runtime source `0a81405` completes this ticket and approved blockers 58/59 in
+draft [PR #42](https://github.com/pedrodcp/mycelial-maf/pull/42). Historical
+partial-slice/handoff notes above retain their original scope.
+
+The exact Q7 providers/digests run across three HTTPS services and two owners.
+The distinct declining publication triggers bounded fallback, other-owner
+approval is consumed once, and guarded input follows acceptance. Provider-owner
+export and authenticated result return preserve both original owners and earlier
+expiry. Custody defaults to no control consent. Explicit owner consent precedes
+the exact pinned result/contract/criteria/validator bindings; achievement requires
+both independent passes. Missing validation remains unverified and blocked.
+
+The standing monitor uses a registered finite signal and a separately registered
+synthetic observer. Event replay, periodic checks, controller restart and
+suspension preserve cumulative spending without renewal. Actual requester
+service restart preserves finite outcomes/budgets and CLI/SDK inspection parity.
+Incident/inventory probes remain synthetic with no production actions.
+
+Native/default Linux quality each passes **448 tests / 674 explicit skips**;
+**44 distinct Linux component cases** pass. Both review axes finish with zero
+findings after transport-boundary and retention-clock corrections.
+[Exact commands and original observations](../evidence/33/INDEX.md),
+[qualification](../evidence/33/qualification.json),
+[acceptance contribution mapping](../evidence/33/acceptance-mapping.md) and
+[separate review reports](../reviews/33-code-review.md) retain the explicit
+512 MiB / two-CPU-per-agent / larger-deadline compatibility profile.
+No Actions ran. Default performance, restricted staging 56, qualification 34–40
+and uncovered recovery 41–50 remain separate. The PR stays a draft, unmerged.

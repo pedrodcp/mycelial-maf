@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="98.435" timestamp="2026-11-19T16:17:27.231380+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_artifact_transfer_faults_postgres" name="test_input_transfer_fences_wrong_peer_scope_duplicates_revocation_and_cancellation[work_environment0]" time="97.881"><failure message="Failed: DID NOT RAISE ServiceFault">tests/integration/test_artifact_transfer_faults_postgres.py:164: in test_input_transfer_fences_wrong_peer_scope_duplicates_revocation_and_cancellation
+    with pytest.raises(ServiceFault):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE ServiceFault</failure></testcase></testsuite></testsuites>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="257.948" timestamp="2026-11-19T16:48:40.310230+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_reference_collaboration" name="test_finite_goal_fallback_approval_inputs_results_and_pinned_validation[ReferenceFixture-work_environment0]" time="257.313"><failure message="mycelial.services.settings.ServiceFault: received_result_unavailable">tests/integration/test_reference_collaboration.py:318: in test_finite_goal_fallback_approval_inputs_results_and_pinned_validation
+    claims.start()
+tests/integration/reference_claims.py:53: in start
+    self.wait_ready()
+tests/integration/reference_claims.py:70: in wait_ready
+    raise ServiceFault("received_result_unavailable", 403)
+E   mycelial.services.settings.ServiceFault: received_result_unavailable</failure></testcase></testsuite></testsuites>

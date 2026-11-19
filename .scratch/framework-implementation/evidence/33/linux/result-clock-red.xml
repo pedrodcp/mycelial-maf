@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="3" time="3.100" timestamp="2026-11-19T16:42:48.721660+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_received_results_postgres" name="test_result_cannot_extend_local_retention_with_a_future_peer_clock" time="2.245"><failure message="mycelial.services.settings.ServiceFault: payload_too_large">tests/integration/test_received_results_postgres.py:243: in test_result_cannot_extend_local_retention_with_a_future_peer_clock
+    manifest = ReceivedResults(store, Claims()).receive(offer, stream, max_bytes=12)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/received_results.py:224: in receive
+    raise ServiceFault("payload_too_large", 413)
+E   mycelial.services.settings.ServiceFault: payload_too_large</failure></testcase><testcase classname="tests.integration.test_received_results_postgres" name="test_unaccepted_or_withdrawn_result_never_becomes_readable[False-False]" time="0.014" /><testcase classname="tests.integration.test_received_results_postgres" name="test_unaccepted_or_withdrawn_result_never_becomes_readable[True-True]" time="0.213"><failure message="AssertionError: Regex pattern did not match.&#10;  Expected regex: 'received_result_unbound|disclosure_unavailable'&#10;  Actual message: 'payload_too_large'">tests/integration/test_received_results_postgres.py:257: in test_unaccepted_or_withdrawn_result_never_becomes_readable
+    with pytest.raises(ServiceFault, match="received_result_unbound|disclosure_unavailable"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   AssertionError: Regex pattern did not match.
+E     Expected regex: 'received_result_unbound|disclosure_unavailable'
+E     Actual message: 'payload_too_large'</failure></testcase></testsuite></testsuites>

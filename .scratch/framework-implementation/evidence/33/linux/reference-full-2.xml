@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="98.334" timestamp="2026-11-19T15:23:55.010447+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_reference_collaboration" name="test_finite_goal_fallback_approval_inputs_results_and_pinned_validation[ReferenceFixture-work_environment0]" time="97.448"><failure message="mycelial.services.settings.ServiceFault: invalid_service_response">tests/integration/test_reference_collaboration.py:92: in test_finite_goal_fallback_approval_inputs_results_and_pinned_validation
+    allow_reference_requests(demo)
+tests/integration/reference_flow.py:36: in allow_reference_requests
+    for item in policies.activations()["items"]
+                ^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:145: in activations
+    result = self._request("GET", "activations?" + query, "DefinitionActivationPage", 200)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:62: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:86: in authenticated_request
+    raise ServiceFault("invalid_service_response") from None
+E   mycelial.services.settings.ServiceFault: invalid_service_response</failure></testcase></testsuite></testsuites>

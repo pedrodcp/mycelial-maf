@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="2" failures="0" skipped="0" tests="1" time="105.061" timestamp="2026-11-19T15:19:49.444659+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_reference_collaboration" name="test_finite_goal_fallback_approval_inputs_results_and_pinned_validation[ReferenceFixture-work_environment0]" time="104.090"><error message="failed on setup with &quot;pydantic_core._pydantic_core.ValidationError: 1 validation error for ServiceSettings&#10;  Value error, worker_contract_profile_required [type=value_error, input_value={'version': 1, 'kind': 'a... '/service/peer-ca.crt'}, input_type=dict]&#10;    For further information visit https://errors.pydantic.dev/2.14/v/value_error&quot;">tests/integration/reference_environment.py:387: in reference_environment
+    base.service_container = start_service(
+tools/service_fixture.py:585: in start_service
+    configuration = ServiceSettings.model_validate(data)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   pydantic_core._pydantic_core.ValidationError: 1 validation error for ServiceSettings
+E     Value error, worker_contract_profile_required [type=value_error, input_value={'version': 1, 'kind': 'a... '/service/peer-ca.crt'}, input_type=dict]
+E       For further information visit https://errors.pydantic.dev/2.14/v/value_error</error><error message="failed on teardown with &quot;mycelial.services.settings.ServiceFault: temporarily_unavailable&quot;">tests/integration/test_work_postgres.py:878: in work_environment
+    e.policies.change("limits", restore_limits, long_limit_revision, command_id=uuid4())
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:128: in change
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/policy_client.py:62: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:66: in authenticated_request
+    raise ServiceFault("temporarily_unavailable") from None
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</error></testcase></testsuite></testsuites>
