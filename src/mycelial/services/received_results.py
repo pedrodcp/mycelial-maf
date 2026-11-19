@@ -13,7 +13,7 @@ import hashlib
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 
 import rfc8785
@@ -36,6 +36,14 @@ MAX_RESULT_BYTES = 65536
 _PREFIX = b"mycelial.received-result.v1\x00"
 
 
+class ResultAuthorities(OriginalClaims, Protocol):
+    """Claim new custody and freshly verify the recipient's already claimed originals."""
+
+    def verify(self, offer: DisclosureOffer) -> datetime:
+        """Require current approved claims still bound to this same recipient."""
+        ...
+
+
 @dataclass(frozen=True)
 class ResultPermission:
     """Keep a fresh online original-authority observation outside worker content."""
@@ -56,7 +64,7 @@ def result_artifact_id(instance: str, task: UUID, source: dict[str, Any]) -> UUI
 class ReceivedResults:
     """Commit small result values with exact accepted-work and origin bindings."""
 
-    def __init__(self, store: ControlStore, claims: OriginalClaims) -> None:
+    def __init__(self, store: ControlStore, claims: ResultAuthorities) -> None:
         """Use only the installed local ledger and operator-pinned original authorities."""
         self.store, self.claims = store, claims
         self.origins, self.goals = OriginStore(store), GoalStore(store)
@@ -190,7 +198,7 @@ class ReceivedResults:
             rfc8785.dumps(stored["binding"]), rfc8785.dumps(stored["decisions"])
         )
         checked_at = time.monotonic()
-        ends = self.claims.claim(offer)
+        ends = self.claims.verify(offer)
         return ResultPermission(artifact, content.origin_ref["sha256"], checked_at, ends)
 
     def assert_current(self, connection: Connection, permission: ResultPermission) -> None:

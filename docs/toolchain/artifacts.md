@@ -261,8 +261,9 @@ An exact retry returns the same immutable manifest; a changed digest conflicts.
 Custody is not provider completion or requester correctness.
 
 An installed owner adapter explicitly calls `OriginStore.set_consent` before
-pinning validation. `ReceivedResults.permission` refreshes all original claims
-outside database transactions; `assert_current` fences exact content, local
+pinning validation. `ReceivedResults.permission` freshly verifies every existing
+recipient claim online with `DisclosureRecipient.verify`, outside database
+transactions; it does not create another claim. `assert_current` fences exact content, local
 consent, expiry and the five-second freshness bound inside the validation
 transaction. Do not replace that guard with a saved receipt or a peer assertion.
 The [reference example](reference-applications.md) supplies this wiring. There is

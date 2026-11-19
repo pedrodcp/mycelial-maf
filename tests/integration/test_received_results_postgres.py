@@ -48,6 +48,9 @@ class Claims:
             raise ServiceFault("disclosure_unavailable", 403)
         return datetime.now(UTC) + timedelta(minutes=5)
 
+    def verify(self, offer: DisclosureOffer) -> datetime:
+        return self.claim(offer)
+
 
 def result_case(
     e: Environment, *, accepted: bool = True, future_clock: bool = False

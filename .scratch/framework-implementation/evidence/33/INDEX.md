@@ -8,16 +8,24 @@ Ticket 55's integration closeout (`484cd4e`) is included through merge `7538cb4`
 ## Scope and environment
 
 - Native: macOS 26.7.1, ARM64, CPython 3.14.7, uv 0.13.7, frozen non-editable
-  installation. `installed-native.json` verifies 280 source/resource hashes.
+  installation. `installed-final-native.json` verifies 280 current package hashes;
+  `installed-native.json` preserves the earlier pre-review package snapshot.
 - Linux: existing `mycelial-qualification` Lima VM, ARM64, 4 vCPU / 6 GiB RAM /
   32 GiB disk, rootful Docker, CPython 3.14.7, uv 0.13.7, Temurin
   21.0.13+9 and age 1.3.2 from `~/mycelial-qualification/toolchain-env.sh`.
 - Isolated checkout: `~/mycelial-qualification/src/ticket33`; task logs and JUnit:
   `/tmp/mycelial-ticket33-evidence`. No hosted Actions were dispatched.
-- Image: `mycelial-ticket33-compat:local`,
-  `sha256:85bc344e5c0fa5df96fde602ea442b15d817ba9a41ee3cf9eb56a135a4fa56c4`,
-  Linux/ARM64. `source-manifest.json` binds the 521 implementation/test/toolchain
-  inputs copied before the final build; evidence and prose are outside that hash set.
+- Current image: `mycelial-ticket33-compat:local`,
+  `sha256:f7c7feb099b151025eeabaffbef62d28aa763b90d9e8efb062736628f682e0ea`,
+  Linux/ARM64. `source-final.json` binds 523 code/test/toolchain inputs before
+  the standing fixture's schema/listener corrections. Core package hashes match
+  on native and Linux. Evidence/prose are outside that hash set.
+- Earlier image phases remain explicit: `source-manifest.json` (521 inputs,
+  image `85bc344e…`) predates the independent-review fixes;
+  `source-review-fixes.json` (523 inputs, image `1007ebdd…`) binds the corrected
+  transport/retention implementation before `permission()` switched from repeat
+  claim to the existing online verification path. Neither snapshot is presented
+  as the final full workflow's test source.
 - Component profile: `MYCELIAL_FIXTURE_DATABASE_MIB=512`,
   `MYCELIAL_FIXTURE_AGENT_CPUS=2`; the three-agent reference case selects
   120 s acceptance, 150 s input, 480 s completion, three candidates, 10 s planner.
@@ -101,10 +109,22 @@ An error in teardown does not count as a second independently failing test.
 | `receipt-prior-method` | Replayed the actual `7538cb4` SDK `upload` method in a disposable process against the three current receipt tests: all failed `DID NOT RAISE`. Current upload rejects wrong owner, digest and extended retention. Initial test-fixture key/timestamp errors are not treated as product reds. |
 | `reference-matrix` | HTTPS result faults and both returns/pins ran; validation ended `unverified / authority_or_evidence_changed`. A one-time five-second authority observation spanned worker execution. The installed harness now refreshes each result outside SQL transactions and checks fresh snapshots inside them. |
 | `reference-matrix-2` | Background refreshes were installed; the no-validator check still ended `authority_or_evidence_changed`. Added fixed-code/age diagnostics and paced refresh to two seconds; the cause is not inferred solely from this observation. |
+| `reference-matrix-3` | Diagnostics established stale observations aged 5.27–6.49 s, despite hundreds of seconds of remaining absolute authority. Scheduling now starts from observation time and readiness precedes check spending. |
+| `reference-matrix-4` | No validation attempt was spent: readiness timed out because the repeated read+claim round trip did not satisfy the two-second readiness margin. Subsequent consumption now uses existing online `DisclosureRecipient.verify` for already claimed permissions; custody still claims before bytes and commit. The guard remains five seconds, with a three-second readiness margin outside SQL. |
+| `reference-matrix-5` | Moving the independent standing monitor earlier exposed its unregistered open-style signal schema. Replaced it with the required finite constant object. |
+| `reference-matrix-6` | Owner event publication used the control listener and was correctly refused with 404. Corrected the harness to the existing ordinary public event listener. |
 | `input-faults-red` | First race test passed but did not establish receiver ordering. It paused the sender before confirming the initial receiver claim. It is not evidence of post-claim revocation protection. |
 | `input-faults-ordered-red` | Waiting for the receiver's durable reservation exposed a real race: revoked input still committed (`DID NOT RAISE`). Added a fresh original claim before commit and a five-second local commit fence. |
 | `native-quality` | Static gates passed; pytest 437 passed / 671 skipped / 6 failed in 159.51 s. All six fail at sandbox-denied loopback binds (`PermissionError`), including the unavailable-storage fixture's port selection. A separate ordinary-access broker diagnostic passed 5/5 in 7.99 s. |
 | `native-quality-unrestricted` | All static gates pass; complete default pytest **443 passed / 671 explicitly skipped**, 173.46 s, with ordinary loopback access. |
+| `upload-bounds-red` | Three real regressions: a 100 ms source deadline took about 2 s, a never-resuming ASGI body exceeded its deadline, and rejected executor admission left the transfer busy. |
+| `upload-bounds-green` | Two cases passed; the saturation case exposed response-priority 409 instead of the underlying 429. The route now preserves the completed receiver/admission error. |
+| `upload-final-focused` | **23 passed**, 2.28 s: five deadline/capacity/late-source regressions plus existing SDK and body-stream tests. |
+| `result-clock-red` | Synthetic fixture declared 12 bytes for a 13-byte value; two cases stopped at size validation. This is a fixture mistake, not the retention regression. |
+| `result-clock-red-2` | Corrected fixture: future peer collection time improperly extended recipient retention (one failure); pending request and withdrawn-before-commit denials passed. |
+| `received-final` | **39 passed**, 20.08 s: all 36 artifact cases plus result local-clock/retry/restart and pending/withdrawn cases on real PostgreSQL. Source is the review-fix phase above. |
+| `native-quality-final` | Reviewed transport/retention source: all static gates and **448 passed / 674 explicit skips**, 155.63 s. |
+| `native-quality-verified` | Subsequent existing-claim verification source: final full default run retained separately. |
 
 Earlier provider-handler and ticket 58 evidence in their original PR description
 remains historical; final results and the acceptance mapping are recorded below

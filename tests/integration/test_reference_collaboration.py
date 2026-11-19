@@ -157,6 +157,9 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
         ),
     )
     e.disclosure.case = (base, goals, owner, peer, provider_identity, goal)
+    from tests.integration.reference_monitor import standing_monitor
+
+    standing_monitor(demo, goal["inputRef"])
     pins: dict[str, Any] = {}
     root_store = ControlStore(base.pools, e.root_settings)
     root_peers = PeerAuthorityClients(root_store)
@@ -339,6 +342,7 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
         assert result["satisfaction"]["state"] == "satisfied"
         assert result["workBudget"]["requestsUsed"] == 3
         assert result["workBudget"]["revisionsUsed"] == 1
+        print("reference: both validators passed and finite goal achieved", flush=True)
         with pytest.raises(ServiceFault, match="goal_stopped"):
             planner.ready(owner, identifier)
         base.fixture.docker("restart", "--time", "1", base.service_container)
@@ -375,9 +379,7 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
         finally:
             validation_client.close()
             goal_client.close()
-        from tests.integration.reference_monitor import standing_monitor
-
-        standing_monitor(demo, goal["inputRef"])
+        print("reference: requester restart and CLI/SDK inspection match", flush=True)
     finally:
         claims.close()
         root_peers.close()

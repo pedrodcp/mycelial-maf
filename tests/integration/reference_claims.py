@@ -60,13 +60,18 @@ class ReferenceClaims:
                 now = time.monotonic()
                 if self._enabled and all(
                     permission is not None
-                    and now - permission.checked_at < 2
+                    and now - permission.checked_at < 3
                     and datetime.now(UTC) < permission.ends_at
                     for permission in self._permissions.values()
                 ):
                     return
                 remaining = deadline - now
                 if remaining <= 0:
+                    ages = [
+                        None if permission is None else round(now - permission.checked_at, 2)
+                        for permission in self._permissions.values()
+                    ]
+                    print(f"reference: result readiness timeout, ages_s={ages}", flush=True)
                     raise ServiceFault("received_result_unavailable", 403)
                 self._changed.wait(min(0.1, remaining))
 

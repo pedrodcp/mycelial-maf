@@ -77,3 +77,33 @@ the final 23-case focused upload/SDK cohort passes. The corrected result-clock
 red fails on the future timestamp, and the final real PostgreSQL custody cohort
 passes 39 cases. Original fixture-size mistakes and all prior workflow failures
 remain in the evidence index. Final review/flow results follow after completion.
+
+## Final Standards re-review
+
+Reviewed `2bd152f..74dedb5`, read-only. All three earlier findings are resolved.
+HTTP reception races receiver completion under a total deadline; rejected
+admission frees only unstarted reservations; bounded daemon source callbacks keep
+their permits until completion and cannot send late or hold shutdown. This follows
+the existing `BrokerHttp` mechanism. The regression cases cover the failure modes.
+**Zero remaining documented-standard breaches or actionable baseline smells.**
+
+## Final Spec re-review
+
+Reviewed `74dedb5`, read-only. Both earlier findings are resolved. HTTP enforces
+idle/total completion; result collection uses the first retained authenticated
+receipt for the same sender/task/source across actions, or an earlier sender
+clock. Missing anchors deny receipt and custody retries preserve their receipt.
+Readiness runs outside SQL using observations younger than three seconds; its
+five-second transaction guard still denies a race that outlasts freshness.
+**Zero remaining correctness/security findings or unrequested scope additions.**
+The complete Linux workflow subsequently passes in `reference-matrix-7.xml`.
+These reviews alone do not qualify any later deployment or release gate.
+
+Final review totals: **Standards 0; Spec 0**. Original findings remain above.
+
+The final incremental review also confirms that `permission()` appropriately
+uses the existing online `DisclosureRecipient.verify` path for already claimed
+originals, retaining the timestamp before verification. Custody still claims
+before bytes and before commit; the five-second guard is unchanged. Both axes
+reported zero new findings. The three-second harness readiness margin is a
+functional allowance, not a grant that outlasts that guard.

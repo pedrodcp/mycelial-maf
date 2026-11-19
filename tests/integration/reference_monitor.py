@@ -110,16 +110,11 @@ def standing_monitor(demo: ReferenceEnvironment, input_reference: dict[str, Any]
         source,
         "changed",
         "1",
-        {
-            "type": "object",
-            "properties": {"signal": {"const": "changed"}},
-            "required": ["signal"],
-            "additionalProperties": False,
-        },
+        {"const": {"signal": "changed"}},
     )
     controller.subscribe(identifier, publisher_id, source, {"name": "changed", "version": "1"})
     client = DeliveryClient(
-        e.root_settings.control_origin,
+        e.root_settings.public_origin,
         UUID(base.fixture.agent_id),
         credentials,
         tls=base.fixture.tls,
