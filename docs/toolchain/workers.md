@@ -80,7 +80,10 @@ with channel.artifact(channel.input["artifactRef"]) as stream:  # read-only
 - **Copy.** Before any process starts, each input is streamed through
   `ReceivedArtifacts.open_for_task`. Every chunk rechecks the job session, the
   task binding and the task authority, and the copy must match its exact size
-  and SHA-256. A failed copy means the worker never started.
+  and SHA-256. After copying and channel setup, the runtime checks current
+  authority and the original monotonic deadline again immediately before
+  process creation. A failed copy, withdrawn authority or elapsed deadline
+  remains a never-started outcome, with staged input removed.
 - **Layout.** The job root `staging_root/<jobId>` holds `job/` (the working
   directory, unchanged) and a sibling `artifacts/`. That directory is sealed
   read-only (files 0400, directory 0500) with a runtime-written manifest.
@@ -108,6 +111,13 @@ with channel.artifact(channel.input["artifactRef"]) as stream:  # read-only
   inside restricted channels. Ticket
   [56](../../.scratch/framework-implementation/issues/56-restricted-artifact-input.md)
   owns the launcher upload API and `/input` staging.
+
+The installed compatibility seam is exercised by
+`tests/integration/test_worker_artifact_input_postgres.py` with
+`MYCELIAL_WORKER_INTEGRATION=1` on Linux. It uses real authenticated work and
+original-authority services, the real received-artifact store and supervised
+processes. The artifact receiving transport is installed by the harness; this
+does not add an artifact-ingress HTTP route or qualify restricted execution.
 
 ## Runtime and broker boundaries
 

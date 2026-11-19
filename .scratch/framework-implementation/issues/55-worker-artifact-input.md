@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 54
 Milestone: M5
-Execution: Trusted-process staging implemented and component-validated; restricted staging split to ticket 56 (see Answer).
-Updated: 2026-11-18
+Execution: Trusted-process integration/lifecycle closeout in progress on `codex/55-worker-input-integration`; restricted staging remains ticket 56.
+Updated: 2026-11-19
 
 **What to build:** Option A from the [proposal](../33-artifact-input-proposal.md).
 Before launch, the runtime stages a task's verified received artifact into the
@@ -26,6 +26,7 @@ job's read-only input. A handler reads it through `channel.artifact(ref)`.
 
 ## Comments
 
+- 2026-11-19: Claimed the remaining trusted-process dispatch and lifecycle acceptance from `develop` at `10152e52f9eada3a8ae8c6adfabb4b20f406482d`. User accepts defaults and requests an unmerged PR. Test at the installed `WorkerStore.prepare/context/run_prepared` seam with real Keycloak/PostgreSQL/authority services, and at the supervised process seam for stop/expiry/cleanup and checkpoint restaging. Retain the approved in-memory staging budget and the ticket 56 restricted-profile split. Run local validation, independent Standards/Spec review and create the PR into `develop`; do not merge or start ticket 33.
 - 2026-11-18: Created at the user's direction. Option B (channel streaming) remains a possible later extension for larger inputs or mid-read revocation.
 - 2026-11-18: The user chose to split restricted staging into ticket 56. Implemented trusted-process staging on `claude/55-worker-artifact-input`.
 

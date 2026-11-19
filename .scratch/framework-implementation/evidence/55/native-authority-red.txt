@@ -1,0 +1,12 @@
+$ .venv/bin/python -m pytest tests/test_worker_artifact_input.py::test_authority_withdrawn_after_copy_prevents_process_creation -q --tb=short --no-showlocals
+F                                                                        [100%]
+=================================== FAILURES ===================================
+________ test_authority_withdrawn_after_copy_prevents_process_creation _________
+tests/test_worker_artifact_input.py:196: in test_authority_withdrawn_after_copy_prevents_process_creation
+    with pytest.raises(WorkerNotStarted, match="job_authority_unavailable"):
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE WorkerNotStarted
+=========================== short test summary info ============================
+FAILED tests/test_worker_artifact_input.py::test_authority_withdrawn_after_copy_prevents_process_creation
+1 failed in 1.16s
+

@@ -322,6 +322,15 @@ class TrustedProcess:
             script = Path(directory) / "handler.py"
             script.write_bytes(content)
             script.chmod(0o400)
+            # Copying and channel setup may outlive the last guard or deadline.
+            # Refuse before process creation and retain the never-started outcome.
+            try:
+                if guard is not None:
+                    guard()
+                if time.monotonic() >= complete_deadline:
+                    raise ServiceFault("authority_expired", 403)
+            except ServiceFault as error:
+                raise WorkerNotStarted(error.code, error.status) from None
             process = subprocess.Popen(  # noqa: S603 - fixed interpreter, verified operator-installed script
                 [
                     sys.executable,

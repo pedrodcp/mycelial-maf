@@ -250,13 +250,17 @@ def worker_harness(
     settings: ServiceSettings,
     *,
     input_refs: Callable[[Connection, dict[str, Any]], tuple[dict[str, Any], ...]] | None = None,
+    artifact_root: Path | None = None,
+    staging_root: Path | None = None,
 ) -> Iterator[WorkerStore]:
+    from mycelial.services.artifacts import ArtifactStore
     from mycelial.services.authority import AuthorityStore, LiveAuthority
     from mycelial.services.coordinator import DeliveryCoordinator
     from mycelial.services.database import DatabasePools
     from mycelial.services.delivery import DeliveryStore
     from mycelial.services.disclosure_offers import DisclosureInbox
     from mycelial.services.peer_configuration import PeerAuthorityClients
+    from mycelial.services.received_artifacts import ReceivedArtifacts
     from mycelial.services.store import ControlStore
     from mycelial.services.work import WorkStore
     from mycelial.services.work_contracts import WorkContracts
@@ -282,7 +286,20 @@ def worker_harness(
         authority,
         fence=coordinator.fence,
     )
-    workers = WorkerStore(work, WorkerCatalog(settings.worker_catalog), input_refs=input_refs)
+    received = (
+        ReceivedArtifacts(
+            ArtifactStore(store, artifact_root), work.disclosures.recipient, work.continuation
+        )
+        if artifact_root is not None
+        else None
+    )
+    workers = WorkerStore(
+        work,
+        WorkerCatalog(settings.worker_catalog),
+        input_refs=input_refs,
+        received=received,
+        staging_root=staging_root,
+    )
     try:
         deadline = time.monotonic() + 15
         while not coordinator.acquire():

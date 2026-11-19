@@ -9,6 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -173,11 +176,105 @@ def test_copy_guard_refusal_stops_before_launch_and_cleans_up(tmp_path: Path) ->
     assert list(root.iterdir()) == []
 
 
+def test_authority_withdrawn_after_copy_prevents_process_creation(tmp_path: Path) -> None:
+    root = staging_root(tmp_path)
+    revoked = threading.Event()
+
+    class RevokingReader(MemoryReader):
+        def close(self) -> None:
+            super().close()
+            revoked.set()
+
+    def guard() -> None:
+        if revoked.is_set():
+            raise ServiceFault("job_authority_unavailable", 403)
+
+    data = b"verified before authority withdrawal"
+    item = StagedInput(ref(data), ref(data), len(data), lambda: RevokingReader(data))
+    marker = tmp_path / "started"
+    script = installed(tmp_path, f"open({str(marker)!r}, 'w').close()\n")
+    with pytest.raises(WorkerNotStarted, match="job_authority_unavailable"):
+        TrustedProcess(root).run(script, job(), {}, guard=guard, inputs=[item])
+    assert not marker.exists()
+    assert list(root.iterdir()) == []
+
+
+def test_deadline_reached_during_copy_prevents_process_creation(tmp_path: Path) -> None:
+    root = staging_root(tmp_path)
+
+    class SlowClosingReader(MemoryReader):
+        def close(self) -> None:
+            super().close()
+            time.sleep(1.2)
+
+    data = b"verified before the original deadline"
+    reader = SlowClosingReader(data)
+    item = StagedInput(ref(data), ref(data), len(data), lambda: reader)
+    specification = job()
+    specification["completeBy"] = (datetime.now(UTC) + timedelta(seconds=1)).isoformat()
+    marker = tmp_path / "started"
+    script = installed(tmp_path, f"open({str(marker)!r}, 'w').close()\n")
+    with pytest.raises(WorkerNotStarted, match="authority_expired"):
+        TrustedProcess(root).run(script, specification, {}, inputs=[item])
+    assert reader.closed == [True]
+    assert not marker.exists()
+    assert list(root.iterdir()) == []
+
+
 def test_failed_handler_still_removes_staged_input(tmp_path: Path) -> None:
     root = staging_root(tmp_path)
     script = installed(tmp_path, "raise SystemExit(3)\n")
     outcome = TrustedProcess(root).run(script, job(), {}, inputs=[staged(b"bytes")])
     assert outcome.execution == "failed"
+    assert list(root.iterdir()) == []
+
+
+@pytest.mark.parametrize("ending", ["stop", "expiry"])
+def test_stopping_or_expiry_removes_input_after_the_handler_reads_it(
+    tmp_path: Path, ending: str
+) -> None:
+    root = staging_root(tmp_path)
+    marker = tmp_path / "input-read"
+    item = staged(b"private task input")
+    script = installed(
+        tmp_path,
+        "import time\n"
+        "from pathlib import Path\n"
+        "from mycelial.worker_channel import JobChannel\n"
+        "channel = JobChannel.connect()\n"
+        "with channel.artifact(channel.input['artifactRef']) as stream:\n"
+        "    assert stream.read() == b'private task input'\n"
+        f"Path({str(marker)!r}).touch()\n"
+        "time.sleep(30)\n",
+    )
+    specification = job()
+    specification["completeBy"] = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()
+    stop = threading.Event()
+
+    def guard() -> None:
+        if stop.is_set():
+            raise ServiceFault("task_stop_requested", 403)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(
+            TrustedProcess(root).run,
+            script,
+            specification,
+            {"artifactRef": item.source},
+            guard=guard,
+            inputs=[item],
+        )
+        until = time.monotonic() + 4
+        while not marker.exists() and time.monotonic() < until and not future.done():
+            time.sleep(0.02)
+        assert marker.exists(), "handler must read the staged input before stopping"
+        assert (root / specification["jobId"] / "artifacts").is_dir()
+        if ending == "stop":
+            stop.set()
+        outcome = future.result(timeout=8)
+    assert outcome.execution == ("stopped" if ending == "stop" else "failed")
+    assert outcome.reason == ("task_stop_requested" if ending == "stop" else "deadline_elapsed")
+    assert outcome.worker_instance is not None
     assert list(root.iterdir()) == []
 
 
