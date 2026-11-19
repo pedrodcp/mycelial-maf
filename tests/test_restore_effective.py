@@ -36,7 +36,7 @@ def test_spent_or_ended_approval_keeps_its_state(state: str) -> None:
 
 
 def test_restored_allocation_lifetime_ends_but_claim_and_charge_stay() -> None:
-    row = {
+    row: dict[str, Any] = {
         "allocation_id": str(uuid4()),
         "reservation_held": True,
         "continuation_open": True,
