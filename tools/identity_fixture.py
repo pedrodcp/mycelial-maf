@@ -43,6 +43,20 @@ SUBJECT = "00000000-0000-4000-8000-000000000201"
 CLIENT_UUID = "00000000-0000-4000-8000-000000000202"
 SCOPE = "peer:work:request"
 AUDIENCE = "mycelial:peers:compat"
+DATABASE_MEMORY_VARIABLE = "MYCELIAL_FIXTURE_DATABASE_MIB"
+
+
+def database_memory() -> str:
+    """Bound disposable database memory independently of production deployment sizing.
+
+    Multi-database component cohorts may outgrow the default 256 MiB cap.
+    An explicit local test override may select 512 MiB or 1 GiB; it changes no
+    product deadline, database privilege or default fixture resource limit.
+    """
+    value = os.environ.get(DATABASE_MEMORY_VARIABLE, "256")
+    if value not in {"256", "512", "1024"}:
+        raise ValueError(f"{DATABASE_MEMORY_VARIABLE} must be 256, 512 or 1024")
+    return f"{value}m"
 
 
 def available_port() -> int:
@@ -276,7 +290,7 @@ class IdentityFixture:
             "--publish",
             f"127.0.0.1:{self.database_port}:5432",
             "--memory",
-            "256m",
+            database_memory(),
             "--cpus",
             "1",
             "--pids-limit",
