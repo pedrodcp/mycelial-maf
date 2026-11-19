@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import time
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -202,8 +203,11 @@ def _report(connection: Connection, restore: str) -> dict[str, Any]:
     ).scalar_one()
     expired_allocations = connection.execute(
         text("""
-        SELECT count(*) FROM quarantine.control_records WHERE restore_id=:restore
-        AND family='request_allocations'
+        SELECT count(*) FROM quarantine.control_records c
+        JOIN quarantine.recovery_state s USING(restore_id)
+        WHERE c.restore_id=:restore AND c.family='request_allocations'
+        AND (c.record->'record'->>'expiresAt' IS NULL
+             OR (c.record->'record'->>'expiresAt')::timestamptz>s.revoked_at)
     """),
         {"restore": UUID(restore)},
     ).scalar_one()
@@ -355,31 +359,68 @@ def _earliest(current: Any, bound: datetime) -> str:
     return min(datetime.fromisoformat(str(current)), bound).isoformat()
 
 
-def _deletion_bounds(evidence: list[dict[str, Any]]) -> dict[str, datetime]:
-    """Collect the earliest current deletion bound for each content or checkpoint ID."""
+@dataclass(frozen=True)
+class _EvidenceIndex:
+    """Index current committed evidence once per read, not once per restored row."""
+
+    deletion_bounds: dict[str, datetime]
+    revoked_issuers: frozenset[str]
+    revoked_clients: frozenset[tuple[str, str]]
+    narrowed_memberships: dict[str, dict[str, Any]]
+
+
+# Membership states a current change may impose: they only remove authority.
+_NARROWING_MEMBERSHIP = frozenset({"suspended", "removed"})
+
+
+def _index(evidence: list[dict[str, Any]]) -> _EvidenceIndex:
+    """Build bounded lookups from verified capsules in journal order."""
     bounds: dict[str, datetime] = {}
+    issuers: set[str] = set()
+    clients: set[tuple[str, str]] = set()
+    latest: dict[str, dict[str, Any]] = {}
     for data in evidence:
-        if data["kind"] == "content_expiry_obligated":
-            key, value = data["contentId"], data["effectiveDeleteBy"]
-        elif data["kind"] == "content_local_removed":
-            key, value = data["contentId"], data["deleteBy"]
-        elif data["kind"] == "worker_checkpoint_state_removed":
-            key, value = data["checkpointId"], data["deleteBy"]
-        else:
-            continue
-        instant = datetime.fromisoformat(value)
-        bounds[key] = min(bounds.get(key, instant), instant)
-    return bounds
+        kind = data["kind"]
+        if kind in {
+            "content_expiry_obligated",
+            "content_local_removed",
+            "worker_checkpoint_state_removed",
+        }:
+            key = (
+                data["checkpointId"]
+                if kind == "worker_checkpoint_state_removed"
+                else data["contentId"]
+            )
+            value = (
+                data["effectiveDeleteBy"]
+                if kind == "content_expiry_obligated"
+                else data["deleteBy"]
+            )
+            instant = datetime.fromisoformat(value)
+            bounds[key] = min(bounds.get(key, instant), instant)
+        elif kind == "identity_revoked":
+            if data["referenceKind"] == "issuer":
+                issuers.add(data["issuer"])
+            elif data["referenceKind"] == "client":
+                clients.add((data["issuer"], data["reference"]))
+        elif kind == "membership_changed":
+            agent = data["agentId"]
+            if agent not in latest or data["afterRevision"] > latest[agent]["afterRevision"]:
+                latest[agent] = data
+    # Only a latest change that removes authority is projected; a later approval
+    # never widens an archived suspended or removed membership in this view.
+    narrowed = {
+        agent: data for agent, data in latest.items() if data["afterState"] in _NARROWING_MEMBERSHIP
+    }
+    return _EvidenceIndex(bounds, frozenset(issuers), frozenset(clients), narrowed)
 
 
-def _project(
-    family: str, record: dict[str, Any], revoked: datetime, evidence: list[dict[str, Any]]
-) -> None:
+def _project(family: str, record: dict[str, Any], revoked: datetime, index: _EvidenceIndex) -> None:
     """Apply current denials and expire restored authority on one archived row.
 
-    Every change only narrows authority: lifetimes are shortened, never extended,
-    and spent state (consumed approvals, claimed allocations, charged units, held
-    reservations) is preserved. Revocation is not stopping evidence.
+    Every change only narrows authority: lifetimes are shortened, never extended or
+    invented, and spent state (consumed approvals, claimed allocations, charged
+    units, held reservations) is preserved. Revocation is not stopping evidence.
     """
     if family in {"worker_jobs", "worker_history"}:
         if "session_active" in record:
@@ -405,36 +446,28 @@ def _project(
         if isinstance(body, dict):
             body["expiresAt"] = _earliest(body.get("expiresAt"), revoked)
     elif family == "disclosure_decisions":
+        # A NULL window held no authority; it is left NULL rather than invented.
         for field in ("expires_at", "authority_ends_at"):
-            if field in record:
+            if record.get(field) is not None:
                 record[field] = _earliest(record[field], revoked)
     elif family in {"retained_contents", "worker_checkpoints"}:
         key = str(record.get("content_id") or record.get("checkpoint_id"))
-        bound = _deletion_bounds(evidence).get(key)
+        bound = index.deletion_bounds.get(key)
         if bound is not None and "delete_by" in record:
             record["delete_by"] = _earliest(record["delete_by"], bound)
     elif family == "principals":
-        for data in evidence:
-            if data["kind"] != "identity_revoked" or data["issuer"] != record.get("issuer"):
-                continue
-            if data["referenceKind"] == "issuer" or (
-                data["referenceKind"] == "client" and data["reference"] == record.get("client_id")
-            ):
-                record["enabled"] = False
+        issuer = record.get("issuer")
+        if issuer in index.revoked_issuers or (issuer, record.get("client_id")) in (
+            index.revoked_clients
+        ):
+            record["enabled"] = False
     elif family == "memberships":
-        changes = [
-            data
-            for data in evidence
-            if data["kind"] == "membership_changed"
-            and data["agentId"] == str(record.get("agent_id"))
-            and data["afterRevision"] > int(record.get("revision") or 0)
-        ]
-        if changes:
-            latest = max(changes, key=lambda data: data["afterRevision"])
-            record["state"], record["revision"] = latest["afterState"], latest["afterRevision"]
+        change = index.narrowed_memberships.get(str(record.get("agent_id")))
+        if change is not None and change["afterRevision"] > int(record.get("revision") or 0):
+            record["state"], record["revision"] = change["afterState"], change["afterRevision"]
             body = record.get("record")
             if isinstance(body, dict):
-                body.update(state=latest["afterState"], revision=latest["afterRevision"])
+                body.update(state=change["afterState"], revision=change["afterRevision"])
 
 
 def inspect_effective_restore(
@@ -453,10 +486,10 @@ def inspect_effective_restore(
     try:
         with open_restore_target(settings) as (connection, metadata):
             revoked = _state(connection, metadata.restore_id)["revoked_at"].astimezone(UTC)
-            evidence = _committed_evidence(connection, metadata.restore_id)
+            index = _index(_committed_evidence(connection, metadata.restore_id))
         items = copy.deepcopy(result["items"])
         for record in items:
-            _project(family, record, revoked, evidence)
+            _project(family, record, revoked, index)
         return {**result, "items": items}
     except SQLAlchemyError, OSError, ValueError, TypeError, KeyError, ValidationError:
         raise ServiceFault("restore_denials_unavailable") from None

@@ -13,7 +13,9 @@ from typing import Any
 from uuid import UUID
 
 import rfc8785
+from pydantic import ValidationError
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.goals import timestamp
 from mycelial.services.policy import PolicyStore
@@ -491,8 +493,11 @@ def publish_pending_checkpoint(store: ControlStore) -> None:
 MAX_REMOVAL_BATCH = 64
 
 
-def _removal_candidates(connection: Connection) -> list[dict[str, Any]]:
-    """Select captured checkpoints whose state has a SQL removal proof but no publication."""
+def _removal_candidates(connection: Connection, after: UUID | None = None) -> list[dict[str, Any]]:
+    """Select captured checkpoints whose state has a SQL removal proof but no publication.
+
+    ``after`` pages by checkpoint ID so a failing candidate cannot hide later ones.
+    """
     return [
         dict(row)
         for row in connection.execute(
@@ -504,9 +509,10 @@ def _removal_candidates(connection: Connection) -> list[dict[str, Any]]:
                 "WHERE m.kind='checkpoint' AND NOT EXISTS(SELECT 1 FROM "
                 "control.recovery_worker_checkpoint_removals p "
                 "WHERE p.checkpoint_id=r.checkpoint_id) "
+                "AND (CAST(:after AS uuid) IS NULL OR r.checkpoint_id>CAST(:after AS uuid)) "
                 "ORDER BY r.checkpoint_id LIMIT :limit"
             ),
-            {"limit": MAX_REMOVAL_BATCH},
+            {"limit": MAX_REMOVAL_BATCH, "after": after},
         ).mappings()
     ]
 
@@ -519,79 +525,101 @@ def checkpoint_removals_pending(store: ControlStore) -> bool:
         return bool(_removal_candidates(connection))
 
 
+MAX_REMOVAL_PAGES = 16
+
+
 def publish_checkpoint_removals(store: ControlStore) -> None:
-    """Publish at most 64 observed checkpoint state removals after mandatory cleanup.
+    """Publish observed checkpoint state removals after mandatory cleanup.
 
     Cleanup never waits for this. The original creation is published first if it
     is still pending, from retained metadata only: the removed state is not and
-    cannot be recreated. Missing or inconsistent creation evidence stays pending
-    and owner-visible; absence never proves deletion or stopping.
+    cannot be recreated. Each candidate is published independently, so one with
+    missing or inconsistent creation evidence stays pending and owner-visible
+    without blocking the others. At most 16 pages of 64 run per call. Absence
+    never proves deletion or stopping.
     """
     with store.pools.ordinary.begin() as connection:
         if not require_work_profile(store, connection):
             return
         profile = work_capture_profile(store, connection)
-        rows = _removal_candidates(connection)
-    for row in rows:
-        checkpoint = row["checkpoint_id"]
-        publish_checkpoint(store, checkpoint)
+    failed = False
+    after: UUID | None = None
+    for _ in range(MAX_REMOVAL_PAGES):
         with store.pools.ordinary.begin() as connection:
-            relay = _relay(connection, checkpoint=checkpoint)
-            if relay is None or relay.terminal is None:
-                raise ServiceFault("journal_capture_pending")
-            _verify(profile, relay)
-        cap = relay.cap
-        removal = WorkerCheckpointStateRemovedCapsule(
-            kind="worker_checkpoint_state_removed",
-            intentHash="0" * 64,
-            providerAgentId=cap.providerAgentId,
-            checkpointId=cap.checkpointId,
-            jobId=cap.jobId,
-            creationRecordHash=relay.terminal.recordHash,
-            stateSha256=cap.stateSha256,
-            originalDeleteBy=cap.deleteBy,
-            deleteBy=timestamp(row["delete_by"]),
-            removedAt=timestamp(row["removed_at"]),
-            payloadBytesReclaimed=row["payload_bytes_reclaimed"],
+            rows = _removal_candidates(connection, after)
+        for row in rows:
+            try:
+                _publish_removal(store, profile, row)
+            except ServiceFault, SQLAlchemyError, ValidationError:
+                failed = True
+        if len(rows) < MAX_REMOVAL_BATCH:
+            break
+        after = rows[-1]["checkpoint_id"]
+    if failed:
+        raise ServiceFault("journal_capture_pending")
+
+
+def _publish_removal(store: ControlStore, profile: WorkCaptureProfile, row: dict[str, Any]) -> None:
+    """Publish one removal bound to its committed creation; never recreate the state."""
+    checkpoint = row["checkpoint_id"]
+    publish_checkpoint(store, checkpoint)
+    with store.pools.ordinary.begin() as connection:
+        relay = _relay(connection, checkpoint=checkpoint)
+        if relay is None or relay.terminal is None:
+            raise ServiceFault("journal_capture_pending")
+        _verify(profile, relay)
+    cap = relay.cap
+    removal = WorkerCheckpointStateRemovedCapsule(
+        kind="worker_checkpoint_state_removed",
+        intentHash="0" * 64,
+        providerAgentId=cap.providerAgentId,
+        checkpointId=cap.checkpointId,
+        jobId=cap.jobId,
+        creationRecordHash=relay.terminal.recordHash,
+        stateSha256=cap.stateSha256,
+        originalDeleteBy=cap.deleteBy,
+        deleteBy=timestamp(row["delete_by"]),
+        removedAt=timestamp(row["removed_at"]),
+        payloadBytesReclaimed=row["payload_bytes_reclaimed"],
+    )
+    if not removal.matches_creation(cap):
+        raise ServiceFault("checkpoint_evidence_conflict", 409)
+    binding = removal.transition_binding()
+    with JournalClient(profile.path) as client:
+        intent = client.reserve_intent(
+            IntentRequest(
+                transactionId=worker_checkpoint_removal_transaction_id(
+                    profile.value.authorityRef, cap.checkpointId
+                ),
+                bindingSha256=binding,
+                scopes=["deletion"],
+                entities=[EntityRef(family="worker_checkpoints", id=cap.checkpointId)],
+            )
         )
-        if not removal.matches_creation(cap):
-            raise ServiceFault("checkpoint_evidence_conflict", 409)
-        binding = removal.transition_binding()
-        with JournalClient(profile.path) as client:
-            intent = client.reserve_intent(
-                IntentRequest(
-                    transactionId=worker_checkpoint_removal_transaction_id(
-                        profile.value.authorityRef, cap.checkpointId
-                    ),
-                    bindingSha256=binding,
-                    scopes=["deletion"],
-                    entities=[EntityRef(family="worker_checkpoints", id=cap.checkpointId)],
-                )
+        verify_append_receipt(profile.value, intent)
+        terminal = client.commit_intent(
+            intent, removal.model_copy(update={"intentHash": intent.recordHash})
+        )
+    verify_append_receipt(profile.value, terminal)
+    with store.pools.ordinary.begin() as connection:
+        if work_capture_profile(store, connection).sha256 != profile.sha256:
+            raise ServiceFault("journal_identity_mismatch", 403)
+        connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
+        if (
+            connection.execute(
+                text(
+                    "SELECT 1 FROM control.recovery_worker_checkpoint_removals "
+                    "WHERE checkpoint_id=:id"
+                ),
+                {"id": checkpoint},
+            ).scalar_one_or_none()
+            is None
+        ):
+            charge(connection, 4096, 0, safety=True, admission=False)
+            connection.execute(
+                text(
+                    "INSERT INTO control.recovery_worker_checkpoint_removals "
+                    "(checkpoint_id,terminal_receipt) VALUES(:id,CAST(:receipt AS jsonb))"
+                ),
+                {"id": checkpoint, "receipt": terminal.model_dump_json()},
             )
-            verify_append_receipt(profile.value, intent)
-            terminal = client.commit_intent(
-                intent, removal.model_copy(update={"intentHash": intent.recordHash})
-            )
-        verify_append_receipt(profile.value, terminal)
-        with store.pools.ordinary.begin() as connection:
-            if work_capture_profile(store, connection).sha256 != profile.sha256:
-                raise ServiceFault("journal_identity_mismatch", 403)
-            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
-            if (
-                connection.execute(
-                    text(
-                        "SELECT 1 FROM control.recovery_worker_checkpoint_removals "
-                        "WHERE checkpoint_id=:id"
-                    ),
-                    {"id": checkpoint},
-                ).scalar_one_or_none()
-                is None
-            ):
-                charge(connection, 4096, 0, safety=True, admission=False)
-                connection.execute(
-                    text(
-                        "INSERT INTO control.recovery_worker_checkpoint_removals "
-                        "(checkpoint_id,terminal_receipt) VALUES(:id,CAST(:receipt AS jsonb))"
-                    ),
-                    {"id": checkpoint, "receipt": terminal.model_dump_json()},
-                )

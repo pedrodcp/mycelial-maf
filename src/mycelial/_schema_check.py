@@ -87,7 +87,13 @@ def main() -> int:
     if sys.platform.startswith("linux"):
         # The parent selects libc malloc before startup so allocator reservations
         # cannot evade or exhaust this fixed address-space budget before parsing.
-        resource.setrlimit(resource.RLIMIT_AS, (256 * 1048576, 256 * 1048576))
+        # The hard limit adds only the trusted IRI grammar import allowance, which
+        # _iri_syntax charges back to the soft limit by its measured growth.
+        address_space = 256 * 1048576
+        resource.setrlimit(
+            resource.RLIMIT_AS,
+            (address_space, address_space + _iri_syntax.IMPORT_ADDRESS_SPACE_ALLOWANCE_BYTES),
+        )
     try:
         limit = 17040384 if sys.argv[1:] == ["--large-instance"] else 1048576
         value = sys.stdin.buffer.read(limit + 1)

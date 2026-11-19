@@ -429,15 +429,24 @@ class RetentionStore:
         )
 
         capture = DeletionCapture(self.store)
+        failed = False
+        pending = False
+        # Each evidence family is published independently: a content-removal
+        # failure must not starve checkpoint removals, nor the reverse.
         try:
             capture.publish_removals()
             pending = capture.pending()
-            if self.store.settings.kind == "agent":
+        except ServiceFault, SQLAlchemyError, ValidationError:
+            failed = True
+        if self.store.settings.kind == "agent":
+            try:
                 publish_checkpoint_removals(self.store)
                 pending = pending or checkpoint_removals_pending(self.store)
-        except ServiceFault, SQLAlchemyError, ValidationError:
+            except ServiceFault, SQLAlchemyError, ValidationError:
+                failed = True
+        if failed:
             self._capture_fault()
-            raise ServiceFault("journal_capture_pending") from None
+            raise ServiceFault("journal_capture_pending")
         if pending:
             self._capture_fault()
         # A later local poll recomputes overall health; publishing must not clear

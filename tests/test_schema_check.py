@@ -54,3 +54,45 @@ def test_schema_definitions_still_validate_without_iri_use() -> None:
     with pytest.raises(ServiceFault) as error:
         validate_schemas([{"type": 12}])
     assert error.value.code == "invalid_request"
+
+
+# Reproduces the helper's limits with almost all of the soft CPU second spent, then
+# checks an IRI. The trusted grammar import must not be killed by SIGXCPU, and both
+# soft limits must settle at their previous value plus the measured import cost.
+_LIMIT_PROBE = """
+import json, math, resource, time
+import mycelial._schema_check  # installs the deferred IRI stand-in
+from mycelial import _iri_syntax
+usage = resource.getrusage(resource.RUSAGE_SELF)
+soft = math.ceil(usage.ru_utime + usage.ru_stime + 1)
+hard = soft + _iri_syntax.IMPORT_CPU_ALLOWANCE_SECONDS
+resource.setrlimit(resource.RLIMIT_CPU, (soft, hard))
+address = 256 * 1048576
+address_hard = address + _iri_syntax.IMPORT_ADDRESS_SPACE_ALLOWANCE_BYTES
+resource.setrlimit(resource.RLIMIT_AS, (address, address_hard))
+while True:
+    used = resource.getrusage(resource.RUSAGE_SELF)
+    if used.ru_utime + used.ru_stime >= soft - 0.3:
+        break
+valid = _iri_syntax.is_valid_syntax("iri", "https://example.test/a")
+cpu_soft, cpu_hard = resource.getrlimit(resource.RLIMIT_CPU)
+as_soft, as_hard = resource.getrlimit(resource.RLIMIT_AS)
+print(json.dumps({
+    "valid": valid,
+    "cpuRaised": soft < cpu_soft <= cpu_hard == hard,
+    "addressRaised": address < as_soft <= as_hard == address_hard,
+}))
+"""
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="measures /proc address space")
+def test_iri_import_survives_a_nearly_spent_cpu_budget_and_charges_back_its_cost() -> None:
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", _LIMIT_PROBE],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, (result.returncode, result.stderr[-2000:])
+    assert json.loads(result.stdout) == {"valid": True, "cpuRaised": True, "addressRaised": True}
