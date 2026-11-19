@@ -200,6 +200,11 @@ def test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_s
             # source-side removal test; held state is not cleaned mid-boundary.
             release_session_boundary(fixture, e.container)
             assert wait_session_driver(fixture, e.container)["status"] == "checkpointed"
+            # The session driver exits after checkpointing; the ordinary service
+            # owns retention maintenance and removal publication.
+            e.container = start_service(
+                fixture, settings, os.environ["MYCELIAL_SERVICE_IMAGE"], recovery_journal=journal
+            )
             # A genuine operator retention restriction lets the running service's
             # own maintenance remove the saved state and publish the observation.
             with e.operator.begin() as connection:
