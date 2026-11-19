@@ -753,3 +753,116 @@ def test_lost_restore_reply_is_recovered_by_reader_only_status(
             hidden_writer.rename(writer_password)
     finally:
         database.dispose()
+
+
+def test_concurrent_restores_into_one_target_commit_exactly_once(
+    creation_inputs: dict[str, Any],
+    tmp_path: Path,
+) -> None:
+    """Two operators racing separate markers into one fresh target: one import commits.
+
+    The loser is refused definitely, by catalogue uniqueness while the winner's
+    transaction is open or by the fresh-target check after it commits. Its own
+    marker never reports the winner's restore as its own.
+    """
+    inputs = creation_inputs
+    e = inputs["environment"]
+    backup = inputs["settings"].model_copy(
+        update={
+            "configuration_database": inputs["exporter"],
+            "configuration_retention_seconds": e.settings.configuration_retention_seconds,
+        }
+    )
+    with StreamingSnapshot(
+        inputs["exporter"],
+        configuration_seconds=e.settings.configuration_retention_seconds,
+        lock_file=inputs["lock_file"],
+    ) as snapshot:
+        created = create_backup(
+            snapshot,
+            backup,
+            age_binary=inputs["age"],
+            recipients=(inputs["recipient"],),
+            signing_key_file=inputs["signing_key"],
+            signing_key_id="creation-owner-2026",
+        )
+    backup_id = UUID(created["backupId"])
+    suffix = "restore_race_" + uuid4().hex[:10]
+    reader_password = tmp_path / "race-reader.password"
+    writer_password = tmp_path / "race-writer.password"
+    write_private(reader_password, secrets.token_urlsafe(32))
+    write_private(writer_password, secrets.token_urlsafe(32))
+    reader = e.settings.database.model_copy(
+        update={"name": suffix, "role": f"reader_{suffix}", "password_file": str(reader_password)}
+    )
+    writer = reader.model_copy(
+        update={"role": f"writer_{suffix}", "password_file": str(writer_password)}
+    )
+    provision_database(e.fixture.operator_settings(), reader, writer)
+    configs: list[Path] = []
+    for name in ("first", "second"):
+        directory = tmp_path / name
+        directory.mkdir(mode=0o700)
+        lines = [
+            "version = 1",
+            'mode = "quarantine"',
+            f"age_binary = {json.dumps(str(inputs['age']))}",
+            f"identity_file = {json.dumps(str(inputs['identity']))}",
+            f"target_marker_file = {json.dumps(str(directory / 'target-marker.json'))}",
+        ]
+        backup_fields = backup.model_dump(exclude_none=True)
+        source_database = backup_fields.pop("configuration_database")
+        lines.extend(["", "[backup]"])
+        lines.extend(f"{key} = {json.dumps(value)}" for key, value in backup_fields.items())
+        for section, values in (
+            ("backup.configuration_database", source_database),
+            ("writer_database", writer.model_dump()),
+            ("reader_database", reader.model_dump()),
+        ):
+            lines.extend(["", f"[{section}]"])
+            lines.extend(f"{key} = {json.dumps(value)}" for key, value in values.items())
+        config = directory / "restore.toml"
+        write_private(config, "\n".join(lines) + "\n")
+        configs.append(config)
+
+    def cli(*arguments: str) -> list[str]:
+        return [sys.executable, "-m", "mycelial", "backup", *arguments]
+
+    processes = [
+        subprocess.Popen(
+            cli("restore", "--quarantine", "--config", str(config), "--backup-id", str(backup_id)),
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        for config in configs
+    ]
+    outcomes = [process.communicate(timeout=120) for process in processes]
+    codes = [process.returncode for process in processes]
+    assert sorted(code == 0 for code in codes) == [False, True], outcomes
+    winner = codes.index(0)
+    loser_stdout, loser_stderr = outcomes[1 - winner]
+    assert loser_stdout == ""
+    assert loser_stderr in {
+        "Backup operation failed: restore_quarantine_failed.\n",
+        "Backup operation failed: restore_target_not_empty.\n",
+    }
+    report = json.loads(outcomes[winner][0])
+    assert report["state"] == "quarantined"
+    assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
+    status = subprocess.run(
+        cli("restore-status", "--config", str(configs[winner])),
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert status.returncode == 0 and json.loads(status.stdout) == report
+    loser_status = subprocess.run(
+        cli("restore-status", "--config", str(configs[1 - winner])),
+        text=True,
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    assert loser_status.returncode != 0 and loser_status.stdout == ""

@@ -146,11 +146,24 @@ to 100,000 records, 128 MiB of encoded records and 120 seconds. Source capture
 coverage and a trusted baseline remain separate requirements.
 
 `inspect_restore_denials(settings, ...)` exposes bounded committed evidence.
-`inspect_effective_restore(settings, family, ...)` applies local session and lease
-invalidation to the inspection view. Every restored worker session is unusable
-and every coordinator holder is cleared. Job lifecycle, capacity holds, spent
-accounting and uncertain action claims remain preserved. Existing raw inspection
-continues exposing the immutable imported DTOs.
+`inspect_effective_restore(settings, family, ...)` applies local revocation to the
+inspection view, at the instant local revocation was recorded. Persisted
+projections apply the same session and lease revocation but keep restored
+approval, allocation and disclosure clocks as history:
+
+- Every restored worker session is unusable and every coordinator holder is cleared.
+- Pending or granted approvals become expired, and restored allocation and
+  disclosure lifetimes end. A missing approval or allocation lifetime ends at
+  revocation; a NULL disclosure window, which held no authority, stays NULL.
+- Consumed approvals, allocation claims, charged units and held reservations stay
+  as archived.
+
+Every change only narrows authority: no lifetime is extended and no spent state is
+reset. Job lifecycle and uncertain action claims remain preserved, because
+revocation is not stopping evidence. Existing raw inspection continues exposing the
+immutable imported DTOs. The application report also counts accepted checkpoint
+state removals and the pending or granted approvals and allocations whose
+still-open lifetimes the restore ends.
 
 Local invalidation persists before custody I/O. A custody failure preserves
 previously accepted denials and effective inspection. This step grants no source
@@ -494,8 +507,20 @@ not supervisor stopping evidence and does not authorize checkpoint continuation.
 Component checks cover lost replies, actual custody failure, source exits on
 both sides of publication, concurrent retries, owner cancellation and expiry of
 the independently observed original session deadline. Source loss preserves
-unknown execution and the full running/return holds. Retained-state cleanup,
-checkpoint continuation and broader recovery qualification remain pending.
+unknown execution and the full running/return holds. Checkpoint continuation and
+broader recovery qualification remain pending.
+
+Mandatory cleanup of saved checkpoint state is observed separately. After expiry
+removes the state, the retention evidence task publishes a commit-only
+`worker_checkpoint_state_removed` record under the generic deletion intent, one per
+checkpoint. It binds the exact committed creation record, producer, state digest,
+original and effective bounds and reclaimed bytes, and attests only the source's
+logical SQL removal: never remote erasure, stopping or permission to continue.
+Schema58 retains its immutable terminal receipt. Cleanup never waits for custody;
+an unpublished removal stays owner-visible as pending, and each checkpoint is
+published independently so one failure does not block the others. Restore
+verifies the join to the one creation, and the checkpoint projection shortens the
+restored `delete_by` to the removal's bound while keeping storage holds held.
 
 Other stopping/revocation paths, checkpoint continuation and
 other roles/generations still need their own capture. Full source coverage,

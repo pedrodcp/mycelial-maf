@@ -193,6 +193,28 @@ def _report(connection: Connection, restore: str) -> dict[str, Any]:
     """),
         {"restore": UUID(restore)},
     ).scalar_one()
+    # Count only restored authority whose still-open lifetime this restore ends.
+    expired_approvals = connection.execute(
+        text("""
+        SELECT count(*) FROM quarantine.control_records c
+        JOIN quarantine.recovery_state s USING(restore_id)
+        WHERE c.restore_id=:restore AND c.family='approvals'
+        AND c.record->'record'->>'state' IN ('pending','granted')
+        AND (c.record->'record'->>'expiresAt' IS NULL
+             OR (c.record->'record'->>'expiresAt')::timestamptz>s.revoked_at)
+    """),
+        {"restore": UUID(restore)},
+    ).scalar_one()
+    expired_allocations = connection.execute(
+        text("""
+        SELECT count(*) FROM quarantine.control_records c
+        JOIN quarantine.recovery_state s USING(restore_id)
+        WHERE c.restore_id=:restore AND c.family='request_allocations'
+        AND (c.record->'record'->>'expiresAt' IS NULL
+             OR (c.record->'record'->>'expiresAt')::timestamptz>s.revoked_at)
+    """),
+        {"restore": UUID(restore)},
+    ).scalar_one()
     return {
         "restoreId": restore,
         "state": "quarantined",
@@ -209,6 +231,9 @@ def _report(connection: Connection, restore: str) -> dict[str, Any]:
         "appliedDeletionObligations": counts.get("content_expiry_obligated", 0),
         "appliedDeletionRemovals": counts.get("content_local_removed", 0),
         "appliedOriginalFloors": counts.get("original_retention_floor", 0),
+        "appliedCheckpointRemovals": counts.get("worker_checkpoint_state_removed", 0),
+        "expiredApprovals": expired_approvals,
+        "expiredAllocations": expired_allocations,
         "revokedSessions": sessions,
         "revokedCoordinatorClaims": coordinators,
     }
@@ -298,11 +323,21 @@ def inspect_restore_denials(
         raise ServiceFault("restore_denials_unavailable") from None
 
 
+def _earliest(current: Any, bound: datetime) -> str:
+    """Return the earlier of an archived instant and a bound, never extending it."""
+    if current in (None, "infinity"):
+        return bound.isoformat()
+    if current == "-infinity":
+        return str(current)
+    return min(datetime.fromisoformat(str(current)), bound).isoformat()
+
+
 def revoke_restored_credentials(family: str, record: dict[str, Any], revoked: datetime) -> None:
     """Sanitize one caller-owned DTO without inferring stopping or releasing holds.
 
     Both passive inspection and persisted projections must use the same local
-    session/lease denial. Callers copy source/archive records before mutation.
+    session/lease denial. A missing lease lifetime ends at revocation; an earlier
+    one is never extended. Callers copy source/archive records before mutation.
     """
     if family in {"worker_jobs", "worker_history"}:
         if "session_active" in record:
@@ -311,18 +346,40 @@ def revoke_restored_credentials(family: str, record: dict[str, Any], revoked: da
         if isinstance(session, dict):
             session.update(state="revoked", revokedAt=revoked.isoformat())
             if session.get("expiresAt") is not None:
-                session["expiresAt"] = min(
-                    datetime.fromisoformat(session["expiresAt"]), revoked
-                ).isoformat()
+                session["expiresAt"] = _earliest(session["expiresAt"], revoked)
     elif family == "coordinator":
         record["holder"] = None
-        previous = record.get("expires_at")
-        if previous == "-infinity":
-            record["expires_at"] = previous
-        elif previous is None or previous == "infinity":
-            record["expires_at"] = revoked.isoformat()
-        else:
-            record["expires_at"] = min(datetime.fromisoformat(previous), revoked).isoformat()
+        record["expires_at"] = _earliest(record.get("expires_at"), revoked)
+
+
+def expire_restored_authority(family: str, record: dict[str, Any], revoked: datetime) -> None:
+    """Expire restored approvals, allocations and disclosure grants in the passive view.
+
+    Persisted projections deliberately keep the original first bindings and
+    clocks as history, so this applies only to effective inspection, where no
+    restored grant is live authority after a restore.
+
+    Every change only narrows authority, and spent state (consumed approvals,
+    claimed allocations, charged units, held reservations) is preserved. A missing
+    approval or allocation lifetime means "until ended", so it ends at revocation;
+    a NULL disclosure window means no authority was held, so it stays NULL. Record
+    revisions are not advanced: this is a view, not a new source transition.
+    """
+    if family == "approvals":
+        body = record.get("record")
+        if isinstance(body, dict):
+            if body.get("state") in {"pending", "granted"}:
+                body["state"] = "expired"
+            body["expiresAt"] = _earliest(body.get("expiresAt"), revoked)
+    elif family == "request_allocations":
+        # Claims, charged units and held reservations stay; only the lifetime ends.
+        body = record.get("record")
+        if isinstance(body, dict):
+            body["expiresAt"] = _earliest(body.get("expiresAt"), revoked)
+    elif family == "disclosure_decisions":
+        for field in ("expires_at", "authority_ends_at"):
+            if record.get(field) is not None:
+                record[field] = _earliest(record[field], revoked)
 
 
 def inspect_effective_restore(
@@ -341,6 +398,7 @@ def inspect_effective_restore(
         items = copy.deepcopy(result["items"])
         for record in items:
             revoke_restored_credentials(family, record, revoked)
+            expire_restored_authority(family, record, revoked)
         return {**result, "items": items}
     except SQLAlchemyError, OSError, ValueError, TypeError, ValidationError:
         raise ServiceFault("restore_denials_unavailable") from None

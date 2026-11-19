@@ -49,6 +49,7 @@ from mycelial.services.recovery_journal import (
     WorkerCheckpointCreatedCapsule,
     WorkerCheckpointIntent,
     WorkerCheckpointPlan,
+    WorkerCheckpointStateRemovedCapsule,
     WorkerLaunchClaimedCapsule,
     WorkerLaunchIntent,
     WorkerReconcileStopIntent,
@@ -83,6 +84,7 @@ from mycelial.services.recovery_journal import (
     validate_worker_session_parent,
     validate_worker_stop_parent,
     verify,
+    worker_checkpoint_removal_transaction_id,
 )
 from mycelial.services.settings import ServiceFault
 
@@ -253,6 +255,40 @@ def _checkpoint_parent(
         raise ServiceFault("restore_journal_unavailable") from None
 
 
+def _checkpoint_removal_parent(
+    authority: AuthorityRef,
+    intent: SignedRecord,
+    record: JournalRecord,
+    creations: dict[str, list[SignedRecord]],
+) -> None:
+    """Join a state-removal observation to its one earlier committed creation.
+
+    The removal comes from the generic deletion intent, never a typed plan, and must
+    name the exact creation record, producer and original state facts. A removal is
+    deletion evidence only; it never recreates or reauthorizes the checkpoint.
+    """
+    removal = record.data
+    if (
+        not isinstance(removal, WorkerCheckpointStateRemovedCapsule)
+        or type(intent.record.data) is not IntentRequest
+        or record.transactionId
+        != worker_checkpoint_removal_transaction_id(authority, removal.checkpointId)
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    matching = creations.get(removal.checkpointId, [])
+    if len(matching) != 1:
+        raise ServiceFault("restore_journal_unavailable")
+    creation = matching[0]
+    if (
+        not isinstance(creation.record.data, WorkerCheckpointCreatedCapsule)
+        or creation.recordHash != removal.creationRecordHash
+        or (creation.record.producerServiceId, creation.record.producerKeyId)
+        != (record.producerServiceId, record.producerKeyId)
+        or not removal.matches_creation(creation.record.data)
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+
+
 def _stop_parent(
     record: JournalRecord,
     plan: WorkerStopPlan,
@@ -406,6 +442,8 @@ def _read(
     records: list[SignedRecord] = []
     intents: dict[str, SignedRecord] = {}
     terminals: dict[str, SignedRecord] = {}
+    # Committed checkpoint creations by checkpoint ID, so a removal joins in O(1).
+    creations: dict[str, list[SignedRecord]] = {}
     size, previous = 0, ZERO_HASH
     with JournalClient(profile_path) as client:
         challenge = secrets.token_hex(32)
@@ -671,9 +709,13 @@ def _read(
                         )
                     if isinstance(record.data, WorkerStoppedCapsules):
                         _stop_parent(record, record.data.plan(), terminals)
+                    if isinstance(record.data, WorkerCheckpointStateRemovedCapsule):
+                        _checkpoint_removal_parent(authority, intent, record, creations)
                     if isinstance(record.data, AllocationTaskReconciledCapsule):
                         _task_parent(record, record.data, terminals)
                     terminals[record.transactionId] = signed
+                    if isinstance(record.data, WorkerCheckpointCreatedCapsule):
+                        creations.setdefault(record.data.checkpointId, []).append(signed)
                 previous = signed.recordHash
                 records.append(signed)
         if previous != checkpoint.headHash:

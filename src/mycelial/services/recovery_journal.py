@@ -114,15 +114,15 @@ class BaselineHeader(JournalModel):
     headSequence: SafeInt
     headHash: Digest
     checkpointRevision: PositiveInt
-    schemaRevision: Literal["0057_recovery_worker_checkpoint"]
-    tableSetVersion: Literal["agent-control-v57", "network-control-v57"]
+    schemaRevision: Literal["0058_recovery_checkpoint_removal"]
+    tableSetVersion: Literal["agent-control-v58", "network-control-v58"]
     fence: BaselineFence
     coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject a catalogue belonging to a different authority kind."""
-        if self.tableSetVersion != self.authorityRef.kind + "-control-v57":
+        if self.tableSetVersion != self.authorityRef.kind + "-control-v58":
             raise ValueError("baseline_authority_mismatch")
         return self
 
@@ -420,6 +420,10 @@ class IntentRequest(JournalModel):
         }[self.scopes[0]]
         if self.scopes == ["revocation"] and self.entities[0].family == "memberships":
             family = "memberships"
+        # Saved checkpoint state is retained under its own family, not as
+        # registered content; its removal observation keeps that identity.
+        if self.scopes == ["deletion"] and self.entities[0].family == "worker_checkpoints":
+            family = "worker_checkpoints"
         if (self.scopes[0] in {"deletion", "action"} or family == "memberships") and (
             len(self.entities) != 1
         ):
@@ -2356,6 +2360,71 @@ class WorkerCheckpointCreatedCapsule(WorkerCheckpointPlan):
         return self.plan().transition_binding()
 
 
+class WorkerCheckpointStateRemovedCapsule(JournalModel):
+    """Observe mandatory local removal of saved checkpoint state after its creation.
+
+    Binds the exact independently committed creation record. It attests only the
+    source's logical SQL removal proof, never remote/physical erasure, stopping
+    or permission to continue, and it never recreates the creation observation.
+    """
+
+    kind: Literal["worker_checkpoint_state_removed"]
+    intentHash: Digest
+    providerAgentId: Uuid
+    checkpointId: Uuid
+    jobId: Uuid
+    creationRecordHash: Digest
+    stateSha256: Digest
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    deleteBy: str = Field(min_length=20, max_length=40)
+    removedAt: str = Field(min_length=20, max_length=40)
+    payloadBytesReclaimed: PositiveInt
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject removal before its bound, or a bound later than the original."""
+        effective = _utc_instant(self.deleteBy)
+        if not effective <= _utc_instant(self.removedAt) or effective > _utc_instant(
+            self.originalDeleteBy
+        ):
+            raise ValueError("journal_invalid_worker_checkpoint_removal")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact observed proof and the original committed creation."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+    def matches_creation(self, creation: WorkerCheckpointCreatedCapsule) -> bool:
+        """Join to the original creation facts: identity, state digest, bytes and bound."""
+        return (
+            self.providerAgentId,
+            self.checkpointId,
+            self.jobId,
+            self.stateSha256,
+            self.originalDeleteBy,
+            self.payloadBytesReclaimed,
+        ) == (
+            creation.providerAgentId,
+            creation.checkpointId,
+            creation.jobId,
+            creation.stateSha256,
+            creation.deleteBy,
+            creation.stateBytes,
+        )
+
+
+def worker_checkpoint_removal_transaction_id(authority: AuthorityRef, checkpoint_id: str) -> str:
+    """Allow exactly one state-removal observation per original checkpoint."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                ["mycelial-worker-checkpoint-removal-v1", authority.model_dump(), checkpoint_id]
+            ).decode(),
+        )
+    )
+
+
 def worker_checkpoint_transaction_id(authority: AuthorityRef, plan: WorkerCheckpointPlan) -> str:
     """Keep identical saved state in one channel generation on its first retention clock."""
     return str(
@@ -2760,6 +2829,7 @@ TransitionCapsule = (
     | AllocationTaskReconciledCapsule
     | WorkerSessionReplacedCapsule
     | WorkerCheckpointCreatedCapsule
+    | WorkerCheckpointStateRemovedCapsule
     | WorkerStoppedCapsule
     | WorkerReturnedCapsule
     | WorkerStopReconciledCapsule
@@ -2770,6 +2840,7 @@ TransitionCapsule = (
 )
 CAPSULE_SCOPES = {
     "worker_checkpoint_created": ("session", "worker_checkpoints"),
+    "worker_checkpoint_state_removed": ("deletion", "worker_checkpoints"),
     "worker_stop_reconciled": ("session", "worker_jobs"),
     "worker_returned": ("session", "worker_jobs"),
     "worker_stopped": ("session", "worker_jobs"),
@@ -3390,6 +3461,7 @@ CAPSULE_TYPES = (
     AllocationTaskReconciledCapsule,
     WorkerSessionReplacedCapsule,
     WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointStateRemovedCapsule,
     WorkerStoppedCapsule,
     WorkerReturnedCapsule,
     WorkerStopReconciledCapsule,
@@ -3811,6 +3883,17 @@ class JournalRecord(JournalModel):
                 != worker_checkpoint_transaction_id(self.authorityRef, self.data.plan())
             ):
                 raise ValueError("journal_invalid_worker_checkpoint_transaction")
+            if isinstance(self.data, WorkerCheckpointStateRemovedCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.authorityRef.id != self.data.providerAgentId
+                or self.entities
+                != [EntityRef(family="worker_checkpoints", id=self.data.checkpointId)]
+                or self.transactionId
+                != worker_checkpoint_removal_transaction_id(
+                    self.authorityRef, self.data.checkpointId
+                )
+            ):
+                raise ValueError("journal_invalid_worker_checkpoint_removal_transaction")
             if isinstance(self.data, WorkerStoppedCapsules) and (
                 self.authorityRef.kind != "agent"
                 or self.authorityRef.id != self.data.providerAgentId

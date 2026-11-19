@@ -17,7 +17,10 @@ from typing import Any
 
 import rfc8785
 
-from mycelial.services.recovery_journal import WorkerCheckpointCreatedCapsule
+from mycelial.services.recovery_journal import (
+    WorkerCheckpointCreatedCapsule,
+    WorkerCheckpointStateRemovedCapsule,
+)
 from mycelial.services.restore_replay import RecoverySnapshot
 from mycelial.services.restore_storage_projection import StorageHolds
 from mycelial.services.settings import ServiceFault
@@ -85,6 +88,19 @@ class CheckpointReplay:
         """Prepare verified creations against the registered baseline outside target SQL."""
         self._checkpoints: dict[str, dict[str, Any]] = {}
         self._new: set[str] = set()
+        # Post-baseline state removals, already joined to their one creation by
+        # the restore journal reader. They shorten the projected retention bound
+        # only: the removed state is never recreated and storage holds stay held,
+        # because a removal observation does not release recorded accounting.
+        self._removed: dict[str, str] = {}
+        for signed in snapshot.suffix:
+            removal = signed.record.data
+            if signed.record.phase == "commit" and isinstance(
+                removal, WorkerCheckpointStateRemovedCapsule
+            ):
+                if removal.checkpointId in self._removed:
+                    raise _conflict()
+                self._removed[removal.checkpointId] = removal.deleteBy
         affected = {
             signed.record.data.checkpointId
             for signed in snapshot.suffix
@@ -143,13 +159,23 @@ class CheckpointReplay:
                     observed_payload=capsule.afterStorage.payloadBytes,
                 )
 
+    def _removal_bound(self, row: dict[str, Any]) -> dict[str, Any]:
+        """Apply an observed state removal's earlier bound; never extend a lifetime."""
+        bound = self._removed.get(row["checkpoint_id"])
+        if bound is None:
+            return row
+        current = row.get("delete_by")
+        if current is not None and datetime.fromisoformat(current) <= datetime.fromisoformat(bound):
+            return row
+        return {**row, "delete_by": bound}
+
     def project(self, family: str, row: dict[str, Any]) -> dict[str, Any]:
         """Preserve historical controls and holds without releasing worker capacity."""
         if family == "worker_checkpoints":
-            return self._checkpoints.get(row["checkpoint_id"], row)
+            return self._removal_bound(self._checkpoints.get(row["checkpoint_id"], row))
         return row
 
     def additions(self) -> Iterator[tuple[str, dict[str, Any]]]:
         """Emit only confirmed post-baseline creations, in deterministic order."""
         for identifier in sorted(self._new):
-            yield "worker_checkpoints", self._checkpoints[identifier]
+            yield "worker_checkpoints", self._removal_bound(self._checkpoints[identifier])

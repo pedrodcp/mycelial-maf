@@ -55,3 +55,4 @@ passed. Existing source specification requirements remain authoritative.
 ## Comments
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+- 2026-11-19: Ported from the superseded desktop continuation branch (closed PR #39) onto `codex/checkpoint-removal-and-restore-expiry` from develop `4655765`. Item 3 now has its first retained-state cleanup observation: after mandatory expiry, a commit-only `worker_checkpoint_state_removed` record (schema 58) is published under the generic deletion intent, bound to the exact committed creation, and joined by the custodian, restore reader and checkpoint projection, which shortens `delete_by` while keeping holds. It attests only logical SQL removal. Checkpoint continuation, other roles/generations and scope coverage remain open; `session` stays uncovered.

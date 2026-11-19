@@ -219,6 +219,14 @@ certificate-verified JDBC, migration strategy `validate`, initialization disable
 and a bounded 1–10 connection pool. Tests deny that role DDL and deny application
 roles access to the IdP database.
 
+Agent service containers default to one CPU. On a slower test host, the fixed 5 s
+cross-service freshness windows can expire under that cap and surface as 403/503.
+`MYCELIAL_FIXTURE_AGENT_CPUS` (one of `1`–`4`) raises only the fixture's agent
+container caps (trusted-process agents keep at least their usual 2); product time limits are unchanged. Record the value with any
+results that use it; such runs do not qualify single-CPU behaviour. The fixture
+also requires rootful Docker: rootless UID remapping fails its configuration
+ownership check (`unsafe_configuration_file`).
+
 On a disposable Linux Docker host, after frozen installation and native
 Secret Service dependencies (`gnome-keyring`, `dbus-x11`), run:
 
