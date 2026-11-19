@@ -30,6 +30,7 @@ from mycelial.policy import parse_policy_toml
 from mycelial.services.database import create_pool
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_actor, collection_call
+from tools.recovery_deletion_fixture import owner_content_call
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
 from tools.recovery_task_fixture import seed_accepted_task, stamp
@@ -327,7 +328,7 @@ def test_task_derivation_pins_observed_parent_before_sql_and_survives_precommit_
 
 
 def test_unpublished_task_derivation_is_unreadable_until_its_terminal_is_published() -> None:
-    """A source death after SQL commit, or a forged local marker, never permits payload access."""
+    """Death after SQL commit denies reads until a retry publishes; forged markers never do."""
     with _harness("task_derivation_publication") as h:
         now = datetime.now(UTC)
         task, _ = seed_accepted_task(
@@ -348,14 +349,33 @@ def test_unpublished_task_derivation_is_unreadable_until_its_terminal_is_publish
         assert pending["state"] == "pending" and pending["terminalReceipt"] is None
         read = {**request, "operation": "read"}
         assert h.call(read) == {"error": "journal_capture_pending", "status": 503}
-        assert h.call({**request, "operation": "corruptTaskDerivationPublicationMarker"}) == {
+        # A new source process retries: it publishes the same intent's terminal.
+        retried = h.call(request)
+        assert retried["readable"] is True, retried
+        completed = h.journal.sdk("transaction", role="reader", transactionId=transaction)
+        assert completed["state"] == "committed"
+        assert completed["intentReceipt"] == pending["intentReceipt"]
+        assert len(h.task_intents(request["contentId"])) == 1
+
+        forged = h.task_request(task, [], now + timedelta(minutes=15))
+        assert h.call({**forged, "interruptBeforeTerminal": True}) == {
+            "interruptedBeforeTerminal": True
+        }
+        forged_transaction = h.task_intents(forged["contentId"])[0]["record"]["transactionId"]
+        forged_pending = h.journal.sdk(
+            "transaction", role="reader", transactionId=forged_transaction
+        )
+        assert h.call({**forged, "operation": "corruptTaskDerivationPublicationMarker"}) == {
             "corrupted": True
         }
-        assert h.call(read) == {
+        assert h.call({**forged, "operation": "read"}) == {
             "error": "journal_identity_mismatch",
             "status": 403,
         }, "unsigned local task-derivation progress permitted payload access"
-        assert h.journal.sdk("transaction", role="reader", transactionId=transaction) == pending
+        assert (
+            h.journal.sdk("transaction", role="reader", transactionId=forged_transaction)
+            == forged_pending
+        )
 
 
 def test_task_derivation_explicit_sources_must_be_captured_parents() -> None:
@@ -400,3 +420,170 @@ def test_task_derivation_fails_without_writing_while_custody_is_unavailable() ->
         retried = h.call(request)
         assert retried["readable"] is True, retried
         assert len(h.task_intents(request["contentId"])) == 1
+
+
+def test_enrolled_source_refuses_task_derivation_after_its_profile_is_removed() -> None:
+    """Omitting the profile after enrollment cannot fall back to uncaptured task derivation."""
+    with _harness("task_derivation_omitted_profile") as h:
+        now = datetime.now(UTC)
+        # A captured original enrolls this source as a collection producer.
+        h.original(now + timedelta(minutes=10))
+        task, _ = seed_accepted_task(
+            h.operator,
+            h.instance,
+            collected_at=now - timedelta(minutes=1),
+            input_delete_by=now + timedelta(minutes=9),
+            provenance_delete_by=now + timedelta(minutes=9),
+        )
+        request = h.task_request(task, [], now + timedelta(minutes=15))
+        assert h.call({**request, "omitProfile": True}) == {
+            "error": "journal_profile_required",
+            "status": 503,
+        }
+        assert h.task_intents(request["contentId"]) == []
+        with h.operator.begin() as connection:
+            assert h.content_absent(connection, request["contentId"])
+
+
+def test_non_owner_cannot_register_task_derivation() -> None:
+    """An identity without owner authority is refused before custody or SQL writes."""
+    with _harness("task_derivation_non_owner") as h:
+        now = datetime.now(UTC)
+        task, _ = seed_accepted_task(
+            h.operator,
+            h.instance,
+            collected_at=now - timedelta(minutes=1),
+            input_delete_by=now + timedelta(minutes=9),
+            provenance_delete_by=now + timedelta(minutes=9),
+        )
+        request = h.task_request(task, [], now + timedelta(minutes=15))
+        refused = h.call({**request, "principalId": str(uuid4())})
+        assert refused.get("status") in {401, 403}, refused
+        assert h.task_intents(request["contentId"]) == []
+        with h.operator.begin() as connection:
+            assert h.content_absent(connection, request["contentId"])
+
+
+def test_concurrent_conflicting_task_derivations_keep_one_first_plan() -> None:
+    """Two sources racing different bytes for one content commit exactly one first plan."""
+    with _harness("task_derivation_race") as h:
+        now = datetime.now(UTC)
+        task, _ = seed_accepted_task(
+            h.operator,
+            h.instance,
+            collected_at=now - timedelta(minutes=1),
+            input_delete_by=now + timedelta(minutes=9),
+            provenance_delete_by=now + timedelta(minutes=9),
+        )
+        first = h.task_request(task, [], now + timedelta(minutes=15))
+        first["principalId"] = str(h.principal)
+        second = {**first, "privateValue": "task-output-private-" + uuid4().hex}
+        outputs = []
+        with (
+            collection_actor(h.journal, h.volume, first) as one,
+            collection_actor(h.journal, h.volume, second) as two,
+        ):
+            for actor in (one, two):
+                stdout, _ = actor.process.communicate(timeout=120)
+                outputs.append(json.loads(stdout.strip().splitlines()[-1]))
+        winners = [output for output in outputs if output.get("readable") is True]
+        losers = [output for output in outputs if "error" in output]
+        assert len(winners) == 1 and len(losers) == 1, outputs
+        assert losers[0] in (
+            {"error": "journal_conflict", "status": 409},
+            {"error": "conflict", "status": 409},
+        ), losers
+        assert len(h.task_intents(first["contentId"])) == 1
+        with h.operator.begin() as connection:
+            stored = connection.execute(
+                text(
+                    "SELECT data FROM payload.origin_contents WHERE artifact_id=CAST(:id AS uuid)"
+                ),
+                {"id": first["contentId"]},
+            ).scalar_one()
+        assert stored in (first["privateValue"].encode(), second["privateValue"].encode())
+
+
+def test_task_derived_content_expires_and_is_removed_while_custody_is_down() -> None:
+    """Mandatory expiry and removal never wait for custody; publication stays explicitly pending."""
+    with _harness("task_derivation_expiry_outage") as h:
+        now = datetime.now(UTC)
+        deadline = now + timedelta(seconds=40)
+        task, _ = seed_accepted_task(
+            h.operator,
+            h.instance,
+            collected_at=now - timedelta(minutes=1),
+            input_delete_by=now + timedelta(minutes=9),
+            provenance_delete_by=deadline,
+        )
+        request = h.task_request(task, [], now + timedelta(minutes=15))
+        registered = h.call(request)
+        assert registered["readable"] is True, registered
+        assert datetime.fromisoformat(registered["retention"]["deleteBy"]) == deadline
+        h.journal.pause_custodian()
+        try:
+            time.sleep(max(0.0, (deadline - datetime.now(UTC)).total_seconds()) + 1)
+            assert h.call({**request, "operation": "read"}).get("status") == 410
+            poll = owner_content_call(
+                h.journal,
+                h.volume,
+                {
+                    "operation": "poll",
+                    "principalId": str(h.principal),
+                    "contentId": request["contentId"],
+                },
+            )
+            assert poll == {"error": "journal_capture_pending", "status": 503}, poll
+            with h.operator.begin() as connection:
+                payload_gone = connection.execute(
+                    text(
+                        "SELECT NOT EXISTS(SELECT 1 FROM payload.origin_contents "
+                        "WHERE artifact_id=CAST(:id AS uuid))"
+                    ),
+                    {"id": request["contentId"]},
+                ).scalar_one()
+            assert payload_gone, "mandatory removal waited for custody"
+        finally:
+            h.journal.resume_custodian()
+        published = owner_content_call(
+            h.journal,
+            h.volume,
+            {
+                "operation": "publish",
+                "principalId": str(h.principal),
+                "contentId": request["contentId"],
+            },
+        )
+        assert published == {"pending": False}, published
+        removed = [
+            entry
+            for entry in h.records()
+            if entry["record"]["phase"] == "commit"
+            and entry["record"]["data"].get("kind") == "content_local_removed"
+            and entry["record"]["data"]["contentId"] == request["contentId"]
+        ]
+        assert len(removed) == 1
+
+
+def test_malformed_retained_task_provenance_refuses_with_a_typed_fault() -> None:
+    """Unexpected retained provenance shape refuses before custody, never as a raw error."""
+    with _harness("task_derivation_malformed") as h:
+        now = datetime.now(UTC)
+        task, _ = seed_accepted_task(
+            h.operator,
+            h.instance,
+            collected_at=now - timedelta(minutes=1),
+            input_delete_by=now + timedelta(minutes=9),
+            provenance_delete_by=now + timedelta(minutes=9),
+        )
+        with h.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE payload.work_tasks SET provenance=CAST(:value AS jsonb) "
+                    "WHERE task_id=:task"
+                ),
+                {"task": task, "value": json.dumps({"unexpected": True})},
+            )
+        request = h.task_request(task, [], now + timedelta(minutes=15))
+        assert h.call(request) == {"error": "source_evidence_missing", "status": 409}
+        assert h.task_intents(request["contentId"]) == []

@@ -128,3 +128,31 @@ the earlier 280–294 s runs, so this is not a regression from this change. The
 ```sh
 .venv/bin/python -m pytest -q --tb=short --no-showlocals -p no:cacheprovider --durations=8
 ```
+
+## D6 review fixes
+
+Review: [41-code-review.md](../../reviews/41-code-review.md), D6 section.
+
+- **Fail-open fixed.** After enrollment, omitting the profile let the legacy
+  `_register_content(task_source=…)` path skip `require_collection_profile`.
+  Red: the source wrote readable, uncaptured content. Now every legacy write runs
+  the check and refuses with `journal_profile_required` (503).
+- **Malformed retained provenance** now refuses with `source_evidence_missing`
+  (409). Red on the pre-fix image: raw `KeyError: 'deleteBy'`.
+- **New coverage:** retry after interrupted publication, a non-owner identity,
+  concurrent conflicting registrations (one first plan) and expiry/removal during
+  a custodian SIGSTOP (removal happens; publication pending until resume, then one
+  `content_local_removed`). These were never seen red on their own; the other new
+  checks were. Native validator unit tests (4) were also not seen red.
+- D6 module: **9 passed**, 329.65s ([xml](d6-review-green.xml)). Native pytest:
+  **452 passed / 683 skips**, 228.59s ([xml](native-quality-d6-review.xml)).
+  Format, lint, mypy, import boundaries, contracts and the frozen lock all pass.
+
+**Unresolved regression.** The unprofiled real-PostgreSQL case
+`test_work_retention_postgres.py::test_registered_worker_input_reference_cannot_substitute_different_bytes`
+passed at slice 1 (`9e2675a`). After the review fixes it failed three times in a
+row ([xml](d6-review-unprofiled-task-derivation.xml)). It fails during task setup,
+before task derivation: the disclosure offer returns `temporarily_unavailable`
+(`test_work_retention_postgres.py:273`). Service containers logged nothing, and
+no root cause has been found. The candidate commit `531b8ce` was not re-run on
+this case. Treat this branch as **not merge-ready** until it is diagnosed.

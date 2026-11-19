@@ -53,3 +53,84 @@ def test_invalid_task_sources_are_still_rejected_as_invalid_under_capture() -> N
     with pytest.raises(ServiceFault) as refused:
         _derive(_capture_enabled_origins(), (duplicate, duplicate))
     assert (refused.value.code, refused.value.status) == ("invalid_request", 400)
+
+
+def _plan(**changes: object) -> dict[str, object]:
+    now = datetime.now(UTC)
+
+    def at(seconds: int) -> str:
+        return (now + timedelta(seconds=seconds)).isoformat().replace("+00:00", "Z")
+
+    content, task = str(uuid4()), str(uuid4())
+    plan: dict[str, object] = {
+        "contentId": content,
+        "contentSha256": "a" * 64,
+        "classificationSha256": "b" * 64,
+        "contentClass": "result",
+        "collectedAt": at(0),
+        "originalDeleteBy": at(600),
+        "effectiveDeleteBy": at(600),
+        "metadataSha256": "c" * 64,
+        "policyRef": {"name": "policy", "version": "1", "sha256": "d" * 64},
+        "policyRevision": 1,
+        "retentionPolicyRevision": 1,
+        "sourceIds": [],
+        "sourceBindings": [],
+        "taskParent": {
+            "taskId": task,
+            "inputCollectedAt": at(-60),
+            "inputDeleteBy": at(900),
+            "provenanceSha256": "e" * 64,
+            "provenanceDeleteBy": [at(900)],
+            "parentCaptured": False,
+        },
+    }
+    plan.update(changes)
+    return plan
+
+
+def test_task_parent_can_never_claim_independent_capture() -> None:
+    from mycelial.services.recovery_journal import TaskDerivationPlan
+
+    TaskDerivationPlan.model_validate(_plan())
+    parent = dict(_plan()["taskParent"])  # type: ignore[call-overload]
+    with pytest.raises(ValueError):
+        TaskDerivationPlan.model_validate(_plan(taskParent={**parent, "parentCaptured": True}))
+
+
+def test_task_derivation_plan_cannot_outlive_an_observed_task_bound() -> None:
+    from mycelial.services.recovery_journal import TaskDerivationPlan
+
+    plan = _plan()
+    parent = dict(plan["taskParent"])  # type: ignore[call-overload]
+    shorter = (datetime.fromisoformat(str(plan["collectedAt"])) + timedelta(seconds=60)).isoformat()
+    parent["provenanceDeleteBy"] = [shorter.replace("+00:00", "Z")]
+    with pytest.raises(ValueError, match="journal_invalid_task_derivation_bound"):
+        TaskDerivationPlan.model_validate({**plan, "taskParent": parent})
+
+
+def test_task_derivation_capsule_binds_the_exact_task() -> None:
+    from mycelial.services.recovery_journal import (
+        TaskDerivationInputs,
+        TaskDerivationPlan,
+        task_derivation_capsule,
+    )
+
+    plan = TaskDerivationPlan.model_validate(_plan())
+    inputs = {
+        "originalOwnerId": str(uuid4()),
+        "contentId": plan.contentId,
+        "contentSha256": plan.contentSha256,
+        "classificationSha256": plan.classificationSha256,
+        "contentClass": plan.contentClass,
+        "allowMinimalControl": False,
+        "requiredDeleteBy": plan.originalDeleteBy,
+        "sourceIds": [],
+    }
+    task_derivation_capsule(
+        TaskDerivationInputs.model_validate({**inputs, "taskId": plan.taskParent.taskId}), plan
+    )
+    with pytest.raises(ValueError, match="journal_task_derivation_inputs_mismatch"):
+        task_derivation_capsule(
+            TaskDerivationInputs.model_validate({**inputs, "taskId": str(uuid4())}), plan
+        )

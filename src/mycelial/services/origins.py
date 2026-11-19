@@ -276,10 +276,11 @@ class OriginStore:
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._owner(connection, identity)
-                if task_source is None:
-                    from mycelial.services.recovery_collection import require_collection_profile
+                from mycelial.services.recovery_collection import require_collection_profile
 
-                    require_collection_profile(self.store, connection)
+                # Every legacy write, task-derived included, honours an enrolled
+                # producer: omitting its profile must never bypass capture.
+                require_collection_profile(self.store, connection)
                 policy, _ = self.policy.current(connection, "policy")
                 # Derivation needs current provenance and lifetime, including
                 # file-backed received inputs; it never reads their bytes here.

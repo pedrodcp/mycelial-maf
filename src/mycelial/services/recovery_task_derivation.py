@@ -60,6 +60,8 @@ TASK_DERIVATION_RELAY_BYTES = 98304
 
 @dataclass(frozen=True)
 class _Relay:
+    """Source-local outbox progress: the first plan, its intent and any terminal."""
+
     transaction_id: UUID
     request_binding: str
     plan: TaskDerivationPlan
@@ -105,6 +107,12 @@ def require_task_derivation_publication(
 
 
 def _relay(connection: Connection, artifact: UUID) -> _Relay | None:
+    """Load and structurally bind one outbox row; signatures are checked by callers.
+
+    The intent must bind this content's exact plan, and any terminal must be a
+    later commit for the same transaction, authority, stream and epoch. A row
+    that fails these checks is refused, never treated as absent.
+    """
     row = (
         connection.execute(
             text(
@@ -175,11 +183,20 @@ class TaskDerivationCapture:
         if row["input_collected_at"] is None or row["input_delete_by"] is None:
             raise ServiceFault("source_evidence_missing", 409)
         provenance = row["provenance"]
-        bindings = (
-            (provenance["request"], provenance["input"])
-            if "request" in provenance
-            else (provenance,)
-        )
+        # Retained provenance is source-local data, so check its shape before use:
+        # malformed bindings refuse with a typed fault rather than a raw KeyError.
+        try:
+            bindings = (
+                (provenance["request"], provenance["input"])
+                if isinstance(provenance, dict) and "request" in provenance
+                else (provenance,)
+            )
+            for binding in bindings:
+                if not isinstance(binding, dict):
+                    raise ServiceFault("source_evidence_missing", 409)
+                validate_record("RetentionBinding", binding)
+        except KeyError, ServiceFault:
+            raise ServiceFault("source_evidence_missing", 409) from None
         return _TaskParent(
             row["input_collected_at"],
             row["input_delete_by"],
@@ -362,6 +379,11 @@ class TaskDerivationCapture:
         profile: _Profile,
         client: JournalClient,
     ) -> None:
+        """Commit the exact pinned obligation in custody, then persist its terminal.
+
+        Custody is idempotent for an identical capsule, so a retry after source
+        loss recovers the same receipt instead of repeating the mutation.
+        """
         if relay.request_binding != inputs.stable_binding():
             raise ServiceFault("conflict", 409)
         terminal = client.commit_intent(
@@ -496,7 +518,7 @@ class TaskDerivationCapture:
             with self.store.pools.ordinary.begin() as connection:
                 self.origins._owner(connection, identity)
                 profile = _profile(self.store, connection)
-                prior = connection.execute(
+                payload_present = connection.execute(
                     text(
                         "SELECT p.metadata IS NOT NULL AS present FROM control.origin_contents c "
                         "LEFT JOIN payload.origin_contents p USING(artifact_id) "
@@ -504,11 +526,11 @@ class TaskDerivationCapture:
                     ),
                     {"id": artifact},
                 ).scalar_one_or_none()
-                if prior is False:
+                if payload_present is False:
                     raise ServiceFault("content_expired", 410)
                 existing = _relay(connection, artifact)
                 proposal = None
-                if prior is None:
+                if payload_present is None:
                     # Enrollment alone grants nothing. Commit it before custody so
                     # a later profile removal cannot revert this source to legacy.
                     OriginalCollectionCapture(self.origins)._enroll(connection, profile)
@@ -522,7 +544,7 @@ class TaskDerivationCapture:
                         delete_by,
                         content_class,
                     )
-            if prior is not None and existing is None:
+            if payload_present is not None and existing is None:
                 # Surviving legacy metadata stays legacy. Never manufacture an
                 # independently pre-existing intent for content already collected.
                 return self.origins._register_content(
