@@ -233,6 +233,19 @@ def declaration(task: dict[str, Any], content: Any, **changes: Any) -> dict[str,
     return {**value, **changes}
 
 
+def redeclare(client: ArtifactTransferClient, value: dict[str, Any]) -> None:
+    """Declare again once the provider has released an aborted transfer (busy until then)."""
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            client.declare(value)
+            return
+        except ServiceFault as error:
+            if error.code != "conflict" or time.monotonic() > deadline:
+                raise
+            time.sleep(0.5)
+
+
 def chunks(data: bytes, size: int = 65536) -> Any:
     parts = [data[index : index + size] for index in range(0, len(data), size)]
     return lambda: parts.pop(0) if parts else b""
@@ -320,9 +333,52 @@ def test_changed_short_and_oversized_uploads_commit_nothing(
     with pytest.raises(ServiceFault) as mismatched:
         client.declare(declaration(task, content, contentSha256="0" * 64))
     assert mismatched.value.code == "conflict"
-    # The correct bytes still commit afterwards: failures left nothing behind.
+    # An unauthenticated upload is refused before any byte is read.
+    import httpx2
+
     declared = declaration(task, content)
     client.declare(declared)
+    uri = f"{settings.public_origin}v1/agents/{settings.instance_id}/artifacts/"
+    with httpx2.Client(verify=fixture.tls, trust_env=False, timeout=10) as anonymous:
+        response = anonymous.put(
+            uri + declared["artifactId"] + "/content",
+            content=data,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+    assert response.status_code == 401
+    # A sender whose guard fails mid-body (withdrawn authority) aborts the stream.
+    parts = chunks(data)
+    sent = 0
+
+    def interrupted() -> bytes:
+        nonlocal sent
+        sent += 1
+        if sent > 1:
+            raise ServiceFault("disclosure_unavailable", 403)
+        chunk: bytes = parts()
+        return chunk
+
+    with pytest.raises(ServiceFault):
+        client.upload(declared, interrupted)
+    # A sender that stalls beyond the idle deadline is cut off.
+    declared = declaration(task, content)
+    redeclare(client, declared)
+    slow = chunks(data)
+    calls = 0
+
+    def stalled() -> bytes:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            time.sleep(35)
+        chunk: bytes = slow()
+        return chunk
+
+    with pytest.raises(ServiceFault):
+        client.upload(declared, stalled)
+    # The correct bytes still commit afterwards: failures left nothing behind.
+    declared = declaration(task, content)
+    redeclare(client, declared)
     assert client.upload(declared, chunks(data))["state"] == "available"
 
 
