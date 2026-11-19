@@ -54,8 +54,8 @@ try:
         'jobs':inspect_effective_restore(settings,'worker_jobs'),
         'coordinator':inspect_effective_restore(settings,'coordinator'),
         'capacity':inspect_effective_restore(settings,'work_capacity'),
-        'principals':inspect_effective_restore(settings,'principals',limit=100),
-        'rawPrincipals':inspect_restore(settings,'principals',limit=100),
+        'principals':inspect_effective_restore(settings,'principals',limit=64),
+        'rawPrincipals':inspect_restore(settings,'principals',limit=64),
         'denials':inspect_restore_denials(settings)}))
 except ServiceFault as error:
     print(json.dumps({'error':error.code,'status':error.status}))
