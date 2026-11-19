@@ -767,6 +767,12 @@ def test_concurrent_restores_into_one_target_commit_exactly_once(
     """
     inputs = creation_inputs
     e = inputs["environment"]
+    backup = inputs["settings"].model_copy(
+        update={
+            "configuration_database": inputs["exporter"],
+            "configuration_retention_seconds": e.settings.configuration_retention_seconds,
+        }
+    )
     with StreamingSnapshot(
         inputs["exporter"],
         configuration_seconds=e.settings.configuration_retention_seconds,
@@ -774,7 +780,7 @@ def test_concurrent_restores_into_one_target_commit_exactly_once(
     ) as snapshot:
         created = create_backup(
             snapshot,
-            inputs["settings"],
+            backup,
             age_binary=inputs["age"],
             recipients=(inputs["recipient"],),
             signing_key_file=inputs["signing_key"],
@@ -804,8 +810,12 @@ def test_concurrent_restores_into_one_target_commit_exactly_once(
             f"identity_file = {json.dumps(str(inputs['identity']))}",
             f"target_marker_file = {json.dumps(str(directory / 'target-marker.json'))}",
         ]
+        backup_fields = backup.model_dump(exclude_none=True)
+        source_database = backup_fields.pop("configuration_database")
+        lines.extend(["", "[backup]"])
+        lines.extend(f"{key} = {json.dumps(value)}" for key, value in backup_fields.items())
         for section, values in (
-            ("backup", inputs["settings"].model_dump(exclude_none=True)),
+            ("backup.configuration_database", source_database),
             ("writer_database", writer.model_dump()),
             ("reader_database", reader.model_dump()),
         ):

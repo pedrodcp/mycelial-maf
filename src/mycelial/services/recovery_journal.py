@@ -114,15 +114,15 @@ class BaselineHeader(JournalModel):
     headSequence: SafeInt
     headHash: Digest
     checkpointRevision: PositiveInt
-    schemaRevision: Literal["0057_recovery_worker_checkpoint"]
-    tableSetVersion: Literal["agent-control-v57", "network-control-v57"]
+    schemaRevision: Literal["0058_recovery_checkpoint_removal"]
+    tableSetVersion: Literal["agent-control-v58", "network-control-v58"]
     fence: BaselineFence
     coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject a catalogue belonging to a different authority kind."""
-        if self.tableSetVersion != self.authorityRef.kind + "-control-v57":
+        if self.tableSetVersion != self.authorityRef.kind + "-control-v58":
             raise ValueError("baseline_authority_mismatch")
         return self
 
