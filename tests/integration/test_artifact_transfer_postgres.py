@@ -61,7 +61,7 @@ pytestmark = [
 ]
 
 ROOT = Path(__file__).resolve().parents[2]
-ARTIFACT = {"artifact_input": True, "acceptance": 120, "candidates": 3}
+ARTIFACT = {"artifact_input": "checksum.bytes", "acceptance": 120, "candidates": 3}
 MEDIA_TYPE = "application/octet-stream"
 
 

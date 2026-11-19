@@ -554,21 +554,38 @@ def work_environment(
         wide_input["inputSchema"]["properties"]["message"]["maxLength"] = 200000
         contract = CapabilityDefinition.from_body(rfc8785.dumps(wide_input))
     if isinstance(configuration, dict) and configuration.get("artifact_input"):
-        # Ticket 58: an artifact-input contract shaped like the reference
-        # checksum.bytes contract, published by this harness's provider.
-        reference = next(
-            item["body"]
-            for item in json.loads(
-                Path("docs/contracts/v1/reference-applications.json").read_text()
-            )["capabilities"]
-            if item["contractRef"]["name"] == "checksum.bytes"
-        )
-        artifact_body: dict[str, Any] = {
-            **reference,
-            "providerAgentId": fixture.second_agent_id,
-            "version": "artifact-" + case_version,
-        }
-        contract = CapabilityDefinition.from_body(rfc8785.dumps(artifact_body))
+        if configuration["artifact_input"] is True:
+            artifact_contract: dict[str, Any] = dict(contract.publication()["body"])
+            artifact_contract["inputSchema"] = {
+                "type": "object",
+                "properties": {"artifactRef": {"type": "object"}},
+                "required": ["artifactRef"],
+                "additionalProperties": False,
+            }
+            artifact_contract["supportedConstraints"] = {
+                "type": "object",
+                "properties": {
+                    "maxInputBytes": {"type": "integer", "minimum": 0, "maximum": 65536}
+                },
+                "additionalProperties": False,
+            }
+            contract = CapabilityDefinition.from_body(rfc8785.dumps(artifact_contract))
+        else:
+            # Ticket 58: an artifact-input contract shaped like the reference
+            # checksum.bytes contract, published by this harness's provider.
+            reference = next(
+                item["body"]
+                for item in json.loads(
+                    Path("docs/contracts/v1/reference-applications.json").read_text()
+                )["capabilities"]
+                if item["contractRef"]["name"] == "checksum.bytes"
+            )
+            artifact_body: dict[str, Any] = {
+                **reference,
+                "providerAgentId": fixture.second_agent_id,
+                "version": "artifact-" + case_version,
+            }
+            contract = CapabilityDefinition.from_body(rfc8785.dumps(artifact_body))
     if isinstance(configuration, dict) and "retry_safety" in configuration:
         retry_contract: dict[str, Any] = dict(contract.publication()["body"])
         retry_contract["retrySafety"] = configuration["retry_safety"]
@@ -866,12 +883,13 @@ def request_with_disclosure(
     capability_ref: dict[str, Any] | None = None,
     metadata: dict[str, Any] | None = None,
     inline_input: dict[str, Any] | None = None,
+    constraints: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], UUID]:
     base, _, owner, _, _, goal = e.disclosure.case
     protected: dict[str, Any] = {
         "decisionMetadata": metadata if metadata is not None else {"format": "json", "size": 10},
         "inputDelivery": {"mode": "deferred", "inputRequired": True},
-        "constraints": {},
+        "constraints": {} if constraints is None else constraints,
     }
     if inline:
         protected["inputDelivery"] = {
@@ -997,9 +1015,14 @@ def test_discovered_exact_contract_acceptance_is_durable_and_waits_without_input
     assert root["workBudget"]["requestsUsed"] == 1
 
 
-def input_with_disclosure(e: WorkEnvironment, task: dict[str, Any]) -> tuple[dict[str, Any], UUID]:
+def input_with_disclosure(
+    e: WorkEnvironment, task: dict[str, Any], *, value: dict[str, Any] | None = None
+) -> tuple[dict[str, Any], UUID]:
     base = e.disclosure.case[0]
-    delivery: dict[str, Any] = {"kind": "inline", "input": {"message": "hello"}}
+    delivery: dict[str, Any] = {
+        "kind": "inline",
+        "input": {"message": "hello"} if value is None else value,
+    }
     content = e.disclosure.origins.register_original(
         e.disclosure.case[2],
         uuid4(),

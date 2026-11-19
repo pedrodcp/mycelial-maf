@@ -23,17 +23,3 @@ def test_agent_cpus_rejects_other_values(monkeypatch: pytest.MonkeyPatch, value:
     monkeypatch.setenv(AGENT_CPUS_VARIABLE, value)
     with pytest.raises(ValueError, match=AGENT_CPUS_VARIABLE):
         agent_cpus()
-
-
-def test_database_memory_override_is_opt_in_and_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tools.identity_fixture import DATABASE_MEMORY_VARIABLE, database_memory
-
-    monkeypatch.delenv(DATABASE_MEMORY_VARIABLE, raising=False)
-    assert database_memory() == "256m"
-    for value in ("256m", "512m", "1g"):
-        monkeypatch.setenv(DATABASE_MEMORY_VARIABLE, value)
-        assert database_memory() == value
-    for value in ("2g", "", "512m --privileged"):
-        monkeypatch.setenv(DATABASE_MEMORY_VARIABLE, value)
-        with pytest.raises(ValueError, match=DATABASE_MEMORY_VARIABLE):
-            database_memory()

@@ -1,0 +1,525 @@
+{
+  "ticket": 55,
+  "date": "2026-11-19",
+  "status": "trusted_process_component_closeout_verified",
+  "baseCommit": "10152e52f9eada3a8ae8c6adfabb4b20f406482d",
+  "sourceCodeCommit": "c525181198cf6b38d269d531dd20eb105ea48a78",
+  "runtimeGuardCommit": "fc74866",
+  "runtimeFileSha256": "8f84b2fb8bd4ab786ccec17bf8d1bd3b666aa6cff21b892c81017e205e9710b4",
+  "serviceImageId": "sha256:7c75208bbd1bb6794789f9d8422f96156a7dc3794093f30475f130025e711d9d",
+  "wheelSha256": "6795935f8688fd92b6b64e581874f6a71de5244e98010c049ef57e8ac648bf01",
+  "configuration": {
+    "native": "macOS 26.7.1 ARM64; CPython 3.14.7; uv 0.13.7",
+    "linux": "Linux 6.8.0-149-generic ARM64; 4 vCPU; 6 GiB RAM; 32 GiB disk; UID 502; rootful Docker 29.9.3",
+    "python": "3.14.7",
+    "uv": "0.13.7",
+    "java": "Temurin 21.0.13+9",
+    "postgres": "17.11 pinned",
+    "keycloak": "26.8.1 pinned",
+    "psycopg": "3.3.8",
+    "libpq": 180006,
+    "agentFixtureCpus": 1,
+    "databaseFixtureMiB": 512,
+    "defaultDatabaseFixtureMiB": 256,
+    "umask": "027",
+    "workAcceptanceSeconds": 60,
+    "inputDeliverySeconds": 90,
+    "completionSeconds": 150,
+    "originalArtifactLifetimeSeconds": 120,
+    "contractInputByteMaximum": 65536,
+    "tightenedRequestInputBytes": 1024,
+    "productionSizingOrDeadlineChanged": false
+  },
+  "finalRuns": [
+    {
+      "name": "native_quality",
+      "command": "PYTEST_ADDOPTS='--tb=short --no-showlocals --junitxml=.scratch/framework-implementation/evidence/55/native-quality.xml' .venv/bin/python tools/check.py",
+      "sourcePhase": "c525181 code content; documentation and evidence finalized afterward",
+      "report": "native-quality.xml",
+      "stdout": "native-quality.log.raw.gz",
+      "counts": {
+        "passed": 391,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 663
+      },
+      "junitEntries": 1054,
+      "distinctCaseIdentities": 1054,
+      "junitDurationSeconds": 124.928,
+      "pytestSummary": "391 passed, 663 skipped in 124.95s (0:02:04)",
+      "stdoutSha256": "f7eaf11cd0f4d4a3ba9d92045124e5aa35dc8e895b2f6d241b94b561dbefbe0f"
+    },
+    {
+      "name": "linux_artifact",
+      "command": "bash .scratch/framework-implementation/evidence/55/run-linux.sh artifact",
+      "sourcePhase": "58fdb20 source; the later c525181 change only establishes a separate unit fixture mode",
+      "report": "linux/mycelial-ticket55-evidence/artifact.xml",
+      "stdout": "linux/mycelial-ticket55-evidence/artifact.log.raw.gz",
+      "counts": {
+        "passed": 8,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junitEntries": 8,
+      "distinctCaseIdentities": 8,
+      "junitDurationSeconds": 566.079,
+      "pytestSummary": "8 passed in 566.08s (0:09:26)",
+      "stdoutSha256": "a3fdb5f7abc59dac93e914d9dce45e26bfa6e3aa172c5f0c9215b11761da87ff"
+    },
+    {
+      "name": "linux_received",
+      "command": "bash .scratch/framework-implementation/evidence/55/run-linux.sh received",
+      "sourcePhase": "58fdb20 source; the later c525181 change only establishes a separate unit fixture mode",
+      "report": "linux/mycelial-ticket55-evidence/received.xml",
+      "stdout": "linux/mycelial-ticket55-evidence/received.log.raw.gz",
+      "counts": {
+        "passed": 33,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junitEntries": 33,
+      "distinctCaseIdentities": 33,
+      "junitDurationSeconds": 16.049,
+      "pytestSummary": "33 passed in 16.05s",
+      "stdoutSha256": "12a7578a3480dc96dc15c577af49570f37e5ba4ed63ac7093b72fe3fd8660324"
+    },
+    {
+      "name": "linux_workers",
+      "command": "bash .scratch/framework-implementation/evidence/55/run-linux.sh workers",
+      "sourcePhase": "58fdb20 source; the later c525181 change only establishes a separate unit fixture mode",
+      "report": "linux/mycelial-ticket55-evidence/workers.xml",
+      "stdout": "linux/mycelial-ticket55-evidence/workers.log.raw.gz",
+      "counts": {
+        "passed": 8,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junitEntries": 8,
+      "distinctCaseIdentities": 8,
+      "junitDurationSeconds": 402.526,
+      "pytestSummary": "8 passed in 402.53s (0:06:42)",
+      "stdoutSha256": "3e71f654a865630f40a8c564c206c43c828745fe7dbbbcb5d2b7ba8e6d00f9a8"
+    },
+    {
+      "name": "linux_unit",
+      "command": "bash .scratch/framework-implementation/evidence/55/run-linux.sh unit",
+      "sourcePhase": "c525181 code content; documentation and evidence finalized afterward",
+      "report": "linux/mycelial-ticket55-evidence/unit.xml",
+      "stdout": "linux/mycelial-ticket55-evidence/unit.log.raw.gz",
+      "counts": {
+        "passed": 43,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junitEntries": 43,
+      "distinctCaseIdentities": 43,
+      "junitDurationSeconds": 27.63,
+      "pytestSummary": "43 passed in 27.63s",
+      "stdoutSha256": "3b734eedd33458beab42c25935ab0b3a8bfce8aee891002e3b990772a666e85f"
+    },
+    {
+      "name": "linux_quality",
+      "command": "bash .scratch/framework-implementation/evidence/55/run-linux.sh quality",
+      "sourcePhase": "c525181 code content; documentation and evidence finalized afterward",
+      "report": "linux/mycelial-ticket55-evidence/quality.xml",
+      "stdout": "linux/mycelial-ticket55-evidence/quality.log.raw.gz",
+      "counts": {
+        "passed": 391,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 663
+      },
+      "junitEntries": 1054,
+      "distinctCaseIdentities": 1054,
+      "junitDurationSeconds": 88.009,
+      "pytestSummary": "391 passed, 663 skipped in 88.03s (0:01:28)",
+      "stdoutSha256": "df08fc4762bb3e9b7163484e6fd3c8ca0f72f98e1287deac8377eccf8aef1c22"
+    }
+  ],
+  "distinctPassingLinuxIntegrationCases": 49,
+  "historicalRuns": [
+    {
+      "name": "worker_missing_provider",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "setup-only archive missing provider sources",
+      "report": "linux/55-baseline-workers.xml",
+      "stdout": "linux/55-baseline-workers.log.raw.gz",
+      "counts": {
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 0
+      },
+      "junitEntries": 1,
+      "distinctCaseIdentities": 1,
+      "junitDurationSeconds": 6.814,
+      "pytestSummary": "1 error in 6.81s",
+      "stdoutSha256": "a0982a806065738a1dbd91a56e044c14754aca66dff2b9c43f4f13c93aa8f8d7"
+    },
+    {
+      "name": "worker_archive_metadata",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "setup-only macOS archive metadata",
+      "report": "linux/55-baseline-workers-ready.xml",
+      "stdout": "linux/55-baseline-workers-ready.log.raw.gz",
+      "counts": {
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 0
+      },
+      "junitEntries": 1,
+      "distinctCaseIdentities": 1,
+      "junitDurationSeconds": 51.841,
+      "pytestSummary": "1 error in 51.84s",
+      "stdoutSha256": "d25dc389738be8a3c840ea30b321f763c3a244ad977654a6e09371d2dbf9f801"
+    },
+    {
+      "name": "dispatch_interrupted",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "controlled setup-only interruption; zero tests executed",
+      "report": "linux/55-dispatch-initial.xml",
+      "stdout": "linux/55-dispatch-initial.log.raw.gz",
+      "counts": {
+        "passed": 0,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junitEntries": 0,
+      "distinctCaseIdentities": 0,
+      "junitDurationSeconds": 60.586,
+      "pytestSummary": "no tests ran in 61.25s (0:01:01)",
+      "stdoutSha256": "41fb8fb195d6e6fe50071e4e47e15a5d0c55b685027c993ef84471983909b8f7"
+    },
+    {
+      "name": "dispatch_fixture_key",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "setup-only missing candidates fixture key",
+      "report": "linux/55-dispatch-clean.xml",
+      "stdout": "linux/55-dispatch-clean.log.raw.gz",
+      "counts": {
+        "passed": 0,
+        "failed": 0,
+        "errors": 1,
+        "skipped": 0
+      },
+      "junitEntries": 1,
+      "distinctCaseIdentities": 1,
+      "junitDurationSeconds": 76.187,
+      "pytestSummary": "1 error in 76.18s (0:01:16)",
+      "stdoutSha256": "af4409f5c2d825eb5f1956dc01032fbb2b958fcf0fef9bf0dc5847eb4f4d596d"
+    },
+    {
+      "name": "dispatch_tracer",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "initial positive before final launch guards",
+      "report": "linux/55-dispatch-tracer.xml",
+      "stdout": "linux/55-dispatch-tracer.log.raw.gz",
+      "counts": {
+        "passed": 1,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junitEntries": 1,
+      "distinctCaseIdentities": 1,
+      "junitDurationSeconds": 107.723,
+      "pytestSummary": "1 passed in 107.72s (0:01:47)",
+      "stdoutSha256": "755e5782ef2f3395eabf8c5cc5c81cd7eabc5a3589eee6ea99e8f90401daaeea"
+    },
+    {
+      "name": "checkpoint_tracer",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "positive after both runtime guards; before additional lifecycle cases",
+      "report": "linux/55-checkpoint-initial.xml",
+      "stdout": "linux/55-checkpoint-initial.log.raw.gz",
+      "counts": {
+        "passed": 1,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junitEntries": 1,
+      "distinctCaseIdentities": 1,
+      "junitDurationSeconds": 109.56,
+      "pytestSummary": "1 passed in 109.56s (0:01:49)",
+      "stdoutSha256": "d2bf55c2c994b160574aef7dc33164b337c5bfe1a74d47275d574781b687ef9d"
+    },
+    {
+      "name": "short_input_fixture",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "30-second originals expired before intended lifecycle checks",
+      "report": "linux/mycelial-ticket55-evidence/artifact-short-fixture.xml",
+      "stdout": "linux/mycelial-ticket55-evidence/artifact-short-fixture.log.raw.gz",
+      "counts": {
+        "passed": 2,
+        "failed": 3,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junitEntries": 5,
+      "distinctCaseIdentities": 5,
+      "junitDurationSeconds": 295.054,
+      "pytestSummary": "3 failed, 2 passed in 295.05s (0:04:55)",
+      "stdoutSha256": "d376ec65b08703ed019575e91a7e58e04ba48bbc8d39e1f4dba94fc1428a5952"
+    },
+    {
+      "name": "database_256_mib",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "PostgreSQL backend cgroup OOM at default fixture cap",
+      "report": "linux/mycelial-ticket55-evidence/artifact-256m.xml",
+      "stdout": "linux/mycelial-ticket55-evidence/artifact-256m.log.raw.gz",
+      "counts": {
+        "passed": 5,
+        "failed": 1,
+        "errors": 3,
+        "skipped": 0
+      },
+      "junitEntries": 9,
+      "distinctCaseIdentities": 8,
+      "junitDurationSeconds": 332.097,
+      "pytestSummary": "1 failed, 5 passed, 3 errors in 332.10s (0:05:32)",
+      "stdoutSha256": "de6cd160fd9f8af9cebd239a016fe5ef2fbbbc1a222133351e4b9b1c94498cf5"
+    },
+    {
+      "name": "unit_umask",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "existing permission setup assumed mkdir bypassed umask",
+      "report": "linux/mycelial-ticket55-evidence/unit-umask.xml",
+      "stdout": "linux/mycelial-ticket55-evidence/unit-umask.log.raw.gz",
+      "counts": {
+        "passed": 42,
+        "failed": 1,
+        "errors": 0,
+        "skipped": 0
+      },
+      "junitEntries": 43,
+      "distinctCaseIdentities": 43,
+      "junitDurationSeconds": 27.874,
+      "pytestSummary": "1 failed, 42 passed in 27.87s",
+      "stdoutSha256": "2d1a8a649762138aaf5d2e72c68ea384b16309edbbcf695349fc3626e84ede76"
+    },
+    {
+      "name": "native_before_memory",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "before nine bounded fixture-option tests",
+      "report": "native-quality-before-memory.xml",
+      "stdout": "native-quality-before-memory.log.raw.gz",
+      "counts": {
+        "passed": 382,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 663
+      },
+      "junitEntries": 1045,
+      "distinctCaseIdentities": 1045,
+      "junitDurationSeconds": 130.049,
+      "pytestSummary": "382 passed, 663 skipped in 130.10s (0:02:10)",
+      "stdoutSha256": "4b837bff0ad7af395ffb13ccd6572b36475d408b78535cc91126359abb20bd7e"
+    },
+    {
+      "name": "native_before_umask",
+      "command": "See README.md and recorded source-phase command",
+      "sourcePhase": "before explicit symlink-target permission setup",
+      "report": "native-quality-before-umask.xml",
+      "stdout": "native-quality-before-umask.log.raw.gz",
+      "counts": {
+        "passed": 391,
+        "failed": 0,
+        "errors": 0,
+        "skipped": 663
+      },
+      "junitEntries": 1054,
+      "distinctCaseIdentities": 1054,
+      "junitDurationSeconds": 141.895,
+      "pytestSummary": "391 passed, 663 skipped in 141.92s (0:02:21)",
+      "stdoutSha256": "92285c65e6517d668280e99aebe4f7f221f1116d8086b52ec1c1983976661047"
+    }
+  ],
+  "additionalFailureEvidence": [
+    "native-authority-red.txt",
+    "native-copy-expiry-red.log.raw.gz",
+    "native-fixture-memory-red.log.raw.gz",
+    "native-umask-red.log.raw.gz",
+    "linux/mycelial-ticket55-evidence/database-oom.log.raw.gz",
+    "linux/mycelial-ticket55-evidence/quality-missing-docs.log.raw.gz",
+    "linux/mycelial-ticket55-evidence/quality-missing-metadata.log.raw.gz"
+  ],
+  "reviews": {
+    "standardsActionable": 0,
+    "specActionable": 0,
+    "optionalDuplicationSuggestion": "addressed; rechecked",
+    "finalReviewedCommit": "d057554d1e4929ac73e33ac7d6d154133b5d7d69",
+    "finalStandardsActionable": 0,
+    "finalSpecActionable": 0
+  },
+  "hostedActionsDispatched": false,
+  "notQualified": [
+    "restricted artifact input (56)",
+    "complete reference applications (33)",
+    "complete recovery capture and restored-work reenablement",
+    "supported topologies",
+    "Linux sandbox/hostile isolation",
+    "50-agent workloads",
+    "soak",
+    "release"
+  ],
+  "wholeAcceptanceGatesClaimed": [],
+  "rawLogArchives": [
+    {
+      "path": "final-docs.log.raw.gz",
+      "uncompressedBytes": 1332,
+      "uncompressedSha256": "aff3e56914b77ea431304f74c6780beee8e69607142dc62e4c09a9734234e023"
+    },
+    {
+      "path": "linux/55-baseline-workers-ready.log.raw.gz",
+      "uncompressedBytes": 4441,
+      "uncompressedSha256": "d25dc389738be8a3c840ea30b321f763c3a244ad977654a6e09371d2dbf9f801"
+    },
+    {
+      "path": "linux/55-baseline-workers.log.raw.gz",
+      "uncompressedBytes": 1291,
+      "uncompressedSha256": "a0982a806065738a1dbd91a56e044c14754aca66dff2b9c43f4f13c93aa8f8d7"
+    },
+    {
+      "path": "linux/55-checkpoint-initial.log.raw.gz",
+      "uncompressedBytes": 538,
+      "uncompressedSha256": "d2bf55c2c994b160574aef7dc33164b337c5bfe1a74d47275d574781b687ef9d"
+    },
+    {
+      "path": "linux/55-dispatch-clean.log.raw.gz",
+      "uncompressedBytes": 1194,
+      "uncompressedSha256": "af4409f5c2d825eb5f1956dc01032fbb2b958fcf0fef9bf0dc5847eb4f4d596d"
+    },
+    {
+      "path": "linux/55-dispatch-initial.log.raw.gz",
+      "uncompressedBytes": 808,
+      "uncompressedSha256": "41fb8fb195d6e6fe50071e4e47e15a5d0c55b685027c993ef84471983909b8f7"
+    },
+    {
+      "path": "linux/55-dispatch-tracer.log.raw.gz",
+      "uncompressedBytes": 538,
+      "uncompressedSha256": "755e5782ef2f3395eabf8c5cc5c81cd7eabc5a3589eee6ea99e8f90401daaeea"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/artifact-256m.log.raw.gz",
+      "uncompressedBytes": 29519,
+      "uncompressedSha256": "de6cd160fd9f8af9cebd239a016fe5ef2fbbbc1a222133351e4b9b1c94498cf5"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/artifact-short-fixture.log.raw.gz",
+      "uncompressedBytes": 4309,
+      "uncompressedSha256": "d376ec65b08703ed019575e91a7e58e04ba48bbc8d39e1f4dba94fc1428a5952"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/artifact.log.raw.gz",
+      "uncompressedBytes": 539,
+      "uncompressedSha256": "a3fdb5f7abc59dac93e914d9dce45e26bfa6e3aa172c5f0c9215b11761da87ff"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/build.log.raw.gz",
+      "uncompressedBytes": 280,
+      "uncompressedSha256": "01e123e8e883d6ef66c4640e99858c12df8bc03fda8adebd6c2e374f4769f978"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/database-oom.log.raw.gz",
+      "uncompressedBytes": 1213,
+      "uncompressedSha256": "b4565f07c799f0363e364dd154c877c0a6f022d833b66eae50212db7294f18aa"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/quality-missing-docs.log.raw.gz",
+      "uncompressedBytes": 2811,
+      "uncompressedSha256": "a5016afdab84da487a8f9b2f8653733540b0860e91904f5fefb78fe0fbae95d8"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/quality-missing-metadata.log.raw.gz",
+      "uncompressedBytes": 2320,
+      "uncompressedSha256": "87e11c59f6103e8025abf928489d850a32eb9b28eec8012d904468e672a906c5"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/quality.log.raw.gz",
+      "uncompressedBytes": 79268,
+      "uncompressedSha256": "df08fc4762bb3e9b7163484e6fd3c8ca0f72f98e1287deac8377eccf8aef1c22"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/received.log.raw.gz",
+      "uncompressedBytes": 620,
+      "uncompressedSha256": "12a7578a3480dc96dc15c577af49570f37e5ba4ed63ac7093b72fe3fd8660324"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/unit-umask.log.raw.gz",
+      "uncompressedBytes": 1683,
+      "uncompressedSha256": "2d1a8a649762138aaf5d2e72c68ea384b16309edbbcf695349fc3626e84ede76"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/unit.log.raw.gz",
+      "uncompressedBytes": 620,
+      "uncompressedSha256": "3b734eedd33458beab42c25935ab0b3a8bfce8aee891002e3b990772a666e85f"
+    },
+    {
+      "path": "linux/mycelial-ticket55-evidence/workers.log.raw.gz",
+      "uncompressedBytes": 539,
+      "uncompressedSha256": "3e71f654a865630f40a8c564c206c43c828745fe7dbbbcb5d2b7ba8e6d00f9a8"
+    },
+    {
+      "path": "native-authority-green.log.raw.gz",
+      "uncompressedBytes": 99,
+      "uncompressedSha256": "89fa0fdb06a3dd7582f98f25ffe12d9961714bb192fab6edc19b05a6a7aad052"
+    },
+    {
+      "path": "native-build.log.raw.gz",
+      "uncompressedBytes": 281,
+      "uncompressedSha256": "af2a96e6b9f41ca4b94c09cedce351625a8e59ceb9613173205a3ab5a10cbb90"
+    },
+    {
+      "path": "native-copy-expiry-red.log.raw.gz",
+      "uncompressedBytes": 729,
+      "uncompressedSha256": "3506a8145c93c1aac6be7972bfe24b998712c6fef2145460b4aa86ed0dd2e2d6"
+    },
+    {
+      "path": "native-fixture-memory-green.log.raw.gz",
+      "uncompressedBytes": 98,
+      "uncompressedSha256": "74d7a209fd8baf93be2e5e9d8e56a1f9328017a131c3c2fe1c4d3f1f40c452d7"
+    },
+    {
+      "path": "native-fixture-memory-red.log.raw.gz",
+      "uncompressedBytes": 1181,
+      "uncompressedSha256": "c5c80f9851426899cea2a5bc7e401e50d6746425165916bdbba913ef441fbe8e"
+    },
+    {
+      "path": "native-prelaunch-green.log.raw.gz",
+      "uncompressedBytes": 100,
+      "uncompressedSha256": "fe8f72a72bcd70fb11279db2c0f67ce34593dc89d31080c42276c39675fcae14"
+    },
+    {
+      "path": "native-quality-before-memory.log.raw.gz",
+      "uncompressedBytes": 79252,
+      "uncompressedSha256": "4b837bff0ad7af395ffb13ccd6572b36475d408b78535cc91126359abb20bd7e"
+    },
+    {
+      "path": "native-quality-before-umask.log.raw.gz",
+      "uncompressedBytes": 79333,
+      "uncompressedSha256": "92285c65e6517d668280e99aebe4f7f221f1116d8086b52ec1c1983976661047"
+    },
+    {
+      "path": "native-quality.log.raw.gz",
+      "uncompressedBytes": 79333,
+      "uncompressedSha256": "f7eaf11cd0f4d4a3ba9d92045124e5aa35dc8e895b2f6d241b94b561dbefbe0f"
+    },
+    {
+      "path": "native-umask-green.log.raw.gz",
+      "uncompressedBytes": 98,
+      "uncompressedSha256": "073b1bbed3fedd224b758a734fc16517c5bf3d17bd10f69d131ecd1b1c9690ca"
+    },
+    {
+      "path": "native-umask-red.log.raw.gz",
+      "uncompressedBytes": 1215,
+      "uncompressedSha256": "9a853fe7a7cc2454e402bfb551bf291f36fd9e51b27796694fa424e80fd8f2ea"
+    }
+  ]
+}

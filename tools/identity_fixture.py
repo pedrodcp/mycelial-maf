@@ -43,6 +43,20 @@ SUBJECT = "00000000-0000-4000-8000-000000000201"
 CLIENT_UUID = "00000000-0000-4000-8000-000000000202"
 SCOPE = "peer:work:request"
 AUDIENCE = "mycelial:peers:compat"
+DATABASE_MEMORY_VARIABLE = "MYCELIAL_FIXTURE_DATABASE_MIB"
+
+
+def database_memory() -> str:
+    """Bound disposable database memory independently of production deployment sizing.
+
+    Multi-database component cohorts may outgrow the default 256 MiB cap.
+    An explicit local test override may select 512 MiB or 1 GiB; it changes no
+    product deadline, database privilege or default fixture resource limit.
+    """
+    value = os.environ.get(DATABASE_MEMORY_VARIABLE, "256")
+    if value not in {"256", "512", "1024"}:
+        raise ValueError(f"{DATABASE_MEMORY_VARIABLE} must be 256, 512 or 1024")
+    return f"{value}m"
 
 
 def available_port() -> int:
@@ -174,25 +188,6 @@ def client_config(client_id: str, key: RSAKey, *, framework: bool) -> dict[str, 
         "attributes": attributes,
         "protocolMappers": mappers,
     }
-
-
-DATABASE_MEMORY_VARIABLE = "MYCELIAL_FIXTURE_DATABASE_MEMORY"
-_DATABASE_MEMORY_CHOICES = ("256m", "512m", "1g")
-
-
-def database_memory() -> str:
-    """Return the fixture PostgreSQL memory cap: 256m by default, or an opt-in override.
-
-    Multi-service modules can exhaust 256 MiB on some test hosts, and the kernel then
-    kills PostgreSQL mid-test. The override raises only this fixture container's cap;
-    product limits are unchanged, and runs using it must record the value.
-    """
-    value = os.environ.get(DATABASE_MEMORY_VARIABLE, "256m")
-    if value not in _DATABASE_MEMORY_CHOICES:
-        raise ValueError(
-            f"{DATABASE_MEMORY_VARIABLE} must be one of {', '.join(_DATABASE_MEMORY_CHOICES)}"
-        )
-    return value
 
 
 @dataclass

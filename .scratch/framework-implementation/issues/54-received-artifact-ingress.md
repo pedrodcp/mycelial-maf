@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 26, 29
 Milestone: M5
-Execution: Implemented and component-validated against real PostgreSQL (see Answer); real-service authority integration pending.
-Updated: 2026-11-18
+Execution: Implemented and component-validated; real-service authority/task integration verified at ticket 55's installed seam. Full application transport remains ticket 33.
+Updated: 2026-11-19
 
 **What to build:** A provider durably commits disclosed artifact bytes as a
 received, task-bound object. Its jobs can later read the object. This produces
@@ -32,6 +32,14 @@ target transport.
 - 2026-11-18: Claimed and implemented on `claude/54-received-artifact-ingress` (stacked on PR #35's branch, which holds this ticket).
 
 ## Answer
+
+2026-11-19 follow-up: ticket 55's real Keycloak/work/disclosure harness now
+exercises the installed receiving seam with actual `DisclosureRecipient` claims
+and `WorkStore.continuation`, followed by full worker dispatch and lifecycle
+checks. See the [55 evidence](../evidence/55/README.md). This closes the original
+authority-integration gap at that seam; multi-owner application transport and
+later qualification remain separate. The original component evidence below
+retains its explicit doubles and limitations.
 
 `ReceivedArtifacts` in `src/mycelial/services/received_artifacts.py`
 ([guide](../../../docs/toolchain/artifacts.md#received-task-inputs)).
