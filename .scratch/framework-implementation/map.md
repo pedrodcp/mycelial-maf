@@ -72,11 +72,12 @@ changing the approved scope or silently weakening security.
 | [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md) | ready-for-agent |
 | [34: Qualify supported deployment topologies](issues/34-supported-topology-qualification.md) | M6 | [32](issues/32-controlled-upgrades-and-admin-recovery.md), [33](issues/33-reference-application-examples.md) | ready-for-agent |
 | [35: Verify identity, policy, and disclosure security](issues/35-identity-policy-disclosure-security.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
-| [36: Verify concurrency, outages, and recovery](issues/36-concurrency-outage-recovery-qualification.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
+| [36: Verify concurrency, outages, and recovery](issues/36-concurrency-outage-recovery-qualification.md) | M6 | [34](issues/34-supported-topology-qualification.md), [41](issues/41-complete-recovery-coverage.md) | ready-for-agent |
 | [37: Verify hostile-input and Linux isolation boundaries](issues/37-hostile-input-and-isolation-qualification.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
 | [38: Measure the three 50-agent workload runs](issues/38-fifty-agent-measurements.md) | M6 | [35](issues/35-identity-policy-disclosure-security.md), [36](issues/36-concurrency-outage-recovery-qualification.md), [37](issues/37-hostile-input-and-isolation-qualification.md) | ready-for-agent |
 | [39: Complete the two-hour soak](issues/39-two-hour-soak.md) | M6 | [38](issues/38-fifty-agent-measurements.md) | ready-for-agent |
 | [40: Assemble private-preview release evidence](issues/40-private-preview-evidence.md) | M6 | [39](issues/39-two-hour-soak.md) | ready-for-agent |
+| [41: Complete recovery evidence coverage and resume proven-safe restored work](issues/41-complete-recovery-coverage.md) | M6 | [31](issues/31-quarantined-control-restore.md) | ready-for-agent |
 
 ## Source milestone grouping
 
@@ -88,7 +89,7 @@ changing the approved scope or silently weakening security.
 | M3 | 14–20 | [Isolated execution](../framework/issues/04-isolated-execution.md) |
 | M4 | 21–24 | [Goals and events](../framework/issues/05-goals-and-events.md) |
 | M5 | 25–31 | [Knowledge and artifacts](../framework/issues/06-knowledge-and-artifacts.md) |
-| M6 | 32–40 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
+| M6 | 32–41 | [API/CLI examples and qualification](../framework/issues/07-qualification-and-private-preview.md) |
 
 ## Execution progress
 
@@ -169,7 +170,7 @@ the full specification requirements even where several tickets share an ID.
 | A52 | [14](issues/14-trusted-process-workers.md), [15](issues/15-restricted-linux-workers.md), [20](issues/20-bounded-decision-extensions.md), [37](issues/37-hostile-input-and-isolation-qualification.md) |
 | A53 | [09](issues/09-protected-operation-broker.md), [14](issues/14-trusted-process-workers.md), [20](issues/20-bounded-decision-extensions.md), [35](issues/35-identity-policy-disclosure-security.md), [37](issues/37-hostile-input-and-isolation-qualification.md) |
 | A54 | [17](issues/17-cancellation-and-expiry.md), [19](issues/19-bounded-delegation.md), [36](issues/36-concurrency-outage-recovery-qualification.md) |
-| A55 | [18](issues/18-execution-reconciliation-and-checkpoints.md), [31](issues/31-quarantined-control-restore.md), [36](issues/36-concurrency-outage-recovery-qualification.md) |
+| A55 | [18](issues/18-execution-reconciliation-and-checkpoints.md), [31](issues/31-quarantined-control-restore.md), [36](issues/36-concurrency-outage-recovery-qualification.md), [41](issues/41-complete-recovery-coverage.md) |
 | A56 | [11](issues/11-root-goal-allocations.md), [19](issues/19-bounded-delegation.md), [36](issues/36-concurrency-outage-recovery-qualification.md) |
 | A57 | [16](issues/16-capacity-and-readiness-scheduling.md), [17](issues/17-cancellation-and-expiry.md), [19](issues/19-bounded-delegation.md), [36](issues/36-concurrency-outage-recovery-qualification.md) |
 | A58 | [02](issues/02-service-identity-compatibility.md), [04](issues/04-isolated-authenticated-services.md), [35](issues/35-identity-policy-disclosure-security.md) |
@@ -191,12 +192,12 @@ the full specification requirements even where several tickets share an ID.
 | A74 | [20](issues/20-bounded-decision-extensions.md), [27](issues/27-requester-controlled-validation.md), [37](issues/37-hostile-input-and-isolation-qualification.md) |
 | A75 | [20](issues/20-bounded-decision-extensions.md), [28](issues/28-local-performance-selection.md) |
 | A76 | [29](issues/29-retention-and-cleanup.md), [37](issues/37-hostile-input-and-isolation-qualification.md) |
-| A77 | [29](issues/29-retention-and-cleanup.md), [30](issues/30-authenticated-control-backups.md), [31](issues/31-quarantined-control-restore.md), [36](issues/36-concurrency-outage-recovery-qualification.md), [37](issues/37-hostile-input-and-isolation-qualification.md) |
+| A77 | [29](issues/29-retention-and-cleanup.md), [30](issues/30-authenticated-control-backups.md), [31](issues/31-quarantined-control-restore.md), [36](issues/36-concurrency-outage-recovery-qualification.md), [41](issues/41-complete-recovery-coverage.md), [37](issues/37-hostile-input-and-isolation-qualification.md) |
 | A78 | [04](issues/04-isolated-authenticated-services.md), [06](issues/06-durable-bounded-delivery.md), [34](issues/34-supported-topology-qualification.md), [36](issues/36-concurrency-outage-recovery-qualification.md) |
 | A79 | [15](issues/15-restricted-linux-workers.md), [34](issues/34-supported-topology-qualification.md), [37](issues/37-hostile-input-and-isolation-qualification.md) |
 | A80 | [04](issues/04-isolated-authenticated-services.md), [05](issues/05-membership-and-directory.md), [06](issues/06-durable-bounded-delivery.md), [08](issues/08-owner-policy-activation.md), [10](issues/10-single-use-approvals.md), [11](issues/11-root-goal-allocations.md), [13](issues/13-asynchronous-work-acceptance.md), [14](issues/14-trusted-process-workers.md), [17](issues/17-cancellation-and-expiry.md), [26](issues/26-bounded-artifact-streaming.md), [34](issues/34-supported-topology-qualification.md) |
 | A81 | [01](issues/01-locked-build-and-toolchain.md), [02](issues/02-service-identity-compatibility.md), [03](issues/03-human-management-login.md), [34](issues/34-supported-topology-qualification.md), [35](issues/35-identity-policy-disclosure-security.md) |
-| A82 | [30](issues/30-authenticated-control-backups.md), [31](issues/31-quarantined-control-restore.md), [32](issues/32-controlled-upgrades-and-admin-recovery.md), [36](issues/36-concurrency-outage-recovery-qualification.md) |
+| A82 | [30](issues/30-authenticated-control-backups.md), [31](issues/31-quarantined-control-restore.md), [32](issues/32-controlled-upgrades-and-admin-recovery.md), [36](issues/36-concurrency-outage-recovery-qualification.md), [41](issues/41-complete-recovery-coverage.md) |
 | A83 | [33](issues/33-reference-application-examples.md), [34](issues/34-supported-topology-qualification.md) |
 | A84 | [38](issues/38-fifty-agent-measurements.md), [39](issues/39-two-hour-soak.md) |
 | A85 | [01](issues/01-locked-build-and-toolchain.md), [40](issues/40-private-preview-evidence.md) |

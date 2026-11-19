@@ -2,7 +2,7 @@
 
 Type: task
 Status: ready-for-agent
-Blocked by: 34
+Blocked by: 34, 41
 Milestone: M6
 Execution: Not started.
 Updated: 2026-11-05

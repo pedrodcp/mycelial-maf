@@ -5,7 +5,7 @@ Status: ready-for-agent
 Blocked by: 30
 Milestone: M5
 Execution: In implementation on codex/31-restore-continuation from develop 21f93ad; original worktree preserved.
-Updated: 2026-11-16
+Updated: 2026-11-19
 
 **What to build:** An operator restores verified control records into isolated read-only service and enables only work whose current authority, accounting and effects can be reconciled.
 
@@ -13,10 +13,10 @@ Updated: 2026-11-16
 
 - [ ] Restore into isolated storage with egress/dispatch disabled; reject tampered, wrong-signer, expired or incompatible archives and verify the independent trusted signer registry.
 - [ ] Apply independently retained current deletion/revocation/fencing records, expire restored authority and revoke old sessions/coordinator claims before considering fresh work.
-- [ ] Missing latest usage/action/child ledgers or deletion history quarantines affected state; payload loss stays explicit and missing records never prove non-execution.
-- [ ] Requery live identity/membership and reconcile supervisor, allocations, child tasks and external effects before enabling proven-safe operations; unknown effects retain reservations/tombstones.
+- [ ] Missing latest usage/action/child ledgers or deletion history keeps the whole restored authority quarantined (V1 rule); payload loss stays explicit and missing records never prove non-execution. Per-entity dependency-closure relaxation moves to [41](41-complete-recovery-coverage.md).
+- [ ] No operation leaves quarantine while any required evidence scope is incomplete: dispatch, egress, worker launch and content use stay denied, and unknown effects retain reservations/tombstones. Live requery/reconciliation and enabling proven-safe operations move to [41](41-complete-recovery-coverage.md).
 - [x] Run the specified disk-loss drill with known control/payload records, verify excluded payloads stay excluded and measure control RPO/read-only RTO against the one-hour gates without inventing a full-work recovery bound.
-- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the boundaries introduced here.
+- [ ] Verify the applicable behaviour through public API/SDK/CLI surfaces or the explicitly scoped compatibility harness, including meaningful denial, race/fault and restart cases for the quarantine boundaries introduced here.
 - [ ] Run applicable formatting, lint, static type, contract and behavioural checks; record exact commands/configuration/results and map tests to the acceptance IDs without claiming later gates have passed.
 
 ## Verification scope
@@ -36,6 +36,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
 ## Comments
+
+- 2026-11-19: User approved splitting this ticket. It now closes on the design's V1 rule: a restore keeps the whole authority quarantined while any required scope is incomplete, so no fresh work is enabled from a restore. Criteria 3, 4 and 6 are rescoped to that result. Complete source coverage, the baseline/epoch/definite-abort protocols, latest-state replay, live reconciliation and enabling proven-safe operations move to [41](41-complete-recovery-coverage.md), which blocks release qualification in 36. The user also confirmed "expire restored authority" means restored approvals, allocations and grants. Archive-rejection evidence through the restore CLI passes 9/9 (`5ad8b72`); that criterion stays unticked until the quality pass.
 
 - 2026-11-16: Checkpoint creation now has eight distinct normal/concurrent/retry/fault/authority scenarios passing across preserved real Linux runs on committed schema57 runtime2c341da/image593e05a2. New evidence covers first-plan lost reply118.40s, actual post-SQL custody termination126.04s, before-terminal exit in the retained partial cohort, corrected after-terminal exit122.29s and independently pinned live owner-cancel/original-expiry2/2 in238.22s. Checkpoint source loss retains unknown execution, no result and full running/return holds; saved state never proves stopping. A fixed CLI observer keeps the original HTTPS/coordinator/supervisor live for cancellation, delegates the real runner and uses its normal interruption path. Earlier missing-marker and premature-read failures are preserved, with bounded final log draining and explicit public recovery observation. Spec review's original-deadline oracle gap is corrected by pinning public accepted completeBy while not_started before input/handler enabling; both review axes then report zero actionable findings. Full native239 passes/603 explicit skips; Ruff/format/strict mypy409/imports/contracts/frozen lock pass. Retained-state mandatory cleanup and publication without recreation, affected compatibility, captured continuation, complete source coverage/baseline/latest replay/live restored work and the full ticket31 PR remain pending. This is component qualification, not ticket completion or reference-host/release qualification.
 
