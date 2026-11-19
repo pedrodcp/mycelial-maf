@@ -69,7 +69,7 @@ changing the approved scope or silently weakening security.
 | [30: Create authenticated control-only backups](issues/30-authenticated-control-backups.md) | M5 | [29](issues/29-retention-and-cleanup.md) | ready-for-agent |
 | [31: Restore verified control records into conservative quarantine](issues/31-quarantined-control-restore.md) | M5 | [30](issues/30-authenticated-control-backups.md) | ready-for-agent |
 | [32: Upgrade capabilities and recover administration safely](issues/32-controlled-upgrades-and-admin-recovery.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md) | ready-for-agent |
-| [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md), [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | ready-for-agent |
+| [33: Ship both reference applications through public interfaces](issues/33-reference-application-examples.md) | M6 | [28](issues/28-local-performance-selection.md), [31](issues/31-quarantined-control-restore.md), [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md), [58](issues/58-peer-artifact-transfer.md) | ready-for-agent |
 | [34: Qualify supported deployment topologies](issues/34-supported-topology-qualification.md) | M6 | [32](issues/32-controlled-upgrades-and-admin-recovery.md), [33](issues/33-reference-application-examples.md) | ready-for-agent |
 | [35: Verify identity, policy, and disclosure security](issues/35-identity-policy-disclosure-security.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
 | [36: Verify concurrency, outages, and recovery](issues/36-concurrency-outage-recovery-qualification.md) | M6 | [34](issues/34-supported-topology-qualification.md) | ready-for-agent |
@@ -105,6 +105,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md) | M5 | 54 | ready-for-agent |
 | [56: Stage received artifacts into restricted worker /input](issues/56-restricted-artifact-input.md) | M5 | 55 | ready-for-agent |
 | [57: Keep schema-check subprocesses within their limit on slower hosts](issues/57-schema-check-startup-cost.md) | M6 | None | ready-for-agent |
+| [58: Transfer disclosed artifacts between agent services](issues/58-peer-artifact-transfer.md) | M5 | [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | needs-info |
 
 The original32–40 dependency edges remain unchanged. They do not inherit complete
 scope coverage or positive restore from31: any downstream acceptance/release

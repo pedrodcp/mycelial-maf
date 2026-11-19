@@ -2,10 +2,10 @@
 
 Type: task
 Status: ready-for-agent
-Blocked by: 28, 31, 54, 55
+Blocked by: 28, 31, 54, 55, 58
 Milestone: M6
 Execution: Reference-application slice (criterion 2, criterion 1 in part) implemented; provider handler installation and criteria 3–5 blocked on tickets 54 and 55 (worker artifact-input seam, see Answer).
-Updated: 2026-11-18
+Updated: 2026-11-19
 
 **What to build:** Developers can run the exact CSV-profiling and byte-checksum reference capabilities through the same general-purpose SDK/CLI collaboration flow.
 
@@ -36,6 +36,8 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
 ## Comments
+
+- 2026-11-19: Criterion 1 implemented for the trusted-process profile on `codex/33-reference-applications`: handlers now receive validated request constraints (`JobChannel.constraints`); both module files install unchanged through `examples.reference_apps.catalog` and run end to end on genuine task-bound received artifacts. Restricted execution stays with 56. Criteria 3–5 need artifacts to cross between agent services, which has no transport or service wiring; user chose to build it first as [58](58-peer-artifact-transfer.md).
 
 - 2026-11-05: User approved the 40-ticket breakdown and blocking edges. Published as specified work; implementation has not started.
 - 2026-11-18: Claimed after 28 and 31 (and 32) landed. The user asked to proceed with recommended defaults; implemented the reference-logic/validator slice and recorded the artifact-input gap below instead of choosing a framework design.
