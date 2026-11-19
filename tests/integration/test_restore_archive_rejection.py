@@ -434,14 +434,52 @@ def test_restore_rejects_signer_registry_held_inside_archive_storage(
 def test_unaltered_archive_restores_into_quarantine_after_all_rejections(
     archive: SignedArchive, tmp_path: Path
 ) -> None:
-    """The same target was left fresh by every denial and the pristine copy imports.
+    """The same target was left fresh by every denial and one racing pristine copy imports.
 
     This must stay the last test in the module: a committed import occupies the target.
     """
-    attempt = _prepare(archive, tmp_path)
-    result = _restore(attempt)
-    assert result.returncode == 0, result.stderr
-    report = json.loads(result.stdout)
+    # Two operators race separate restores, each with its own marker, into the
+    # same fresh target. Exactly one import commits; the other is refused and
+    # its own marker never reports the winner's restore as its own.
+    (tmp_path / "first").mkdir(mode=0o700)
+    (tmp_path / "second").mkdir(mode=0o700)
+    attempts = [_prepare(archive, tmp_path / name) for name in ("first", "second")]
+    processes = [
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "mycelial",
+                "backup",
+                "restore",
+                "--quarantine",
+                "--config",
+                str(candidate.config),
+                "--backup-id",
+                str(candidate.backup_id),
+            ],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        for candidate in attempts
+    ]
+    outcomes = [process.communicate(timeout=120) for process in processes]
+    codes = [process.returncode for process in processes]
+    assert sorted(code == 0 for code in codes) == [False, True], outcomes
+    winner = codes.index(0)
+    attempt, loser = attempts[winner], attempts[1 - winner]
+    loser_stdout, loser_stderr = outcomes[1 - winner]
+    # The loser is refused by catalogue uniqueness while the winner's transaction is
+    # open, or by the fresh-target check after it commits; both are definite denials.
+    assert loser_stdout == ""
+    assert loser_stderr in {
+        "Backup operation failed: restore_quarantine_failed.\n",
+        "Backup operation failed: restore_target_not_empty.\n",
+    }
+    loser_status = _cli("restore-status", "--config", str(loser.config))
+    assert loser_status.returncode != 0 and loser_status.stdout == ""
+    report = json.loads(outcomes[winner][0])
     assert report["state"] == "quarantined"
     assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
     status = _cli("restore-status", "--config", str(attempt.config))
