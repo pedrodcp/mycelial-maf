@@ -86,3 +86,28 @@ def test_tighter_constraints_within_bounds_still_succeed(tmp_path: Path) -> None
     outcome = run(tmp_path, "profile.csv", b"a,b\n1,2\n", {"maxRows": 1, "maxColumns": 2})
     assert outcome.execution == "completed", outcome
     assert outcome.output["rowCount"] == 1
+
+
+def test_installed_catalog_selects_each_handler_by_its_exact_contract(tmp_path: Path) -> None:
+    from examples.reference_apps.catalog import write_catalog
+    from examples.reference_apps.contracts import load_reference_contracts
+    from mycelial.services.worker_catalog import WorkerCatalog
+
+    catalog = WorkerCatalog(str(write_catalog(tmp_path / "handlers")))
+    for name, publication in load_reference_contracts().items():
+        selected = catalog.select(dict(publication["contractRef"]))
+        registration = selected.registration
+        assert registration["capabilityRef"] == publication["contractRef"]
+        assert registration["inputSchema"] == publication["body"]["inputSchema"]
+        assert registration["outputSchema"] == publication["body"]["outputSchema"]
+        installed = Path(selected.process.path)  # type: ignore[union-attr]
+        assert (
+            installed.read_bytes()
+            == (ROOT / "examples" / "reference_apps" / MODULES[name]).read_bytes()
+        )
+        assert installed.stat().st_mode & 0o777 == 0o600
+    # A peer cannot select a contract that is not pinned in the catalog.
+    other = {**load_reference_contracts()["profile.csv"]["contractRef"], "sha256": "f" * 64}
+    with pytest.raises(Exception) as refused:
+        catalog.select(other)
+    assert getattr(refused.value, "code", None) == "installed_handler_unavailable"

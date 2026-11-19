@@ -10,6 +10,7 @@ boundary of the ingress path is exercised against real PostgreSQL and files.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import platform
 import secrets
@@ -974,3 +975,43 @@ def test_reconciliation_removes_staging_left_by_a_lost_runtime(
         missing.interrupted()
     finally:
         missing.executor.shutdown(wait=False)
+
+
+@pytest.mark.parametrize("name", ["profile.csv", "checksum.bytes"])
+def test_installed_reference_handler_reads_its_received_artifact(
+    environment: Environment, tmp_path: Path, name: str
+) -> None:
+    """Ticket 33: each catalog-installed reference handler runs on genuine received input."""
+    from examples.reference_apps.catalog import write_catalog
+    from examples.reference_apps.contracts import load_reference_contracts
+
+    e, root, staging = environment, volume(tmp_path), tmp_path / "staging"
+    staging.mkdir(mode=0o700)
+    fixtures = json.loads(
+        (
+            Path(__file__).resolve().parents[2] / "docs/contracts/v1/reference-applications.json"
+        ).read_text()
+    )
+    dataset = Path(__file__).resolve().parents[2] / "docs/contracts/v1/reference-dataset.csv"
+    data, expected = (
+        (dataset.read_bytes(), fixtures["csvFixture"]["expected"])
+        if name == "profile.csv"
+        else (b"abc", fixtures["checksumFixtures"][1]["expected"])
+    )
+    case = accepted_task(e, data)
+    received = ReceivedArtifacts(ArtifactStore(e.store, root), Claims(), TaskAuthority())
+    received.receive(offer(e, case), stream(case))
+    catalog = WorkerCatalog(str(write_catalog(tmp_path / "handlers")))
+    contract = dict(load_reference_contracts()[name]["contractRef"])
+    installed = catalog.select(contract).process
+    assert isinstance(installed, InstalledProcess)
+    outcome = TrustedProcess(staging).run(
+        installed,
+        worker_job(),
+        {"artifactRef": {**case.source, "mediaType": "text/csv"}},
+        inputs=staged_inputs(e, received, case),
+        constraints={"maxInputBytes": len(data)},
+    )
+    assert outcome.execution == "completed", outcome
+    assert outcome.output == expected
+    assert list(staging.iterdir()) == []

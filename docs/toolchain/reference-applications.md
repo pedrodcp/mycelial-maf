@@ -99,6 +99,31 @@ execution), register it as a `result_validator` definition, and pin it through
 `ValidationStore.pin` ([validation guide](validation.md)). Its two-second
 budget and five-second startup cap are enforced by the runtime.
 
+## Installing the provider handlers
+
+Each capability module runs unchanged as a trusted-process handler. Install both
+and write their worker catalog with:
+
+```sh
+python -m examples.reference_apps.catalog /protected/reference-handlers
+```
+
+This copies `csv_profile.py` and `byte_checksum.py` into the private directory
+(mode 0600) and writes `workers.json`. Each entry binds the exact pinned
+`contractRef`, the contract's own input and output schemas and the installed
+script's SHA-256. Point the service's `worker_catalog` at that file, install
+`WorkerStore(received=..., staging_root=...)` for staged input
+([workers guide](workers.md#staged-artifact-input)), then register and activate
+each printed `handlerRef` with `mycelial definition register --kind custom_handler`
+and `mycelial definition activate`.
+
+At run time the handler reads the received artifact through
+`JobChannel.artifact` and applies the requester's constraints from
+`JobChannel.constraints` (`maxRows`, `maxColumns`, `maxInputBytes`), which may
+only tighten the contract maxima. A rejection exits without echoing input, so the
+requester sees the fixed `worker_failed` outcome. Restricted-container
+execution is not available yet ([ticket 56](../../.scratch/framework-implementation/issues/56-restricted-artifact-input.md)).
+
 ## Fixtures
 
 - `reference-dataset.csv` is regenerated in the test from the written rule
