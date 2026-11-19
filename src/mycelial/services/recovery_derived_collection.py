@@ -4,7 +4,8 @@ The first plan binds source identities, clocks and raw metadata fingerprint befo
 SQL. Repeated owner inputs recover that plan after process loss. Custody contains
 only typed references, bounds and hashes; it grants no new source permission.
 File-backed original parents require their independently committed completion.
-Task derivations, derived-file outputs and legacy parents remain uncovered seams.
+Task derivations have their own seam (``recovery_task_derivation``). Derived-file
+outputs and legacy parents remain uncovered.
 """
 
 from __future__ import annotations

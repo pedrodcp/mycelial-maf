@@ -145,6 +145,9 @@ class RetentionReplay:
         for signed in records:
             guard()
             record, data = signed.record, signed.record.data
+            # Task-derivation plans are deliberately absent: their task parent is
+            # an uncaptured observation, so restore never reconstructs those rows.
+            # Their committed obligations still shorten matching baseline rows.
             if (
                 record.phase == "intent"
                 and isinstance(

@@ -125,9 +125,9 @@ offer must address this agent and an open accepted task (task context only)
 - **Recovery capture.** If a recovery journal profile is configured, receiving
   fails closed with `received_capture_unavailable`. Journal capture of received
   files is not designed yet. Direct task-derived registration through
-  `OriginStore.register_task_derivation` likewise fails closed with
-  `task_derivation_capture_unavailable` (409) until its deletion capture is
-  implemented. Result export refuses earlier with `received_capture_unavailable`.
+  `OriginStore.register_task_derivation` is captured with an observed,
+  uncaptured task parent (see `docs/recovery.md`). Result export still refuses
+  with `received_capture_unavailable`.
 
 There is no migration. Received objects use the existing artifact, payload and
 origin tables, so control-only backups and restore projection treat them like

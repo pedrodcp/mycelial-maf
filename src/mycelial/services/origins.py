@@ -98,10 +98,12 @@ class OriginStore:
         from mycelial.services.recovery_collection import require_collection_publication
         from mycelial.services.recovery_derived_collection import require_derived_publication
         from mycelial.services.recovery_file_collection import require_file_collection_publication
+        from mycelial.services.recovery_task_derivation import require_task_derivation_publication
 
         require_collection_publication(self.store, connection, artifact)
         require_derived_publication(self.store, connection, artifact)
         require_file_collection_publication(self.store, connection, artifact)
+        require_task_derivation_publication(self.store, connection, artifact)
         row = (
             connection.execute(
                 text(
@@ -456,9 +458,10 @@ class OriginStore:
         received origin assertions cannot replace it. It grants no additional
         recipient permission. Every original authority is still checked online.
 
-        While a recovery journal profile is configured, this refuses with
-        ``task_derivation_capture_unavailable`` after input validation and before
-        any SQL: task-derived collection has no deletion capture yet.
+        While a recovery journal profile is configured, the first plan is pinned
+        in independent custody before SQL. It binds the observed task-input clocks
+        and provenance digest as an explicitly uncaptured parent; explicit sources
+        must be captured local originals or completed file collections.
         """
         if (
             len(sources) > 64
@@ -467,10 +470,19 @@ class OriginStore:
         ):
             raise ServiceFault("invalid_request", 400)
         if self.store.settings.recovery_journal_profile is not None:
-            # Without capture, a restore could not account for this content.
-            # Unlike original/derived registration, there is no capture path to
-            # route to, so fail closed rather than write uncaptured content.
-            raise ServiceFault("task_derivation_capture_unavailable", 409)
+            from mycelial.services.recovery_task_derivation import TaskDerivationCapture
+
+            return TaskDerivationCapture(self).register(
+                identity,
+                task,
+                artifact,
+                data,
+                sources=sources,
+                classification=classification,
+                delete_by=delete_by,
+                allow_minimal_control=allow_minimal_control,
+                content_class=content_class,
+            )
         return self._register_content(
             identity,
             artifact,

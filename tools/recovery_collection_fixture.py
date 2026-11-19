@@ -51,13 +51,14 @@ try:
     elif value['operation']=='read':
         data=OriginStore(store).read(identity,UUID(value['contentId'])).data
         result={'readable':data==value['privateValue'].encode()}
-    elif value['operation'] in {'corruptPublicationMarker','corruptDerivedPublicationMarker'}:
+    elif value['operation'] in {'corruptPublicationMarker','corruptDerivedPublicationMarker',
+                                'corruptTaskDerivationPublicationMarker'}:
         from sqlalchemy import text
         # Corrupt disposable source-local progress through its actual runtime
         # role. Independently signed custody and its keys remain untouched.
-        table=('recovery_derived_collection_outbox'
-               if value['operation']=='corruptDerivedPublicationMarker'
-               else 'recovery_collection_outbox')
+        table={'corruptDerivedPublicationMarker':'recovery_derived_collection_outbox',
+               'corruptTaskDerivationPublicationMarker':'recovery_task_derivation_outbox'}.get(
+               value['operation'],'recovery_collection_outbox')
         with pools.ordinary.begin() as connection:
             connection.execute(text(
                 "UPDATE control."+table+" SET terminal_receipt="
@@ -66,6 +67,21 @@ try:
                 "WHERE content_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
                 {'id':value['contentId']})
         result={'corrupted':True}
+    elif value['operation']=='register_task_derivation':
+        if value.get('gated'):
+            with pools.ordinary.connect() as connection:
+                connection.exec_driver_sql("SET SESSION lock_timeout='15s'")
+                connection.exec_driver_sql("SET SESSION statement_timeout='20s'")
+                connection.commit()
+        origins=OriginStore(store)
+        stored=origins.register_task_derivation(identity,UUID(value['taskId']),
+            UUID(value['contentId']),value['privateValue'].encode(),
+            sources=tuple(UUID(item) for item in value['sources']),
+            classification=value['classification'],content_class=value['contentClass'],
+            delete_by=datetime.fromisoformat(value['deleteBy']),
+            allow_minimal_control=value['allowControl'])
+        readable=origins.read(identity,UUID(value['contentId'])).data==value['privateValue'].encode()
+        result={'retention':stored.retention,'originRef':stored.origin_ref,'readable':readable}
     elif value['operation'] in {'register','register_derived'}:
         if value.get('gated'):
             # Fixture-only real SQL fault gate; no transport or SDK substitution.

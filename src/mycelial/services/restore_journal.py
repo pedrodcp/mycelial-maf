@@ -46,6 +46,7 @@ from mycelial.services.recovery_journal import (
     SignedRecord,
     TaskAcceptanceIntent,
     TaskAcceptedCapsules,
+    TaskDerivationPlanIntent,
     WorkerCheckpointCreatedCapsule,
     WorkerCheckpointIntent,
     WorkerCheckpointPlan,
@@ -74,6 +75,8 @@ from mycelial.services.recovery_journal import (
     digest,
     file_collection_transaction_id,
     protected_json,
+    task_derivation_capsule,
+    task_derivation_transaction_id,
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
     validate_allocation_observation_records,
@@ -179,6 +182,10 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, DerivedCollectionPlanIntent) and capsule != derived_collection_capsule(
+        planned.inputs, planned.collectionPlan, intent.recordHash
+    ):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, TaskDerivationPlanIntent) and capsule != task_derivation_capsule(
         planned.inputs, planned.collectionPlan, intent.recordHash
     ):
         raise ServiceFault("restore_journal_unavailable")
@@ -395,9 +402,13 @@ def _task_parent(
 def _derived_parents(
     record: JournalRecord, intents: dict[str, SignedRecord], terminals: dict[str, SignedRecord]
 ) -> None:
-    """Join each derived plan to earlier captured local originals and current known floors."""
+    """Join each derived plan to earlier captured local originals and current known floors.
+
+    Task derivations join only their explicit sources; the observed task parent
+    is uncaptured and stays quarantined rather than being trusted here.
+    """
     planned = record.data
-    if not isinstance(planned, DerivedCollectionPlanIntent):
+    if not isinstance(planned, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent)):
         raise ServiceFault("restore_journal_unavailable")
     floors = tuple(
         signed.record.data
@@ -506,6 +517,7 @@ def _read(
                             IntentRequest,
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,
+                            TaskDerivationPlanIntent,
                             FileCollectionPlanIntent,
                             AllocationPlanIntent,
                             OriginalRetentionFloorIntent,
@@ -650,6 +662,7 @@ def _read(
                         (
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,
+                            TaskDerivationPlanIntent,
                             FileCollectionPlanIntent,
                         ),
                     ):
@@ -659,11 +672,14 @@ def _read(
                             for identifier in (
                                 collection_transaction_id(authority, target),
                                 derived_collection_transaction_id(authority, target),
+                                task_derivation_transaction_id(authority, target),
                                 file_collection_transaction_id(authority, target),
                             )
                         ):
                             raise ServiceFault("restore_journal_unavailable")
-                    if isinstance(record.data, DerivedCollectionPlanIntent):
+                    if isinstance(
+                        record.data, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent)
+                    ):
                         _derived_parents(record, intents, terminals)
                     if isinstance(record.data, AllocationObservationIntent):
                         observation = record.data.observation

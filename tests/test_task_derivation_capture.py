@@ -1,8 +1,9 @@
-"""Refuse task-derived registration while recovery capture is configured (ticket 41, D6).
+"""Validate task-derived registration inputs before any capture or database use.
 
-Task-derived content has no deletion capture yet. With a journal profile
-configured, the public OriginStore seam must refuse before any database or
-payload is consulted, rather than writing content that restore cannot account for.
+Ticket 41, D6. With a journal profile configured, task derivation is captured;
+the real capture path is exercised in
+``tests/integration/test_recovery_task_derivation_postgres.py``. Malformed input
+must still be rejected as invalid before custody or SQL is consulted.
 """
 
 from datetime import UTC, datetime, timedelta
@@ -44,14 +45,6 @@ def _derive(origins: OriginStore, sources: tuple[UUID, ...] = ()) -> None:
         delete_by=datetime.now(UTC) + timedelta(hours=1),
         content_class="result",
     )
-
-
-@pytest.mark.acceptance("A55", "A82")
-def test_task_derivation_refuses_capture_enabled_store_before_any_database_use() -> None:
-    with pytest.raises(ServiceFault) as refused:
-        _derive(_capture_enabled_origins())
-    assert refused.value.code == "task_derivation_capture_unavailable"
-    assert refused.value.status == 409
 
 
 @pytest.mark.acceptance("A82")
