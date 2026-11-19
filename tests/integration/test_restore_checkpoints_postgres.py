@@ -35,7 +35,11 @@ from tests.integration.test_recovery_worker_session_postgres import (
 from tests.integration.test_work_postgres import WorkEnvironment
 from tools.recovery_baseline_fixture import install_captured_baseline
 from tools.recovery_journal_records_fixture import read_restore_prefix
-from tools.recovery_worker_session_fixture import WorkerSessionMode, wait_session_driver
+from tools.recovery_worker_session_fixture import (
+    WorkerSessionMode,
+    release_session_boundary,
+    wait_session_driver,
+)
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.restore_overlay_fixture import overlay_client
 from tools.restore_snapshot_fixture import fail_projection_commit, restore_snapshot_target
@@ -192,6 +196,10 @@ def test_checkpoint_replay_preserves_validated_metadata_and_held_bytes_without_s
         assert cap["stateSha256"] == expected["stateSha256"]
         removal = None
         if cut == "removed_after_creation":
+            # Let the paused driver finish checkpointing first, as in the
+            # source-side removal test; held state is not cleaned mid-boundary.
+            release_session_boundary(fixture, e.container)
+            assert wait_session_driver(fixture, e.container)["status"] == "checkpointed"
             # A genuine operator retention restriction lets the running service's
             # own maintenance remove the saved state and publish the observation.
             with e.operator.begin() as connection:

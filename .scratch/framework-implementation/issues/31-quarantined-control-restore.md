@@ -74,7 +74,7 @@ they establish only their recorded component slices.
 
 ## Comments
 
-- 2026-11-19: Follow-up on `codex/checkpoint-removal-and-restore-expiry`: the shared passive/persisted revocation (`revoke_restored_credentials`) now also expires pending/granted approvals and ends restored allocation and disclosure lifetimes at local revocation, preserving consumption, claims, charges and holds. A concurrent-restore race test shows two operators racing one fresh target commit exactly once. No scope coverage or fresh work is granted.
+- 2026-11-19: Follow-up on `codex/checkpoint-removal-and-restore-expiry`: passive effective inspection now also expires pending/granted approvals and ends restored allocation and disclosure lifetimes at local revocation (`expire_restored_authority`), preserving consumption, claims, charges and holds. Persisted projections keep their original first bindings and clocks as history. A concurrent-restore race test shows two operators racing one fresh target commit exactly once. No scope coverage or fresh work is granted.
 
 - 2026-11-17: User explicitly redirected31 to conservative restore, retained finished reviewed slices, deferred full capture/epochs/latest/live/positive work to41–50, and requested local integrated validation plus an unmerged PR into develop. Breakdown shown before follow-up file creation. All earlier comments below are historical and do not expand the active scope.
 

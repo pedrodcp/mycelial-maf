@@ -12,7 +12,7 @@ import pytest
 
 from mycelial.services.recovery_journal import WorkerCheckpointStateRemovedCapsule
 from mycelial.services.restore_checkpoint_projection import CheckpointReplay
-from mycelial.services.restore_denials import revoke_restored_credentials
+from mycelial.services.restore_denials import expire_restored_authority, revoke_restored_credentials
 from mycelial.services.restore_replay import RecoverySnapshot
 from mycelial.services.restore_storage_projection import StorageHolds
 from mycelial.services.settings import ServiceFault
@@ -29,20 +29,20 @@ def _approval(state: str, expires: str | None) -> dict[str, Any]:
 @pytest.mark.parametrize("state", ["pending", "granted"])
 def test_live_restored_approval_expires_at_local_revocation(state: str) -> None:
     row = _approval(state, LATER)
-    revoke_restored_credentials("approvals", row, REVOKED)
+    expire_restored_authority("approvals", row, REVOKED)
     assert row["record"] == {"state": "expired", "expiresAt": REVOKED.isoformat()}
 
 
 def test_open_ended_approval_ends_at_local_revocation() -> None:
     row = _approval("granted", None)
-    revoke_restored_credentials("approvals", row, REVOKED)
+    expire_restored_authority("approvals", row, REVOKED)
     assert row["record"] == {"state": "expired", "expiresAt": REVOKED.isoformat()}
 
 
 @pytest.mark.parametrize("state", ["consumed", "revoked", "expired"])
 def test_spent_or_ended_approval_keeps_its_state(state: str) -> None:
     row = _approval(state, EARLIER)
-    revoke_restored_credentials("approvals", row, REVOKED)
+    expire_restored_authority("approvals", row, REVOKED)
     # Consumption is spent evidence and an earlier expiry is never extended.
     assert row["record"] == {"state": state, "expiresAt": EARLIER}
 
@@ -56,20 +56,20 @@ def test_restored_allocation_lifetime_ends_but_claim_and_charge_stay() -> None:
     }
     expected = copy.deepcopy(row)
     expected["record"]["expiresAt"] = REVOKED.isoformat()
-    revoke_restored_credentials("request_allocations", row, REVOKED)
+    expire_restored_authority("request_allocations", row, REVOKED)
     assert row == expected
 
 
 def test_disclosure_grant_lifetimes_end_and_missing_windows_stay_missing() -> None:
     row = {"state": "granted", "expires_at": LATER, "authority_ends_at": EARLIER}
-    revoke_restored_credentials("disclosure_decisions", row, REVOKED)
+    expire_restored_authority("disclosure_decisions", row, REVOKED)
     assert row == {
         "state": "granted",
         "expires_at": REVOKED.isoformat(),
         "authority_ends_at": EARLIER,
     }
     declined = {"state": "declined", "expires_at": None, "authority_ends_at": None}
-    revoke_restored_credentials("disclosure_decisions", declined, REVOKED)
+    expire_restored_authority("disclosure_decisions", declined, REVOKED)
     assert declined == {"state": "declined", "expires_at": None, "authority_ends_at": None}
 
 
@@ -96,6 +96,7 @@ def test_unaffected_families_are_returned_unchanged() -> None:
     row = {"singleton": True, "pending": 0, "running": 2, "return_reserved": 2}
     expected = copy.deepcopy(row)
     revoke_restored_credentials("work_capacity", row, REVOKED)
+    expire_restored_authority("work_capacity", row, REVOKED)
     assert row == expected
 
 

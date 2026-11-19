@@ -147,8 +147,9 @@ coverage and a trusted baseline remain separate requirements.
 
 `inspect_restore_denials(settings, ...)` exposes bounded committed evidence.
 `inspect_effective_restore(settings, family, ...)` applies local revocation to the
-inspection view, and persisted projections apply the same rules, all at the instant
-local revocation was recorded:
+inspection view, at the instant local revocation was recorded. Persisted
+projections apply the same session and lease revocation but keep restored
+approval, allocation and disclosure clocks as history:
 
 - Every restored worker session is unusable and every coordinator holder is cleared.
 - Pending or granted approvals become expired, and restored allocation and
