@@ -52,3 +52,17 @@ synchronization does not refresh retained clocks. The bounded fixture memory
 option changes no production sizing, permission or deadline.
 
 Standards: 0 hard findings, 1 optional P3 addressed. Spec: 0 actionable findings.
+
+## Final source and evidence recheck
+
+Both reviewers rechecked `58fdb20...d057554`, including the explicit symlink
+target permission setup and final tracker/evidence updates. Each reports
+**0 actionable findings**. The original no-follow assertion is preserved.
+
+Standards independently confirmed that all 17 indexed raw-log archives exist
+and match their uncompressed hashes, the JUnit counts and 49 distinct integration
+identities agree, the six reviewed documents' local links resolve, and the
+runtime source digest matches the qualification record. Spec independently
+confirmed the counts, matching wheels, active-scope coverage, source phases and
+explicit qualification limits. These were read-only source/report checks;
+neither reviewer ran tests or VM commands.
