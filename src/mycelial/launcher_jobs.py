@@ -22,7 +22,7 @@ from mycelial.launcher import InstalledContainer, LauncherCatalog
 from mycelial.launcher_engine import RootlessEngine
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_value
-from mycelial.worker_channel import FRAME_BYTES, OUTPUT_BYTES, FrameStream, stage
+from mycelial.worker_channel import FRAME_BYTES, OUTPUT_BYTES, FrameStream, initial_frame, stage
 from mycelial.worker_limits import decision_seconds
 
 
@@ -36,6 +36,8 @@ class LauncherJob:
         job: dict[str, Any],
         directory: Path,
         value: Any,
+        *,
+        constraints: dict[str, Any] | None = None,
     ) -> None:
         """Create one stable engine identity; never retry an uncertain create/start."""
         self.engine, self.handler, self.job, self.directory = engine, handler, job, directory
@@ -66,7 +68,8 @@ class LauncherJob:
         self.ready_seen = self.decision_seconds is None
         self.watchdog: threading.Timer | None = None
         self.launch_deadline = time.monotonic() + 5
-        self.initial = self._frame("checkpoint_input" if "checkpointRef" in job else "input", value)
+        kind, payload = initial_frame(job, value, constraints)
+        self.initial = self._frame(kind, payload)
         self.identifier = engine.create(
             handler, "mycelial-job-" + directory.name, directory, deadline=self.launch_deadline
         )
@@ -347,7 +350,11 @@ class Launcher:
 
     def launch(self, agent: str, body: dict[str, Any]) -> dict[str, str]:
         """Authorise identity/catalog before allocating a bounded durable launch intent."""
-        if set(body) != {"job", "input"} or not isinstance(body["job"], dict):
+        if (
+            set(body) - {"constraints"} != {"job", "input"}
+            or not isinstance(body["job"], dict)
+            or not isinstance(body.get("constraints", {}), dict)
+        ):
             raise ServiceFault("invalid_request", 400)
         job = body["job"]
         handler = self.catalog.select(job)
@@ -396,7 +403,14 @@ class Launcher:
                     os.close(descriptor)
                 self.creating += 1
             try:
-                launched = LauncherJob(self.engine, handler, job, directory, body["input"])
+                launched = LauncherJob(
+                    self.engine,
+                    handler,
+                    job,
+                    directory,
+                    body["input"],
+                    constraints=body.get("constraints"),
+                )
             except BaseException:
                 # Any ambiguous engine create consumes capacity until operator
                 # reconciliation; the exclusive intent survives process failure.

@@ -32,6 +32,7 @@ from mycelial.worker_channel import (
     FRAME_BYTES,
     OUTPUT_BYTES,
     FrameStream,
+    initial_frame,
     stage,
     unstage,
 )
@@ -279,8 +280,12 @@ class TrustedProcess:
         guard: Callable[[], None] | None = None,
         action: Callable[[dict[str, Any]], Any] | None = None,
         inputs: Sequence[StagedInput] = (),
+        constraints: dict[str, Any] | None = None,
     ) -> ProcessOutcome:
         """Run trusted code, rechecking installed runtime authority before every action.
+
+        ``constraints`` are the accepted request's validated constraints, delivered
+        to the handler beside its input (``JobChannel.constraints``).
 
         ``inputs`` are copied and verified before any process is created; a
         refused or mismatched copy is ``WorkerNotStarted``. A storage fault
@@ -315,10 +320,8 @@ class TrustedProcess:
                 raise WorkerNotStarted(error.code, error.status) from None
             except OSError:
                 raise WorkerNotStarted("artifact_staging_failed", 503) from None
-            initial = stream.encode(
-                "checkpoint_input" if "checkpointRef" in job else "input",
-                stage(value, Path(directory)),
-            )
+            kind, payload = initial_frame(job, value, constraints)
+            initial = stream.encode(kind, stage(payload, Path(directory)))
             script = Path(directory) / "handler.py"
             script.write_bytes(content)
             script.chmod(0o400)
