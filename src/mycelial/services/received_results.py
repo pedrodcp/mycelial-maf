@@ -143,6 +143,37 @@ class ReceivedResults:
         with self.store.pools.ordinary.begin() as connection:
             self._context(connection, offer.binding)
 
+    @staticmethod
+    def _collected_at(
+        connection: Connection, binding: dict[str, Any], source: dict[str, Any], sender_clock: str
+    ) -> str:
+        """Anchor local lifetime to the first retained offer, never a peer's future clock.
+
+        The authenticated inbox records its own received_at before declaration.
+        Match the same task/source across actions so a failed upload or freshly
+        authorised retry cannot reset this receiver clock. Preserve an earlier
+        sender collection time conservatively.
+        """
+        first = connection.execute(
+            text(
+                "SELECT min(c.received_at) FROM control.disclosure_offers c "
+                "JOIN payload.disclosure_offers p USING(receipt_id) "
+                "WHERE c.sender_id=:sender "
+                "AND p.offer->'binding'->'context'=CAST(:context AS jsonb) "
+                "AND p.offer->'binding'->'originRefs' @> CAST(:origin AS jsonb)"
+            ),
+            dict(
+                sender=UUID(binding["senderAgentId"]),
+                context=rfc8785.dumps(binding["context"]).decode(),
+                origin=rfc8785.dumps(
+                    [dict(authorityAgentId=source["ownerAgentId"], artifactId=source["artifactId"])]
+                ).decode(),
+            ),
+        ).scalar_one()
+        if not isinstance(first, datetime):
+            raise ServiceFault("received_result_unbound", 403)
+        return stamp(min(datetime.now(UTC), first, datetime.fromisoformat(sender_clock)))
+
     def permission(self, artifact: UUID) -> ResultPermission:
         """Refresh original claims outside a validation transaction before consuming a copy."""
         with self.store.pools.ordinary.begin() as connection:
@@ -199,9 +230,8 @@ class ReceivedResults:
             self._context(connection, binding)
         ends = self.claims.claim(offer)
         retention = stream.retention
-        # Use the sender's original clock conservatively. An interrupted upload
-        # or requester restart can never refresh this copy's local lifetime.
-        collected = retention["collectedAt"]
+        with self.store.pools.ordinary.begin() as connection:
+            collected = self._collected_at(connection, binding, source, retention["collectedAt"])
         until = content_expiry(
             self.store.settings,
             "result",

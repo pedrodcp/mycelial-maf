@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Callable
-from concurrent.futures import CancelledError, ThreadPoolExecutor
+from concurrent.futures import CancelledError, Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -61,6 +61,7 @@ class IdentityHttp:
         self._transport = transport
         self._workers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="identity-http")
         self._slots = threading.BoundedSemaphore(4)
+        self._source_slots = threading.BoundedSemaphore(4)
         self._state_lock = threading.Lock()
         self._closed = False
 
@@ -132,7 +133,7 @@ class IdentityHttp:
         ):
             raise ValueError("invalid_transport_upload")
         deadline = time.monotonic() + deadline_seconds
-        if not self._slots.acquire(timeout=1):
+        if not self._slots.acquire(timeout=min(1, max(0, deadline - time.monotonic()))):
             raise IdentityUnavailable("identity_connection_capacity")
         try:
             with self._state_lock:
@@ -160,7 +161,9 @@ class IdentityHttp:
         async def body() -> AsyncIterator[bytes]:
             nonlocal sent
             while True:
-                chunk = await asyncio.to_thread(next_chunk)
+                chunk = await asyncio.wrap_future(self._start_chunk(next_chunk))
+                if type(chunk) is not bytes or len(chunk) > 65536:
+                    raise ValueError("invalid_upload_chunk")
                 if not chunk:
                     break
                 sent += len(chunk)
@@ -203,6 +206,38 @@ class IdentityHttp:
                         return await _read_response(response, self._response_limit)
         except TimeoutError, OSError, httpx2.HTTPError, ValueError, UnicodeError, RecursionError:
             raise IdentityUnavailable("identity_endpoint_unavailable") from None
+
+    def _start_chunk(self, next_chunk: Callable[[], bytes]) -> Future[bytes]:
+        """Quarantine at most four blocked sources, following the broker guard boundary.
+
+        A timeout cannot kill Python code. A daemon retains its permit until it
+        actually returns, but cannot hold up transport close or process shutdown.
+        It can only produce a chunk; the cancelled HTTP coroutine owns the socket,
+        so a late callback cannot restart an expired upload or release more bytes.
+        """
+        with self._state_lock:
+            if self._closed:
+                raise IdentityUnavailable("identity_transport_closed")
+            if not self._source_slots.acquire(blocking=False):
+                raise IdentityUnavailable("identity_source_capacity")
+        pending: Future[bytes] = Future()
+
+        def read() -> None:
+            try:
+                if pending.set_running_or_notify_cancel():
+                    try:
+                        pending.set_result(next_chunk())
+                    except BaseException:
+                        pending.set_exception(IdentityUnavailable("identity_source_unavailable"))
+            finally:
+                self._source_slots.release()
+
+        try:
+            threading.Thread(target=read, name="identity-upload-source", daemon=True).start()
+        except RuntimeError:
+            self._source_slots.release()
+            raise IdentityUnavailable("identity_source_unavailable") from None
+        return pending
 
     def _run_request(
         self,

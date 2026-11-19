@@ -315,18 +315,25 @@ def test_finite_goal_fallback_approval_inputs_results_and_pinned_validation(
             print(f"reference: {step} validation pinned", flush=True)
         assert len(granted) == 1 and e.approvals.read(UUID(granted[0]))["state"] == "consumed"
 
+        claims.start()
         unverified = validations.pin(owner, uuid4(), **{**pin_args, "validator_ref": None})
+        claims.wait_ready()
         unchecked = validations.execute(UUID(unverified["validationId"]))
         assert unchecked["attempts"][-1]["state"] == "unverified"
         assert unchecked["attempts"][-1]["reason"] == "no_validator"
         evidence = ReferenceEvidence(validations, owner, identifier, pins)
+        claims.wait_ready()
         evidence.refresh()
         outcomes = GoalOutcomeStore(planner, evidence=evidence)
+        claims.wait_ready()
         assert outcomes.evaluate(owner, identifier)["lifecycle"] == "blocked"
         for name in ("profile.csv", "checksum.bytes"):
+            claims.wait_ready()
             checked = validations.execute(UUID(pins[name]["validationId"]))
             assert checked["attempts"][-1]["state"] == "passed", checked["attempts"]
+            claims.wait_ready()
             evidence.refresh()
+            claims.wait_ready()
             result = outcomes.evaluate(owner, identifier)
             assert result["lifecycle"] == ("achieved" if name == "checksum.bytes" else "blocked")
         assert result["satisfaction"]["state"] == "satisfied"

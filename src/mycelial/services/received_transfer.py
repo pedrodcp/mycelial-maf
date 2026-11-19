@@ -133,9 +133,11 @@ class ReceivedUpload:
     ) -> None:
         """Hold one admitted declaration and its body stream until ``run`` finishes."""
         self._transfers, self._declared, self.stream = transfers, declared, stream
+        self._started = threading.Event()
 
     def run(self) -> dict[str, Any]:
         """Commit through ``ReceivedArtifacts.receive`` and return the available manifest."""
+        self._started.set()
         try:
             declaration = self._declared.declaration
             if self._declared.offer.binding["purpose"] == "task.result":
@@ -157,6 +159,16 @@ class ReceivedUpload:
             return self._transfers.manifest(self._declared)
         finally:
             self.stream.close()
+            self._transfers.release(self._declared)
+
+    def discard_unstarted(self) -> None:
+        """Release a rejected executor dispatch after its admission coroutine ends.
+
+        Once run started, only its own finally may release the permit. A failed
+        HTTP request never releases capacity still occupied by a running worker.
+        """
+        if not self._started.is_set():
+            self.stream.abort()
             self._transfers.release(self._declared)
 
 

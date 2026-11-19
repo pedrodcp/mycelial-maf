@@ -227,7 +227,10 @@ changing criteria/check identity requires explicit new dependent wiring. Fresh
 `ReceivedResults.permission` observations fence all original authorities before
 consuming returned content; an observation older than five seconds is refused.
 The installed harness's `ReferenceClaims` refreshes the two results independently
-outside SQL transactions throughout decision execution. Its local transaction
+outside SQL transactions throughout decision execution, schedules from the
+observation's start, and awaits fresh snapshots before spending a check attempt.
+It enables this result-consumption guard only after both independent tasks have
+returned; their request/transfer/execution guards remain separate. Its local transaction
 guards consume only current snapshots; a failed refresh denies consumption.
 
 The standing monitor uses a separately registered synthetic observer. Its event

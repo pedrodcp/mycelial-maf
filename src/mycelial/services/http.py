@@ -48,6 +48,7 @@ from mycelial.services.workers import WorkerStore
 
 # Streaming peer task-input uploads (ticket 58) may carry one whole artifact object.
 MAX_UPLOAD_BYTES = ArtifactLimits().object_bytes
+MAX_UPLOAD_SECONDS = ArtifactLimits().total_seconds
 
 
 class RateGate:
@@ -986,25 +987,41 @@ def create_app(
                 int(length) if length is not None and length.isdigit() else None,
                 control=False,
             )
+
             # The commit runs in a worker thread while this task feeds it the body,
             # so neither side ever holds the whole artifact in memory.
-            committed = asyncio.ensure_future(shared.run(upload.run, control=False))
-            try:
+            async def commit() -> dict[str, Any]:
+                try:
+                    return await shared.run(upload.run, control=False)
+                finally:
+                    upload.discard_unstarted()
+
+            async def feed() -> None:
                 async for chunk in request.stream():
-                    if committed.done():
-                        break
                     if chunk:
                         await asyncio.to_thread(upload.stream.feed, chunk)
-                if not committed.done():
-                    await asyncio.to_thread(upload.stream.feed, None)
-            except BaseException:
-                # A disconnect or refused chunk ends the body now: the commit then
-                # fails its length/digest check instead of waiting out the idle bound.
+                await asyncio.to_thread(upload.stream.feed, None)
+
+            committed = asyncio.create_task(commit())
+            # A disconnected caller can leave bounded cleanup in progress. Its
+            # eventual exception is observed without logging private backend data.
+            committed.add_done_callback(lambda done: None if done.cancelled() else done.exception())
+            feeding = asyncio.create_task(feed())
+            try:
+                async with asyncio.timeout(MAX_UPLOAD_SECONDS):
+                    await asyncio.wait({feeding, committed}, return_when=asyncio.FIRST_COMPLETED)
+                    if feeding.done() and not committed.done():
+                        await feeding
+                    return JSONResponse(await asyncio.shield(committed), status_code=200)
+            except TimeoutError:
+                raise ServiceFault("transfer_expired", 408) from None
+            finally:
+                # Receiver completion (including its idle timeout) ends a silent
+                # ASGI body read too. The commit task keeps its actual worker slot
+                # until it stops; do not cancel it or free a running reservation.
                 upload.stream.abort()
-                if not committed.done():
-                    await asyncio.wait({committed}, timeout=5)
-                raise
-            return JSONResponse(await committed, status_code=200)
+                feeding.cancel()
+                await asyncio.gather(feeding, return_exceptions=True)
 
         @app.post("/v1/agents/{agent_id}/disclosures")
         async def request_disclosure(request: Request, agent_id: str) -> JSONResponse:
