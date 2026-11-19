@@ -91,7 +91,7 @@ def session(
     scope_ids = {role: scope_id(base, role) for role in roles}
     configuration = client_config(name, key, framework=True)
     configuration["id"] = str(uuid4())
-    defaults = list(roles[:3]) if audience == PEER_AUDIENCE else ["owner:records:read"]
+    defaults = list(roles[:3]) if audience != HUMAN_AUDIENCE else ["owner:records:read"]
     configuration["defaultClientScopes"] = defaults
     for mapper in configuration["protocolMappers"]:
         if mapper["protocolMapper"] == "oidc-audience-mapper":
@@ -176,7 +176,12 @@ def register_peer(
 
 
 def configure_work_configuration_sources(
-    e: DisclosureEnvironment, root: ServiceSettings, provider: ServiceSettings, operator: Engine
+    e: DisclosureEnvironment,
+    root: ServiceSettings,
+    provider: ServiceSettings,
+    operator: Engine,
+    *,
+    provider_principal: str | None = None,
 ) -> None:
     """Opt existing owner databases into the real network configuration exchange.
 
@@ -196,7 +201,7 @@ def configure_work_configuration_sources(
     network = UUID(root.network_id)
     for source, engine, agent_principal in (
         (root, base.operator, fixture.agent_principal_id),
-        (provider, operator, fixture.second_principal_id),
+        (provider, operator, provider_principal or fixture.second_principal_id),
     ):
         with engine.begin() as connection:
             configure_retention(connection, source)
@@ -540,6 +545,12 @@ def work_environment(
         )
     )
     configuration = getattr(request, "param", 15)
+    if isinstance(configuration, dict) and configuration.get("reference_contract"):
+        from examples.reference_apps.contracts import load_reference_contracts
+
+        contract = CapabilityDefinition.from_publication(
+            json.dumps(load_reference_contracts()[configuration["reference_contract"]]).encode()
+        )
     if isinstance(configuration, dict) and configuration.get("wide_metadata"):
         wide: dict[str, Any] = dict(contract.publication()["body"])
         wide["version"] = "metadata-bound-" + case_version
@@ -789,7 +800,11 @@ def work_environment(
                 name="composite-work-" + uuid4().hex,
                 acceptanceSeconds=acceptance_seconds,
                 inputDeliverySeconds=acceptance_seconds + 30,
-                completionSeconds=acceptance_seconds + 120,
+                completionSeconds=(
+                    configuration.get("completion", acceptance_seconds + 120)
+                    if isinstance(configuration, dict)
+                    else acceptance_seconds + 120
+                ),
                 candidateProviderLimit=candidate_limit,
                 plannerSeconds=(
                     configuration.get("planner", 2) if isinstance(configuration, dict) else 2

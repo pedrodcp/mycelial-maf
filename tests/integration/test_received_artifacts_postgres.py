@@ -305,7 +305,7 @@ def test_commits_verified_bytes_as_task_bound_input_with_durable_receipt(
     assert receipt["sizeBytes"] == len(case.data)
     # Lifetime: the task deadline, not the longer original retention.
     assert datetime.fromisoformat(receipt["deleteBy"]) == case.complete_by
-    assert claims.calls == 1 and case.task in authority.seen
+    assert claims.calls == 2 and case.task in authority.seen
     # Quota settles to the actual size, not the reserved 64 MiB bound.
     assert reserved(e) - before == len(case.data)
     assert read_all(received, case) == case.data
@@ -326,7 +326,7 @@ def test_retried_delivery_is_idempotent_and_restart_keeps_the_object(
     # A retried transfer of the same source identity returns the same receipt
     # without claiming again or consuming any byte.
     assert restarted.receive(offer(e, case), retry) == receipt
-    assert retry.position == 0 and claims.calls == 1
+    assert retry.position == 0 and claims.calls == 2
     assert read_all(restarted, case) == b"abc"
 
 
@@ -1015,3 +1015,37 @@ def test_installed_reference_handler_reads_its_received_artifact(
     assert outcome.execution == "completed", outcome
     assert outcome.output == expected
     assert list(staging.iterdir()) == []
+
+
+def test_declared_source_identity_distinguishes_equal_content_artifacts(
+    environment: Environment, tmp_path: Path
+) -> None:
+    e = environment
+    case = accepted_task(e, b"same bytes, distinct artifact identities")
+    other = {**case.source, "artifactId": str(uuid4())}
+    original = case.retention["originRefs"][0]
+    case.retention["originRefs"].append({**original, "artifactId": other["artifactId"]})
+    with e.operator.begin() as connection:
+        connection.execute(
+            text("UPDATE payload.work_tasks SET input=CAST(:input AS jsonb) WHERE task_id=:task"),
+            {
+                "task": case.task,
+                "input": rfc8785.dumps({"first": case.source, "second": other}).decode(),
+            },
+        )
+    received = ReceivedArtifacts(
+        ArtifactStore(e.store, volume(tmp_path)), Claims(), TaskAuthority()
+    )
+    try:
+        for source in (case.source, other):
+            receipt = received.receive(
+                offer(e, case),
+                stream(case),
+                max_bytes=len(case.data),
+                source_artifact=UUID(source["artifactId"]),
+            )
+            assert receipt["sourceRef"] == source
+            with received.open_for_task(case.task, source, lambda: None) as value:
+                assert value.read() == case.data
+    finally:
+        received.artifacts.close()

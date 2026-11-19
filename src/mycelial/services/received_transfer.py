@@ -1,9 +1,9 @@
-"""Carry a requester's disclosed task-input bytes over the approved peer artifact routes.
+"""Carry disclosed task-input and bounded result bytes over the peer artifact routes.
 
 Implements ``declareArtifactPeer`` and ``uploadArtifactPeer`` (scope
-``peer:artifact:transfer``) for received task inputs only. The route layer adds
-nothing to trust: every binding, original-authority, quota, length and digest
-check stays in ``ReceivedArtifacts.receive``. This module only
+``peer:artifact:transfer``). The route layer adds nothing to trust: binding,
+original-authority, quota, length and digest checks stay in the installed
+``ReceivedArtifacts`` or ``ReceivedResults`` receiver. This module only
 
 - matches a declaration to the sender's already stored ``DisclosureOffer``;
 - holds that declaration briefly in memory (it is not a commitment);
@@ -33,6 +33,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.disclosure_broker import CHUNK_BYTES, DisclosureOffer
 from mycelial.services.peer_access import require_peer
 from mycelial.services.received_artifacts import ReceivedArtifacts, received_artifact_id
+from mycelial.services.received_results import MAX_RESULT_BYTES, ReceivedResults
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_body
 
@@ -137,8 +138,21 @@ class ReceivedUpload:
         """Commit through ``ReceivedArtifacts.receive`` and return the available manifest."""
         try:
             declaration = self._declared.declaration
+            if self._declared.offer.binding["purpose"] == "task.result":
+                results = self._transfers.results
+                if results is None:
+                    raise ServiceFault("artifact_transfer_unavailable")
+                return results.receive(
+                    self._declared.offer,
+                    self.stream,
+                    max_bytes=declaration["sizeBytes"],
+                    source_artifact=UUID(declaration["artifactId"]),
+                )
             self._transfers.received.receive(
-                self._declared.offer, self.stream, max_bytes=declaration["sizeBytes"]
+                self._declared.offer,
+                self.stream,
+                max_bytes=declaration["sizeBytes"],
+                source_artifact=UUID(declaration["artifactId"]),
             )
             return self._transfers.manifest(self._declared)
         finally:
@@ -147,12 +161,13 @@ class ReceivedUpload:
 
 
 class ReceivedTransfers:
-    """Admit bounded peer uploads of disclosed task inputs into ``ReceivedArtifacts``."""
+    """Admit bounded peer uploads into installed task-input and result receivers."""
 
     def __init__(
         self,
         received: ReceivedArtifacts,
         *,
+        results: ReceivedResults | None = None,
         concurrency: int = DEFAULT_CONCURRENCY,
         idle_seconds: float = IDLE_SECONDS,
     ) -> None:
@@ -160,6 +175,7 @@ class ReceivedTransfers:
         if type(concurrency) is not int or not 1 <= concurrency <= 16:
             raise ValueError("invalid_transfer_concurrency")
         self.received, self.store = received, received.store
+        self.results = results
         self._slots = threading.BoundedSemaphore(concurrency)
         self._idle = idle_seconds
         self._lock = threading.Lock()
@@ -177,7 +193,7 @@ class ReceivedTransfers:
         validate_record("RetentionBinding", declaration["retention"])
         context = declaration["context"]
         instance = self.store.settings.instance_id
-        if context["kind"] != "task" or context["taskRef"]["agentId"] != instance:
+        if context["kind"] != "task":
             raise ServiceFault("received_input_unbound", 403)
         try:
             with self.store.pools.ordinary.begin() as connection:
@@ -204,6 +220,15 @@ class ReceivedTransfers:
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
         offers = [row["offer"] for row in rows if row["offer"]["binding"]["context"] == context]
+        # Broker transports bind the declaration command to the exact action.
+        # A fresh action after an interrupted/revoked transfer must not become
+        # ambiguous merely because an earlier offer is still retained. Legacy
+        # callers may omit that binding only while there is one unique offer.
+        exact = [
+            offer for offer in offers if offer["binding"]["actionId"] == declaration["commandId"]
+        ]
+        if exact:
+            offers = exact
         if len(offers) != 1:
             # No or ambiguous offer: the sender must first submit exactly one offer.
             raise ServiceFault("disclosure_offer_required", 409)
@@ -211,6 +236,16 @@ class ReceivedTransfers:
         offer = DisclosureOffer(
             rfc8785.dumps(stored["binding"]), rfc8785.dumps(stored["decisions"])
         )
+        if context["taskRef"]["agentId"] != instance:
+            if self.results is None or stored["binding"]["purpose"] != "task.result":
+                raise ServiceFault("received_result_unbound", 403)
+            if declaration["sizeBytes"] > MAX_RESULT_BYTES:
+                raise ServiceFault("payload_too_large", 413)
+            if declaration["mediaType"] != "application/json":
+                raise ServiceFault("invalid_request", 400)
+            self.results.check(offer, UUID(declaration["artifactId"]))
+        elif stored["binding"]["purpose"] == "task.result":
+            raise ServiceFault("received_result_unbound", 403)
         declared = _Declaration(sender, offer, declaration, time.monotonic() + DECLARATION_SECONDS)
         key = (sender, declaration["artifactId"])
         with self._lock:

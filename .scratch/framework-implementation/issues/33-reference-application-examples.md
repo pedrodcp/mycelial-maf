@@ -2,9 +2,9 @@
 
 Type: task
 Status: ready-for-agent
-Blocked by: 28, 31, 54, 55, 58
+Blocked by: 28, 31, 54, 55, 58, 59
 Milestone: M6
-Execution: Reference-application slice (criterion 2, criterion 1 in part) implemented; provider handler installation and criteria 3–5 blocked on tickets 54 and 55 (worker artifact-input seam, see Answer).
+Execution: Claimed on codex/33-reference-applications, draft PR 42. Trusted handler installation and input transport implemented; cross-owner goals and the user-approved result-return blocker 59 are under component verification.
 Updated: 2026-11-19
 
 **What to build:** Developers can run the exact CSV-profiling and byte-checksum reference capabilities through the same general-purpose SDK/CLI collaboration flow.
@@ -36,6 +36,13 @@ versioned profiles supply exact schemas, limits, invariants and test cases.
 - [Versioned contracts and completed Q1–Q7 designs](../../../docs/contracts/v1/README.md).
 
 ## Comments
+
+- 2026-11-19: Continued draft PR #42 after merging ticket 55's final integration
+  closeout (`484cd4e`). The user confirmed exact Q7 provider identities/digests
+  and the existing public SDK/CLI/HTTPS plus installed planner/validator
+  compatibility seams. The user also approved implementing the missing
+  provenance-preserving result return as [59](59-peer-result-return.md), before
+  closing this ticket. The declining provider publishes its own distinct contract.
 
 - 2026-11-19: Continuation handoff (branch `codex/33-reference-applications`). Done: criterion 1 for the trusted-process profile; blocker 58 implemented (approved peer artifact routes, sender transport, service wiring; see its Answer). Remaining: criteria 3–7. Suggested next steps:
   1. Criterion 3: extend `tests/integration/test_artifact_transfer_postgres.py`'s harness (`work_environment` with `{"artifact_input": True, "acceptance": 120, "candidates": 3}`) to three agents and two owners: one provider declines (`provider_acceptance_fault` or a policy decline) and the requester falls back; require owner approval; transfer the input after acceptance with `ArtifactTransferClient`/`send_task_input`; run the installed reference handler; pin and run the independent validator (`examples/reference_apps/*_validator.py`, `ValidationStore.pin`).
@@ -69,7 +76,7 @@ code in `examples/reference_apps/`, tests in `tests/test_reference_apps.py`.
 - **Core boundary:** a test asserts that `src/mycelial` has no CSV, `examples`
   or reference-capability references. Only `src/mycelial` is packaged.
 
-### Open item (needs a design decision)
+### Historical artifact-input gap
 
 Both contracts take an `artifactRef` input, but workers receive only bounded
 JSON task input; the job channel cannot read referenced artifact bytes, and
@@ -77,8 +84,11 @@ JSON task input; the job channel cannot read referenced artifact bytes, and
 (rest of criterion 1) and the multi-agent demonstrations (criteria 3–5) need
 an authority-checked worker artifact-input stream in the framework. On 2026-11-18 the user chose staged read-only input ([proposal](../33-artifact-input-proposal.md)),
 tracked by [54](54-received-artifact-ingress.md) and [55](55-worker-artifact-input.md).
+Both now integrate the trusted-process path. Draft PR #42 adds peer transport
+58 and the separately approved bounded result-return path 59. Restricted
+artifact staging remains with 56.
 
-### Acceptance mapping (partial slices only)
+### Original logic-slice acceptance mapping (historical)
 
 | ID | Evidence | Remaining |
 | --- | --- | --- |

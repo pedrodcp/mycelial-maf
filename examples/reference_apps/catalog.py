@@ -17,9 +17,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import sys
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from examples.reference_apps.contracts import load_reference_contracts
 from mycelial.policy import definition_reference
@@ -31,11 +33,53 @@ TRUSTED_LAUNCH_PROFILE = {"name": "trusted-python", "version": "1", "sha256": "a
 
 
 def _install(script: Path, content: bytes) -> None:
-    """Write one operator-owned, private, non-symlink handler file."""
-    descriptor = os.open(script, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(descriptor, "wb") as target:
-        target.write(content)
-    script.chmod(0o600)
+    """Atomically replace a private installed file without following links or truncating aliases."""
+    directory = -1
+    temporary = ".install-" + uuid4().hex
+    created = False
+    try:
+        directory = os.open(script.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        root = os.fstat(directory)
+        if root.st_uid != os.getuid() or stat.S_IMODE(root.st_mode) != 0o700:
+            raise ValueError("unsafe_install_directory")
+        try:
+            previous = os.stat(script.name, dir_fd=directory, follow_symlinks=False)
+        except FileNotFoundError:
+            previous = None
+        if previous is not None and (
+            not stat.S_ISREG(previous.st_mode)
+            or previous.st_uid != os.getuid()
+            or previous.st_nlink != 1
+            or stat.S_IMODE(previous.st_mode) != 0o600
+        ):
+            raise ValueError("unsafe_install_file")
+        descriptor = os.open(
+            temporary,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+            0o600,
+            dir_fd=directory,
+        )
+        created = True
+        with os.fdopen(descriptor, "wb") as target:
+            target.write(content)
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(temporary, script.name, src_dir_fd=directory, dst_dir_fd=directory)
+        created = False
+        os.fsync(directory)
+    except OSError:
+        raise ValueError("unsafe_install_path") from None
+    finally:
+        if directory >= 0:
+            try:
+                if created:
+                    os.unlink(temporary, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                raise ValueError("unsafe_install_path") from None
+            finally:
+                os.close(directory)
 
 
 def reference_catalog(

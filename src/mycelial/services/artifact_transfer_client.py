@@ -20,8 +20,9 @@ from __future__ import annotations
 
 import ssl
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import httpx2
 import rfc8785
@@ -91,7 +92,13 @@ class ArtifactTransferClient:
             rfc8785.dumps(declaration),
             on_token=self.on_token,
         )
-        if manifest["state"] != "reserved" or not _same_transfer(manifest, declaration):
+        if (
+            manifest["state"] != "reserved"
+            or not _same_transfer(manifest, declaration)
+            or manifest["artifactRef"]["artifactId"] != declaration["artifactId"]
+            or manifest["artifactRef"]["sha256"] != declaration["contentSha256"]
+            or manifest["retention"] != declaration["retention"]
+        ):
             raise ServiceFault("invalid_service_response")
         return manifest
 
@@ -99,6 +106,7 @@ class ArtifactTransferClient:
         self, declaration: dict[str, Any], next_chunk: Callable[[], bytes]
     ) -> dict[str, Any]:
         """Stream the declared bytes; return the provider's ``available`` manifest."""
+        validate_record("ArtifactDeclaration", declaration)
         uri = f"{self.base}/{declaration['artifactId']}/content"
         try:
             token = self.session.fetch_token(SCOPE)
@@ -126,12 +134,21 @@ class ArtifactTransferClient:
             raise ServiceFault("invalid_service_response") from None
         if (
             manifest["state"] != "available"
+            or manifest["artifactRef"]["ownerAgentId"] != str(self.provider)
+            or manifest["artifactRef"]["sha256"] != declaration["contentSha256"]
             or manifest["contentSha256"] != declaration["contentSha256"]
             or manifest["sizeBytes"] != declaration["sizeBytes"]
+            or manifest["mediaType"] != declaration["mediaType"]
             or manifest["context"] != declaration["context"]
+            or datetime.fromisoformat(manifest["retention"]["deleteBy"])
+            > datetime.fromisoformat(declaration["retention"]["deleteBy"])
         ):
             raise ServiceFault("invalid_service_response")
         return manifest
+
+    def close(self) -> None:
+        """Release transport threads without taking ownership of caller credentials."""
+        self._http.close()
 
 
 def _same_transfer(manifest: dict[str, Any], declaration: dict[str, Any]) -> bool:
@@ -158,7 +175,7 @@ def artifact_input_target(
     def deliver(offer: DisclosureOffer, stream: DisclosureStream) -> None:
         binding = offer.binding
         declaration = {
-            "commandId": str(uuid4()),
+            "commandId": binding["actionId"],
             "artifactId": str(artifact_id),
             "context": binding["context"],
             "sizeBytes": size_bytes,

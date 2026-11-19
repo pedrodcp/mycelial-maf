@@ -9,7 +9,7 @@ and submits the offer before any dispatch.
 from __future__ import annotations
 
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -28,7 +28,7 @@ RETENTION = {"deleteBy": "2026-11-20T00:00:00Z"}
 
 
 class Offer:
-    binding = {"context": CONTEXT, "dataSha256": "d" * 64}
+    binding = {"actionId": str(uuid4()), "context": CONTEXT, "dataSha256": "d" * 64}
 
 
 class Stream:
@@ -92,6 +92,7 @@ def test_declaration_comes_from_the_offer_and_the_sender_manifest() -> None:
     assert declared["context"] == CONTEXT and declared["contentSha256"] == "d" * 64
     assert declared["sizeBytes"] == len(data) and declared["mediaType"] == "text/csv"
     assert declared["retention"] == RETENTION
+    assert declared["commandId"] == Offer.binding["actionId"]
     assert client.uploaded == data
 
 
@@ -142,3 +143,97 @@ def test_offer_is_submitted_before_dispatch() -> None:
     )
     assert cast(Any, result) == "sent" and calls == ["prepare", "offer", "dispatch"]
     assert offer_record == {"binding": offer.binding, "decisions": []}
+
+
+@pytest.mark.parametrize("fault", ["recipient", "digest", "retention"])
+def test_upload_rejects_a_receipt_for_another_copy_or_wider_lifetime(fault: str) -> None:
+    import json
+    from datetime import UTC, datetime, timedelta
+
+    import httpx2
+    from joserfc.jwk import ECKey, RSAKey
+
+    from mycelial.identity import ServiceTokenClient
+
+    now = datetime.now(UTC)
+    recipient, sender, artifact, owner = (str(uuid4()) for _ in range(4))
+    context = {
+        "kind": "task",
+        "taskRef": {"agentId": sender, "taskId": str(uuid4())},
+        "rootGoalRef": {"agentId": recipient, "goalId": str(uuid4())},
+        "requestId": str(uuid4()),
+        "operationId": str(uuid4()),
+        "completeBy": (now + timedelta(minutes=2)).isoformat().replace("+00:00", "Z"),
+    }
+    retention = {
+        "originalOwnerId": owner,
+        "collectedAt": now.isoformat().replace("+00:00", "Z"),
+        "deleteBy": context["completeBy"],
+        "classification": "internal",
+        "sourceRefs": [],
+        "sourceDeleteBy": [],
+        "originRefs": [
+            {
+                "authorityAgentId": sender,
+                "artifactId": artifact,
+                "sha256": "d" * 64,
+                "originalOwnerId": owner,
+            }
+        ],
+        "policyRef": {"name": "test", "version": "1", "sha256": "a" * 64},
+    }
+    declaration = {
+        "commandId": str(uuid4()),
+        "artifactId": artifact,
+        "context": context,
+        "sizeBytes": 2,
+        "contentSha256": "d" * 64,
+        "mediaType": "application/json",
+        "retention": retention,
+    }
+    manifest: dict[str, Any] = {
+        "artifactRef": {"ownerAgentId": recipient, "artifactId": str(uuid4()), "sha256": "d" * 64},
+        "sizeBytes": 2,
+        "contentSha256": "d" * 64,
+        "mediaType": "application/json",
+        "context": context,
+        "state": "available",
+        "retention": json.loads(json.dumps(retention)),
+        "createdAt": now.isoformat().replace("+00:00", "Z"),
+        "availableAt": now.isoformat().replace("+00:00", "Z"),
+        "revision": 1,
+    }
+    if fault == "recipient":
+        manifest["artifactRef"]["ownerAgentId"] = str(uuid4())
+    elif fault == "digest":
+        manifest["artifactRef"]["sha256"] = "e" * 64
+    else:
+        manifest["retention"]["deleteBy"] = (
+            (now + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+        )
+
+    def token_response(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            200, json={"access_token": "synthetic-access", "token_type": "DPoP", "expires_in": 300}
+        )
+
+    credentials = ServiceTokenClient(
+        "sender",
+        "https://identity.test/token",
+        RSAKey.generate_key(2048, parameters={"kid": "sender-test"}),
+        ECKey.generate_key("P-256"),
+        transport=httpx2.MockTransport(token_response),
+    )
+    client = ArtifactTransferClient(
+        "https://receiver.test/",
+        UUID(recipient),
+        credentials,
+        transport=httpx2.MockTransport(lambda request: httpx2.Response(200, json=manifest)),
+    )
+    parts = [b"{}", b""]
+    try:
+        with pytest.raises(ServiceFault, match="invalid_service_response"):
+            client.upload(declaration, lambda: parts.pop(0))
+    finally:
+        client.close()
+        credentials.close()

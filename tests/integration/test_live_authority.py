@@ -63,8 +63,14 @@ class Environment:
 
 
 @pytest.fixture(scope="module")
-def environment() -> Iterator[Environment]:
-    fixture = AuthorityFixture.start()
+def environment(request: pytest.FixtureRequest) -> Iterator[Environment]:
+    # Existing cohorts use inert string parameters to isolate custody histories.
+    # Only an explicitly supplied fixture subclass selects another topology.
+    configured = getattr(request, "param", None)
+    fixture_type: type[AuthorityFixture] = AuthorityFixture
+    if isinstance(configured, type) and issubclass(configured, AuthorityFixture):
+        fixture_type = configured
+    fixture = fixture_type.start()
     assert isinstance(fixture, AuthorityFixture)
     sessions: list[ServiceTokenClient] = []
     clients: list[NetworkClient | DeliveryClient] = []

@@ -111,3 +111,25 @@ def test_installed_catalog_selects_each_handler_by_its_exact_contract(tmp_path: 
     with pytest.raises(Exception) as refused:
         catalog.select(other)
     assert getattr(refused.value, "code", None) == "installed_handler_unavailable"
+
+
+@pytest.mark.parametrize("unsafe", ["public-directory", "symlink-directory", "hardlinked-handler"])
+def test_catalog_installation_refuses_unsafe_existing_paths(tmp_path: Path, unsafe: str) -> None:
+    from examples.reference_apps.catalog import write_catalog
+
+    root = tmp_path / "install"
+    victim = tmp_path / "unrelated"
+    victim.write_bytes(b"preserve this file")
+    if unsafe == "symlink-directory":
+        target = tmp_path / "target"
+        target.mkdir(mode=0o700)
+        root.symlink_to(target, target_is_directory=True)
+    else:
+        root.mkdir(mode=0o700)
+        if unsafe == "public-directory":
+            root.chmod(0o755)
+        else:
+            (root / "csv_profile.py").hardlink_to(victim)
+    with pytest.raises(ValueError, match="unsafe_install"):
+        write_catalog(root)
+    assert victim.read_bytes() == b"preserve this file"

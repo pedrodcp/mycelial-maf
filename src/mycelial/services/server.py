@@ -44,6 +44,7 @@ from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicyStore
 from mycelial.services.received_artifacts import ReceivedArtifacts
+from mycelial.services.received_results import ReceivedResults
 from mycelial.services.received_transfer import ReceivedTransfers
 from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
@@ -467,7 +468,9 @@ def serve(settings: ServiceSettings) -> None:
                 disclosure_inbox.recipient,
                 work.continuation,
             )
-            received_transfers = ReceivedTransfers(received)
+            received_transfers = ReceivedTransfers(
+                received, results=ReceivedResults(store, disclosure_inbox.recipient)
+            )
         if work is not None:
             workers = WorkerStore(
                 work,
