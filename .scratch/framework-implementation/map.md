@@ -105,7 +105,7 @@ positive enablement. No follow-up starts in the31 closeout run.
 | [55: Stage received artifacts as read-only worker input](issues/55-worker-artifact-input.md) | M5 | 54 | ready-for-agent |
 | [56: Stage received artifacts into restricted worker /input](issues/56-restricted-artifact-input.md) | M5 | 55 | ready-for-agent |
 | [57: Keep schema-check subprocesses within their limit on slower hosts](issues/57-schema-check-startup-cost.md) | M6 | None | ready-for-agent |
-| [58: Transfer disclosed artifacts between agent services](issues/58-peer-artifact-transfer.md) | M5 | [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | needs-info |
+| [58: Transfer disclosed artifacts between agent services](issues/58-peer-artifact-transfer.md) | M5 | [54](issues/54-received-artifact-ingress.md), [55](issues/55-worker-artifact-input.md) | ready-for-agent |
 
 The original32–40 dependency edges remain unchanged. They do not inherit complete
 scope coverage or positive restore from31: any downstream acceptance/release

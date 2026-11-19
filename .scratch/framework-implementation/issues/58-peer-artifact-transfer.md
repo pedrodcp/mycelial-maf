@@ -1,10 +1,10 @@
 # 58: Transfer disclosed artifacts between agent services
 
 Type: task
-Status: needs-info
+Status: ready-for-agent
 Blocked by: 54, 55
 Milestone: M5
-Execution: Not started. Draft proposal awaits user decisions.
+Execution: In implementation on codex/33-reference-applications.
 Updated: 2026-11-19
 
 **What to build:** A requester's service streams a disclosed artifact to the
@@ -22,10 +22,11 @@ service commits it as task-bound received input and stages it for its workers.
 
 ## Design basis
 
-- [Proposal](../58-peer-artifact-transfer-proposal.md) (decisions pending).
+- [Proposal](../58-peer-artifact-transfer-proposal.md) (decided 2026-11-19).
 - [Artifacts guide](../../../docs/toolchain/artifacts.md), tickets [26](26-bounded-artifact-streaming.md), [54](54-received-artifact-ingress.md), [55](55-worker-artifact-input.md).
 - Restricted-profile staging remains [56](56-restricted-artifact-input.md).
 
 ## Comments
 
 - 2026-11-19: Created as a ticket 33 blocker by user direction (option B). Ticket 33's criteria 3–5 need artifacts to cross between separately controlled agent services; no transport or service wiring exists. Status needs-info until the proposal's three decisions are made.
+- 2026-11-19: User accepted all three recommendations: two-step offer then `PUT` carrying `Mycelial-Offer-Receipt`; scope `peer:artifact:deliver`; 2 concurrent transfers per agent by default. Implementation started.

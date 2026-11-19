@@ -1,6 +1,6 @@
 # Proposal: peer artifact transfer between agent services (ticket 33 blocker)
 
-Status: draft for user decision (2026-11-19). Tracked by [58](issues/58-peer-artifact-transfer.md). Nothing implemented.
+Status: decided by the user on 2026-11-19: two-step offer then `PUT` with `Mycelial-Offer-Receipt`; new scope `peer:artifact:deliver`; default 2 concurrent transfers per agent. Tracked by [58](issues/58-peer-artifact-transfer.md).
 
 ## Problem
 
