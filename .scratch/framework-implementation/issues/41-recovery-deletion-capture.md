@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Claimed; matrix frozen; slice 1 (D6 fail-closed guard) in progress.
+Execution: Matrix frozen; slice 1 (D6 fail-closed guard) on draft PR #43; D6 capture in progress.
 Updated: 2026-11-19
 
 **What to build:** Complete the finite missing `deletion` producer/guard matrix
@@ -55,5 +55,6 @@ passed. Existing source specification requirements remain authoritative.
 ## Comments
 
 - 2026-11-19: Claimed after ticket 33 merged (PR #42, `829cf69`). User approved the [frozen matrix](../41-deletion-matrix.md) D1–D16, an immediate fail-closed guard on task derivation under capture, and one closed capsule per phase for SQL history/payload kinds.
+- 2026-11-19: Slice 1 committed on `codex/41-recovery-deletion-capture`; [draft PR #43](https://github.com/pedrodcp/mycelial-maf/pull/43) into `develop`. Starting D6 capture.
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
