@@ -14,6 +14,7 @@ import pytest
 from sqlalchemy import text
 
 from mycelial.policy import definition_reference, parse_policy_toml
+from tests.integration.record_removal_fixtures import erase_captured_records
 from tests.integration.test_recovery_consent_postgres import _harness
 from tools.recovery_journal_records_fixture import read_restore_prefix
 
@@ -64,6 +65,14 @@ def test_first_configuration_clock_and_completion_survive_actual_source_loss() -
         assert collected.isoformat().replace("+00:00", "Z") == plan["collectedAt"]
         assert original.isoformat().replace("+00:00", "Z") == plan["originalDeleteBy"]
         assert registration["body"]["name"] not in json.dumps(before)
+        if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
+            before = erase_captured_records(
+                h.journal,
+                h.volume,
+                h.operator,
+                principal=str(h.principal),
+                expected={"configuration_body", "command_result"},
+            )
         h.operator.dispose()
         h.source.destroy_database_volume()
         restored = read_restore_prefix(h.journal)

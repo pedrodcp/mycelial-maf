@@ -99,6 +99,17 @@ def test_actual_command_erasure_survives_full_quota_outage_and_source_loss(safet
                 "interruptKind": "record_local_removed",
             }
         ) == {"interruptedBeforeTerminal": True}
+        assert h.call(
+            {"operation": "publish_record_removals", "interruptAfterRemovalTerminal": True}
+        ) == {"interruptedAfterRemovalTerminal": True}
+        assert len(_removals(h.records())) == 1
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT removal_terminal_receipt FROM control.recovery_retention_records")
+                ).scalar_one()
+                is None
+            )
         with ThreadPoolExecutor(max_workers=2) as executor:
             results = list(executor.map(h.call, [{"operation": "publish_record_removals"}] * 2))
         assert results == [{"pending": False}] * 2
@@ -120,6 +131,12 @@ def test_actual_command_erasure_survives_full_quota_outage_and_source_loss(safet
 
 def test_cleanup_sql_abort_rolls_back_body_progress_and_payload_accounting() -> None:
     with _harness("record_removal_abort", captured_policy=False) as h:
+        assert h.call({"operation": "record_removal_privileges"}) == {
+            "progress": False,
+            "admission": False,
+            "proof": False,
+            "body": False,
+        }
         request = _command()
         assert h.call(request) == {"value": request["privateValue"]}
         with h.operator.begin() as connection:
@@ -179,3 +196,101 @@ def test_cleanup_sql_abort_rolls_back_body_progress_and_payload_accounting() -> 
         assert h.call({"operation": "poll_record_retention"}).get("status") == 503
         assert h.call({"operation": "publish_record_removals"}) == {"pending": False}
         assert len(_removals(h.records())) == 1
+
+
+def test_legacy_erasure_records_a_permanent_gap_without_late_intent() -> None:
+    with _harness("record_removal_legacy", captured_policy=False) as h:
+        request = _command()
+        assert h.call(request) == {"value": request["privateValue"]}
+        before = h.records()
+        with h.operator.begin() as connection:
+            # The fixture policy setup has two actual legacy command results.
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM payload.command_results")
+                ).scalar_one()
+                == 3
+            )
+            connection.execute(text("UPDATE control.retention_policy SET history_seconds=1"))
+            connection.execute(text("UPDATE control.storage_usage SET control_bytes=134217728"))
+        time.sleep(1.1)
+        assert (
+            h.call({"operation": "poll_record_retention", "omitProfile": True}).get("status") == 503
+        )
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM payload.command_results")
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                connection.execute(
+                    text("SELECT capture_gap FROM control.retention_health")
+                ).scalar_one()
+                is True
+            )
+            # No missing legacy first clock, intent, or control proof is invented.
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM control.recovery_retention_records")
+                ).scalar_one()
+                == 1
+            )
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM control.retention_removals")
+                ).scalar_one()
+                == 1
+            )
+        assert h.records() == before
+        assert h.call({"operation": "publish_record_removals"}) == {"pending": True}
+        after = h.records()
+        assert len(_removals(after)) == 1
+        assert len(after) == len(before) + 1  # Actual captured owner only; no late intents.
+        denied = _command()
+        with h.operator.begin() as connection:
+            denied["command"]["expectedRevision"] = connection.execute(
+                text("SELECT cleaned FROM control.retention_health")
+            ).scalar_one()
+        assert h.call(denied).get("status") == 503
+        assert h.records() == after
+
+
+def test_validation_erasure_does_not_refund_other_payloads() -> None:
+    from tests.integration.test_recovery_payload_bound_postgres import _request
+
+    with _harness("record_removal_validation") as h:
+        request = _request(h, "validation")
+        assert "error" not in h.call(request)
+        with h.operator.begin() as connection:
+            before = connection.execute(
+                text("SELECT payload_bytes FROM control.storage_usage")
+            ).scalar_one()
+            connection.execute(text("UPDATE control.retention_policy SET result_seconds=1"))
+        time.sleep(1.1)
+        assert h.call({"operation": "poll_record_retention"}).get("status") == 503
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM payload.result_validations")
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                connection.execute(
+                    text("SELECT payload_bytes FROM control.storage_usage")
+                ).scalar_one()
+                == before
+            )
+            progress = connection.execute(
+                text(
+                    "SELECT removal_progress FROM control.recovery_retention_records "
+                    "WHERE record_kind='validation'"
+                )
+            ).scalar_one()
+            assert progress["bytesRemoved"] == 0
+        assert h.call(
+            {"operation": "read", "contentId": request["contentId"], "privateValue": "42"}
+        ) == {"readable": True}
+        assert h.call({"operation": "publish_record_removals"}) == {"pending": False}

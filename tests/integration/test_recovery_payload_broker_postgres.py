@@ -14,6 +14,7 @@ import pytest
 import rfc8785
 from sqlalchemy import text
 
+from tests.integration.record_removal_fixtures import all_records, erase_captured_records
 from tests.integration.test_broker_postgres import Environment
 from tests.integration.test_broker_postgres import authority_environment as authority_environment
 from tests.integration.test_broker_postgres import environment as _broker_environment
@@ -125,7 +126,6 @@ def test_action_and_actual_result_first_bounds_precede_ack_and_survive_source_lo
             assert e.destination.effects == [{"amount": 1}]
             assert read_record_page(journal, after_sequence=0, limit=64)["records"] == before
             assert '"amount"' not in json.dumps(before)
-            base.operator.dispose()
             from tools.restore_drill_fixture import RestoreDrillDatabase
 
             # Remove only this disposable fixture's non-database containers.
@@ -133,7 +133,26 @@ def test_action_and_actual_result_first_bounds_precede_ack_and_survive_source_lo
                 if not container.startswith("mycelial-identity-pg-"):
                     base.fixture.docker("rm", "--force", "--volumes", container)
                     base.fixture.containers.remove(container)
-            before = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
+                erase_captured_records(
+                    journal,
+                    source,
+                    base.operator,
+                    principal=str(UUID(int=301)),
+                    expected={"broker_action"},
+                )
+                removed = [
+                    entry["record"]["data"]
+                    for entry in all_records(journal)
+                    if entry["record"]["data"].get("kind") == "record_local_removed"
+                    and entry["record"]["data"]["removalPlan"]["firstBoundPlan"]["recordRef"][
+                        "recordKind"
+                    ]
+                    == "broker_action"
+                ]
+                assert len(removed) == 1 and len(removed[0]["parts"]) == 2
+            base.operator.dispose()
+            before = all_records(journal)
             RestoreDrillDatabase.destroy_database_volume(base.fixture)  # type: ignore[arg-type]
             assert read_restore_prefix(journal)["records"] == before
     finally:

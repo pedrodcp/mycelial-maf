@@ -79,7 +79,7 @@ def erase_captured_records(
             ).all()
         if not remaining:
             break
-    assert not remaining, remaining
+    assert not remaining, (remaining, result)
     for _ in range(8):
         result = collection_call(
             journal, volume, {"operation": "publish_record_removals", "principalId": principal}

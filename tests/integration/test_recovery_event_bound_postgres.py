@@ -16,6 +16,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
+from tests.integration.record_removal_fixtures import all_records, erase_captured_records
 from tests.integration.test_recovery_consent_postgres import _Harness, _harness
 from tools.recovery_event_fixture import event_configuration_actor, event_configuration_call
 from tools.recovery_floor_fixture import retention_operator_profile
@@ -95,6 +96,29 @@ def test_event_first_clock_and_private_hashes_survive_actual_source_loss() -> No
         assert terminal["producerServiceId"] == service
         assert request["payloadSchema"]["enum"][0] not in json.dumps(before)
         assert request["sourceId"] not in json.dumps(before)
+        if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
+            erase_captured_records(
+                h.journal,
+                h.volume,
+                h.operator,
+                principal=str(h.principal),
+                expected={"configuration_body", "command_result"},
+            )
+            published = event_configuration_call(
+                h.journal, volume, request | {"operation": "publish_removals"}
+            )
+            assert published == {"pending": False}, published
+            before = all_records(h.journal)
+            removed = [
+                entry["record"]
+                for entry in before
+                if entry["record"]["data"].get("kind") == "record_local_removed"
+                and entry["record"]["data"]["removalPlan"]["firstBoundPlan"]["recordRef"][
+                    "recordKind"
+                ]
+                == "event_configuration"
+            ]
+            assert len(removed) == 1 and removed[0]["producerServiceId"] == service
         h.operator.dispose()
         h.source.destroy_database_volume()
         restored = read_restore_prefix(h.journal)

@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import text
 
 from mycelial.policy import definition_reference
+from tests.integration.record_removal_fixtures import erase_captured_records
 from tests.integration.test_recovery_consent_postgres import _Harness, _harness
 from tests.test_decisions import installed
 from tests.test_planning import step
@@ -94,7 +95,9 @@ def _setup(h: _Harness) -> str:
 
 
 def test_interrupted_activation_retries_same_api_and_plan_without_new_attempt() -> None:
-    with _harness("payload_plan_retry") as h:
+    # Each prepaid future removal holds the existing custody terminal reserve.
+    # This composite fixture needs more than the default 16-MiB test journal.
+    with _harness("payload_plan_retry", custody_bytes=67108864) as h:
         goal = _setup(h)
         request = {"operation": "plan", "goalId": goal}
         assert h.call(
@@ -126,6 +129,10 @@ def test_interrupted_activation_retries_same_api_and_plan_without_new_attempt() 
         with h.operator.begin() as connection:
             assert (
                 connection.execute(text("SELECT count(*) FROM control.plan_runs")).scalar_one() == 1
+            )
+        if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
+            before = erase_captured_records(
+                h.journal, h.volume, h.operator, principal=str(h.principal), expected={"plan_body"}
             )
         h.operator.dispose()
         h.source.destroy_database_volume()

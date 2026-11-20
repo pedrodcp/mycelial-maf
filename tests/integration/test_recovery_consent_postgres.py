@@ -26,11 +26,12 @@ from sqlalchemy import Engine, text
 from mycelial.policy import parse_policy_toml
 from mycelial.services.database import create_pool
 from mycelial.services.settings import DatabaseSettings, ServiceSettings
+from tests.integration.record_removal_fixtures import all_records
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_actor, collection_call
 from tools.recovery_file_collection_fixture import file_collection_call, file_collection_volume
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.restore_drill_fixture import RestoreDrillDatabase
 
 pytestmark = [
@@ -87,10 +88,7 @@ class _Harness:
         }
 
     def records(self) -> list[dict[str, Any]]:
-        records: list[dict[str, Any]] = read_record_page(self.journal, after_sequence=0, limit=64)[
-            "records"
-        ]
-        return records
+        return all_records(self.journal)
 
     def state(self, content: UUID) -> tuple[int, bool]:
         with self.operator.begin() as connection:
@@ -105,8 +103,10 @@ class _Harness:
 
 
 @contextmanager
-def _harness(name: str, *, captured_policy: bool = True) -> Iterator[_Harness]:
-    journal = RecoveryJournalFixture.start()
+def _harness(
+    name: str, *, captured_policy: bool = True, custody_bytes: int = 16777216
+) -> Iterator[_Harness]:
+    journal = RecoveryJournalFixture.start(total_bytes=custody_bytes)
     source = None
     operator = None
     try:

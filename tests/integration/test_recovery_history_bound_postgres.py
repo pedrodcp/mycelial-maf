@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 
 from mycelial.services.operator import register_event_source
+from tests.integration.record_removal_fixtures import erase_captured_records
 from tests.integration.test_delivery_postgres import message
 from tests.integration.test_recovery_consent_postgres import _Harness, _harness
 from tools.recovery_journal_records_fixture import read_restore_prefix
@@ -122,10 +123,18 @@ def test_inbox_outbox_actual_first_bounds_and_source_loss() -> None:
             )
         _release(h)
         assert h.call({"operation": "dispatch_outbox"}) == {"dispatched": True}
+        if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
+            after = erase_captured_records(
+                h.journal,
+                h.volume,
+                h.operator,
+                principal=str(h.principal),
+                expected={"inbox", "outbox"},
+            )
         h.operator.dispose()
         h.source.destroy_database_volume()
         restored = read_restore_prefix(h.journal)
-        assert restored["records"][-1]["record"]["scopes"] == ["fencing"]
+        assert any(entry["record"]["scopes"] == ["fencing"] for entry in restored["records"])
         assert restored["checkpoint"]["coverageScopes"] == []
         captured = [
             entry

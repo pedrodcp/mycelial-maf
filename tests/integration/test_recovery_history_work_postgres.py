@@ -17,11 +17,13 @@ from mycelial.policy import definition_reference
 from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.network_client import NetworkClient
 from mycelial.services.settings import ServiceFault
+from tests.integration.record_removal_fixtures import all_records, erase_captured_records
 from tests.integration.test_work_postgres import WorkEnvironment
 from tests.integration.test_work_postgres import allocation_case as allocation_case
 from tests.integration.test_work_postgres import authority_environment as authority_environment
 from tests.integration.test_work_postgres import disclosure_environment as disclosure_environment
 from tests.integration.test_work_postgres import work_environment as work_environment
+from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
 from tools.recovery_requester_fixture import requester_call
 from tools.restore_drill_fixture import RestoreDrillDatabase
@@ -192,15 +194,32 @@ def test_requester_original_decision_send_and_recipient_history_survive_source_l
     }
     assert {"disclosure_offer", "inbox"} <= received_kinds
     assert '"decisionMetadata"' not in json.dumps(before)
-    e.operator.dispose()
-    base.operator.dispose()
     fixture = base.fixture
     # All removed containers and the anonymous PG volume belong to this disposable fixture.
     for container in tuple(fixture.containers):
         if not container.startswith("mycelial-identity-pg-"):
             fixture.docker("rm", "--force", "--volumes", container)
             fixture.containers.remove(container)
-    before = read_record_page(root, after_sequence=0, limit=64)["records"]
+    if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
+        with source_profile(root, base.agent_settings) as source:
+            erase_captured_records(
+                root,
+                source,
+                base.operator,
+                principal=str(e.disclosure.case[2].principal_id),
+                expected={"work_attempt", "disclosure_decision", "disclosure_send"},
+            )
+        with source_profile(provider, e.settings) as source:
+            erase_captured_records(
+                provider,
+                source,
+                e.operator,
+                principal=str(e.disclosure.case[2].principal_id),
+                expected={"disclosure_offer", "inbox"},
+            )
+    e.operator.dispose()
+    base.operator.dispose()
+    before = all_records(root)
     RestoreDrillDatabase.destroy_database_volume(cast(RestoreDrillDatabase, fixture))
     restored = read_restore_prefix(root)
     assert restored["records"] == before

@@ -17,6 +17,7 @@ import pytest
 from sqlalchemy import Engine, text
 
 from mycelial.services.database import create_pool
+from tests.integration.record_removal_fixtures import erase_captured_records
 from tools.network_fixture import ADMIN_ID, NETWORK_ID
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_journal_fixture import RecoveryJournalFixture
@@ -150,6 +151,14 @@ def test_membership_reason_and_event_first_facts_survive_source_loss() -> None:
             "membership_reason",
             "safety_result",
         }
+        if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
+            before = erase_captured_records(
+                e.journal,
+                e.volume,
+                e.operator,
+                principal=ADMIN_ID,
+                expected={"membership_event", "membership_reason", "safety_result"},
+            )
         e.operator.dispose()
         e.source.destroy_database_volume()
         restored = read_restore_prefix(e.journal)

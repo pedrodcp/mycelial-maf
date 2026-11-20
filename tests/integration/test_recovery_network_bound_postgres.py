@@ -19,6 +19,7 @@ import rfc8785
 from sqlalchemy import text
 
 from mycelial.capabilities import CapabilityDefinition
+from tests.integration.record_removal_fixtures import erase_captured_records
 from tools.authority_fixture import AuthorityFixture
 from tools.directory_configuration_fixture import DirectoryConfiguration, configure_directory_source
 from tools.recovery_journal_fixture import RecoveryJournalFixture
@@ -182,6 +183,14 @@ def test_network_copy_first_clock_and_bounds_survive_actual_source_storage_loss(
             row["source_original_delete_by"]
         )
         assert marker not in json.dumps(before)
+        if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
+            before = erase_captured_records(
+                e.journal,
+                e.volume,
+                e.configuration.network_operator,
+                principal=e.fixture.agent_principal_id,
+                expected={"network_configuration"},
+            )
         e.configuration.close()
         # Destroy only owned disposable servers and the verified PostgreSQL data volume.
         for name in list(e.fixture.containers):

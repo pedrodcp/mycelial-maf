@@ -32,17 +32,21 @@ settings=settings.model_copy(update={'recovery_journal_profile':
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),'harness','fresh')
-if value.get('interruptBeforeTerminal'):
+if value.get('interruptBeforeTerminal') or value.get('interruptAfterRemovalTerminal'):
     from mycelial.services.recovery_journal import JournalClient
     actual_commit=JournalClient.commit_intent
     def interrupted_commit(client,receipt,capsule):
         selected=value.get('interruptKind')
         kind=(capsule.boundPlan.recordRef.recordKind if capsule.kind=='first_retention_bound'
               else capsule.kind)
-        if selected is None or selected==kind:
+        if value.get('interruptBeforeTerminal') and (selected is None or selected==kind):
             print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
             os._exit(8)
-        return actual_commit(client,receipt,capsule)
+        terminal=actual_commit(client,receipt,capsule)
+        if value.get('interruptAfterRemovalTerminal') and capsule.kind=='record_local_removed':
+            print(json.dumps({'interruptedAfterRemovalTerminal':True}),flush=True)
+            os._exit(8)
+        return terminal
     JournalClient.commit_intent=interrupted_commit
 try:
     if value['operation']=='setup':
@@ -213,6 +217,18 @@ try:
         retention=RetentionStore(store)
         result=(retention.poll() if value['operation']=='poll_record_retention'
                 else retention.publish_recovery())
+    elif value['operation']=='record_removal_privileges':
+        from sqlalchemy import text
+        with pools.ordinary.begin() as connection:
+            result=dict(connection.execute(text(
+                "SELECT has_column_privilege(current_user,'control.recovery_retention_records',"
+                "'removal_progress','UPDATE') AS progress,"
+                "has_column_privilege(current_user,'control.recovery_retention_records',"
+                "'removal_admission_xid','UPDATE') AS admission,"
+                "has_function_privilege(current_user,'control.prove_retention_removal"
+                "(text,text,timestamp with time zone,bigint)','EXECUTE') AS proof,"
+                "has_table_privilege(current_user,'payload.command_results','DELETE') AS body"
+            )).mappings().one())
     elif value['operation']=='read':
         data=OriginStore(store).read(identity,UUID(value['contentId'])).data
         result={'readable':data==value['privateValue'].encode()}
@@ -363,7 +379,10 @@ def collection_call(
 ) -> dict[str, Any]:
     """Call public policy/collection APIs as the genuinely registered source identity."""
     result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
-    allowed = {0, 7, 8} if request.get("interruptBeforeTerminal") else {0, 7}
+    interrupted = request.get("interruptBeforeTerminal") or request.get(
+        "interruptAfterRemovalTerminal"
+    )
+    allowed = {0, 7, 8} if interrupted else {0, 7}
     if result.returncode not in allowed:
         raise AssertionError(result.stderr)
     if len(result.stdout.encode()) > 1048576:

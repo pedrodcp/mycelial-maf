@@ -13,6 +13,7 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import text
 
+from tests.integration.record_removal_fixtures import erase_captured_records
 from tests.integration.test_recovery_consent_postgres import _Harness, _harness
 from tools.recovery_journal_records_fixture import read_restore_prefix
 
@@ -102,6 +103,13 @@ def test_owner_payload_first_clock_concurrent_retry_and_source_loss(kind: str) -
                 {"kind": kind},
             ).one()
             assert first.completion["boundPlan"] == first.bound_plan
+        if (
+            kind != "observation"
+            and os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1"
+        ):
+            before = erase_captured_records(
+                h.journal, h.volume, h.operator, principal=str(h.principal), expected={kind}
+            )
         h.operator.dispose()
         h.source.destroy_database_volume()
         assert read_restore_prefix(h.journal)["records"] == before

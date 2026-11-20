@@ -19,6 +19,7 @@ from sqlalchemy import text
 from mycelial.identity import ServiceTokenClient
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
+from tests.integration.record_removal_fixtures import all_records, erase_captured_records
 from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
 from tests.integration.test_work_postgres import (
     WorkEnvironment,
@@ -170,6 +171,23 @@ def test_real_worker_payloads_captured_parent_and_stopping_at_ordinary_quota(
         if not container.startswith("mycelial-identity-pg-"):
             fixture.docker("rm", "--force", "--volumes", container)
             fixture.containers.remove(container)
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
+        with source_profile(journal, settings) as source:
+            erase_captured_records(
+                journal,
+                source,
+                e.operator,
+                principal=str(owner),
+                expected={"work_request", "task_input", "worker_result"},
+            )
+        removed = [
+            entry["record"]["data"]
+            for entry in all_records(journal)
+            if entry["record"]["data"].get("kind") == "record_local_removed"
+            and entry["record"]["data"]["removalPlan"]["firstBoundPlan"]["recordRef"]["recordKind"]
+            == "task_input"
+        ]
+        assert len(removed) == 1 and len(removed[0]["parts"]) == 2
+    records = all_records(journal)
     RestoreDrillDatabase.destroy_database_volume(cast(RestoreDrillDatabase, fixture))
     assert read_restore_prefix(journal)["records"] == records
