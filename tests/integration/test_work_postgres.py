@@ -395,7 +395,15 @@ def capture_work_service(
     scopes: list[str],
 ) -> RecoveryJournalFixture:
     """Register one actual service UID and release only its mounted custody after teardown."""
-    journal = RecoveryJournalFixture.start(authority_id=settings.instance_id)
+    configuration = getattr(request, "param", None)
+    custody_bytes = (
+        configuration.get("custody_bytes", 16777216)
+        if isinstance(configuration, dict)
+        else 16777216
+    )
+    journal = RecoveryJournalFixture.start(
+        authority_id=settings.instance_id, total_bytes=custody_bytes
+    )
 
     def close_capture() -> None:
         try:

@@ -57,6 +57,7 @@ pytestmark = [
             "candidates": 3,
             "capture_provider": True,
             "capture_provider_worker": True,
+            "custody_bytes": 67108864,
         }
     ],
     indirect=True,

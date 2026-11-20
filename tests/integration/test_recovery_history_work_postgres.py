@@ -43,6 +43,7 @@ CAPTURED = {
     "capture_root": True,
     "capture_provider": True,
     "capture_provider_checkpoint": True,
+    "custody_bytes": 67108864,
 }
 
 
