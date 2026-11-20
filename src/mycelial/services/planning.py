@@ -362,6 +362,7 @@ class PlanningStore:
         """
         if not self.enabled:
             raise ServiceFault("planner_disabled", 403)
+        self._publish_active(identity, goal)
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             row = self._goal(connection, goal)
@@ -453,6 +454,14 @@ class PlanningStore:
                     identity, run["attempt_id"], graph, condition_inputs=condition_inputs
                 )
             except ServiceFault as error:
+                with self.store.pools.ordinary.begin() as connection:
+                    self._manage(connection, identity)
+                    state = connection.execute(
+                        text("SELECT state FROM control.plan_runs WHERE attempt_id=:id"),
+                        {"id": run["attempt_id"]},
+                    ).scalar_one()
+                if state == "active":
+                    raise  # SQL already committed; an exact retry recovers publication.
                 reason = (
                     error.code
                     if error.code
@@ -600,6 +609,50 @@ class PlanningStore:
         _, graph = self._body(connection, active)
         self._approved(connection, active, graph)
 
+    def _publish_active(self, identity: AuthenticatedIdentity, goal: UUID) -> None:
+        """Recover committed activation publication without creating another planning attempt."""
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            self._goal(connection, goal)
+            active = self._run(connection, goal, "active")
+        if active is not None:
+            publish_records(
+                self.store, (RecordAdmission("plan_body", str(active["attempt_id"]), "0" * 64),)
+            )
+
+    def _activated(
+        self,
+        identity: AuthenticatedIdentity,
+        attempt: UUID,
+        graph: ExpandedPlan,
+        conditions: dict[str, str],
+    ) -> dict[str, Any] | None:
+        """Recover only an exact retained activation after checking current owner authority."""
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            active = (
+                connection.execute(
+                    text("SELECT * FROM control.plan_runs WHERE attempt_id=:id AND state='active'"),
+                    {"id": attempt},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if active is None:
+                return None
+            self._goal(connection, active["goal_id"])
+        publish_records(self.store, (RecordAdmission("plan_body", str(attempt), "0" * 64),))
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            current = self._run(connection, active["goal_id"], "active")
+            if current is None or current["attempt_id"] != attempt:
+                raise ServiceFault("planning_authority_unavailable", 403)
+            record, retained = self._body(connection, current)
+            if retained != graph or dict(current["condition_inputs"] or {}) != conditions:
+                raise ServiceFault("conflict", 409)
+            self._approved(connection, current, retained)
+            return record
+
     def activate(
         self,
         identity: AuthenticatedIdentity,
@@ -612,6 +665,9 @@ class PlanningStore:
         # Retention runs outside the transaction. Keep the originally observed
         # pins independent of both the caller's mapping and the reloaded run.
         observed_conditions = dict(condition_inputs or {})
+        recovered = self._activated(identity, attempt, graph, observed_conditions)
+        if recovered is not None:
+            return recovered
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             run = self._attempt(connection, attempt)

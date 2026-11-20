@@ -164,6 +164,22 @@ try:
         result={'corrupted':True}
     elif value['operation']=='register_configuration':
         result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
+    elif value['operation']=='activate_definition':
+        result=PolicyStore(store).change(identity,rfc8785.dumps(value['command']))
+    elif value['operation']=='goal_submit':
+        from mycelial.services.goals import GoalStore
+        result=GoalStore(store).submit(identity,rfc8785.dumps(value['body']))
+    elif value['operation'] in {'plan','activate_plan'}:
+        from mycelial.services.goals import GoalStore
+        from mycelial.services.planning import PlanningStore
+        planner=PlanningStore(GoalStore(store))
+        if value['operation']=='plan':
+            result=planner.plan(identity,UUID(value['goalId']))
+        else:
+            from mycelial.planning import ExpandedPlan
+            graph=value['graph']
+            result=planner.activate(identity,UUID(value['attemptId']),
+                ExpandedPlan(graph['steps'],graph['parents'],graph['methodRefs']))
     elif value['operation']=='register_event_configuration':
         from mycelial.services.operator import register_event_source
         register_event_source(pools.ordinary,UUID(value['principalId']),value['sourceId'],

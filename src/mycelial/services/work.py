@@ -247,6 +247,11 @@ class WorkStore:
         result["delete_by"] = self._content_expiry(
             connection, "input", result["received_at"], result["delete_by"]
         )
+        first_until = local_record_deadline(
+            self.store, connection, "work_request", f"{sender}/{request}"
+        )
+        if first_until is not None:
+            result["delete_by"] = min(result["delete_by"], first_until)
         if datetime.now(UTC) >= result["delete_by"]:
             # Retain the accepted/non-accepted decision independently; expired
             # private metadata cannot be reused by a fresh admission path.
@@ -1207,6 +1212,9 @@ class WorkStore:
             if message is None:
                 raise ServiceFault("content_expired", 410)
             entry = self.contracts.select(row["terms"]["capabilityRef"], new=True)
+            first_collected = record_clock(
+                self.store, connection, "work_request", f"{sender}/{request}", row["received_at"]
+            )
         permission = self._permission(identity, message, row["disclosure_receipt_id"])
 
         def authorize(connection: Connection) -> None:
@@ -1231,7 +1239,7 @@ class WorkStore:
                 maximum_bytes=2097152,
                 source_bounds=(bound,),
                 source_bindings=metadata,
-                collected_at=row["received_at"],
+                collected_at=first_collected,
             )
         ]
         if row["terms"]["inputMode"] == "inline" or not row["terms"]["inputRequired"]:
@@ -1243,7 +1251,7 @@ class WorkStore:
                     maximum_bytes=2097152,
                     source_bounds=(bound,),
                     source_bindings=permission.offer.binding,
-                    collected_at=row["received_at"],
+                    collected_at=first_collected,
                 )
             )
         prepare_records(self.store, records, authorize)
@@ -1549,7 +1557,15 @@ class WorkStore:
                         if terms["inputMode"] == "inline"
                         else None,
                         "delete_by": input_until if not missing else None,
-                        "collected": row["received_at"] if not missing else None,
+                        "collected": record_clock(
+                            self.store,
+                            connection,
+                            "task_input",
+                            f"{task}/input",
+                            row["received_at"],
+                        )
+                        if not missing
+                        else None,
                         "record": rfc8785.dumps(view).decode(),
                     },
                 )
@@ -1743,6 +1759,17 @@ class WorkStore:
                             "timestamptz)<=clock_timestamp() OR "
                             "(NOT input_received AND CAST(record->'acceptedTerms'->>'inputDueBy' "
                             "AS timestamptz)<=clock_timestamp()) OR "
+                            "EXISTS(SELECT 1 FROM control.recovery_retention_records first "
+                            "CROSS JOIN control.retention_policy policy "
+                            "WHERE first.record_kind='task_input' AND "
+                            "first.record_key_sha256=encode(sha256(convert_to(to_jsonb("
+                            "control.work_tasks.task_id::text)::text,'UTF8')),'hex') AND "
+                            "least((first.bound_plan->>'effectiveDeleteBy')::timestamptz,"
+                            "(first.bound_plan->>'originalDeleteBy')::timestamptz,"
+                            "(first.completion->>'effectiveDeleteBy')::timestamptz,"
+                            "(first.bound_plan->>'collectedAt')::timestamptz+make_interval("
+                            "secs=>least(policy.input_seconds,:input_seconds)))"
+                            "<=clock_timestamp()) OR "
                             "input_delete_by<=clock_timestamp() OR "
                             "(input_collected_at IS NOT NULL AND input_collected_at+"
                             "make_interval(secs=>:input_seconds)<=clock_timestamp()))) OR "
