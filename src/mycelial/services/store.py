@@ -223,6 +223,8 @@ class ControlStore:
                         ('control.recovery_action_claims',ARRAY['SELECT','INSERT']),
                         ('control.recovery_file_collection_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_file_collection_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_retention_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_retention_records',ARRAY['SELECT','INSERT']),
                         ('control.recovery_received_collections',ARRAY['SELECT','INSERT']),
                         ('payload.origin_contents',ARRAY['SELECT','INSERT']),
                         ('control.disclosure_decisions',ARRAY['SELECT','INSERT','UPDATE']),

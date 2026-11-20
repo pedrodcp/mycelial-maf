@@ -84,3 +84,58 @@ def test_first_bound_intent_and_completion_bind_one_bounded_record() -> None:
     ):
         with pytest.raises(ValueError):
             FirstRetentionBoundCapsule.model_validate(invalid)
+
+
+def test_record_restore_shortens_bounds_and_defers_missing_private_bodies() -> None:
+    from types import SimpleNamespace
+    from typing import cast
+
+    from mycelial.services.restore_record_retention import RecordRetentionReplay
+    from mycelial.services.restore_replay import RecoverySnapshot
+    from mycelial.services.settings import ServiceFault
+
+    plan = FirstRetentionBoundPlan.model_validate(_plan())
+    completion = FirstRetentionBoundCapsule(
+        kind="first_retention_bound",
+        intentHash="d" * 64,
+        boundPlan=plan,
+        contentSha256="e" * 64,
+        metadataSha256="f" * 64,
+        sizeBytes=1024,
+        boundAt=(datetime.fromisoformat(plan.collectedAt) + timedelta(seconds=1)).isoformat(),
+        effectiveDeleteBy=plan.effectiveDeleteBy,
+    )
+    row = {
+        "body_id": plan.recordRef.recordId,
+        "collected_at": plan.collectedAt,
+        "original_delete_by": plan.originalDeleteBy,
+        "effective_delete_by": plan.originalDeleteBy,
+    }
+    entry = SimpleNamespace(record=SimpleNamespace(phase="commit", data=completion))
+
+    def snapshot(rows: list[tuple[str, dict[str, Any]]]) -> RecoverySnapshot:
+        return cast(
+            RecoverySnapshot,
+            SimpleNamespace(
+                journal=SimpleNamespace(records=[entry]),
+                suffix=[entry],
+                baseline=SimpleNamespace(baseline=SimpleNamespace(iter_records=lambda: iter(rows))),
+            ),
+        )
+
+    replay = RecordRetentionReplay(snapshot([("configuration_retention", row)]))
+    assert replay.deferred_count == 0
+    assert (
+        replay.project("configuration_retention", dict(row))["effective_delete_by"]
+        == plan.effectiveDeleteBy
+    )
+    earlier = row | {
+        "effective_delete_by": (
+            datetime.fromisoformat(plan.collectedAt) + timedelta(seconds=1)
+        ).isoformat()
+    }
+    assert replay.project("configuration_retention", dict(earlier)) == earlier
+    assert RecordRetentionReplay(snapshot([])).deferred_count == 1
+    changed = row | {"collected_at": plan.effectiveDeleteBy}
+    with pytest.raises(ServiceFault, match="restore_projection_conflict"):
+        RecordRetentionReplay(snapshot([("configuration_retention", changed)]))

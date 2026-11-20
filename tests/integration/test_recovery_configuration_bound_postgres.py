@@ -1,0 +1,192 @@
+"""Exercise installed first configuration capture through real SQL and independent custody."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+
+from mycelial.policy import definition_reference, parse_policy_toml
+from tests.integration.test_recovery_consent_postgres import _harness
+from tools.recovery_journal_records_fixture import read_restore_prefix
+
+pytestmark = [
+    pytest.mark.acceptance("A55", "A77", "A82"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_RECOVERY_FIRST_BOUND_INTEGRATION") != "1"
+        or platform.system() != "Linux",
+        reason="requires installed first-bound SDK, TLS PG, and distinct-UID custody",
+    ),
+]
+
+
+def _registration(owner: str, agent: str) -> dict[str, Any]:
+    body = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
+    body.update(ownerId=owner, agentId=agent, name="private-configuration-" + uuid4().hex)
+    return {"commandId": str(uuid4()), "kind": "policy", "body": body}
+
+
+def _request(registration: dict[str, Any]) -> dict[str, Any]:
+    return {"operation": "register_configuration", "registration": registration}
+
+
+def test_first_configuration_clock_and_completion_survive_actual_source_loss() -> None:
+    with _harness("first_configuration_loss") as h:
+        registration = _registration(str(h.settings.owner_id), h.settings.instance_id)
+        request = _request(registration)
+        result = h.call(request)
+        assert result.get("state") == "recorded", result
+        before = h.records()
+        assert h.call(request) == result
+        assert h.records() == before
+        reference = definition_reference(registration["body"])
+        assert (
+            h.call({"operation": "read_configuration", "definitionRef": reference}) == registration
+        )
+        with h.operator.begin() as connection:
+            plan, collected, original = connection.execute(
+                text(
+                    "SELECT c.bound_plan,r.collected_at,r.original_delete_by "
+                    "FROM control.recovery_retention_records c JOIN "
+                    "control.configuration_retention r "
+                    "ON r.body_id=c.record_id JOIN control.definitions d ON d.body_id=r.body_id "
+                    "WHERE d.name=:name"
+                ),
+                reference,
+            ).one()
+        assert collected.isoformat().replace("+00:00", "Z") == plan["collectedAt"]
+        assert original.isoformat().replace("+00:00", "Z") == plan["originalDeleteBy"]
+        assert registration["body"]["name"] not in json.dumps(before)
+        h.operator.dispose()
+        h.source.destroy_database_volume()
+        restored = read_restore_prefix(h.journal)
+        assert "error" not in restored, restored
+        assert restored["records"] == before
+        assert restored["checkpoint"]["coverageScopes"] == []
+
+
+def test_unpublished_configuration_is_denied_until_exact_retry_publishes() -> None:
+    with _harness("first_configuration_publication") as h:
+        registration = _registration(str(h.settings.owner_id), h.settings.instance_id)
+        request = _request(registration)
+        assert h.call(request | {"interruptBeforeTerminal": True}) == {
+            "interruptedBeforeTerminal": True
+        }
+        before = h.records()
+        assert h.call(
+            {
+                "operation": "read_configuration",
+                "definitionRef": definition_reference(registration["body"]),
+            }
+        ) == {"error": "journal_capture_pending", "status": 503}
+        assert h.call(request).get("state") == "recorded"
+        after = h.records()
+        assert after[:-1] == before
+        assert after[-1]["record"]["data"]["intentHash"] == before[-1]["recordHash"]
+        assert h.call(request | {"omitProfile": True}) == {
+            "error": "journal_profile_required",
+            "status": 503,
+        }
+
+
+def test_sql_abort_and_conflicting_concurrency_keep_the_first_configuration_proposal() -> None:
+    with _harness("first_configuration_abort") as h:
+        registration = _registration(str(h.settings.owner_id), h.settings.instance_id)
+        request = _request(registration)
+        with h.operator.begin() as connection:
+            connection.execute(
+                text("""
+                CREATE FUNCTION control.abort_configuration_fixture() RETURNS trigger
+                LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture_abort'; END $$;
+                CREATE TRIGGER abort_configuration_fixture
+                BEFORE INSERT ON payload.definition_bodies
+                FOR EACH ROW EXECUTE FUNCTION control.abort_configuration_fixture();
+            """)
+            )
+        assert h.call(request).get("status") == 503
+        before = h.records()
+        first = before[-1]
+        assert first["record"]["phase"] == "intent"
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM control.definitions WHERE name=:name"),
+                    {"name": registration["body"]["name"]},
+                ).scalar_one()
+                == 0
+            )
+            connection.execute(
+                text("DROP TRIGGER abort_configuration_fixture ON payload.definition_bodies")
+            )
+        changed = json.loads(json.dumps(registration))
+        changed["body"]["version"] = registration["body"]["version"]
+        changed["body"]["name"] = registration["body"]["name"]
+        # A changed body keeps the same immutable name/version and cannot mint another clock.
+        changed["body"]["agentId"] = str(uuid4())
+        assert h.call(_request(changed)).get("status") in {400, 403, 409}
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(h.call, [request, request]))
+        assert all(result.get("state") == "recorded" for result in results), results
+        assert results[0] == results[1]
+        after = h.records()
+        assert after[:-1] == before
+        assert after[-1]["record"]["data"]["boundPlan"] == first["record"]["data"]["boundPlan"]
+
+
+def test_custody_outage_and_control_quota_deny_new_configuration_without_body() -> None:
+    with _harness("first_configuration_outage") as h:
+        registration = _registration(str(h.settings.owner_id), h.settings.instance_id)
+        request = _request(registration)
+        h.journal.pause_custodian()
+        try:
+            assert h.call(request).get("status") == 503
+        finally:
+            h.journal.resume_custodian()
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT 1 FROM control.definitions WHERE name=:name"),
+                    {"name": registration["body"]["name"]},
+                ).scalar_one_or_none()
+                is None
+            )
+            first = connection.execute(
+                text(
+                    "SELECT bound_plan FROM control.recovery_retention_records WHERE "
+                    "bound_plan#>>'{recordRef,recordKind}'='configuration_body' ORDER BY "
+                    "bound_plan->>'collectedAt' DESC LIMIT 1"
+                )
+            ).scalar_one()
+        assert h.call(request).get("state") == "recorded"
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT bound_plan FROM control.recovery_retention_records WHERE "
+                        "record_id=CAST(:id AS uuid)"
+                    ),
+                    {"id": first["recordRef"]["recordId"]},
+                ).scalar_one()
+                == first
+            )
+            connection.execute(
+                text("UPDATE control.storage_usage SET control_bytes=134217728 WHERE singleton")
+            )
+        another = _registration(str(h.settings.owner_id), h.settings.instance_id)
+        refused = h.call(_request(another))
+        assert refused.get("status") in {429, 503}, refused
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT 1 FROM control.definitions WHERE name=:name"),
+                    {"name": another["body"]["name"]},
+                ).scalar_one_or_none()
+                is None
+            )

@@ -213,3 +213,11 @@ Validation: `UV_CACHE_DIR="$PWD/.runtime/uv-cache" .venv/bin/uv sync --frozen --
 Format, lint, strict types, imports, contracts, and default tests pass.
 Result: 491 passed, 727 explicit opt-in skips, 168.66 seconds.
 Full log: [first-bound-model-quality.log.gz](evidence/41/first-bound-model-quality.log.gz).
+
+### D9 configuration first bounds
+
+The installed source adapter and closed custody/restore protocol are implemented.
+Four installed Linux cases pass in 55.08 seconds.
+The native affected cohort passes 33 cases in 1.20 seconds.
+The initial installed reader failure and corrected result remain in [D9 evidence](evidence/41/configuration-bound.md).
+D10–D13 and D16 remain unfinished.

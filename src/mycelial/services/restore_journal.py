@@ -39,6 +39,8 @@ from mycelial.services.recovery_journal import (
     FileCollectionPlanIntent,
     FileStagingCompletionCapsule,
     FileStagingIntent,
+    FirstRetentionBoundCapsule,
+    FirstRetentionBoundIntent,
     IntentRequest,
     JournalCheckpoint,
     JournalClient,
@@ -198,6 +200,13 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
         planned.inputs, planned.collectionPlan, intent.recordHash
     ):
         raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, FirstRetentionBoundIntent):
+        if not isinstance(capsule, FirstRetentionBoundCapsule) or (
+            capsule.boundPlan != planned.boundPlan
+        ):
+            raise ServiceFault("restore_journal_unavailable", 409)
+    elif isinstance(capsule, FirstRetentionBoundCapsule):
+        raise ServiceFault("restore_journal_unavailable", 409)
     if isinstance(planned, ReceivedCollectionIntent):
         if not isinstance(capsule, ReceivedCollectionCompletionCapsule) or (
             capsule.collectionPlan != planned.collectionPlan
@@ -559,6 +568,7 @@ def _read(
                             DerivedCollectionPlanIntent,
                             TaskDerivationPlanIntent,
                             ReceivedCollectionIntent,
+                            FirstRetentionBoundIntent,
                             FileStagingIntent,
                             FileCollectionPlanIntent,
                             AllocationPlanIntent,

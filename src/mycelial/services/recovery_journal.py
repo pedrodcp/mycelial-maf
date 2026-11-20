@@ -114,15 +114,15 @@ class BaselineHeader(JournalModel):
     headSequence: SafeInt
     headHash: Digest
     checkpointRevision: PositiveInt
-    schemaRevision: Literal["0063_recovery_received"]
-    tableSetVersion: Literal["agent-control-v63", "network-control-v63"]
+    schemaRevision: Literal["0064_recovery_first_bound"]
+    tableSetVersion: Literal["agent-control-v64", "network-control-v64"]
     fence: BaselineFence
     coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject a catalogue belonging to a different authority kind."""
-        if self.tableSetVersion != self.authorityRef.kind + "-control-v63":
+        if self.tableSetVersion != self.authorityRef.kind + "-control-v64":
             raise ValueError("baseline_authority_mismatch")
         return self
 
@@ -3381,6 +3381,7 @@ TransitionCapsule = (
     | ContentConsentCapsule
     | FileStagingCompletionCapsule
     | ReceivedCollectionCompletionCapsule
+    | FirstRetentionBoundCapsule
     | RecoverableAllocationIssuedCapsule
     | AllocationIssuedCapsule
     | AllocationClaimClosedCapsule
@@ -3400,6 +3401,7 @@ TransitionCapsule = (
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
+    "first_retention_bound": ("deletion", "retention_records"),
     "worker_checkpoint_created": ("session", "worker_checkpoints"),
     "worker_checkpoint_state_removed": ("deletion", "worker_checkpoints"),
     "worker_stop_reconciled": ("session", "worker_jobs"),
@@ -4203,6 +4205,7 @@ CAPSULE_TYPES = (
     ContentConsentCapsule,
     FileStagingCompletionCapsule,
     ReceivedCollectionCompletionCapsule,
+    FirstRetentionBoundCapsule,
     AllocationIssuedCapsule,
     AllocationClaimClosedCapsule,
     AllocationClaimedCapsule,
@@ -4467,6 +4470,7 @@ class JournalRecord(JournalModel):
         | DerivedCollectionPlanIntent
         | TaskDerivationPlanIntent
         | ReceivedCollectionIntent
+        | FirstRetentionBoundIntent
         | FileStagingIntent
         | FileCollectionPlanIntent
         | FileCollectionCompletionCapsule
@@ -4515,6 +4519,7 @@ class JournalRecord(JournalModel):
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
                     ReceivedCollectionIntent,
+                    FirstRetentionBoundIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -4553,6 +4558,11 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.inputs.contentId
             ):
                 raise ValueError("journal_invalid_task_derivation_transaction")
+        elif self.phase == "intent" and isinstance(self.data, FirstRetentionBoundIntent):
+            if self.transactionId != first_retention_transaction_id(
+                self.authorityRef, self.data.boundPlan.recordRef
+            ):
+                raise ValueError("journal_invalid_first_retention_transaction")
         elif self.phase == "intent" and isinstance(self.data, ReceivedCollectionIntent):
             if (
                 self.transactionId
@@ -4735,6 +4745,15 @@ class JournalRecord(JournalModel):
                 ),
             ) and (len(self.entities) != 1 or self.entities[0].id != self.data.contentId):
                 raise ValueError("journal_deletion_entity_mismatch")
+            if isinstance(self.data, FirstRetentionBoundCapsule) and (
+                self.entities
+                != [
+                    EntityRef(family="retention_records", id=self.data.boundPlan.recordRef.recordId)
+                ]
+                or self.transactionId
+                != first_retention_transaction_id(self.authorityRef, self.data.boundPlan.recordRef)
+            ):
+                raise ValueError("journal_invalid_first_retention_transaction")
             if isinstance(self.data, ReceivedCollectionCompletionCapsule) and (
                 self.authorityRef.kind != "agent"
                 or self.transactionId
@@ -5781,6 +5800,7 @@ class RpcRequest(JournalModel):
         | FileStagingIntent
         | TaskDerivationPlanIntent
         | ReceivedCollectionIntent
+        | FirstRetentionBoundIntent
         | AllocationTaskIntent
         | TaskAcceptanceIntent
         | WorkerLaunchIntent
@@ -6312,6 +6332,7 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                         "work_capacity",
                         "worker_jobs",
                         "worker_checkpoints",
+                        "retention_records",
                     }
                     and entity.id != profile.authorityRef.id
                 ):
@@ -6626,6 +6647,24 @@ class JournalClient:
                 result.transactionId != request.transactionId
                 or result.bindingSha256 != request.bindingSha256
             )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_first_bound(self, request: FirstRetentionBoundIntent) -> AppendReceipt:
+        """Reserve one closed first-bound plan before its owning SQL mutation."""
+        request = FirstRetentionBoundIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != first_retention_transaction_id(
+            profile.authorityRef, request.boundPlan.recordRef
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result

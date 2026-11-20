@@ -447,6 +447,10 @@ class RetentionStore:
                 from mycelial.services.recovery_received_collection import received_pending
 
                 capture_pending = received_pending(self.store)
+            if not capture_pending:
+                from mycelial.services.recovery_first_bound import first_bounds_pending
+
+                capture_pending = first_bounds_pending(self.store)
         except ServiceFault, SQLAlchemyError, ValidationError:
             capture_pending = True
         if capture_pending:
@@ -465,11 +469,21 @@ class RetentionStore:
         capture = DeletionCapture(self.store)
         failed = False
         pending = False
+        try:
+            from mycelial.services.recovery_first_bound import (
+                first_bounds_pending,
+                publish_first_bounds,
+            )
+
+            publish_first_bounds(self.store)
+            pending = first_bounds_pending(self.store)
+        except ServiceFault, SQLAlchemyError, ValidationError:
+            failed = True
         # Each evidence family is published independently: a content-removal
         # failure must not starve checkpoint removals, nor the reverse.
         try:
             capture.publish_removals()
-            pending = capture.pending()
+            pending = pending or capture.pending()
         except ServiceFault, SQLAlchemyError, ValidationError:
             failed = True
         if self.store.settings.kind == "agent":

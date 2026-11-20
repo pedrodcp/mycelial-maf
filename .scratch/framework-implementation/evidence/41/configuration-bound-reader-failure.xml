@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="10.726" timestamp="2026-11-20T14:34:51.547026+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_configuration_bound_postgres" name="test_first_configuration_clock_and_completion_survive_actual_source_loss" time="10.230"><failure message="KeyError: 'records'">tests/integration/test_recovery_configuration_bound_postgres.py:46: in test_first_configuration_clock_and_completion_survive_actual_source_loss
+    before = h.records()
+             ^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:90: in records
+    records: list[dict[str, Any]] = read_record_page(self.journal, after_sequence=0, limit=64)[
+E   KeyError: 'records'</failure></testcase></testsuite></testsuites>

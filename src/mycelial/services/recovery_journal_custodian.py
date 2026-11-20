@@ -67,6 +67,8 @@ from mycelial.services.recovery_journal import (
     FileCollectionTransactionState,
     FileStagingCompletionCapsule,
     FileStagingIntent,
+    FirstRetentionBoundCapsule,
+    FirstRetentionBoundIntent,
     IntentRequest,
     JournalCheckpoint,
     JournalRecord,
@@ -651,6 +653,7 @@ class JournalCustodian:
                         DerivedCollectionPlanIntent,
                         TaskDerivationPlanIntent,
                         ReceivedCollectionIntent,
+                        FirstRetentionBoundIntent,
                         FileStagingIntent,
                         FileCollectionPlanIntent,
                         AllocationPlanIntent,
@@ -848,6 +851,13 @@ class JournalCustodian:
                 planned.inputs, planned.collectionPlan, intent.recordHash
             ):
                 raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, FirstRetentionBoundIntent):
+            if not isinstance(record.data, FirstRetentionBoundCapsule) or (
+                record.data.boundPlan != intent.record.data.boundPlan
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, FirstRetentionBoundCapsule):
+            raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, ReceivedCollectionIntent):
             if not isinstance(record.data, ReceivedCollectionCompletionCapsule) or (
                 record.data.collectionPlan != intent.record.data.collectionPlan
@@ -1425,6 +1435,7 @@ class JournalCustodian:
         | DerivedCollectionPlanIntent
         | TaskDerivationPlanIntent
         | ReceivedCollectionIntent
+        | FirstRetentionBoundIntent
         | FileStagingIntent
         | FileCollectionPlanIntent
         | AllocationPlanIntent
@@ -1455,6 +1466,7 @@ class JournalCustodian:
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
                     ReceivedCollectionIntent,
+                    FirstRetentionBoundIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -1490,6 +1502,7 @@ class JournalCustodian:
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
                     ReceivedCollectionIntent,
+                    FirstRetentionBoundIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -1530,6 +1543,7 @@ class JournalCustodian:
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
                     ReceivedCollectionIntent,
+                    FirstRetentionBoundIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -1815,6 +1829,9 @@ class JournalCustodian:
                     if not isinstance(intent, IntentRequest):
                         raise ServiceFault("journal_invalid_request", 400)
                     self._require_checkpoint_removal_intent(request, intent)
+                elif entity.family == "retention_records":
+                    if not isinstance(intent, FirstRetentionBoundIntent):
+                        raise ServiceFault("journal_invalid_request", 400)
                 elif entity.family not in {"registered_content", "broker_actions"} and (
                     entity.id != request.authorityRef.id
                 ):
@@ -1856,6 +1873,13 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, FirstRetentionBoundIntent):
+                if not isinstance(capsule, FirstRetentionBoundCapsule) or (
+                    capsule.boundPlan != planned_commit.boundPlan
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, FirstRetentionBoundCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, ReceivedCollectionIntent):
                 if not isinstance(capsule, ReceivedCollectionCompletionCapsule) or (
                     capsule.collectionPlan != planned_commit.collectionPlan

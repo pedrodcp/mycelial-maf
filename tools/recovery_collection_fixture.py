@@ -48,6 +48,14 @@ try:
         policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
             'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
         result={'policyRef':definition_reference(body)}
+    elif value['operation']=='register_configuration':
+        result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
+    elif value['operation']=='read_configuration':
+        result=PolicyStore(store).read(identity,value['definitionRef'])
+    elif value['operation']=='publish_first_bounds':
+        from mycelial.services.recovery_first_bound import publish_first_bounds,first_bounds_pending
+        publish_first_bounds(store)
+        result={'pending':first_bounds_pending(store)}
     elif value['operation']=='read':
         data=OriginStore(store).read(identity,UUID(value['contentId'])).data
         result={'readable':data==value['privateValue'].encode()}

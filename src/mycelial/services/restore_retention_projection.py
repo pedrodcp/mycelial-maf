@@ -23,15 +23,18 @@ from mycelial.services.recovery_journal import (
     DerivedCollectionPlanIntent,
     FileCollectionCompletionCapsule,
     FileCollectionPlanIntent,
+    FirstRetentionBoundCapsule,
     OriginalCollectionPlan,
     OriginalRetentionFloorCapsule,
     ReceivedCollectionIntent,
     TaskDerivationPlanIntent,
 )
+from mycelial.services.restore_record_retention import RecordRetentionReplay
 from mycelial.services.restore_replay import RecoverySnapshot
 from mycelial.services.settings import ServiceFault
 
 RETENTION_CAPSULE_TYPES = (
+    FirstRetentionBoundCapsule,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     OriginalRetentionFloorCapsule,
@@ -118,7 +121,8 @@ class RetentionReplay:
         self._new_origins: dict[str, dict[str, Any]] = {}
         self._new_ledgers: dict[str, dict[str, Any]] = {}
         self._new_files: dict[str, dict[str, Any]] = {}
-        self.deferred_count = 0
+        self._record_retention = RecordRetentionReplay(snapshot)
+        self.deferred_count = self._record_retention.deferred_count
         records = snapshot.journal.records
         committed = {
             signed.record.transactionId for signed in records if signed.record.phase == "commit"
@@ -331,7 +335,7 @@ class RetentionReplay:
         deferred_floors: set[str] = set()
         for content_class in deferred_classes:
             deferred_floors.update(floor_index[content_class].intent_hashes)
-        self.deferred_count = len(deferred_floors) + sum(
+        self.deferred_count += len(deferred_floors) + sum(
             signed.record.phase == "commit"
             and isinstance(signed.record.data, DeletionObligationCapsule)
             and signed.record.data.contentId not in ledgers
@@ -360,6 +364,7 @@ class RetentionReplay:
 
     def project(self, family: str, row: dict[str, Any]) -> dict[str, Any]:
         """Transform a caller-owned safe row; retain known unchanged source clock text."""
+        row = self._record_retention.project(family, row)
         if family == "retained_contents" and row["content_id"] in self._bounds:
             until = self._bounds[row["content_id"]]
             if until < _instant(row["delete_by"]):
