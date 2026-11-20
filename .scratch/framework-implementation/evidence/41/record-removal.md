@@ -2,6 +2,11 @@
 
 Date: 2026-11-20.
 
+Current status: D1–D16 implementation and independent reviews are complete.
+All 20 SQL primary cleanup kinds pass installed owner/source-loss checks.
+Native quality passes 524 tests with 787 explicit opt-in skips.
+Final Linux default quality and actual quarantine-restore verification remain pending.
+
 ## Implemented boundary
 
 The closed catalogue contains the 20 D16 primary SQL cleanup kinds.
@@ -185,3 +190,15 @@ MYCELIAL_RESTORE_INTEGRATION=1 \
  -q -x -p no:cacheprovider --junitxml=/tmp/ticket41-final-boundaries.xml
 UV_CACHE_DIR="$HOME/mycelial-qualification/uv-cache" .venv/bin/python tools/check.py
 ```
+
+## Publication checkpoint
+
+The final worker, requester, and original regression cohort passes three cases in 404.27 seconds.
+Nine earlier strengthened owner cases pass before the worker exposes the obsolete one-page test snapshot.
+The complete reader correction passes both review axes through `739c807`.
+All 20 primary SQL kinds therefore have actual owning-SDK deletion and source-loss evidence.
+The final five fault/accounting cases also pass in the six-case boundary run.
+Its restore setup reports a missing `MYCELIAL_AGE_BINARY` setting before execution.
+The existing VM has no age binary. The documented dependency is age v1.3.2.
+The official release archive checksum is verified before local test provisioning.
+The restore rerun and default Linux quality remain pending at this publication checkpoint.

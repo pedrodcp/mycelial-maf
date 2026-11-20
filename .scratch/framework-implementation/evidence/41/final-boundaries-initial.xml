@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="6" time="157.643" timestamp="2026-11-20T20:03:48.548634+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_actual_command_erasure_survives_full_quota_outage_and_source_loss[False]" time="27.321" /><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_actual_command_erasure_survives_full_quota_outage_and_source_loss[True]" time="27.125" /><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_cleanup_sql_abort_rolls_back_body_progress_and_payload_accounting" time="16.325" /><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_legacy_erasure_records_a_permanent_gap_without_late_intent" time="20.586" /><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_validation_erasure_does_not_refund_other_payloads" time="14.776" /><testcase classname="tests.integration.test_quarantine_restore_postgres" name="test_operator_restores_only_safe_control_into_readonly_quarantine" time="50.488"><error message="failed on setup with &quot;KeyError: 'MYCELIAL_AGE_BINARY'&quot;">environment = Environment(fixture=PolicyFixture(directory=PosixPath('/tmp/mycelial-identity-8yhw3vt2'), engine='/usr/bin/docker', is...es.policy_client.PolicyClient object at 0xf47e93ca92b0&gt;, container='mycelial-service-45c7f6ccaa95429aa897e103ca2f20dd')
+tmp_path = PosixPath('/tmp/pytest-of-pepinhei/pytest-347/test_operator_restores_only_sa0')
+
+    @pytest.fixture
+    def creation_inputs(
+        environment: Environment,
+        tmp_path: Path,
+    ) -&gt; dict[str, Any]:
+        """Provision real snapshot, encryption and independent signing authorities."""
+        from mycelial.services.backup_exporter_operator import provision_backup_exporter
+        from mycelial.services.backup_settings import BackupSettings
+    
+        e = environment
+&gt;       age = Path(os.environ["MYCELIAL_AGE_BINARY"])
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       KeyError: 'MYCELIAL_AGE_BINARY'
+
+tests/integration/test_backup_creation_postgres.py:39: KeyError</error></testcase></testsuite></testsuites>
