@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from sqlalchemy import Connection, text
@@ -71,4 +71,14 @@ class RetentionLedger:
             )
             for row in rows
         )
-        return min(runtime_bound, operator_bound)
+        bound = min(runtime_bound, operator_bound)
+        # Expiry remains authoritative during a gap. A still-live file cannot
+        # depend on an unpublished floor, including in a per-chunk read guard.
+        if (
+            datetime.now(UTC) < bound
+            and connection.execute(
+                text("SELECT control.file_floor_capture_pending(:id)"), {"id": artifact}
+            ).scalar_one()
+        ):
+            raise ServiceFault("journal_capture_pending")
+        return bound

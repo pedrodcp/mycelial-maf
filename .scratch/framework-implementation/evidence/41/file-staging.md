@@ -87,4 +87,4 @@ The typed-fault case additionally enables `MYCELIAL_RECOVERY_FILE_COLLECTION_INT
 The combined command adds `tests/integration/test_recovery_file_floor_postgres.py`
 with `MYCELIAL_RECOVERY_FILE_FLOOR_INTEGRATION=1` and writes `/tmp/ticket41-staging-floor-green.xml`.
 
-Independent correction verification remains pending.
+Both independent reviewers inspect `b398a2d...525f0ae` and report zero remaining or new findings.

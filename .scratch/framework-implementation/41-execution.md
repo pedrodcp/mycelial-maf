@@ -96,5 +96,19 @@ Expanded tests also expose premature staging-metadata removal through retention 
 Cleanup now retains first-plan metadata until its original retention deadline.
 Ten staging cases pass, including SQL interruption, concurrency, source loss, and both cleanup paths.
 The prior typed-fault case also passes after correction.
-Independent correction review remains pending.
+Both independent correction reviews report zero remaining or new findings for `525f0ae`.
 See [staging evidence](evidence/41/file-staging.md).
+
+## D1 original-file retention floors
+
+New operator floors explicitly bind both original inline and original file collections.
+Historical inline-only floor capsules retain their original meaning and signature bytes.
+Current file reads, manifests, stream retention, and per-chunk guards enforce the pinned floor.
+Unpublished floors deny dependent fresh use while expiry and cleanup still run.
+A preallocated permanent gap applies restrictions when source quota cannot fit another operation.
+First file admission also precharges its two local removal proofs and deletion report.
+This preserves cleanup finalization at the full control quota.
+Three installed Linux cases pass in 65.14 seconds.
+Native model/catalogue/staging checks pass ten cases in 1.41 seconds.
+Format, lint, and strict types pass. The full native quality run is active.
+See [file-floor evidence](evidence/41/file-floor.md).

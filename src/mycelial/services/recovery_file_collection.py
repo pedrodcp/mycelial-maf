@@ -44,6 +44,8 @@ if TYPE_CHECKING:
     from mycelial.services.artifacts import ArtifactStore
     from mycelial.services.recovery_file_staging import FileStagingCapture
 
+# Includes two bounded local removal proofs and one deletion report. Their
+# precharged space keeps mandatory file cleanup possible at the source quota.
 FILE_RELAY_BYTES = 32768
 MAX_FILES = 4096
 

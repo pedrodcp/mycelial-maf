@@ -74,9 +74,12 @@ The matrix above records the frozen baseline. This section records later progres
   [Evidence](evidence/41/consent.md): 11 installed Linux checks pass.
   Both independent reviews confirm the quota-boundary correction.
 - D2/D3/D4 now record each staging attempt, actual failure, and completed namespace removal.
-  [Evidence](evidence/41/file-staging.md): four installed Linux checks pass.
-  Existing file regression checks and independent review remain pending.
-- D1, D5, D7–D13, and D16 remain pending.
+  [Evidence](evidence/41/file-staging.md): ten installed Linux checks pass.
+  Both independent reviews confirm the correction, with no remaining findings.
+- D1 now captures explicit original-file floors and preserves restrictions at full source quota.
+  [Evidence](evidence/41/file-floor.md): three installed Linux checks pass.
+  Independent review remains pending.
+- D5, D7–D13, and D16 remain pending.
 
 ## Verification seam
 

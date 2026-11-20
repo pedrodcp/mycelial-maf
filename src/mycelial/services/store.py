@@ -444,6 +444,7 @@ class ControlStore:
                                 ('control.identity_revocations'),('control.membership_publishers'),
                                 ('control.configuration_recipients'),
                                 ('control.recovery_retention_floor_enrollment'),
+                                ('control.recovery_file_floor_health'),
                                 ('control.recovery_retention_floor_operations'))
                                 AS t(name)
                             CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))

@@ -25,6 +25,7 @@ from sqlalchemy import Engine, text
 
 from mycelial.policy import parse_policy_toml
 from mycelial.services.database import create_pool
+from mycelial.services.settings import DatabaseSettings, ServiceSettings
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_actor, collection_call
 from tools.recovery_file_collection_fixture import file_collection_call, file_collection_volume
@@ -52,6 +53,8 @@ class _Harness:
     volume: str
     principal: UUID
     role: str
+    settings: ServiceSettings
+    migrator: DatabaseSettings
 
     def call(self, request: dict[str, Any]) -> dict[str, Any]:
         return collection_call(
@@ -132,7 +135,16 @@ def _harness(name: str) -> Iterator[_Harness]:
         policy = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
         policy.update(ownerId=str(owner), agentId=settings.instance_id, name="consent-capture")
         with source_profile(journal, settings) as volume:
-            harness = _Harness(journal, source, operator, volume, principal, settings.database.role)
+            harness = _Harness(
+                journal,
+                source,
+                operator,
+                volume,
+                principal,
+                settings.database.role,
+                settings,
+                migrator,
+            )
             assert "error" not in harness.call({"operation": "setup", "policy": policy})
             yield harness
     finally:

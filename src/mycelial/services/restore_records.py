@@ -60,6 +60,7 @@ SUPPORTED_CATALOGS = {
     "0059_recovery_task_derivation": "control-v59",
     "0060_recovery_consent": "control-v60",
     "0061_recovery_file_staging": "control-v61",
+    "0062_recovery_file_floor": "control-v62",
 }
 _METADATA_COLUMNS = (
     "body_id",

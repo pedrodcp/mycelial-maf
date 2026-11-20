@@ -110,7 +110,7 @@ class ArtifactStore:
             raise ServiceFault("artifact_storage_unavailable")
         # Recheck the current local class policy and immutable original metadata;
         # a shortened lifetime applies to existing streams at every guard call.
-        self.origins.describe(connection, artifact)
+        row["effective_retention"] = self.origins.describe(connection, artifact).retention
         return row
 
     def _slot(self, connection: Connection, ends: datetime) -> UUID:
@@ -404,7 +404,7 @@ class ArtifactStore:
                 with self.open(identity, artifact) as retained:
                     while retained.read():
                         pass
-                return cast(dict[str, Any], row["manifest"])
+                return dict(row["manifest"], retention=dict(row["effective_retention"]))
             descriptor = self.volume.create(row["token"])
             last, started = time.monotonic(), time.monotonic()
             received, digest = 0, hashlib.sha256()
@@ -585,7 +585,7 @@ class ArtifactStore:
                     # A peer's disclosed input is readable only by its bound
                     # task (ReceivedArtifacts.open_for_task), not by the owner.
                     raise ServiceFault("not_found", 404)
-                return cast(dict[str, Any], row["manifest"])
+                return dict(row["manifest"], retention=dict(row["effective_retention"]))
         except SQLAlchemyError:
             raise ServiceFault("artifact_storage_unavailable") from None
 
@@ -649,7 +649,7 @@ class ArtifactReader:
     def retention(self) -> dict[str, Any]:
         """Guard private provenance like content bytes."""
         self._guard()
-        return cast(dict[str, Any], dict(self.row["manifest"]["retention"]))
+        return cast(dict[str, Any], dict(self.row["effective_retention"]))
 
     @property
     def complete(self) -> bool:
@@ -667,7 +667,8 @@ class ArtifactReader:
         started = time.monotonic()
         self.guard()
         with self.store.store.pools.ordinary.begin() as connection:
-            self.store._available(connection, self.row["artifact_id"])
+            current = self.store._available(connection, self.row["artifact_id"])
+            self.row["effective_retention"] = current["effective_retention"]
         if (
             time.monotonic() - started >= 5
             or datetime.now(UTC) >= self.ends

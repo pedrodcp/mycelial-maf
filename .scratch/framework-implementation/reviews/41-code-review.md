@@ -121,3 +121,7 @@ The expanded checks also expose and correct premature staging-metadata removal.
 Independent correction verification remains pending.
 
 Standards: zero findings; no worst issue. Spec: three findings at the reviewed commit; worst P1.
+
+Both original reviewers inspect `b398a2d...525f0ae`.
+Both confirm all corrections, with zero remaining or new findings.
+Standards: zero remaining findings; no worst issue. Spec: zero remaining findings; no worst issue.

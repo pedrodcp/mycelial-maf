@@ -356,7 +356,12 @@ class RetentionStore:
             record["accessBlockedAt"] = timestamp(bound)
         validate_record("DeletionReport", record)
         if previous is None:
-            charge(connection, 4096, 0, safety=True, admission=False)
+            prepaid = connection.execute(
+                text("SELECT 1 FROM control.recovery_file_collection_outbox WHERE content_id=:id"),
+                {"id": artifact},
+            ).scalar_one_or_none()
+            if prepaid is None:
+                charge(connection, 4096, 0, safety=True, admission=False)
         connection.execute(
             text(
                 "INSERT INTO control.deletion_reports VALUES (:report,:artifact,CAST(:record AS "

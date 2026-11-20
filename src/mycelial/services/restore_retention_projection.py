@@ -243,6 +243,9 @@ class RetentionReplay:
                 }
 
         floor_index = _floor_index(floors)
+        file_floor_index = _floor_index(
+            [floor for floor in floors if floor.family == "original_and_file_collection"]
+        )
         deferred_classes: set[str] = set()
         for content, row in ledgers.items():
             guard()
@@ -259,7 +262,9 @@ class RetentionReplay:
             plan = plans.get(content)
             if plan is not None:
                 self._match(row, origins.get(content), plan.obligation())
-            series = floor_index.get(row["content_class"])
+            series = (file_floor_index if content in file_contents else floor_index).get(
+                row["content_class"]
+            )
             if series is not None:
                 if plan is None:
                     # A legacy timestamp or absent local revision cannot
@@ -268,10 +273,9 @@ class RetentionReplay:
                 else:
                     seconds = series.minimum_seconds(plan.retentionPolicyRevision)
                     if seconds is not None:
-                        if content in derived_contents or content in file_contents:
+                        if content in derived_contents:
                             # This floor's frozen family is original_collection.
-                            # Descendants still inherit ancestor reductions;
-                            # other families' own floors need a typed contract.
+                            # Descendants still inherit ancestor reductions.
                             deferred_classes.add(row["content_class"])
                             self._bounds[content] = own
                             continue

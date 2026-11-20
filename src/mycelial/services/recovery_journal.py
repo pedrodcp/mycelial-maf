@@ -114,15 +114,15 @@ class BaselineHeader(JournalModel):
     headSequence: SafeInt
     headHash: Digest
     checkpointRevision: PositiveInt
-    schemaRevision: Literal["0061_recovery_file_staging"]
-    tableSetVersion: Literal["agent-control-v61", "network-control-v61"]
+    schemaRevision: Literal["0062_recovery_file_floor"]
+    tableSetVersion: Literal["agent-control-v62", "network-control-v62"]
     fence: BaselineFence
     coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject a catalogue belonging to a different authority kind."""
-        if self.tableSetVersion != self.authorityRef.kind + "-control-v61":
+        if self.tableSetVersion != self.authorityRef.kind + "-control-v62":
             raise ValueError("baseline_authority_mismatch")
         return self
 
@@ -2345,7 +2345,7 @@ class OriginalRetentionFloorCapsule(JournalModel):
     afterRetentionRevision: PositiveInt
     coveredThroughRetentionRevision: PositiveInt
     floors: list[OriginalRetentionFloor] = Field(max_length=3)
-    family: Literal["original_collection"]
+    family: Literal["original_collection", "original_and_file_collection"]
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -3401,9 +3401,13 @@ def validate_derived_parent(
         raise ValueError("journal_derived_parent_mismatch")
     collected = _utc_instant(parent.collectedAt)
     deadline = _utc_instant(parent.effectiveDeleteBy)
-    # The current floor contract covers original inline collections. File
-    # parents still bind their original ceiling and the source's shorter bound.
-    applicable_floors = () if isinstance(parent, FileCollectionPlan) else floors
+    # Historical inline-only floors retain their original wire meaning.
+    applicable_floors = tuple(
+        floor
+        for floor in floors
+        if not isinstance(parent, FileCollectionPlan)
+        or floor.family == "original_and_file_collection"
+    )
     for capsule in applicable_floors:
         if parent.retentionPolicyRevision <= capsule.coveredThroughRetentionRevision:
             for floor in capsule.floors:
