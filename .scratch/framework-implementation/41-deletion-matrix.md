@@ -122,3 +122,8 @@ D11 now captures network copy first bounds after actual owner claims.
 [D11 evidence](evidence/41/network-bound.md) records seven installed cases across four cohorts.
 Both independent reviews report zero findings through `92660ab`.
 D12, D13, and D16 remain unfinished.
+
+D12 now captures command/safety, disclosure, delivery, membership, and requester history.
+[History evidence](evidence/41/history-bound.md) records installed red/green cases and 498 passing native tests.
+Both independent reviews confirm all corrections through `d3675dd`.
+D13 and D16 remain unfinished.

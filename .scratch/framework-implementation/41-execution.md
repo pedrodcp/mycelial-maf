@@ -261,3 +261,9 @@ The complete corrected cohort passes eight cases in 124.01 seconds.
 See [D10 evidence](evidence/41/event-bound.md). Independent correction confirmation remains pending.
 
 Both independent D10 reviewers confirm `a435fa0`, with zero remaining or new findings.
+
+## Reviewed D12, 2026-11-20
+
+Commits `54c1c76`, `8a35b52`, `a74fc40`, and `d3675dd` implement history and command payload capture.
+[Evidence](evidence/41/history-bound.md) records exact commands, results, and fixture failures.
+Both independent reviews report zero findings. D13 and D16 remain active.

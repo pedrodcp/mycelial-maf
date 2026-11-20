@@ -171,3 +171,5 @@ The remaining matrix entries still prevent ticket closure.
 - [D10 event configuration and separate operator publication](event-bound.md).
 
 - [D11 network configuration first bounds](network-bound.md): seven installed checks and two independent reviews.
+
+- [D12 history and command payloads](history-bound.md): owning first facts, restrictive membership gaps, and installed review regressions.

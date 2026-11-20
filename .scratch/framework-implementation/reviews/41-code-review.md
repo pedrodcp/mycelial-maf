@@ -226,3 +226,11 @@ Both reviews inspect SQL locks, publisher quota, receipt trust, owner bounds, ex
 Seven installed Linux cases pass across four cohorts.
 Thirteen native cases and static checks pass.
 These results establish component behavior only.
+
+## D12 correction review, through d3675dd
+
+Standards and Spec reviews identify three publication/authorization defects in `8a35b52`.
+Installed red cases reproduce all three defects. Commit `a74fc40` corrects them.
+Both reviewers identify private-history expiry incorrectly fencing retained membership control.
+Commit `d3675dd` corrects that regression and adds custody-outage expiry coverage.
+Both reviewers confirm zero remaining or new findings. Root owns validation results.

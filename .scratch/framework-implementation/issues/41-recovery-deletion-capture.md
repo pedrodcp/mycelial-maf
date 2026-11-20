@@ -64,3 +64,5 @@ passed. Existing source specification requirements remain authoritative.
 - 2026-11-19: D6 capture implemented and reviewed (fail-open after profile removal fixed). Open: the unprofiled work-retention case fails in its disclosure setup (`temporarily_unavailable`); undiagnosed. Not merge-ready.
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+
+- 2026-11-20: D1–D12 and D14/D15 complete their component validation and independent reviews. [D12 evidence](../evidence/41/history-bound.md) records first-bound history and restrictive membership gaps. D13 and D16 remain unfinished.
