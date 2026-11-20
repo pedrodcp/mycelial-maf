@@ -105,7 +105,7 @@ class _Harness:
 
 
 @contextmanager
-def _harness(name: str) -> Iterator[_Harness]:
+def _harness(name: str, *, captured_policy: bool = True) -> Iterator[_Harness]:
     journal = RecoveryJournalFixture.start()
     source = None
     operator = None
@@ -145,7 +145,9 @@ def _harness(name: str) -> Iterator[_Harness]:
                 settings,
                 migrator,
             )
-            assert "error" not in harness.call({"operation": "setup", "policy": policy})
+            assert "error" not in harness.call(
+                {"operation": "setup", "policy": policy, "omitProfile": not captured_policy}
+            )
             yield harness
     finally:
         if operator is not None:

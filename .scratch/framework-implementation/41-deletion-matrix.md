@@ -105,3 +105,9 @@ retry/restart, concurrent conflicting use, and source-loss.
 - D12/D13/D16 use one closed capsule per phase (`first_retention_bound`, `record_local_removed`) with an enumerated `recordKind`.
 - 2026-11-19 review correction (no scope change): D6 exposure narrowed to the direct seam; D16 drops `checkpoint` (already R7) and folds `broker_result` into its `broker_action` binding.
 - 2026-11-19 D6 design (user): the first task-derivation plan pins the observed task-input clocks, delete-by and a provenance digest (no payload) in custody before SQL, marked parent-uncaptured so restore keeps the parent quarantined; D13 `task_input` later upgrades it. Explicit sources follow the derived rule: captured local original or completed file collection, else `source_evidence_missing`. `result_export` stays refused until worker-result capture (D13).
+
+D9 now pins configuration first clocks before independent intent, commits body/completion atomically,
+and requires signed publication for reads and private backup export.
+[D9 evidence](evidence/41/configuration-bound.md) covers eight installed cases across corrected cohorts.
+Registered baseline compatibility, backup expiry, and cross-family profile omission receive explicit corrections.
+D10–D13 and D16 remain unfinished.

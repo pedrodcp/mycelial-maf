@@ -257,3 +257,99 @@ def test_backup_export_requires_actual_configuration_publication(
                 after = exported()
                 assert registration["body"]["name"] in after.get("names", []), after
                 assert exported(omitProfile=True).get("status") == 503
+
+
+def test_collection_enrollment_prevents_first_configuration_profile_omission() -> None:
+    with _harness("first_configuration_other_profile", captured_policy=False) as h:
+        h.original()
+        registration = _registration(str(h.settings.owner_id), h.settings.instance_id)
+        result = h.call(_request(registration) | {"omitProfile": True})
+        assert result == {"error": "journal_profile_required", "status": 503}
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT 1 FROM control.definitions WHERE name=:name"),
+                    {"name": registration["body"]["name"]},
+                ).scalar_one_or_none()
+                is None
+            )
+        assert h.call(_request(registration)).get("state") == "recorded"
+
+
+def test_metadata_only_backup_expiry_needs_no_live_capture_profile(tmp_path: Path) -> None:
+    import secrets
+    from datetime import UTC, datetime, timedelta
+
+    from mycelial.services.backup_configuration import current_configuration_deadline
+    from mycelial.services.backup_exporter_operator import provision_backup_exporter
+    from mycelial.services.backup_settings import BackupSettings
+    from tools.identity_fixture import write_private
+
+    with _harness("first_configuration_backup_expiry") as h:
+        registration = _registration(str(h.settings.owner_id), h.settings.instance_id)
+        assert h.call(_request(registration)).get("state") == "recorded"
+        password = tmp_path / "expiry-export.password"
+        write_private(password, secrets.token_urlsafe(32))
+        exporter = h.settings.database.model_copy(
+            update={
+                "role": "expiry_export_" + uuid4().hex[:20],
+                "password_file": str(password),
+            }
+        )
+        provision_backup_exporter(
+            h.source.operator_settings().model_copy(update={"name": exporter.name}),
+            exporter,
+        )
+        with h.operator.begin() as connection:
+            row = (
+                connection.execute(
+                    text(
+                        "SELECT r.* FROM control.configuration_retention r "
+                        "JOIN control.definitions d "
+                        "USING(body_id) WHERE d.name=:name"
+                    ),
+                    {"name": registration["body"]["name"]},
+                )
+                .mappings()
+                .one()
+            )
+            shortened = row["collected_at"] + timedelta(milliseconds=1)
+            connection.execute(
+                text(
+                    "UPDATE control.configuration_retention SET effective_delete_by=:until "
+                    "WHERE body_id=:id"
+                ),
+                {"until": shortened, "id": row["body_id"]},
+            )
+        first, original = row["collected_at"], row["original_delete_by"]
+        reference = definition_reference(registration["body"])
+        binding = {
+            "bodyId": str(row["body_id"]),
+            "kind": "policy",
+            **reference,
+            "authorityRef": {"kind": "agent", "id": h.settings.instance_id},
+            "firstCollectedAt": first.isoformat(),
+            "originalCollectedAt": first.isoformat(),
+            "originalDeleteBy": original.isoformat(),
+            "deleteBy": original.isoformat(),
+        }
+        settings = BackupSettings(
+            version=1,
+            directory=str(tmp_path / "archives"),
+            authority_kind="agent",
+            authority_id=h.settings.instance_id,
+            trusted_signers_file=str(tmp_path / "trust.json"),
+            configuration_database=exporter,
+            configuration_retention_seconds=3600,
+        )
+        assert (
+            current_configuration_deadline(
+                settings,
+                [binding],
+                created=first,
+                expires=original,
+                now=datetime.now(UTC),
+                allow_expired=True,
+            )
+            == shortened
+        )

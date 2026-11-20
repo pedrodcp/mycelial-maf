@@ -165,3 +165,5 @@ The native latency regression and original installed Linux integration case pass
 Extreme CPU pressure still causes safe deadline refusal.
 The diagnosis records the host differences, failed diagnostic expectations, and remaining validation limits.
 The remaining matrix entries still prevent ticket closure.
+
+- [D9 configuration first bounds and export/expiry corrections](configuration-bound.md).

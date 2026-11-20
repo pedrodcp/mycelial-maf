@@ -69,3 +69,21 @@ The affected native cohort passes 27 cases in 1.47 seconds:
 The preceding native attempt uses the nonexistent plural `test_backup_profiles.py` and runs no tests.
 The corrected command supplies the reported result.
 The native registered schema63 baseline case preserves its exact fields and rejects mismatched/unknown catalogues.
+
+## Mandatory expiry and profile omission
+
+The follow-up Spec review finds that `allow_expired=True` now requires publication trust.
+That metadata-only path must keep deleting source-expired backups during profile failure.
+The correction retains authenticated reference, clock, and SQL checks, and skips only fresh-use publication checks.
+A separate correction prevents first configuration admission after another runtime family enrolls and the profile disappears.
+Both added installed cases pass in 19.93 seconds, with six earlier cases deselected.
+The affected native cohort again passes 27 cases in 1.47 seconds.
+
+```sh
+MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_RECOVERY_FIRST_BOUND_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_configuration_bound_postgres.py -q -x -k 'collection_enrollment or metadata_only' --tb=short --no-showlocals -p no:cacheprovider --junitxml=/tmp/ticket41-configuration-final.xml
+```
+
+The earlier whole-project native check passes 493 tests with 733 explicit opt-in skips in 176.02 seconds.
+That check precedes these two final boundary changes.
+Its [full log](configuration-bound-quality.log.gz) remains available.
+The installed D9 results cover eight cases across the final corrected cohorts.

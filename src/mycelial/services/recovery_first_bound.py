@@ -322,7 +322,23 @@ class FirstBoundCapture:
                     {"kind": kind},
                 ).scalar_one_or_none()
                 if self.path is None and enrolled is None and existing is None:
-                    return None
+                    # A removed profile cannot switch a source enrolled through
+                    # another runtime family back to uncaptured admission.
+                    previously_enrolled = connection.execute(
+                        text(
+                            "SELECT EXISTS(SELECT 1 FROM control.recovery_collection_enrollment) "
+                            "OR EXISTS(SELECT 1 FROM control.recovery_file_collection_enrollment) "
+                            "OR EXISTS(SELECT 1 FROM control.recovery_retention_enrollment) "
+                            "OR EXISTS(SELECT 1 FROM control.recovery_work_enrollment) "
+                            "OR EXISTS(SELECT 1 FROM control.recovery_accounting_enrollment) "
+                            "OR EXISTS(SELECT 1 FROM control.recovery_action_enrollment) "
+                            "OR EXISTS(SELECT 1 FROM control.recovery_capture_enrollment) "
+                            "OR EXISTS(SELECT 1 FROM control.recovery_revocation_enrollment) "
+                            "OR EXISTS(SELECT 1 FROM control.recovery_deletion_enrollment)"
+                        )
+                    ).scalar_one()
+                    if not previously_enrolled:
+                        return None
                 profile = _profile(self.path, connection)
                 self._enrollment(connection, kind, profile)
                 if existing is None and legacy:

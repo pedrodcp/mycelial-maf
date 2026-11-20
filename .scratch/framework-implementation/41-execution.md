@@ -229,3 +229,13 @@ The corrections preserve old signed baseline fields and guard least-privilege pr
 Six installed Linux cases pass in 89.76 seconds.
 The affected native cohort passes 27 cases in 1.47 seconds.
 See [D9 correction evidence](evidence/41/configuration-bound.md).
+
+### D9 mandatory expiry and profile omission
+
+The final two installed boundary cases pass in 19.93 seconds.
+Metadata-only backup expiry preserves source deletion during profile failure.
+Another runtime capture enrollment prevents configuration admission through an omitted profile.
+D9 now has eight installed cases across corrected cohorts.
+The affected native cohort passes 27 cases in 1.47 seconds.
+An earlier project quality run passes 493 tests, with 733 explicit opt-in skips, in 176.02 seconds.
+The final D9 review confirmation remains pending.
