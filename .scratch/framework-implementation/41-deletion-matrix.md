@@ -127,3 +127,7 @@ D12 now captures command/safety, disclosure, delivery, membership, and requester
 [History evidence](evidence/41/history-bound.md) records installed red/green cases and 498 passing native tests.
 Both independent reviews confirm all corrections through `d3675dd`.
 D13 and D16 remain unfinished.
+
+D13 now captures explicit payload owners and exact true task-input ancestry.
+[Payload evidence](evidence/41/payload-bound.md) records eleven installed cases and reproduced corrections.
+Both independent reviews confirm zero findings through `85a77d9`. D16 remains unfinished.

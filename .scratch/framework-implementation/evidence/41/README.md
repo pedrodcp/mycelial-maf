@@ -173,3 +173,5 @@ The remaining matrix entries still prevent ticket closure.
 - [D11 network configuration first bounds](network-bound.md): seven installed checks and two independent reviews.
 
 - [D12 history and command payloads](history-bound.md): owning first facts, restrictive membership gaps, and installed review regressions.
+
+- [D13 payload owners and captured task-input ancestry](payload-bound.md): eleven installed cases and reproduced review corrections.

@@ -267,3 +267,9 @@ Both independent D10 reviewers confirm `a435fa0`, with zero remaining or new fin
 Commits `54c1c76`, `8a35b52`, `a74fc40`, and `d3675dd` implement history and command payload capture.
 [Evidence](evidence/41/history-bound.md) records exact commands, results, and fixture failures.
 Both independent reviews report zero findings. D13 and D16 remain active.
+
+## Reviewed D13, 2026-11-20
+
+Commits `09f8e55`, `66ff1c2`, and `85a77d9` implement and correct payload first bounds.
+[Evidence](evidence/41/payload-bound.md) records eleven installed cases and four reproduced regressions.
+Both reviews confirm zero findings. D16 remains active.

@@ -234,3 +234,11 @@ Installed red cases reproduce all three defects. Commit `a74fc40` corrects them.
 Both reviewers identify private-history expiry incorrectly fencing retained membership control.
 Commit `d3675dd` corrects that regression and adds custody-outage expiry coverage.
 Both reviewers confirm zero remaining or new findings. Root owns validation results.
+
+## D13 reviewed through 85a77d9
+
+Standards finds zero initial issues. Spec identifies first-clock propagation, exact activation retry,
+and deferred metadata expiry selection. Installed tests reproduce each issue.
+A separate installed quota case reproduces mandatory stop starvation. `66ff1c2` corrects these paths.
+Actual captured ancestry then exposes the old false-only SQL guard. `85a77d9` adds exact true-parent joins.
+Both reviewers confirm zero remaining or new findings. Root owns validation results.
