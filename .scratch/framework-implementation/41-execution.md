@@ -44,3 +44,23 @@ The original installed integration case and the focused native tests pass after 
 Extreme CPU pressure still causes deadline refusal, as required.
 The diagnosis records two invalid diagnostic expectations and their failed reports.
 The correction preserves the deadline and current-authority checks.
+
+Commit: `50c20e7`.
+Independent Standards and Spec reviews report zero findings for this commit.
+
+## D14/D15 consent capture
+
+Implementation passes its installed consent cohort. Independent review is next.
+The native capsule tests reject private fields, invalid revisions, and retrospective grants.
+The installed pre-change SDK test observes a successful consent change with no independent record.
+The new migration and owning SQL guard require typed relays after enrollment.
+Authenticated local denial retains a permanent gap during a custody outage.
+Late publication records an observation, never independently prior intent.
+The migration test exposes and corrects a parenthesis error in its PL/pgSQL condition.
+An earlier source archive also copies macOS metadata sidecars; the clean Python exporter excludes them.
+The final Linux cohort passes nine cases in 118.28 seconds.
+The native quality run passes 463 tests with 691 explicit opt-in skips in 168.30 seconds.
+That run precedes the final file-only enrollment guard and its additional integration case.
+Final affected native checks pass 19 cases in 8.38 seconds.
+The final guard also passes format, lint, and strict type checks.
+See [consent evidence](evidence/41/consent.md).

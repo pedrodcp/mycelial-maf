@@ -67,6 +67,41 @@ try:
                 "WHERE content_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
                 {'id':value['contentId']})
         result={'corrupted':True}
+    elif value['operation']=='set_consent':
+        result=OriginStore(store).set_consent(identity,UUID(value['contentId']),
+            expected_revision=value['expectedRevision'],allowed=value['allowed'])
+    elif value['operation']=='publish_consent':
+        from mycelial.services.recovery_consent import ConsentCapture
+        capture=ConsentCapture(OriginStore(store))
+        capture.publish()
+        result={'pending':capture.pending()}
+    elif value['operation']=='read_consent':
+        stored=OriginStore(store).read(identity,UUID(value['contentId']))
+        result={'revision':stored.revision,'allowed':stored.control_retention_allowed}
+    elif value['operation']=='corruptConsentPublicationMarker':
+        from sqlalchemy import text
+        with pools.control.begin() as connection:
+            connection.execute(text(
+                "UPDATE control.recovery_consent_outbox SET terminal_receipt="
+                "intent_receipt || jsonb_build_object('phase','commit',"
+                "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+                "WHERE content_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
+                {'id':value['contentId']})
+        result={'corrupted':True}
+    elif value['operation']=='uncaptured_consent':
+        from sqlalchemy import text
+        from sqlalchemy.exc import SQLAlchemyError
+        try:
+            with pools.control.begin() as connection:
+                OriginStore(store)._owner(connection,identity)
+                connection.execute(text(
+                    "UPDATE control.origin_contents SET control_retention_allowed=:allowed,"
+                    "revision=revision+1 WHERE artifact_id=CAST(:id AS uuid)"),
+                    {'id':value['contentId'],'allowed':value['allowed']})
+        except SQLAlchemyError:
+            result={'refused':True}
+        else:
+            result={'refused':False}
     elif value['operation']=='register_task_derivation':
         if value.get('gated'):
             with pools.ordinary.connect() as connection:

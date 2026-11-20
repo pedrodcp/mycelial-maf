@@ -63,6 +63,18 @@ denial/expiry that still runs during a custody outage, with pending proof explic
 5. D9–D13 first bounds, using one closed `first_retention_bound` capsule with an enumerated `recordKind` from the fixed retention catalogue.
 6. D16 removal, using one closed `record_local_removed` capsule over the same enumerated kinds.
 
+## Implementation progress, 2026-11-20
+
+The matrix above records the frozen baseline. This section records later progress.
+
+- D6 remains implemented. The disclosure deadline correction is commit `50c20e7`.
+- D14/D15 now capture consent CAS operations and enforce grant publication.
+  Local denial retains an explicit capture gap during custody failure.
+  File-only enrollment also prevents profile-removal bypass.
+  [Evidence](evidence/41/consent.md): nine installed Linux checks pass.
+  Independent review is pending for this slice.
+- D1–D5, D7–D13, and D16 remain pending.
+
 ## Verification seam
 
 Same as ticket 31: installed SDK/CLI on the real-PostgreSQL/custody compatibility

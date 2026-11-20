@@ -114,15 +114,15 @@ class BaselineHeader(JournalModel):
     headSequence: SafeInt
     headHash: Digest
     checkpointRevision: PositiveInt
-    schemaRevision: Literal["0059_recovery_task_derivation"]
-    tableSetVersion: Literal["agent-control-v59", "network-control-v59"]
+    schemaRevision: Literal["0060_recovery_consent"]
+    tableSetVersion: Literal["agent-control-v60", "network-control-v60"]
     fence: BaselineFence
     coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject a catalogue belonging to a different authority kind."""
-        if self.tableSetVersion != self.authorityRef.kind + "-control-v59":
+        if self.tableSetVersion != self.authorityRef.kind + "-control-v60":
             raise ValueError("baseline_authority_mismatch")
         return self
 
@@ -2155,6 +2155,58 @@ class AllocationObservationIntentRequest(JournalModel):
         return self
 
 
+class ContentConsentCapsule(JournalModel):
+    """Bind an owner consent revision without retaining private content or explanations.
+
+    An observed denial records a local restriction after unavailable custody.
+    It never claims independently prior intent and cannot grant consent.
+    """
+
+    kind: Literal["content_consent_changed"]
+    intentHash: Digest
+    contentId: Uuid
+    contentSha256: Digest
+    metadataSha256: Digest
+    beforeRevision: PositiveInt
+    afterRevision: PositiveInt
+    beforeAllowed: bool
+    allowed: bool
+    captureMode: Literal["prior_intent", "observed_denial"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject revision resets and retrospective consent grants."""
+        if self.afterRevision != self.beforeRevision + 1 or (
+            self.captureMode == "observed_denial" and self.allowed
+        ):
+            raise ValueError("journal_invalid_content_consent")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact owner decision and its capture ordering."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+def consent_transaction_id(authority: AuthorityRef, capsule: ContentConsentCapsule) -> str:
+    """Keep one CAS identity across retries and distinguish later denial observations."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    capsule = ContentConsentCapsule.model_validate(capsule.model_dump())
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-content-consent-v1",
+                    authority.model_dump(),
+                    capsule.contentId,
+                    capsule.beforeRevision,
+                    capsule.captureMode,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
 class OriginalRetentionFloor(JournalModel):
     """Bound one covered original-content class without arbitrary configuration JSON."""
 
@@ -2820,6 +2872,7 @@ TransitionCapsule = (
     | ActionObservedCapsule
     | DeletionObligationCapsule
     | DeletionRemovalCapsule
+    | ContentConsentCapsule
     | RecoverableAllocationIssuedCapsule
     | AllocationIssuedCapsule
     | AllocationClaimClosedCapsule
@@ -2856,6 +2909,7 @@ CAPSULE_SCOPES = {
     "action_observed": ("action", "broker_actions"),
     "content_expiry_obligated": ("deletion", "registered_content"),
     "content_local_removed": ("deletion", "registered_content"),
+    "content_consent_changed": ("deletion", "registered_content"),
     "allocation_issued": ("accounting", "request_allocations"),
     "allocation_claim_closed": ("accounting", "request_allocations"),
     "allocation_claimed": ("accounting", "request_allocations"),
@@ -3587,6 +3641,7 @@ CAPSULE_TYPES = (
     ActionObservedCapsule,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
+    ContentConsentCapsule,
     AllocationIssuedCapsule,
     AllocationClaimClosedCapsule,
     AllocationClaimedCapsule,
@@ -4094,10 +4149,16 @@ class JournalRecord(JournalModel):
                 (
                     DeletionObligationCapsule,
                     DeletionRemovalCapsule,
+                    ContentConsentCapsule,
                     FileCollectionCompletionCapsule,
                 ),
             ) and (len(self.entities) != 1 or self.entities[0].id != self.data.contentId):
                 raise ValueError("journal_deletion_entity_mismatch")
+            if isinstance(self.data, ContentConsentCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.transactionId != consent_transaction_id(self.authorityRef, self.data)
+            ):
+                raise ValueError("journal_consent_transaction_mismatch")
             if isinstance(
                 self.data,
                 (

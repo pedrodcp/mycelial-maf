@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="11.085" timestamp="2026-11-20T10:11:38.239188+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_consent_transition_survives_source_volume_loss_without_private_content" time="10.642"><failure message="assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_consent_postgres.py:139: in test_consent_transition_survives_source_volume_loss_without_private_content
+    assert len(transitions) == 1
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

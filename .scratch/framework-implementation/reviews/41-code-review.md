@@ -39,3 +39,33 @@ Fixed point `a875c8a` against `531b8ce`; independent Standards and Spec sub-agen
 - Source limit 64 (outer) versus 63 (capture) → left. The capture path refuses with a typed 400.
 - Restore never reconstructs task-derived rows, and nothing overclaims → confirmed.
 - Open: the unprofiled work-retention regression (see evidence README).
+
+# Disclosure deadline correction review, 2026-11-20
+
+Fixed point `96daddd` against `50c20e7`.
+Independent Standards and Spec agents review the pinned commit.
+The agents inspect source and retained evidence. They run no VM tests.
+This review covers the disclosure correction only.
+
+## Standards
+
+No documented-standard breaches or actionable baseline smells appear.
+The change preserves authentication, exact binding, current authority checks, and the five-second deadline.
+It uses established client validation and a focused latency regression case.
+The evidence records failed diagnostic assumptions and remaining validation limits.
+
+## Spec
+
+No findings.
+The correction preserves D3 and A73.
+The recipient reconstructs the exact request and checks its digest before claiming.
+The claim checks the recipient, transfer identity, current membership, origin state, policy, and approval.
+It consumes each required approval once. Exact retries return the retained claim.
+Partial claims grant no receipt or dispatch permission.
+The recipient still validates the returned decision and expiry.
+Verification reads current decisions online.
+The shared absolute deadline remains intact.
+The diagnosis supports pre-existing latency sensitivity and leaves the historical WSL2 condition unproved.
+It records both failed diagnostic assertions and the unrun final probe.
+
+Standards: zero findings; no worst issue. Spec: zero findings; no worst issue.

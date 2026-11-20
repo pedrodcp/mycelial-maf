@@ -413,6 +413,11 @@ class RetentionStore:
                 )
 
                 capture_pending = checkpoint_removals_pending(self.store)
+            if self.store.settings.kind == "agent" and not capture_pending:
+                from mycelial.services.origins import OriginStore
+                from mycelial.services.recovery_consent import ConsentCapture
+
+                capture_pending = ConsentCapture(OriginStore(self.store)).pending()
         except ServiceFault, SQLAlchemyError, ValidationError:
             capture_pending = True
         if capture_pending:
@@ -442,6 +447,15 @@ class RetentionStore:
             try:
                 publish_checkpoint_removals(self.store)
                 pending = pending or checkpoint_removals_pending(self.store)
+            except ServiceFault, SQLAlchemyError, ValidationError:
+                failed = True
+            try:
+                from mycelial.services.origins import OriginStore
+                from mycelial.services.recovery_consent import ConsentCapture
+
+                consent = ConsentCapture(OriginStore(self.store))
+                consent.publish()
+                pending = pending or consent.pending()
             except ServiceFault, SQLAlchemyError, ValidationError:
                 failed = True
         if failed:

@@ -310,6 +310,11 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_derived_collection_outbox TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_task_derivation_outbox TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_task_derivation_outbox TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_consent_outbox TO {role}",
+        "GRANT UPDATE(profile_sha256,intent_receipt,terminal_receipt) "
+        f"ON control.recovery_consent_outbox TO {role}",
+        f"GRANT SELECT ON control.recovery_consent_health TO {role}",
+        f"GRANT UPDATE(capture_gap) ON control.recovery_consent_health TO {role}",
         "GRANT SELECT,INSERT ON control.recovery_accounting_enrollment,"
         f"control.recovery_accounting_outbox TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_accounting_outbox TO {role}",

@@ -58,6 +58,7 @@ SUPPORTED_CATALOGS = {
     "0057_recovery_worker_checkpoint": "control-v57",
     "0058_recovery_checkpoint_removal": "control-v58",
     "0059_recovery_task_derivation": "control-v59",
+    "0060_recovery_consent": "control-v60",
 }
 _METADATA_COLUMNS = (
     "body_id",

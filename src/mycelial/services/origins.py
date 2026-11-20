@@ -117,6 +117,11 @@ class OriginStore:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
+        from mycelial.services.recovery_consent import require_consent_publication
+
+        require_consent_publication(
+            self.store, connection, artifact, row["revision"], row["control_retention_allowed"]
+        )
         if row["metadata"] is None:
             raise ServiceFault("content_expired", 410)
         metadata = rfc8785.dumps(row["metadata"])
@@ -513,22 +518,36 @@ class OriginStore:
         expected_revision: int,
         allowed: bool,
     ) -> dict[str, Any]:
-        """Require an explicit owner CAS action; revocation survives loss of raw content."""
-        if type(expected_revision) is not int or expected_revision < 1 or type(allowed) is not bool:
+        """Require an owner CAS and independently publish captured grants before fresh use.
+
+        Captured retries report the original transition, not a new permission.
+        A custody outage cannot delay an authenticated restrictive local denial.
+        """
+        if (
+            type(artifact) is not UUID
+            or type(expected_revision) is not int
+            or not 1 <= expected_revision < 2**53 - 1
+            or type(allowed) is not bool
+        ):
             raise ServiceFault("invalid_request", 400)
+        from mycelial.services.recovery_consent import ConsentCapture
+
+        capture = ConsentCapture(self)
         try:
             with self.store.pools.control.begin() as connection:
                 self._owner(connection, identity)
-                updated = connection.execute(
-                    text(
-                        "UPDATE control.origin_contents SET control_retention_allowed=:allowed,"
-                        "revision=revision+1 WHERE artifact_id=:id AND revision=:revision "
-                        "RETURNING revision"
-                    ),
-                    {"id": artifact, "allowed": allowed, "revision": expected_revision},
-                ).scalar_one_or_none()
-                if updated is None:
-                    raise ServiceFault("conflict", 409)
-                return {"artifactId": str(artifact), "revision": updated, "allowed": allowed}
+                if not capture.required(connection):
+                    updated = connection.execute(
+                        text(
+                            "UPDATE control.origin_contents SET control_retention_allowed=:allowed,"
+                            "revision=revision+1 WHERE artifact_id=:id AND revision=:revision "
+                            "RETURNING revision"
+                        ),
+                        {"id": artifact, "allowed": allowed, "revision": expected_revision},
+                    ).scalar_one_or_none()
+                    if updated is None:
+                        raise ServiceFault("conflict", 409)
+                    return {"artifactId": str(artifact), "revision": updated, "allowed": allowed}
+            return capture.change(identity, artifact, expected_revision, allowed)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
