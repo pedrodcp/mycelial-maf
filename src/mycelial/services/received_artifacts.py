@@ -168,6 +168,9 @@ class ReceivedArtifacts:
             or context["taskRef"]["agentId"] != instance
         ):
             raise ServiceFault("task_context_required", 403)
+        # Installed continuation checks also need the shared storage lock.
+        # Acquire it before the task share lock, as owner cancellation does.
+        self.artifacts.origins.lock(connection)
         found = (
             connection.execute(
                 text(
@@ -412,6 +415,7 @@ class ReceivedArtifacts:
             delete_by, collected_at = self._lifetime(
                 task, binding, prior, now, first=first.collectedAt if first is not None else None
             )
+            delete_by = min(delete_by, datetime.fromisoformat(sender_retention["deleteBy"]))
             if first is not None:
                 seconds = int(
                     connection.execute(

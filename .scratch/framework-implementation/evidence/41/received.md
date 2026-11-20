@@ -46,3 +46,28 @@ MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_WORK_INTEGRATION=
 
 The environment remains the existing Ubuntu ARM64 VM with four CPUs and six GiB RAM.
 These component checks establish no sandbox, workload, release, capture-epoch, or restored-work qualification.
+
+## Independent review corrections
+
+Standards identifies a P2 storage/task lock-order inversion.
+Spec identifies that P2 and a P1 retry that omits a shorter current sender bound.
+The [three valid installed reds](received-review-red.xml) reproduce both lock boundaries and the extended recipient deadline.
+The initial lock probe pauses after continuation already obtains storage, so it does not isolate the inversion.
+The corrected probe pauses before the real continuation callback acquires storage.
+Both probes retain actual task and owner-authority checks.
+The correction locks storage before task rows in the common received guard, planning, and staging.
+It retains first metadata while clamping the actual current sender bound at planning and reservation.
+The [first corrected cohort](received-review-green-initial.xml) passes four cases, including the shorter sender bound.
+The cancellation fixture returns before the test observes its expected lock wait.
+The source correction passes both direct lock probes. The cancellation fixture diagnosis remains in progress.
+
+The [source-loss fixture result](received-source-loss-monitor-fixture.xml) passes received-parent derivation and actual source database/file loss.
+Its next setup fails because the disk monitor still tracks the deliberately destroyed database.
+The corrected fixture removes only that disposable database from the monitor list while holding the monitor lock.
+The [concurrent stream result](received-stream-capacity-fixture.xml) enforces the configured single-reader capacity.
+The test now accepts its typed 429 while requiring a successful exact retry and one availability terminal.
+
+The [native quality log](received-native-quality.log.raw.gz) passes all project checks before these review corrections.
+It reports 484 tests passing and 715 explicit opt-in skips in 189.41 seconds.
+Command: `UV_CACHE_DIR="$PWD/.runtime/uv-cache" .venv/bin/python tools/check.py`.
+The current affected native cohort, including the separate removal-bound test, passes 27 cases in 3.59 seconds.

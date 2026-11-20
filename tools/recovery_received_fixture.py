@@ -61,6 +61,10 @@ try:
         read=artifacts.origins.read(identity,registered.artifact_id)
         result={'readable':read.data==value['privateValue'].encode(),
                 'retention':read.retention}
+    elif operation=='cancel':
+        identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),
+                                       'harness','fresh')
+        result=work.cancellation.command(identity,UUID(value['taskId']),rfc8785.dumps(value['command']))
     else:
         offer=DisclosureOffer(rfc8785.dumps(value['binding']),rfc8785.dumps(value['decisions']))
         source=value['sourceRef']
@@ -73,6 +77,41 @@ try:
                     {'id':task}).mappings().one()
                 work.continuation(connection,dict(current))
         if operation=='receive':
+            if value.get('pauseAfterTaskGuard'):
+                from mycelial.services.recovery_received_collection import (
+                    ReceivedCollectionCapture,_ReceivedStaging)
+                def pause_guard():
+                    continued=threading.Event()
+                    signal.signal(signal.SIGCONT,lambda _signal,_frame:continued.set())
+                    print(json.dumps({'taskGuardPaused':value['pauseAfterTaskGuard']}),flush=True)
+                    continued.wait(30)
+                phase=None
+                paused=False
+                original_prepare=ReceivedCollectionCapture.prepare
+                def marked_prepare(capture,sender,maximum):
+                    global phase
+                    phase='planning'
+                    try:
+                        return original_prepare(capture,sender,maximum)
+                    finally:
+                        phase=None
+                ReceivedCollectionCapture.prepare=marked_prepare
+                original_authorize=_ReceivedStaging._authorize
+                def marked_authorize(staging,connection):
+                    global phase
+                    phase='staging'
+                    try:
+                        return original_authorize(staging,connection)
+                    finally:
+                        phase=None
+                _ReceivedStaging._authorize=marked_authorize
+                def checked_task_authority(connection,task):
+                    global paused
+                    if not paused and phase==value['pauseAfterTaskGuard']:
+                        paused=True
+                        pause_guard()
+                    return work.continuation(connection,task)
+                receiver.task_authority=checked_task_authority
             if value.get('pauseAfterCreate'):
                 original_create=PrivateVolume.create
                 def paused_create(volume,token):

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="2" time="210.852" timestamp="2026-11-20T12:53:47.344815+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_collection_has_prior_intent_and_available_proof_before_acknowledgement[work_environment0]" time="134.050" /><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_failures_keep_first_bounds_and_publication_gates_concurrent_retry[work_environment0]" time="75.940"><failure message="AssertionError: [{'readable': True, 'sizeBytes': 31, 'retention': {'classification': 'internal', 'collectedAt': '2026-11-20T12:56:45.1...6a96c5010fe', 'agentId': '00000000-0000-4000-8000-000000000412'}, ...}}, {'error': 'artifact_capacity', 'status': 429}]&#10;assert ({'readable': ...00412'}, ...}} == {'error': 'ar...'status': 429}&#10;  &#10;  Left contains 4 more items:&#10;  {'readable': True,&#10;   'receipt': {'artifactRef': {'artifactId': 'e8219613-7be9-426f-b72e-e6b3fede20f6',&#10;[+5 more lines; full report in element text]">tests/integration/test_recovery_received_postgres.py:244: in test_received_failures_keep_first_bounds_and_publication_gates_concurrent_retry
+    assert responses[0] == responses[1] and responses[0].get("readable") is True, responses
+E   AssertionError: [{'readable': True, 'sizeBytes': 31, 'retention': {'classification': 'internal', 'collectedAt': '2026-11-20T12:56:45.1...6a96c5010fe', 'agentId': '00000000-0000-4000-8000-000000000412'}, ...}}, {'error': 'artifact_capacity', 'status': 429}]
+E   assert ({'readable': ...00412'}, ...}} == {'error': 'ar...'status': 429}
+E     
+E     Left contains 4 more items:
+E     {'readable': True,
+E      'receipt': {'artifactRef': {'artifactId': 'e8219613-7be9-426f-b72e-e6b3fede20f6',
+E                                  'ownerAgentId': '00000000-0000-4000-8000-000000000412',
+E                                  'sha256': '5208db71c1843d8d2da413d9da9c4933599e7ae5db0924488384bbe526aaeb15'},
+E                  'deleteBy': '2026-11-20T12:58:20.695704Z',...
+E     
+E     ...Full output truncated, use '-vv' to show)</failure></testcase></testsuite></testsuites>

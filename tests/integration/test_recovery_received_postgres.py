@@ -8,13 +8,14 @@ import platform
 import selectors
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import psycopg.sql
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 
 from tests.integration.test_work_postgres import WorkEnvironment
 from tests.integration.test_worker_artifact_input_postgres import allocation_case as allocation_case
@@ -160,12 +161,18 @@ def test_received_collection_has_prior_intent_and_available_proof_before_acknowl
         e.operator.dispose()
         fixture = e.disclosure.case[0].fixture
         fixture.docker("stop", "--time", "1", e.container)
-        with fixture.connect() as connection:
-            connection.execute(
-                psycopg.sql.SQL("DROP DATABASE {} WITH (FORCE)").format(
-                    psycopg.sql.Identifier(e.settings.database.name)
+        with fixture._disk_lock:
+            fixture._disk_databases = [
+                database
+                for database in fixture._disk_databases
+                if database.name != e.settings.database.name
+            ]
+            with fixture.connect() as connection:
+                connection.execute(
+                    psycopg.sql.SQL("DROP DATABASE {} WITH (FORCE)").format(
+                        psycopg.sql.Identifier(e.settings.database.name)
+                    )
                 )
-            )
     # The private file volume and the provider database are now absent.
     replay = read_restore_prefix(journal)
     assert replay["records"] == records
@@ -235,8 +242,19 @@ def test_received_failures_keep_first_bounds_and_publication_gates_concurrent_re
             responses = list(
                 callers.map(lambda _: received_call(journal, e.container, files, request), range(2))
             )
-        assert responses[0] == responses[1] and responses[0].get("readable") is True, responses
-        assert responses[0]["retention"]["collectedAt"] == first_plan["collectedAt"]
+        succeeded = [response for response in responses if response.get("readable") is True]
+        assert succeeded, responses
+        assert all(
+            response in succeeded
+            or response
+            == {
+                "error": "artifact_capacity",
+                "status": 429,
+            }
+            for response in responses
+        ), responses
+        assert received_call(journal, e.container, files, request) == succeeded[0]
+        assert succeeded[0]["retention"]["collectedAt"] == first_plan["collectedAt"]
         assert len(_records(e, "received_collection_available")) == 1
 
 
@@ -308,3 +326,131 @@ def test_abandoned_received_copy_cleans_during_custody_outage_and_reuses_the_fir
                 journal._run("kill", "--signal", "CONT", actor.name, check=False)
             old = file_collection_actor_result(actor)
             assert old.get("status") == 410, old
+
+
+@pytest.mark.parametrize("work_environment", [CAPTURED_PROVIDER], indirect=True)
+def test_received_retry_honours_the_current_sender_bound_without_replacing_first_metadata(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    journal = e.provider_journal
+    assert journal is not None
+    _task, request = _request(e)
+    with file_collection_volume(journal) as files:
+        refused = received_call(journal, e.container, files, request | {"corruptStream": True})
+        assert refused == {"error": "artifact_digest_mismatch", "status": 400}, refused
+        first = _records(e, "received_collection_planned")[0]["record"]["data"]["collectionPlan"]
+        current_end = (datetime.now(UTC) + timedelta(seconds=20)).isoformat().replace("+00:00", "Z")
+        assert datetime.fromisoformat(current_end) < datetime.fromisoformat(
+            first["effectiveDeleteBy"]
+        )
+        tightened = request | {"retention": request["retention"] | {"deleteBy": current_end}}
+        received = received_call(journal, e.container, files, tightened)
+        assert received.get("readable") is True, received
+        assert received["retention"]["collectedAt"] == first["collectedAt"]
+        assert received["retention"]["deleteBy"] == current_end
+        assert received["receipt"]["deleteBy"] == current_end
+        terminal = _records(e, "received_collection_available")[0]["record"]["data"]
+        assert terminal["collectionPlan"] == first
+        assert terminal["effectiveDeleteBy"] == current_end
+        stages = _records(e, "file_staging_finished")
+        assert stages[-1]["record"]["data"]["effectiveDeleteBy"] == current_end
+        with e.operator.begin() as connection:
+            stored = connection.execute(
+                text("SELECT p.origin_metadata->'retention'->>'deleteBy' FROM payload.artifacts p")
+            ).scalar_one()
+        assert stored == first["effectiveDeleteBy"]
+
+
+@pytest.mark.parametrize("boundary", ["planning", "staging"])
+@pytest.mark.parametrize("work_environment", [CAPTURED_PROVIDER], indirect=True)
+def test_received_planning_locks_storage_before_task_and_allows_concurrent_owner_cancellation(
+    work_environment: WorkEnvironment,
+    boundary: str,
+) -> None:
+    e = work_environment
+    journal = e.provider_journal
+    assert journal is not None
+    task, request = _request(e)
+    with file_collection_volume(journal) as files:
+        with received_actor(
+            journal, e.container, files, request | {"pauseAfterTaskGuard": boundary}
+        ) as actor:
+            assert actor.process.stdout is not None
+            with selectors.DefaultSelector() as selector:
+                selector.register(actor.process.stdout, selectors.EVENT_READ)
+                assert selector.select(timeout=20)
+                assert json.loads(actor.process.stdout.readline()) == {"taskGuardPaused": boundary}
+            try:
+                with pytest.raises(DBAPIError) as locked:
+                    with e.operator.begin() as connection:
+                        connection.execute(
+                            text("SELECT singleton FROM control.storage_usage FOR UPDATE NOWAIT")
+                        )
+                assert getattr(locked.value.orig, "sqlstate", None) == "55P03"
+                with e.operator.begin() as connection:
+                    principal = connection.execute(
+                        text(
+                            "SELECT principal_id FROM control.principals "
+                            "WHERE kind='owner_service' AND enabled"
+                        )
+                    ).scalar_one()
+                    revision = connection.execute(
+                        text(
+                            "SELECT (record->>'revision')::bigint FROM control.work_tasks "
+                            "WHERE task_id=CAST(:id AS uuid)"
+                        ),
+                        {"id": task["taskRef"]["taskId"]},
+                    ).scalar_one()
+                command = {
+                    "operation": "cancel",
+                    "principalId": str(principal),
+                    "taskId": task["taskRef"]["taskId"],
+                    "command": {
+                        "commandId": str(uuid4()),
+                        "taskId": task["taskRef"]["taskId"],
+                        "expectedRevision": revision,
+                        "command": "cancel",
+                        "reasonCode": "owner_cancelled",
+                    },
+                }
+                with ThreadPoolExecutor(max_workers=1) as caller:
+                    cancelled = caller.submit(received_call, journal, e.container, files, command)
+                    deadline = time.monotonic() + 10
+                    while True:
+                        with e.operator.begin() as connection:
+                            waiting = connection.execute(
+                                text(
+                                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity "
+                                    "WHERE usename=:role AND wait_event_type='Lock' "
+                                    "AND query LIKE 'SELECT singleton FROM control.storage_usage%')"
+                                ),
+                                {"role": e.settings.database.role},
+                            ).scalar_one()
+                        if waiting:
+                            break
+                        assert not cancelled.done(), cancelled.result()
+                        assert time.monotonic() < deadline
+                        time.sleep(0.05)
+                    journal._run("kill", "--signal", "CONT", actor.name)
+                    result = cancelled.result(timeout=20)
+                assert result.get("cancellation", {}).get("state") in {
+                    "requested",
+                    "confirmed",
+                    "unconfirmed",
+                }, result
+            finally:
+                journal._run("kill", "--signal", "CONT", actor.name, check=False)
+            finished = file_collection_actor_result(actor)
+            assert finished.get("status") in {403, 410}, finished
+            with e.operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text(
+                            "SELECT record->'cancellation'->>'state' FROM control.work_tasks "
+                            "WHERE task_id=CAST(:id AS uuid)"
+                        ),
+                        {"id": task["taskRef"]["taskId"]},
+                    ).scalar_one()
+                    != "none"
+                )

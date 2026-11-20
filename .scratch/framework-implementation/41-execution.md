@@ -160,3 +160,11 @@ Its fault assertion exposes background maintenance completing the intentionally 
 The corrected fixture isolates the source SDK and explicitly provisions its owner artifact scope.
 Expanded installed verification and native quality verification remain in progress.
 See [received evidence](evidence/41/received.md).
+
+The full native quality run passes 484 tests with 715 explicit opt-in skips in 189.41 seconds.
+This run precedes the independent review corrections.
+The reviewers identify a shorter-sender-bound retry defect and reversed cancellation lock order.
+Three installed red cases reproduce both defects.
+The correction preserves first metadata and enforces current sender deadlines and storage-before-task locking.
+The corrected cohort passes its three original cases and the shorter-sender-bound case.
+Both lock probes pass. The concurrent cancellation fixture needs a timing correction before final verification.

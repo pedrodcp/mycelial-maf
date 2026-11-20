@@ -100,6 +100,28 @@ Both original reviewers inspect correction commit `02651fb` against `5614e1a`.
 Both confirm that the correction resolves P1 and introduces no new findings.
 Standards: zero remaining findings; no worst issue. Spec: zero remaining findings; no worst issue.
 
+# Local transitive provenance review, 2026-11-20
+
+Fixed point `d7a4c73` against `555c0ab`.
+Fresh independent Standards and Spec agents inspect the pinned local D8 slice.
+Both report zero findings. They run no VM tests.
+Received parents remain outside that fixed review range.
+
+# Received collection review, 2026-11-20
+
+Fixed point `555c0ab` against `e1818b7`.
+Fresh independent agents inspect D7, received D8 parents, and actual task-provenance validation.
+
+Standards reports P2: planning and staging reverse the established storage/task lock order.
+Spec reports the same P2 and P1: a failed collection retry omits the current sender's shorter retention bound.
+No additional actionable findings appear.
+The shared task continuation also acquires storage, so its caller must lock storage before the task share lock.
+Three installed red cases reproduce the shorter bound and both lock boundaries.
+The correction clamps current staging, reservation, completion, and access while preserving first metadata.
+It also takes storage before the task share lock at every received task guard.
+The corrected six-case installed cohort remains in progress.
+Independent correction review remains pending.
+
 # File staging review, 2026-11-20
 
 Fixed point `02651fb` against `b398a2d`.

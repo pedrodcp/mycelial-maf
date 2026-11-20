@@ -46,6 +46,7 @@ from mycelial.services.store import ControlStore, charge
 if TYPE_CHECKING:
     from mycelial.services.received_artifacts import ReceivedArtifacts
 
+# Includes bounded local removal proofs, report, publication, and shared enrollment.
 RECEIVED_RELAY_BYTES = 65536
 MAX_RECEIVED_COLLECTIONS = 4096
 
@@ -172,6 +173,7 @@ class _ReceivedStaging(FileStagingCapture):
         super().__init__(capture.receiver.artifacts, None, capture.content)
 
     def _authorize(self, connection: Connection) -> None:
+        self.capture.receiver.artifacts._lock(connection)
         self.capture.receiver._task(connection, self.capture.binding, self.capture.source_artifact)
 
 
@@ -204,8 +206,8 @@ class ReceivedCollectionCapture:
         from mycelial.services.received_artifacts import received_artifact_id, source_media_type
 
         with self.store.pools.ordinary.begin() as connection:
-            task, source = self.receiver._task(connection, self.binding, self.source_artifact)
             self.receiver.artifacts._lock(connection)
+            task, source = self.receiver._task(connection, self.binding, self.source_artifact)
             self._content = received_artifact_id(
                 self.store.settings.instance_id, task["task_id"], source
             )
@@ -368,7 +370,11 @@ class ReceivedCollectionCapture:
             until, collected = self.receiver._lifetime(
                 task, self.binding, prior, datetime.now(UTC), first=self.plan.collectedAt
             )
-            until = min(until, datetime.fromisoformat(self.plan.effectiveDeleteBy))
+            until = min(
+                until,
+                datetime.fromisoformat(self.plan.effectiveDeleteBy),
+                datetime.fromisoformat(sender["deleteBy"]),
+            )
             retention = self.receiver._retention(
                 sender, self.binding, collected, datetime.fromisoformat(self.plan.effectiveDeleteBy)
             )
