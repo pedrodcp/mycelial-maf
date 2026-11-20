@@ -1165,6 +1165,7 @@ class RecordLocalRemovedCapsule(JournalModel):
             or _utc_instant(self.deleteBy) > _utc_instant(self.removedAt)
             or any(
                 _utc_instant(self.deleteBy) > _utc_instant(part.firstBound.effectiveDeleteBy)
+                or _utc_instant(part.firstBound.boundAt) > _utc_instant(self.removedAt)
                 for part in self.parts
             )
         ):
@@ -7401,3 +7402,16 @@ def validate_record_removal_parent(
         )
     ):
         raise ValueError("journal_invalid_record_removal_parent")
+    elif removal.data.removalPlan.firstBoundPlan.recordRef.recordKind == "task_input":
+        primary = removal.data.removalPlan.firstBoundPlan.recordRef
+        if part.firstBound.boundPlan.recordRef != primary:
+            expected = UUID(
+                bytes=hashlib.sha256(
+                    rfc8785.dumps(
+                        ["task_input", removal.authorityRef.id, f"{primary.recordId}/input"]
+                    )
+                ).digest()[:16],
+                version=4,
+            )
+            if part.firstBound.boundPlan.recordRef.recordId != str(expected):
+                raise ValueError("journal_invalid_record_removal_parent")

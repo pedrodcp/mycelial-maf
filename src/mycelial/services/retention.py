@@ -451,14 +451,13 @@ class RetentionStore:
                 from mycelial.services.recovery_first_bound import first_bounds_pending
 
                 capture_pending = first_bounds_pending(self.store)
+            if not capture_pending:
+                from mycelial.services.recovery_first_bound import FirstBoundCapture
+                from mycelial.services.recovery_record_removal import RecordRemovalCapture
+
+                capture_pending = RecordRemovalCapture(FirstBoundCapture(self.store)).pending()
         except ServiceFault, SQLAlchemyError, ValidationError:
             capture_pending = True
-        from mycelial.services.recovery_first_bound import FirstBoundCapture
-        from mycelial.services.recovery_record_removal import RecordRemovalCapture
-
-        capture_pending = (
-            capture_pending or RecordRemovalCapture(FirstBoundCapture(self.store)).pending()
-        )
         if capture_pending:
             self._capture_fault()
             raise ServiceFault("journal_capture_pending")

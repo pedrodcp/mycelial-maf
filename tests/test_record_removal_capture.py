@@ -161,3 +161,98 @@ def test_removed_configuration_projects_stricter_denial_and_defers_missing_priva
     )
     assert RecordRetentionReplay(snapshot([])).deferred_count == 2
     assert row["effective_delete_by"] == first.effectiveDeleteBy
+
+
+def test_removal_cannot_precede_the_actual_first_body_binding() -> None:
+    part = _part("command_result")
+    value = _removal(part)
+    collected = datetime.fromisoformat(part.firstBound.boundPlan.collectedAt)
+    value.update(
+        deleteBy=(collected + timedelta(milliseconds=100)).isoformat(),
+        removedAt=(collected + timedelta(milliseconds=200)).isoformat(),
+    )
+    with pytest.raises(ValueError):
+        RecordLocalRemovedCapsule.model_validate(value)
+
+
+def test_removal_joins_the_authority_specific_input_part_and_both_producers() -> None:
+    from mycelial.services.recovery_first_bound import record_id
+    from mycelial.services.recovery_journal import (
+        AuthorityRef,
+        EntityRef,
+        FirstRetentionBoundIntent,
+        JournalRecord,
+        SignedRecord,
+        first_retention_transaction_id,
+        validate_record_removal_parent,
+    )
+
+    authority = AuthorityRef(kind="agent", id=str(uuid4()))
+    primary = _part("task_input")
+    task = primary.firstBound.boundPlan.recordRef.recordId
+    extra = _part(
+        "task_input",
+        identifier=str(record_id("task_input", authority.id, f"{task}/input")),
+        key=f"{task}/input",
+    )
+    value = _removal(primary)
+    value["parts"].append(extra.model_dump())
+    value["deleteBy"] = min(value["deleteBy"], extra.firstBound.effectiveDeleteBy)
+    capsule = RecordLocalRemovedCapsule.model_validate(value)
+    shared: dict[str, Any] = dict(
+        authorityRef=authority,
+        streamId=str(uuid4()),
+        epoch=1,
+        producerServiceId=str(uuid4()),
+        producerKeyId="registered-producer",
+    )
+    intent = FirstRetentionBoundIntent(
+        transactionId=first_retention_transaction_id(
+            authority, extra.firstBound.boundPlan.recordRef
+        ),
+        bindingSha256=extra.firstBound.transition_binding(),
+        scopes=["deletion"],
+        entities=[
+            EntityRef(family="retention_records", id=extra.firstBound.boundPlan.recordRef.recordId)
+        ],
+        boundPlan=extra.firstBound.boundPlan,
+    )
+    first = SignedRecord.model_construct(
+        record=JournalRecord.model_construct(**shared, sequence=1, data=intent),
+        recordHash=extra.firstBound.intentHash,
+    )
+    terminal = SignedRecord.model_construct(
+        record=JournalRecord.model_construct(**shared, sequence=3, data=extra.firstBound),
+        recordHash=extra.firstCommitHash,
+    )
+    removal = JournalRecord.model_construct(**shared, sequence=4, data=capsule)
+    validate_record_removal_parent(removal, first, terminal, extra)
+    altered_terminal = terminal.model_copy(
+        update={"record": terminal.record.model_copy(update={"producerKeyId": "other-producer"})}
+    )
+    with pytest.raises(ValueError):
+        validate_record_removal_parent(removal, first, altered_terminal, extra)
+    # A matching key digest and matching first receipts still cannot replace the
+    # fixed authority-derived task-input identifier with an unrelated UUID.
+    changed_plan = extra.firstBound.boundPlan.model_copy(
+        update={
+            "recordRef": extra.firstBound.boundPlan.recordRef.model_copy(
+                update={"recordId": str(uuid4())}
+            )
+        }
+    )
+    changed_first = extra.firstBound.model_copy(update={"boundPlan": changed_plan})
+    changed_part = extra.model_copy(update={"firstBound": changed_first})
+    changed_capsule = capsule.model_copy(update={"parts": [primary, changed_part]})
+    changed_intent = intent.model_copy(update={"boundPlan": changed_plan})
+    with pytest.raises(ValueError):
+        validate_record_removal_parent(
+            removal.model_copy(update={"data": changed_capsule}),
+            first.model_copy(
+                update={"record": first.record.model_copy(update={"data": changed_intent})}
+            ),
+            terminal.model_copy(
+                update={"record": terminal.record.model_copy(update={"data": changed_first})}
+            ),
+            changed_part,
+        )
