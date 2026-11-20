@@ -348,6 +348,10 @@ class FirstBoundCapture:
                 require_schema(connection, runtime=not self.operator)
                 connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
                 legacy = guard(connection)
+                if connection.execute(
+                    text("SELECT capture_gap FROM control.retention_health WHERE singleton")
+                ).scalar_one():
+                    raise ServiceFault("journal_capture_pending")
                 existing = _record(connection, kind, identifier)
                 enrolled = connection.execute(
                     text(
@@ -603,6 +607,7 @@ def first_bounds_pending(store: ControlStore) -> bool:
                 text(
                     "SELECT EXISTS(SELECT 1 FROM control.recovery_retention_enrollment "
                     "WHERE capture_gap) "
+                    "OR EXISTS(SELECT 1 FROM control.retention_health WHERE capture_gap) "
                     "OR EXISTS(SELECT 1 FROM control.recovery_retention_records WHERE "
                     "terminal_receipt IS NULL)"
                 )

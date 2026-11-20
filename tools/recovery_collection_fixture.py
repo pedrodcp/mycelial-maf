@@ -48,6 +48,18 @@ try:
         policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
             'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
         result={'policyRef':definition_reference(body)}
+    elif value['operation']=='command_result':
+        from sqlalchemy import text
+        from mycelial.services.commands import CommandLedger,CommandTarget
+        target=CommandTarget('POST','/record-capture-fixture','owner:policy:manage',
+                             identity.receiver_id,{})
+        def mutate(connection):
+            connection.execute(text('UPDATE control.retention_health SET cleaned=cleaned+1 '
+                                    'WHERE singleton'))
+            return {'value':value['privateValue']}
+        result=CommandLedger(store,safety=value.get('safety',False)).execute(
+            identity,target,rfc8785.dumps(value['command']),
+            lock_revision=lambda connection:0,mutate=mutate)
     elif value['operation']=='export_configuration':
         from mycelial.services.control_exports import StreamingSnapshot
         with StreamingSnapshot(settings.database,

@@ -11,8 +11,8 @@ import hashlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
-from uuid import UUID, uuid4
+from typing import TYPE_CHECKING, Any, Literal
+from uuid import UUID
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -24,6 +24,9 @@ from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body
+
+if TYPE_CHECKING:
+    from mycelial.services.recovery_records import RecordAdmission
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,7 @@ class CommandLedger:
         lock_revision: Callable[[Connection], int],
         mutate: Callable[[Connection], dict[str, Any]],
         creation: bool = False,
+        retention_records: tuple[RecordAdmission, ...] = (),
     ) -> dict[str, Any]:
         """Commit one local mutation/result, or roll back stale/conflicting/over-quota work.
 
@@ -69,6 +73,14 @@ class CommandLedger:
         Callbacks must use only this transaction: no remote I/O, worker launch or
         independent commits. Domain event/outbox dispatch belongs to later tickets.
         """
+        from mycelial.services.recovery_first_bound import record_id
+        from mycelial.services.recovery_records import (
+            RecordAdmission,
+            prepare_records,
+            publish_records,
+            require_record,
+        )
+
         if self._safety and creation:
             raise ServiceFault("invalid_request", 400)
         body = decode_body(content)
@@ -97,6 +109,114 @@ class CommandLedger:
             {"method": target.method, "path": target.path, "scope": target.scope, "body": body}
         )
         digest = hashlib.sha256(canonical).hexdigest()
+        result_kind: Literal["safety_result", "command_result"] = (
+            "safety_result" if self._safety else "command_result"
+        )
+        result_id = record_id(
+            result_kind,
+            self.store.settings.instance_id,
+            [str(identity.principal_id), str(command_id)],
+        )
+        with self._engine.begin() as connection:
+            self.store.authorize(
+                connection, identity.principal_id, target.scope, target.instance_id
+            )
+            self.store.assert_identity_current(connection, identity)
+            previous_result = connection.execute(
+                text(
+                    "SELECT result_id FROM control.commands WHERE principal_id=:principal "
+                    "AND command_id=:command"
+                ),
+                {"principal": identity.principal_id, "command": command_id},
+            ).scalar_one_or_none()
+            if previous_result is not None:
+                result_id = previous_result
+        records = (RecordAdmission(result_kind, str(result_id), digest, 65536), *retention_records)
+
+        def authorize(connection: Connection) -> None:
+            self.store.authorize(
+                connection, identity.principal_id, target.scope, target.instance_id
+            )
+            self.store.assert_identity_current(connection, identity)
+            previous = connection.execute(
+                text(
+                    "SELECT body_sha256 FROM control.commands WHERE principal_id=:principal "
+                    "AND command_id=:command"
+                ),
+                {"principal": identity.principal_id, "command": command_id},
+            ).scalar_one_or_none()
+            if previous is not None:
+                if previous != digest:
+                    raise ServiceFault("conflict", 409)
+            elif lock_revision(connection) != expected:
+                raise ServiceFault("conflict", 409)
+
+        capture_failure: ServiceFault | None = None
+        try:
+            prepare_records(self.store, records, authorize)
+        except ServiceFault as error:
+            # A trusted safety lane must still commit an authenticated denial.
+            # It cannot publish a new private acknowledgement without prior intent.
+            if not self._safety or not (
+                error.code.startswith("journal_")
+                or error.code
+                in {
+                    "rate_limited",
+                    "storage_pressure",
+                    "storage_unavailable",
+                    "configuration_retention_unconfigured",
+                    "content_expired",
+                }
+            ):
+                raise
+            capture_failure = error
+        try:
+            result = self._execute_local(
+                identity,
+                target,
+                content,
+                lock_revision=lock_revision,
+                mutate=mutate,
+                creation=creation,
+                command_id=command_id,
+                expected=expected,
+                request_digest=digest,
+                result_id=result_id,
+                capture_failure=capture_failure,
+            )
+            if capture_failure is not None:
+                raise ServiceFault("journal_capture_pending") from None
+            publish_records(self.store, records)
+            # Publication adds no authority; read under the current principal and first bound.
+            with self._engine.begin() as connection:
+                authorize(connection)
+                require_record(self.store, connection, result_kind, str(result_id))
+            return result
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def _execute_local(
+        self,
+        identity: AuthenticatedIdentity,
+        target: CommandTarget,
+        content: bytes,
+        *,
+        lock_revision: Callable[[Connection], int],
+        mutate: Callable[[Connection], dict[str, Any]],
+        creation: bool,
+        command_id: UUID,
+        expected: int,
+        request_digest: str,
+        result_id: UUID,
+        capture_failure: ServiceFault | None,
+    ) -> dict[str, Any]:
+        """Commit owning SQL without custody calls or callback replay."""
+        from mycelial.services.recovery_records import complete_record, mark_record_gap
+
+        digest = request_digest
+        result_kind: Literal["safety_result", "command_result"] = (
+            "safety_result" if self._safety else "command_result"
+        )
         try:
             with self._engine.begin() as connection:
                 require_schema(connection, runtime=True)
@@ -110,7 +230,7 @@ class CommandLedger:
                 existing = (
                     connection.execute(
                         text(
-                            "SELECT c.body_sha256,c.recorded_at,c.history_delete_by,"
+                            "SELECT c.result_id,c.body_sha256,c.recorded_at,c.history_delete_by,"
                             "coalesce(r.body,s.body) AS body "
                             "FROM control.commands c "
                             "LEFT JOIN payload.command_results r USING(result_id) "
@@ -125,6 +245,7 @@ class CommandLedger:
                 if existing is not None:
                     if existing["body_sha256"] != digest:
                         raise ServiceFault("conflict", 409)
+                    # Exact retries publish after this transaction closes.
                     require_history(
                         connection,
                         existing["recorded_at"],
@@ -136,11 +257,18 @@ class CommandLedger:
                     return dict(existing["body"])
                 if lock_revision(connection) != expected:
                     raise ServiceFault("conflict", 409)
-                result = mutate(connection)
+                if capture_failure is not None:
+                    mark_record_gap(connection)
+                    connection.info["retention_safety_gap"] = True
+                try:
+                    result = mutate(connection)
+                finally:
+                    connection.info.pop("retention_safety_gap", None)
+                if capture_failure is not None:
+                    return result
                 encoded = rfc8785.dumps(result)
                 if len(encoded) > 65536:
                     raise ServiceFault("payload_too_large", 413)
-                result_id = uuid4()
                 recorded_at = datetime.now(UTC)
                 history_delete_by = pin_history(
                     connection, recorded_at, self.store.settings.history_retention_seconds
@@ -163,6 +291,17 @@ class CommandLedger:
                     if self._safety
                     else "INSERT INTO payload.command_results VALUES (:id,CAST(:body AS jsonb))"
                 )
+                bound = complete_record(
+                    self.store,
+                    connection,
+                    result_kind,
+                    str(result_id),
+                    encoded,
+                    metadata,
+                    until=history_delete_by,
+                )
+                if bound is not None:
+                    history_delete_by = min(history_delete_by, bound)
                 connection.execute(
                     text(statement),
                     {"id": result_id, "body": encoded.decode()},
