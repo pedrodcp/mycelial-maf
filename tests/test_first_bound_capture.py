@@ -139,3 +139,53 @@ def test_record_restore_shortens_bounds_and_defers_missing_private_bodies() -> N
     changed = row | {"collected_at": plan.effectiveDeleteBy}
     with pytest.raises(ServiceFault, match="restore_projection_conflict"):
         RecordRetentionReplay(snapshot([("configuration_retention", changed)]))
+
+
+def test_registered_older_baseline_preserves_its_exact_schema_and_catalogue() -> None:
+    from mycelial.services.recovery_journal import BaselineRegistration
+    from mycelial.services.restore_records import SUPPORTED_FAMILIES
+
+    value: dict[str, Any] = {
+        "fileSha256": "a" * 64,
+        "fileBytes": 1024,
+        "manifest": {
+            "version": 1,
+            "enrollmentId": str(uuid4()),
+            "authorityRef": {"kind": "agent", "id": str(uuid4())},
+            "streamId": str(uuid4()),
+            "epoch": 1,
+            "headSequence": 0,
+            "headHash": "0" * 64,
+            "checkpointRevision": 1,
+            "schemaRevision": "0063_recovery_received",
+            "tableSetVersion": "agent-control-v63",
+            "fence": {
+                "databaseSha256": "b" * 64,
+                "connectionsAllowed": False,
+                "otherConnections": 0,
+                "preparedTransactions": 0,
+                "fencedAt": datetime.now(UTC).isoformat(),
+            },
+            "coverageScopes": [],
+            "rows": 1,
+            "recordBytes": 256,
+            "recordsSha256": "c" * 64,
+            "stateRoot": "d" * 64,
+            "familyCounts": {family: int(family == "instance") for family in SUPPORTED_FAMILIES},
+        },
+    }
+    assert BaselineRegistration.model_validate(value).model_dump() == value
+    for schema, catalogue in (
+        ("0063_recovery_received", "agent-control-v64"),
+        ("9999_untrusted", "agent-control-v9999"),
+    ):
+        changed = {
+            **value,
+            "manifest": {
+                **value["manifest"],
+                "schemaRevision": schema,
+                "tableSetVersion": catalogue,
+            },
+        }
+        with pytest.raises(ValueError):
+            BaselineRegistration.model_validate(changed)

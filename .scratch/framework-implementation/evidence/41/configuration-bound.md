@@ -42,3 +42,30 @@ Migration 0064 adds source progress and excludes it from archived authority.
 Older catalogue loaders remain supported.
 First admission reserves bounded future removal bookkeeping; D16 wiring remains unfinished.
 D10–D13 and D16 remain open. No scope, epoch, restored-work, workload, or release qualification is claimed.
+
+## Independent review corrections
+
+Standards identifies one storage-fault translation defect.
+Spec identifies registered-baseline incompatibility and an unpublished backup export path.
+The correction translates initial planning and publication SQL failures to `storage_unavailable`.
+Baseline validation now retains exact schema/catalogue pairing for every supported frozen catalogue.
+It does not rewrite old signed baseline bytes.
+Migration 0065 filters private configuration views before publication.
+A narrow metadata view permits signature checks without granting base-table access.
+Backup creation and verification use an optional protected `recovery_journal_profile` for captured bodies.
+Legacy exports retain their existing authorization and expiry rules.
+A forged local terminal also fails exact registration retry.
+
+Six installed cases pass in 89.76 seconds after these corrections.
+The command matches the installed cohort above and writes `/tmp/ticket41-configuration-reviewed.xml`.
+Two added cases use the actual least-privilege backup role.
+They prove unpublished omission, published export, omitted-profile denial, and forged-receipt refusal.
+The affected native cohort passes 27 cases in 1.47 seconds:
+
+```sh
+.venv/bin/python -m pytest tests/test_first_bound_capture.py tests/test_restore_authority_expiry.py tests/test_restore_catalog_compatibility.py tests/test_backup_profile.py -q -x -p no:cacheprovider --junitxml=/tmp/ticket41-configuration-review-native.xml
+```
+
+The preceding native attempt uses the nonexistent plural `test_backup_profiles.py` and runs no tests.
+The corrected command supplies the reported result.
+The native registered schema63 baseline case preserves its exact fields and rejects mismatched/unknown catalogues.

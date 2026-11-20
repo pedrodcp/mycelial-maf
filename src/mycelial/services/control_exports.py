@@ -27,7 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import mycelial
 from mycelial.policy import definition_reference, verify_definition
 from mycelial.services.contracts import validate_record
-from mycelial.services.control_backup_v64 import (
+from mycelial.services.control_backup_v65 import (
     EVENT_BODY_COLUMNS,
     NETWORK_BODY_COLUMNS,
     SOURCE_COLUMNS,
@@ -39,7 +39,7 @@ from mycelial.services.network_backup_source import NetworkBackupSource
 from mycelial.services.settings import DatabaseSettings, ServiceFault, _read_file
 from mycelial.services.signal_events import validate_signal_source
 
-TABLE_SET_VERSION = "control-v64"
+TABLE_SET_VERSION = "control-v65"
 MAX_ROWS = 2097152
 MAX_BYTES = 1073741824
 MAX_ROW_BYTES = 1048576
@@ -58,6 +58,17 @@ CONTROL_TABLES = tuple((table.name, ",".join(table.columns), table.order) for ta
 )
 
 _VIEW_COLUMNS = {table: columns.split(",") for table, columns, _ in CONTROL_TABLES} | {
+    "retention_capture_metadata": [
+        "record_kind",
+        "record_id",
+        "profile_sha256",
+        "trust_sha256",
+        "bound_plan",
+        "intent_receipt",
+        "completion",
+        "terminal_receipt",
+        "capture_gap",
+    ],
     "snapshot_header": [
         "instance_id",
         "kind",
@@ -198,6 +209,7 @@ class StreamingSnapshot:
         configuration_seconds: int | None,
         lock_file: Path,
         network_source: NetworkBackupSource | None = None,
+        recovery_journal_profile: Path | None = None,
     ) -> None:
         """Require explicit exporter credentials, configuration policy and protected lock."""
         self.settings = DatabaseSettings.model_validate(exporter.model_dump())
@@ -208,6 +220,7 @@ class StreamingSnapshot:
         if network_source is not None and network_source.exporter != self.settings:
             raise ServiceFault("backup_network_identity_mismatch")
         self.network_source = network_source
+        self.recovery_journal_profile = recovery_journal_profile
         self._kind = "agent"
         self._engine: Engine | None = None
         self._connection: Connection | None = None
@@ -382,6 +395,15 @@ class StreamingSnapshot:
                 if count > MAX_ROWS:
                     raise ServiceFault("backup_export_limit")
                 result = dict(row)
+                from mycelial.services.backup_retention_capture import require_export_capture
+
+                require_export_capture(
+                    self._connection,
+                    self.recovery_journal_profile,
+                    "configuration_body",
+                    result["body_id"],
+                    content=rfc8785.dumps(result["registration"]),
+                )
                 registration = verify_definition(
                     result.pop("registration"),
                     {key: result[key] for key in ("name", "version", "sha256")},
@@ -413,6 +435,15 @@ class StreamingSnapshot:
                 if count > MAX_BINDINGS:
                     raise ServiceFault("backup_export_limit")
                 result = dict(row)
+                from mycelial.services.backup_retention_capture import require_export_capture
+
+                require_export_capture(
+                    self._connection,
+                    self.recovery_journal_profile,
+                    "event_configuration",
+                    result["body_id"],
+                    content=rfc8785.dumps(result["payload_schema"]),
+                )
                 schema = result["payload_schema"]
                 validate_signal_source(schema)
                 digest = event_source_digest(
@@ -454,6 +485,15 @@ class StreamingSnapshot:
                 if count > MAX_BINDINGS:
                     raise ServiceFault("backup_export_limit")
                 result = dict(row)
+                from mycelial.services.backup_retention_capture import require_export_capture
+
+                require_export_capture(
+                    self._connection,
+                    self.recovery_journal_profile,
+                    "network_configuration",
+                    result["body_id"],
+                    content=rfc8785.dumps(result["body"]),
+                )
                 validate_record("CapabilityBody", result["body"])
                 expected = {key: result[key] for key in ("name", "version", "sha256")}
                 if definition_reference(result["body"]) != expected or result["body"][
@@ -603,6 +643,18 @@ class StreamingSnapshot:
                             ):
                                 raise ServiceFault("configuration_policy_sync_required")
                             binding = wanted[body]
+                            from mycelial.services.backup_retention_capture import (
+                                require_export_capture,
+                            )
+
+                            require_export_capture(
+                                connection,
+                                self.recovery_journal_profile,
+                                "event_configuration"
+                                if binding["kind"] == "event_source"
+                                else "configuration_body",
+                                UUID(body),
+                            )
                             if (
                                 row["quarantined"]
                                 or row["sha256"] != binding["sha256"]

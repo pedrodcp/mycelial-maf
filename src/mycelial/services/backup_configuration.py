@@ -342,6 +342,20 @@ def current_configuration_deadline(
                         if identifier not in wanted:
                             continue
                         binding = wanted[identifier]
+                        from mycelial.services.backup_retention_capture import (
+                            require_export_capture,
+                        )
+
+                        require_export_capture(
+                            connection,
+                            Path(settings.recovery_journal_profile)
+                            if settings.recovery_journal_profile
+                            else None,
+                            "event_configuration"
+                            if binding["kind"] == "event_source"
+                            else "configuration_body",
+                            UUID(identifier),
+                        )
                         current_seconds = _current_period(
                             row["configuration_seconds"],
                             settings.configuration_retention_seconds,

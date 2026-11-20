@@ -190,3 +190,70 @@ def test_custody_outage_and_control_quota_deny_new_configuration_without_body() 
                 ).scalar_one_or_none()
                 is None
             )
+
+
+@pytest.mark.parametrize("forged", [False, True])
+def test_backup_export_requires_actual_configuration_publication(
+    tmp_path: Path,
+    forged: bool,
+) -> None:
+    import secrets
+
+    from mycelial.services.backup_exporter_operator import provision_backup_exporter
+    from tools.identity_fixture import write_private
+    from tools.recovery_capture_fixture import source_profile
+    from tools.recovery_collection_fixture import collection_call
+
+    with _harness("first_configuration_export") as h:
+        registration = _registration(str(h.settings.owner_id), h.settings.instance_id)
+        request = _request(registration)
+        assert h.call(request | {"interruptBeforeTerminal": True}) == {
+            "interruptedBeforeTerminal": True
+        }
+        password = tmp_path / "export.password"
+        write_private(password, secrets.token_urlsafe(32))
+        exporter = h.settings.database.model_copy(
+            update={
+                "role": "capture_export_" + uuid4().hex[:20],
+                "password_file": str(password),
+            }
+        )
+        provision_backup_exporter(
+            h.source.operator_settings().model_copy(update={"name": exporter.name}),
+            exporter,
+        )
+        with h.operator.begin() as connection:
+            identifier = connection.execute(
+                text("SELECT body_id FROM control.definitions WHERE name=:name"),
+                {"name": registration["body"]["name"]},
+            ).scalar_one()
+        if forged:
+            assert h.call(
+                {"operation": "corruptFirstBoundPublicationMarker", "recordId": str(identifier)}
+            ) == {"corrupted": True}
+            assert h.call(request).get("status") == 403
+        with source_profile(
+            h.journal, h.settings.model_copy(update={"database": exporter})
+        ) as volume:
+
+            def exported(**options: Any) -> dict[str, Any]:
+                return collection_call(
+                    h.journal,
+                    volume,
+                    {
+                        "operation": "export_configuration",
+                        "principalId": str(h.principal),
+                        **options,
+                    },
+                )
+
+            before = exported()
+            if forged:
+                assert before.get("status") == 403, before
+            else:
+                assert "error" not in before, before
+                assert registration["body"]["name"] not in before["names"]
+                assert h.call(request).get("state") == "recorded"
+                after = exported()
+                assert registration["body"]["name"] in after.get("names", []), after
+                assert exported(omitProfile=True).get("status") == 503

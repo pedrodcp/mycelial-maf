@@ -221,3 +221,11 @@ Four installed Linux cases pass in 55.08 seconds.
 The native affected cohort passes 33 cases in 1.20 seconds.
 The initial installed reader failure and corrected result remain in [D9 evidence](evidence/41/configuration-bound.md).
 D10–D13 and D16 remain unfinished.
+
+### D9 independent review corrections
+
+Review identifies storage-fault translation, registered schema63 baseline compatibility, and unpublished backup export.
+The corrections preserve old signed baseline fields and guard least-privilege private exports with current public custody trust.
+Six installed Linux cases pass in 89.76 seconds.
+The affected native cohort passes 27 cases in 1.47 seconds.
+See [D9 correction evidence](evidence/41/configuration-bound.md).

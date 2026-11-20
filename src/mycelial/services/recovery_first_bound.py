@@ -112,6 +112,15 @@ def _record(
         .mappings()
         .one_or_none()
     )
+    return decode_bound_record(dict(row) if row is not None else None, kind, identifier)
+
+
+def decode_bound_record(
+    row: Mapping[str, Any] | None,
+    kind: RetentionRecordKind,
+    identifier: UUID,
+) -> BoundRecord | None:
+    """Validate closed source progress from runtime SQL or a narrow safe exporter view."""
     if row is None:
         return None
     try:
@@ -486,16 +495,26 @@ class FirstBoundCapture:
         return expires
 
     def publish(self, kind: RetentionRecordKind, identifier: UUID) -> None:
+        """Translate source-storage faults after an actual owning completion commits."""
+        try:
+            self._publish(kind, identifier)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def _publish(self, kind: RetentionRecordKind, identifier: UUID) -> None:
         """Publish an actual retained completion without selecting private source bodies."""
         with self.engine.begin() as connection:
             record = _record(connection, kind, identifier)
-            if record is None or record.completion is None or record.terminal is not None:
+            if record is None or record.completion is None:
                 return
             profile = _profile(self.path, connection)
             self._enrollment(connection, kind, profile)
             if record.intent is None:
                 raise ServiceFault("journal_capture_pending")
             verify_append_receipt(profile, record.intent)
+            if record.terminal is not None:
+                verify_append_receipt(profile, record.terminal)
+                return
         with self._client() as client:
             terminal = client.commit_intent(record.intent, record.completion)
         with self.engine.begin() as connection:

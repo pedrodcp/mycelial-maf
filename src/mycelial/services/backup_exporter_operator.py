@@ -12,6 +12,7 @@ from mycelial.services.settings import DatabaseSettings, ServiceFault, read_secr
 EXPORT_VIEWS = tuple(table.name for table in TABLES) + (
     "snapshot_header",
     "configuration_metadata",
+    "retention_capture_metadata",
     "configuration_bodies",
     "event_source_bodies",
     "network_configuration_bodies",
@@ -82,6 +83,11 @@ def provision_backup_exporter(operator: DatabaseSettings, exporter: DatabaseSett
                         sql.Identifier(name), sql.Identifier(exporter.role)
                     )
                 )
+            connection.execute(
+                sql.SQL(
+                    "GRANT EXECUTE ON FUNCTION control.retention_record_exportable(text,uuid) TO {}"
+                ).format(sql.Identifier(exporter.role))
+            )
             connection.execute(
                 sql.SQL("ALTER ROLE {} IN DATABASE {} SET default_transaction_read_only=on").format(
                     sql.Identifier(exporter.role), sql.Identifier(exporter.name)

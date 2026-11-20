@@ -113,6 +113,7 @@ def source_profile(journal: RecoveryJournalFixture, settings: ServiceSettings) -
     data["database"]["ca_file"] = "/source/database.crt"
     values = {
         "settings.json": json.dumps(data),
+        "uv.lock": Path("uv.lock").read_text(),
         "database.password": Path(settings.database.password_file).read_text(),
         "database.crt": Path(settings.database.ca_file).read_text(),
     }

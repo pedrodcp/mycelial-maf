@@ -114,15 +114,18 @@ class BaselineHeader(JournalModel):
     headSequence: SafeInt
     headHash: Digest
     checkpointRevision: PositiveInt
-    schemaRevision: Literal["0064_recovery_first_bound"]
-    tableSetVersion: Literal["agent-control-v64", "network-control-v64"]
+    schemaRevision: str = Field(min_length=5, max_length=64)
+    tableSetVersion: str = Field(min_length=1, max_length=64)
     fence: BaselineFence
     coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject a catalogue belonging to a different authority kind."""
-        if self.tableSetVersion != self.authorityRef.kind + "-control-v64":
+        from mycelial.services.restore_records import SUPPORTED_CATALOGS
+
+        catalogue = SUPPORTED_CATALOGS.get(self.schemaRevision)
+        if catalogue is None or self.tableSetVersion != self.authorityRef.kind + "-" + catalogue:
             raise ValueError("baseline_authority_mismatch")
         return self
 

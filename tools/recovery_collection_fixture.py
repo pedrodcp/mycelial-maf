@@ -48,6 +48,28 @@ try:
         policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
             'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
         result={'policyRef':definition_reference(body)}
+    elif value['operation']=='export_configuration':
+        from mycelial.services.control_exports import StreamingSnapshot
+        with StreamingSnapshot(settings.database,
+            configuration_seconds=settings.configuration_retention_seconds,
+            lock_file=Path('/source/uv.lock'),
+            recovery_journal_profile=(None if value.get('omitProfile')
+                                      else Path('/producer/profile.json'))) as snapshot:
+            exported=b''.join(snapshot.iter_chunks())
+            records=[json.loads(line) for line in exported.splitlines()]
+            result={'names':[record['row']['name'] for record in records
+                             if record['table']=='configuration_bodies']}
+            snapshot.assert_publishable_now()
+    elif value['operation']=='corruptFirstBoundPublicationMarker':
+        from sqlalchemy import text
+        with pools.ordinary.begin() as connection:
+            connection.execute(text(
+                "UPDATE control.recovery_retention_records SET terminal_receipt="
+                "intent_receipt || jsonb_build_object('phase','commit',"
+                "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+                "WHERE record_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
+                {'id':value['recordId']})
+        result={'corrupted':True}
     elif value['operation']=='register_configuration':
         result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
     elif value['operation']=='read_configuration':

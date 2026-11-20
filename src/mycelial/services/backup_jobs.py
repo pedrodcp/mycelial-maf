@@ -324,6 +324,11 @@ def run_backup_job(settings: BackupJobSettings) -> dict[str, Any]:
                             configuration_seconds=settings.backup.configuration_retention_seconds,
                             lock_file=Path(settings.lock_file),
                             network_source=network_source,
+                            recovery_journal_profile=(
+                                Path(settings.backup.recovery_journal_profile)
+                                if settings.backup.recovery_journal_profile is not None
+                                else None
+                            ),
                         )
                     )
                     result = create_backup(

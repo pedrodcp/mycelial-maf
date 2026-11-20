@@ -125,20 +125,24 @@ class PolicyStore:
         capture = FirstBoundCapture(self.store)
         key = [reference["name"], reference["version"]]
         body_id = record_id("configuration_body", str(self.agent), key)
-        with self.store.pools.ordinary.begin() as connection:
-            self._lock_authority(connection)
-            self.store.authorize(
-                connection, identity.principal_id, "owner:policy:manage", self.agent
-            )
-            self.store.assert_identity_current(connection, identity)
-            prior_id = connection.execute(
-                text(
-                    "SELECT body_id FROM control.definitions WHERE name=:name AND version=:version"
-                ),
-                reference,
-            ).scalar_one_or_none()
-            if prior_id is not None:
-                body_id = prior_id
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock_authority(connection)
+                self.store.authorize(
+                    connection, identity.principal_id, "owner:policy:manage", self.agent
+                )
+                self.store.assert_identity_current(connection, identity)
+                prior_id = connection.execute(
+                    text(
+                        "SELECT body_id FROM control.definitions "
+                        "WHERE name=:name AND version=:version"
+                    ),
+                    reference,
+                ).scalar_one_or_none()
+                if prior_id is not None:
+                    body_id = prior_id
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
 
         def preflight(connection: Connection) -> bool:
             self.store.authorize(
