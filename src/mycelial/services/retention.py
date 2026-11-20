@@ -432,6 +432,10 @@ class RetentionStore:
                 from mycelial.services.recovery_file_staging import staging_pending
 
                 capture_pending = staging_pending(self.store)
+            if self.store.settings.kind == "agent" and not capture_pending:
+                from mycelial.services.recovery_retention_floor import floor_capture_pending
+
+                capture_pending = floor_capture_pending(self.store)
         except ServiceFault, SQLAlchemyError, ValidationError:
             capture_pending = True
         if capture_pending:
@@ -477,6 +481,12 @@ class RetentionStore:
 
                 publish_staging(self.store)
                 pending = pending or staging_pending(self.store)
+            except ServiceFault, SQLAlchemyError, ValidationError:
+                failed = True
+            try:
+                from mycelial.services.recovery_retention_floor import floor_capture_pending
+
+                pending = pending or floor_capture_pending(self.store)
             except ServiceFault, SQLAlchemyError, ValidationError:
                 failed = True
         if failed:

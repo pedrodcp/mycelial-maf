@@ -77,8 +77,8 @@ The matrix above records the frozen baseline. This section records later progres
   [Evidence](evidence/41/file-staging.md): ten installed Linux checks pass.
   Both independent reviews confirm the correction, with no remaining findings.
 - D1 now captures explicit original-file floors and preserves restrictions at full source quota.
-  [Evidence](evidence/41/file-floor.md): three installed Linux checks pass.
-  Independent review remains pending.
+  [Evidence](evidence/41/file-floor.md): four installed Linux checks pass after review corrections.
+  Independent correction verification remains pending.
 - D5, D7–D13, and D16 remain pending.
 
 ## Verification seam

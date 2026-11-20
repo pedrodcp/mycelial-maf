@@ -44,4 +44,23 @@ MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_RECOVERY_FILE_FLO
 
 These installed component checks establish no sandbox, workload, or release qualification.
 They grant no restored work, capture completeness, or physical/remote erasure claim.
-Independent review and the full native quality run remain pending at this commit.
+## Review corrections and native quality
+
+The [full native quality log](native-file-floor-quality.log.raw.gz) records the frozen-lock,
+format, lint, strict type, import, contract, and default test checks.
+Command: `UV_CACHE_DIR="$PWD/.runtime/uv-cache" .venv/bin/python tools/check.py`.
+It passes 472 tests with 707 explicit opt-in skips in 197.39 seconds.
+This run precedes the review corrections.
+
+The Standards review reports one P3 duplication heuristic and no hard violation.
+The correction extracts the shared restrictive-period calculation.
+The Spec review identifies a file-parent barrier bypass and hidden pending floor proof.
+[Installed descendant red](file-floor-descendant-red.xml) returns readable child bytes during its file parent's unpublished floor.
+The correction checks all retained local ancestors and includes floor uncertainty in maintenance.
+
+[Reviewed green](file-floor-reviewed-green.xml) passes four cases in 81.31 seconds.
+It uses an isolated `7f02f45` source archive with only the five D1 correction files overlaid.
+Later uncommitted transitive-provenance work is excluded from this image.
+The command matches the earlier installed cohort and writes `/tmp/ticket41-file-floor-reviewed-green.xml`.
+The fourth case verifies both inline-child denial and explicit pending maintenance state.
+Independent correction verification remains pending.

@@ -33,7 +33,7 @@ from mycelial.services.recovery_journal import (
     retention_floor_transaction_id,
 )
 from mycelial.services.settings import ServiceFault, ServiceSettings
-from mycelial.services.store import charge
+from mycelial.services.store import ControlStore, charge
 
 MAX_OPERATIONS = 4096
 OPERATION_BYTES = 16384
@@ -81,6 +81,27 @@ class _Operation:
     terminal: AppendReceipt | None
     applied_revision: int | None
     local_gap: bool
+
+
+def _restrictive_periods(current: _Periods, desired: _Periods) -> _Periods:
+    """Select only shorter configured ceilings, preserving an existing finite ceiling."""
+    values = current.model_dump()
+    for name in _Periods.model_fields:
+        proposed, existing = getattr(desired, name), getattr(current, name)
+        if proposed is not None and (existing is None or proposed < existing):
+            values[name] = proposed
+    return _Periods.model_validate(values)
+
+
+def floor_capture_pending(store: ControlStore) -> bool:
+    """Report owning operator uncertainty locally without contacting independent custody."""
+    if store.settings.kind != "agent":
+        return False
+    with store.pools.ordinary.begin() as connection:
+        require_schema(connection, runtime=True)
+        return bool(
+            connection.execute(text("SELECT control.file_floor_capture_pending(NULL)")).scalar_one()
+        )
 
 
 def _profile(path: Path) -> _Profile:
@@ -351,12 +372,7 @@ def _apply(
         if gap:
             # Custody unavailability cannot turn a mixed request into an
             # unjournaled increase. Only restrictive changes apply locally.
-            values = current.model_dump()
-            for name in _Periods.model_fields:
-                proposed, existing = getattr(target, name), getattr(current, name)
-                if proposed is not None and (existing is None or proposed < existing):
-                    values[name] = proposed
-            target = _Periods.model_validate(values)
+            target = _restrictive_periods(current, target)
         applied = revision + int(current != target)
         connection.execute(
             text(
@@ -438,11 +454,7 @@ def _capacity_denial(engine: Engine, settings: ServiceSettings, profile: _Profil
         _source(connection, settings, profile)
         _, current = _current(connection)
         desired = _Periods.desired(settings)
-        values = current.model_dump()
-        for name in _Periods.model_fields:
-            proposed, existing = getattr(desired, name), getattr(current, name)
-            if proposed is not None and (existing is None or proposed < existing):
-                values[name] = proposed
+        target = _restrictive_periods(current, desired)
         connection.execute(
             text("UPDATE control.recovery_file_floor_health SET capture_gap=true WHERE singleton")
         )
@@ -453,7 +465,7 @@ def _capacity_denial(engine: Engine, settings: ServiceSettings, profile: _Profil
                 "history_seconds=:history_seconds,configuration_seconds=:configuration_seconds "
                 "WHERE singleton"
             ),
-            values,
+            target.model_dump(),
         )
 
 

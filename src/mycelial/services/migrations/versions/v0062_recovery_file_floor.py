@@ -87,17 +87,22 @@ def upgrade() -> None:
         EXECUTE FUNCTION control.pin_file_floor_health();
     CREATE FUNCTION control.file_floor_capture_pending(content uuid) RETURNS boolean
     LANGUAGE SQL STABLE SECURITY DEFINER SET search_path=pg_catalog,control AS $$
-        SELECT EXISTS(SELECT 1 FROM control.recovery_file_collection_outbox
-            WHERE content_id=content) AND (
-        EXISTS(SELECT 1 FROM control.recovery_file_floor_health WHERE capture_gap)
-        OR EXISTS(SELECT 1 FROM control.recovery_file_collection_outbox f
-            JOIN control.recovery_retention_floor_operations o
-                ON (f.collection_plan->>'retentionPolicyRevision')::bigint<=o.before_revision
-            WHERE f.content_id=content AND o.applied_revision IS NOT NULL
-                AND o.capsule->>'family'='original_and_file_collection'
-                AND (o.terminal_receipt IS NULL OR o.local_gap)
-                AND EXISTS(SELECT 1 FROM jsonb_array_elements(o.capsule->'floors') rule
-                    WHERE rule->>'contentClass'=f.collection_plan->>'contentClass')))
+        SELECT (content IS NULL OR EXISTS(SELECT 1
+            FROM control.recovery_file_collection_outbox WHERE content_id=content)) AND (
+            EXISTS(SELECT 1 FROM control.recovery_file_floor_health WHERE capture_gap)
+            OR EXISTS(SELECT 1 FROM control.recovery_retention_floor_operations o
+                WHERE o.applied_revision IS NOT NULL
+                    AND o.capsule->>'family'='original_and_file_collection'
+                    AND (o.terminal_receipt IS NULL OR o.local_gap)
+                    AND (content IS NULL OR EXISTS(SELECT 1
+                        FROM control.recovery_file_collection_outbox f
+                        WHERE f.content_id=content AND
+                            (f.collection_plan->>'retentionPolicyRevision')::bigint
+                                <=o.before_revision
+                            AND EXISTS(SELECT 1
+                                FROM jsonb_array_elements(o.capsule->'floors') rule
+                                WHERE rule->>'contentClass'=
+                                    f.collection_plan->>'contentClass')))))
     $$;
     REVOKE ALL ON control.recovery_file_floor_health FROM PUBLIC;
     REVOKE ALL ON FUNCTION control.pin_file_floor_health(),

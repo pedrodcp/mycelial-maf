@@ -77,7 +77,11 @@ class RetentionLedger:
         if (
             datetime.now(UTC) < bound
             and connection.execute(
-                text("SELECT control.file_floor_capture_pending(:id)"), {"id": artifact}
+                text(
+                    "SELECT EXISTS(SELECT 1 FROM unnest(CAST(:ids AS uuid[])) AS source(id) "
+                    "WHERE control.file_floor_capture_pending(source.id))"
+                ),
+                {"ids": list(ids)},
             ).scalar_one()
         ):
             raise ServiceFault("journal_capture_pending")

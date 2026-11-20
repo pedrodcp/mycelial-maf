@@ -111,3 +111,31 @@ def test_file_floor_keeps_first_clocks_and_denies_before_mandatory_cleanup(fault
             finally:
                 if fault == "custody":
                     h.journal.resume_custodian()
+
+
+def test_unpublished_file_floor_also_denies_a_still_live_inline_descendant() -> None:
+    with _harness("file_floor_descendant") as h, file_collection_volume(h.journal) as files:
+        request = _request(h)
+        assert file_collection_call(h.journal, h.volume, files, request).get("readable") is True
+        child = request | {
+            "operation": "register_derived",
+            "contentId": str(uuid4()),
+            "sources": [request["contentId"]],
+            "privateValue": "file-floor-child-private",
+        }
+        assert h.call(child).get("readable") is True
+        with retention_operator_profile(h.journal, h.settings, h.migrator) as (admin, _service):
+            h.journal.pause_custodian()
+            try:
+                shortened = reconfigure_as_operator(
+                    h.journal, admin, operation_id=str(uuid4()), input_seconds=300
+                )
+                assert shortened.get("error") == "journal_capture_gap", shortened
+                denied = h.call(child | {"operation": "read"})
+                assert denied == {"error": "journal_capture_pending", "status": 503}, denied
+                health = file_collection_call(
+                    h.journal, h.volume, files, request | {"operation": "publish"}
+                )
+                assert health == {"pending": True}, health
+            finally:
+                h.journal.resume_custodian()

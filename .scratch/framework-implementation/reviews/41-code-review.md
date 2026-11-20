@@ -125,3 +125,25 @@ Standards: zero findings; no worst issue. Spec: three findings at the reviewed c
 Both original reviewers inspect `b398a2d...525f0ae`.
 Both confirm all corrections, with zero remaining or new findings.
 Standards: zero remaining findings; no worst issue. Spec: zero remaining findings; no worst issue.
+
+# Original-file floor review, 2026-11-20
+
+Fixed point `525f0ae` against `7f02f45`.
+Independent agents inspect source and evidence. They run no VM commands.
+
+## Standards
+
+Zero documented-standard, security, or correctness findings.
+P3 heuristic: the restrictive-period calculation is duplicated across the normal gap and capacity-denial paths.
+The correction extracts one pure calculation helper and preserves each transaction guard.
+
+## Spec
+
+P1: an inline child bypasses its file parent's unpublished floor because the barrier checks only the requested identifier.
+P2: maintenance omits floor gaps and unpublished operations from its pending state.
+The correction checks every bounded local ancestor and adds local pending-floor inspection.
+The installed red demonstrates the ancestry bypass.
+The corrected isolated cohort passes four cases.
+Independent correction verification remains pending.
+
+Standards: one heuristic finding; worst P3. Spec: two findings; worst P1.
