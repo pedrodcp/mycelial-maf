@@ -1,12 +1,10 @@
-"""Export public source without runtime files or macOS metadata sidecar files."""
+"""Export tracked source and contract inputs without untracked runtime files."""
 
-from pathlib import PurePosixPath
+import subprocess
 import tarfile
+from pathlib import PurePosixPath
 
-ROOTS = (
-    "src", "tests", "tools", "docs", "deploy", "integrations", "examples", "pyproject.toml",
-    "uv.lock", "README.md", "CONTRIBUTING.md", "GLOSSARY.md", "AGENTS.md",
-)
+TRACKED_FILES = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")
 
 
 def public_source(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
@@ -22,5 +20,6 @@ def public_source(member: tarfile.TarInfo) -> tarfile.TarInfo | None:
 
 
 with tarfile.open("/tmp/mycelial-ticket41-current.tar.gz", "w:gz") as archive:
-    for root in ROOTS:
-        archive.add(root, filter=public_source)
+    for filename in TRACKED_FILES:
+        if filename:
+            archive.add(filename, filter=public_source, recursive=False)
