@@ -413,7 +413,7 @@ def capture_work_service(
     registry = journal.read_registry()
     registry["registryRevision"] = 2
     for producer in registry["authorities"][0]["sources"]:
-        producer["scopes"] = scopes
+        producer["scopes"] = sorted(set(scopes) | {"deletion"})
     journal.replace_registry(registry)
     journal.start_custodian()
     return journal
@@ -826,17 +826,28 @@ def work_environment(
             _, goals, original_owner, original_peer, original_provider, original_goal = (
                 original_case
             )
-            long_goal = goals.submit(
-                original_owner,
-                rfc8785.dumps(
+            goal_submission = {
+                "commandId": str(uuid4()),
+                "goalId": str(uuid4()),
+                "goalTypeRef": original_goal["goalTypeRef"],
+                "requestLimit": 5,
+            }
+            if journal is not None:
+                from tools.recovery_requester_fixture import requester_call
+
+                long_goal = requester_call(
+                    fixture,
+                    base.service_container,
                     {
-                        "commandId": str(uuid4()),
-                        "goalId": str(uuid4()),
-                        "goalTypeRef": original_goal["goalTypeRef"],
-                        "requestLimit": 5,
-                    }
-                ),
-            )
+                        "operation": "goal_submit",
+                        "principalId": str(original_owner.principal_id),
+                        "body": goal_submission,
+                    },
+                )
+                if "error" in long_goal:
+                    raise AssertionError(long_goal)
+            else:
+                long_goal = goals.submit(original_owner, rfc8785.dumps(goal_submission))
             e.case = (base, goals, original_owner, original_peer, original_provider, long_goal)
         yield WorkEnvironment(
             e,
@@ -862,7 +873,24 @@ def work_environment(
             provider_archive,
         )
     finally:
-        if long_goal is not None:
+        source_lost = getattr(fixture, "_database_volume_destroyed", False)
+        if journal is not None and not source_lost:
+            from tools.recovery_requester_fixture import requester_call
+
+            for cleanup_goal in (long_goal, original_case[5]):
+                if cleanup_goal is not None:
+                    cancelled = requester_call(
+                        fixture,
+                        base.service_container,
+                        {
+                            "operation": "goal_cancel",
+                            "principalId": str(original_case[2].principal_id),
+                            "goalId": cleanup_goal["goalRef"]["goalId"],
+                        },
+                    )
+                    if "error" in cancelled:
+                        raise AssertionError(cancelled)
+        elif long_goal is not None and not source_lost:
             _, goals, original_owner, _, _, _ = original_case
             current = goals.read(original_owner, UUID(long_goal["goalRef"]["goalId"]))
             goals.change(
@@ -878,14 +906,20 @@ def work_environment(
                 ),
             )
         e.case = original_case
-        if restore_limits is not None and long_limit_revision is not None:
+        if (
+            journal is None
+            and not source_lost
+            and restore_limits is not None
+            and long_limit_revision is not None
+        ):
             e.policies.change("limits", restore_limits, long_limit_revision, command_id=uuid4())
         for sdk in (policies, approvals, network, source, preflight, units, client):
             sdk.close()
         for credentials in (requester, provider, owner, provider_network_session):
             credentials.close()
         operator.dispose()
-        fixture.docker("stop", "--time", "1", container)
+        if container in fixture.containers:
+            fixture.docker("stop", "--time", "1", container)
 
 
 def request_with_disclosure(

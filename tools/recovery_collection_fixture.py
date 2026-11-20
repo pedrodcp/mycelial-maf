@@ -34,11 +34,15 @@ store=ControlStore(pools,settings)
 identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),'harness','fresh')
 if value.get('interruptBeforeTerminal'):
     from mycelial.services.recovery_journal import JournalClient
+    actual_commit=JournalClient.commit_intent
     def interrupted_commit(client,receipt,capsule):
-        # The owning SQL transaction has returned; kill the actual source before
-        # a custody commit request. No receipt or transaction result is invented.
-        print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
-        os._exit(8)
+        selected=value.get('interruptKind')
+        kind=(capsule.boundPlan.recordRef.recordKind if capsule.kind=='first_retention_bound'
+              else capsule.kind)
+        if selected is None or selected==kind:
+            print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
+            os._exit(8)
+        return actual_commit(client,receipt,capsule)
     JournalClient.commit_intent=interrupted_commit
 try:
     if value['operation']=='setup':
@@ -59,7 +63,36 @@ try:
             return {'value':value['privateValue']}
         result=CommandLedger(store,safety=value.get('safety',False)).execute(
             identity,target,rfc8785.dumps(value['command']),
-            lock_revision=lambda connection:0,mutate=mutate)
+            lock_revision=lambda connection:int(connection.execute(text(
+                'SELECT cleaned FROM control.retention_health WHERE singleton')).scalar_one()),
+            mutate=mutate)
+    elif value['operation']=='receive_event':
+        from mycelial.services.delivery import DeliveryStore
+        result=DeliveryStore(store).receive_event(identity,rfc8785.dumps(value['event']))
+    elif value['operation'] in {'process_event','dispatch_outbox'}:
+        import hashlib
+        from datetime import UTC,datetime
+        from sqlalchemy import text
+        from mycelial.services.coordinator import DeliveryCoordinator,OutgoingDelivery
+        from mycelial.services.delivery import DeliveryStore
+        coordinator=DeliveryCoordinator(DeliveryStore(store),compatibility_only=True)
+        if not coordinator.acquire():
+            raise ServiceFault('fixture_lease_busy')
+        if value['operation']=='process_event':
+            intent=OutgoingDelivery(UUID(value['intentId']),identity.principal_id,value['message'])
+            def process(body,connection):
+                connection.execute(text('UPDATE control.retention_health SET cleaned=cleaned+1 '
+                                        'WHERE singleton'))
+                return [intent]
+            result={'processed':coordinator.process_one(process,
+                outgoing=() if value.get('unplanned') else (intent,))}
+        else:
+            def transport(body):
+                return {'receiptId':str(uuid4()),'commandId':body['messageId'],
+                    'bodySha256':hashlib.sha256(rfc8785.dumps(body)).hexdigest(),
+                    'recordedAt':datetime.now(UTC).isoformat().replace('+00:00','Z'),'state':'recorded',
+                    'statusPath':f"/v1/agents/{body['recipientAgentId']}/receipts/{body['messageId']}"}
+            result={'dispatched':coordinator.dispatch_one(transport)}
     elif value['operation']=='export_configuration':
         from mycelial.services.control_exports import StreamingSnapshot
         with StreamingSnapshot(settings.database,

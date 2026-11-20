@@ -446,9 +446,9 @@ def capture_fenced_baseline(
                         headHash=checkpoint.headHash,
                         checkpointRevision=checkpoint.checkpointRevision,
                         schemaRevision=observed["schema_revision"],
-                        tableSetVersion="agent-control-v68"
+                        tableSetVersion="agent-control-v69"
                         if authority.kind == "agent"
-                        else "network-control-v68",
+                        else "network-control-v69",
                         fence=BaselineFence(
                             databaseSha256=fingerprint, fencedAt=fenced_at.isoformat()
                         ),

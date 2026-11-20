@@ -189,3 +189,27 @@ def test_registered_older_baseline_preserves_its_exact_schema_and_catalogue() ->
         }
         with pytest.raises(ValueError):
             BaselineRegistration.model_validate(changed)
+
+
+@pytest.mark.parametrize(
+    "kind,role,limit",
+    [
+        ("configuration_body", "configuration", 1048576),
+        ("work_attempt", "history", 2097152),
+        ("task_input", "input", 2097152),
+        ("broker_action", "input", 2097152),
+        ("broker_result", "result", 2097152),
+    ],
+)
+def test_aggregate_first_bounds_reject_bytes_above_the_fixed_catalogue_limit(
+    kind: str,
+    role: str,
+    limit: int,
+) -> None:
+    plan = _plan()
+    plan["recordRef"]["recordKind"] = kind
+    plan.update(contentRole=role, maximumBytes=limit)
+    FirstRetentionBoundPlan.model_validate(plan)
+    plan["maximumBytes"] = limit + 1
+    with pytest.raises(ValueError):
+        FirstRetentionBoundPlan.model_validate(plan)

@@ -170,6 +170,32 @@ def decode_bound_record(
         raise ServiceFault("journal_capture_pending") from None
 
 
+def runtime_enrolled(connection: Connection, *, network: bool) -> bool:
+    """Detect retained runtime enrollment before an omitted profile can admit private bytes."""
+    enrolled = bool(
+        connection.execute(
+            text(
+                "SELECT EXISTS(SELECT 1 FROM control.recovery_collection_enrollment) "
+                "OR EXISTS(SELECT 1 FROM control.recovery_file_collection_enrollment) "
+                "OR EXISTS(SELECT 1 FROM control.recovery_retention_enrollment) "
+                "OR EXISTS(SELECT 1 FROM control.recovery_work_enrollment) "
+                "OR EXISTS(SELECT 1 FROM control.recovery_accounting_enrollment) "
+                "OR EXISTS(SELECT 1 FROM control.recovery_action_enrollment) "
+                "OR EXISTS(SELECT 1 FROM control.recovery_capture_enrollment) "
+                "OR EXISTS(SELECT 1 FROM control.recovery_revocation_enrollment) "
+                "OR EXISTS(SELECT 1 FROM control.recovery_deletion_enrollment)"
+            )
+        ).scalar_one()
+    )
+    if not enrolled and network:
+        enrolled = bool(
+            connection.execute(
+                text("SELECT EXISTS(SELECT 1 FROM control.recovery_membership_enrollment)")
+            ).scalar_one()
+        )
+    return enrolled
+
+
 def require_first_bound(
     store: ControlStore,
     connection: Connection,
@@ -363,26 +389,7 @@ class FirstBoundCapture:
                 if self.path is None and enrolled is None and existing is None:
                     # A removed profile cannot switch a source enrolled through
                     # another runtime family back to uncaptured admission.
-                    previously_enrolled = connection.execute(
-                        text(
-                            "SELECT EXISTS(SELECT 1 FROM control.recovery_collection_enrollment) "
-                            "OR EXISTS(SELECT 1 FROM control.recovery_file_collection_enrollment) "
-                            "OR EXISTS(SELECT 1 FROM control.recovery_retention_enrollment) "
-                            "OR EXISTS(SELECT 1 FROM control.recovery_work_enrollment) "
-                            "OR EXISTS(SELECT 1 FROM control.recovery_accounting_enrollment) "
-                            "OR EXISTS(SELECT 1 FROM control.recovery_action_enrollment) "
-                            "OR EXISTS(SELECT 1 FROM control.recovery_capture_enrollment) "
-                            "OR EXISTS(SELECT 1 FROM control.recovery_revocation_enrollment) "
-                            "OR EXISTS(SELECT 1 FROM control.recovery_deletion_enrollment)"
-                        )
-                    ).scalar_one()
-                    if not previously_enrolled and self.network:
-                        previously_enrolled = connection.execute(
-                            text(
-                                "SELECT EXISTS(SELECT 1 FROM "
-                                "control.recovery_membership_enrollment)"
-                            )
-                        ).scalar_one()
+                    previously_enrolled = runtime_enrolled(connection, network=self.network)
                     if not previously_enrolled:
                         return None
                 profile = _profile(self.path, connection)

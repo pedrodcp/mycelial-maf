@@ -90,3 +90,58 @@ Ticket 50 still owns restored-work re-enablement.
 Each owning adapter needs actual installed normal, custody-failure, SQL/publication interruption,
 exact retry, conflicting concurrency, expiry, quota, and source-loss evidence.
 Use actual authority and PostgreSQL boundaries. Do not infer capture completeness from passing components.
+
+## Membership denial decision, 2026-11-20
+
+The user selects: **Commit denial; record gap**.
+Suspension and removal therefore retain a narrow authenticated control-only CAS during capture failure.
+The runtime returns a pending-proof error and stores no new private reason, event, or acknowledgement.
+A preallocated monotonic gap permits only legal restrictive membership transitions in SQL.
+Approved authority still requires its original membership capture and new first-bound checks.
+The gap blocks later fresh record admission until explicit reconciliation work resolves the source.
+No generic callback is replayed. Safety acknowledgement SQL uses a separate savepoint.
+
+## Task payload parts for D13
+
+The private task row stores contract/provenance before deferred input arrives.
+Use two fixed `task_input` keys: `<taskId>` for metadata and `<taskId>/input` for actual input.
+These keys add no record kind or arbitrary selector.
+The metadata completion binds the exact contract and initial request provenance.
+The input completion binds exact input bytes and the current closed disclosure provenance digest.
+An absent optional input binds canonical JSON null.
+Deferred input keeps the earlier metadata deadline as a source ceiling.
+It receives its own immutable first input proposal before its actual SQL update.
+Inline input reuses the accepted request's authenticated input clock.
+No current task input clock can replace a previously captured first clock.
+
+The captured-parent subtype requires `parentCaptured=true` without a default.
+It names the exact input-part reference, prior intent hash, and actual commit hash.
+The input key hash must match `<taskId>/input`.
+Custody and restore must join both hashes to the actual first-bound input completion.
+The completion's metadata digest must equal the pinned disclosure provenance digest.
+Historical false parents remain unchanged and quarantined.
+Physical task-row cleanup folds both fixed parts into the same D16 kind.
+Missing legacy metadata evidence remains explicit; it never gains a retrospective first plan.
+
+## D13 remaining owner details
+
+Keep custody RPCs outside owning SQL. Use explicit stable IDs and source adapters.
+`WorkStore.process` prepares task parts after `reserve_acceptance` pins the actual task ID.
+Publish task parts before exposing acceptance or starting workers.
+Deferred input prepares its input part after actual original claims, then refreshes those claims before SQL.
+The fixed input part pins its complete current closed provenance digest.
+Metadata retains the approved contract and initial request provenance separately.
+Read and execution guards check both applicable parts.
+Mandatory task expiry uses local first clocks without contacting custody or parsing publication receipts.
+
+Worker-result preparation follows the existing independent stop intent.
+A failed new result capture suppresses private result bytes and keeps actual stopping control.
+The stop capsule still describes the supervisor's actual output observation.
+Do not change its output digest merely because output retention fails.
+Broker-result capture similarly preserves spent claims and observed effect/control receipts.
+It never repeats external effects to obtain missing private bytes.
+
+Planning, broker actions, validation, observations, and performance use their actual stable owner keys.
+Transaction-only performance sampling needs explicit preparation outside SQL.
+Keep exact retry timestamps in existing authorized retry control before constructing another attempt.
+No capture receipt adds policy, source, recipient, or execution authority.

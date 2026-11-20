@@ -121,6 +121,7 @@ def test_safety_control_commits_without_private_ack_when_capture_fails(fault: st
         else:
             # Enroll an ordinary command first, then remove its installed profile.
             assert "error" not in h.call(_command())
+            request["command"]["expectedRevision"] = 1
             request["omitProfile"] = True
         try:
             result = h.call(request)
@@ -140,4 +141,41 @@ def test_safety_control_commits_without_private_ack_when_capture_fails(fault: st
                 ).scalar_one()
                 == 0
             )
-        assert h.call(_command()).get("status") == 503
+        fresh = _command()
+        fresh["command"]["expectedRevision"] = state.cleaned
+        assert h.call(fresh).get("status") == 503
+        assert h.call(request).get("status") == 409
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT cleaned FROM control.retention_health WHERE singleton")
+                ).scalar_one()
+                == state.cleaned
+            )
+
+
+def test_safety_acknowledgement_sql_failure_preserves_the_single_control_mutation() -> None:
+    with _harness("record_safety_ack_sql", captured_policy=False) as h:
+        request = _command(safety=True)
+        with h.operator.begin() as connection:
+            connection.execute(
+                text("""
+                CREATE FUNCTION control.abort_safety_ack_fixture() RETURNS trigger
+                LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture_abort'; END $$;
+                CREATE TRIGGER abort_safety_ack_fixture BEFORE INSERT
+                    ON payload.safety_command_results
+                    FOR EACH ROW EXECUTE FUNCTION control.abort_safety_ack_fixture();
+            """)
+            )
+        assert h.call(request) == {"error": "journal_capture_pending", "status": 503}
+        with h.operator.begin() as connection:
+            state = connection.execute(
+                text("SELECT cleaned,capture_gap FROM control.retention_health WHERE singleton")
+            ).one()
+            assert state.cleaned == 1 and state.capture_gap is True
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM payload.safety_command_results")
+                ).scalar_one()
+                == 0
+            )

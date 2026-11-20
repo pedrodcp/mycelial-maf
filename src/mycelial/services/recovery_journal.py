@@ -948,6 +948,16 @@ RETENTION_RECORD_ROLES: dict[RetentionRecordKind, RetentionRole] = {
 }
 
 
+# These fixed SQL records contain more than one independently bounded private value.
+# Their wire inputs keep the existing one-MiB limit; the retained aggregate is bounded too.
+RETENTION_AGGREGATE_LIMITS: dict[RetentionRecordKind, int] = {
+    "task_input": 2097152,
+    "work_attempt": 2097152,
+    "broker_action": 2097152,
+    "broker_result": 2097152,
+}
+
+
 class RetentionRecordRef(JournalModel):
     """Name one fixed catalogue record without exposing private composite keys."""
 
@@ -965,7 +975,7 @@ class FirstRetentionBoundPlan(JournalModel):
     collectedAt: str = Field(min_length=20, max_length=40)
     originalDeleteBy: str = Field(min_length=20, max_length=40)
     effectiveDeleteBy: str = Field(min_length=20, max_length=40)
-    maximumBytes: int = Field(ge=0, le=1048576)
+    maximumBytes: int = Field(ge=0, le=2097152)
     retentionPolicyRevision: PositiveInt
     sourceBindingsSha256: Digest
     sourceDeleteBy: list[Annotated[str, Field(min_length=20, max_length=40)]] = Field(max_length=64)
@@ -979,6 +989,8 @@ class FirstRetentionBoundPlan(JournalModel):
         expected = RETENTION_RECORD_ROLES.get(self.recordRef.recordKind)
         if (
             self.contentRole != expected
+            or self.maximumBytes
+            > RETENTION_AGGREGATE_LIMITS.get(self.recordRef.recordKind, 1048576)
             or not collected < effective <= original
             or any(original > _utc_instant(value) for value in self.sourceDeleteBy)
         ):

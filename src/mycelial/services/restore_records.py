@@ -67,6 +67,7 @@ SUPPORTED_CATALOGS = {
     "0066_recovery_event_bound": "control-v66",
     "0067_recovery_network_bound": "control-v67",
     "0068_recovery_record_bound": "control-v68",
+    "0069_recovery_history_bound": "control-v69",
 }
 _METADATA_COLUMNS = (
     "body_id",

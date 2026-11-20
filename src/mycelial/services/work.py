@@ -27,6 +27,14 @@ from mycelial.services.disclosure_offers import DisclosureAdmission, DisclosureI
 from mycelial.services.peer_access import require_peer
 from mycelial.services.peer_configuration import PeerAuthorityClients
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_first_bound import require_first_bound
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    capture_unavailable,
+    mark_record_gap,
+    prepare_records,
+    publish_records,
+)
 from mycelial.services.recovery_work import (
     AcceptanceProposal,
     PreparedAcceptance,
@@ -294,7 +302,22 @@ class WorkStore:
         *,
         safety: bool = False,
     ) -> dict[str, Any]:
-        receipt = self.delivery._receive_work_message(connection, identity, content, safety=safety)
+        if safety:
+            if connection.info.get("retention_safety_gap"):
+                mark_record_gap(connection)
+                return {}
+            try:
+                with connection.begin_nested():
+                    receipt = self.delivery._receive_work_message(
+                        connection, identity, content, safety=True
+                    )
+            except (ServiceFault, SQLAlchemyError) as error:
+                if isinstance(error, ServiceFault) and not capture_unavailable(error):
+                    raise
+                mark_record_gap(connection)
+                return {}
+        else:
+            receipt = self.delivery._receive_work_message(connection, identity, content)
         processed = connection.execute(
             text(
                 "UPDATE control.inbox SET state='processed' WHERE receipt_id=:id AND "
@@ -490,8 +513,28 @@ class WorkStore:
         # Historical receipt only: no new body, task, input or dispatch permit.
         return receipt
 
+    def _stop_receipt(
+        self,
+        connection: Connection,
+        identity: AuthenticatedIdentity,
+        content: bytes,
+        *,
+        capture_gap: bool,
+    ) -> dict[str, Any]:
+        """Retain only denial control when independent history capture cannot complete."""
+        if capture_gap:
+            connection.info.pop("retention_safety_gap", None)
+            mark_record_gap(connection)
+            return {}
+        return self._receipt(connection, identity, content, safety=True)
+
     def _receive_cancel(
-        self, identity: AuthenticatedIdentity, message: dict[str, Any], content: bytes
+        self,
+        identity: AuthenticatedIdentity,
+        message: dict[str, Any],
+        content: bytes,
+        *,
+        capture_gap: bool = False,
     ) -> dict[str, Any]:
         """Accept requester stop intent without disclosure or new work authority."""
         payload = message["payload"]
@@ -504,10 +547,15 @@ class WorkStore:
             row = self._task_row(connection, sender, UUID(payload["taskRef"]["taskId"]))
             # Wire labels cannot establish provider expiry or retain private explanations.
             self.cancellation.request(connection, row, "requester_cancelled")
-            return self._receipt(connection, identity, content, safety=True)
+            return self._stop_receipt(connection, identity, content, capture_gap=capture_gap)
 
     def _receive_withdrawal(
-        self, identity: AuthenticatedIdentity, message: dict[str, Any], content: bytes
+        self,
+        identity: AuthenticatedIdentity,
+        message: dict[str, Any],
+        content: bytes,
+        *,
+        capture_gap: bool = False,
     ) -> dict[str, Any]:
         """Close unanswered or delayed requests; accepted tasks retain their separate stop state."""
         request = UUID(message["payload"]["requestId"])
@@ -519,6 +567,21 @@ class WorkStore:
                 "peer:work:request",
                 agent=message["senderAgentId"],
             )
+            if capture_gap:
+                existing_request = connection.execute(
+                    text(
+                        "SELECT request_id FROM control.work_requests "
+                        "WHERE requester_id=:sender AND request_id=:request"
+                    ),
+                    {"sender": sender, "request": request},
+                ).scalar_one_or_none()
+                if existing_request is not None:
+                    current_request = self._load(connection, sender, request)
+                    if current_request["decision"]["decision"] == "pending":
+                        self._close(connection, current_request, "withdrawn", "requester_withdrawn")
+                # An unknown request cannot consume unbounded new tombstones at full quota.
+                # Existing request control already fences every later admission retry.
+                return self._stop_receipt(connection, identity, content, capture_gap=True)
             recorded = connection.execute(
                 text(
                     "SELECT 1 FROM control.inbox WHERE principal_id=:principal "
@@ -532,7 +595,7 @@ class WorkStore:
                 },
             ).scalar_one_or_none()
             if recorded is not None:
-                return self._receipt(connection, identity, content, safety=True)
+                return self._stop_receipt(connection, identity, content, capture_gap=capture_gap)
             key = {"sender": sender, "request": request}
             prior = connection.execute(
                 text(
@@ -572,7 +635,7 @@ class WorkStore:
                 # An accepted decision stays accepted. The requester must use
                 # task.cancel separately; suspension/achievement withdrawal alone
                 # cannot stop valid accepted work.
-            return self._receipt(connection, identity, content, safety=True)
+            return self._stop_receipt(connection, identity, content, capture_gap=capture_gap)
 
     def _receive_input(
         self,
@@ -631,6 +694,10 @@ class WorkStore:
             > datetime.fromisoformat(terms["inputDueBy"])
         ):
             raise ServiceFault("disclosure_binding_changed", 403)
+        self._prepare_inbox(identity, message, permission)
+        permission = self.disclosures.authorize(
+            identity, receipt, digest(disclosure_content(message))
+        )
         with self.store.pools.ordinary.begin() as connection:
             require_peer(self.store, connection, identity, "peer:task:input", agent=str(sender))
             self.disclosures.assert_current(connection, identity, permission)
@@ -688,7 +755,70 @@ class WorkStore:
             self._save_task(connection, row)
             return self._receipt(connection, identity, content)
 
+    def _prepare_inbox(
+        self,
+        identity: AuthenticatedIdentity,
+        message: dict[str, Any],
+        permission: DisclosureAdmission | None = None,
+    ) -> None:
+        """Reserve exact message history after actual authority and original-owner consent."""
+
+        def authorize(connection: Connection) -> None:
+            sender = require_peer(
+                self.store,
+                connection,
+                identity,
+                MESSAGE_SCOPES[message["kind"]],
+                agent=message["senderAgentId"],
+            )
+            if "peer:message:deliver" not in identity.scopes:
+                raise ServiceFault("forbidden", 403)
+            if permission is not None:
+                self.disclosures.assert_current(connection, identity, permission)
+            elif message["kind"] == "task.cancel":
+                if message["payload"]["taskRef"]["agentId"] != self.store.settings.instance_id:
+                    raise ServiceFault("not_found", 404)
+                self._task_row(connection, sender, UUID(message["payload"]["taskRef"]["taskId"]))
+            elif message["kind"] != "work.withdraw":
+                raise ServiceFault("forbidden", 403)
+
+        with self.store.pools.ordinary.begin() as connection:
+            authorize(connection)
+            admission = self.delivery.admission(
+                connection,
+                identity,
+                "message",
+                message["senderAgentId"],
+                message["messageId"],
+                digest(message),
+            )
+        prepare_records(self.store, (admission,), authorize)
+
     def receive(
+        self,
+        identity: AuthenticatedIdentity,
+        content: bytes,
+        receipt: UUID | None,
+    ) -> dict[str, Any]:
+        """Publish actual message retention before returning a durable receipt."""
+        result = self._receive(identity, content, receipt)
+        if not result:
+            raise ServiceFault("journal_capture_pending")
+        identifier = UUID(result["receiptId"])
+        publish_records(self.store, (RecordAdmission("inbox", str(identifier), "0" * 64),))
+        message = decode_body(content)
+        with self.store.pools.control.begin() as connection:
+            require_peer(
+                self.store,
+                connection,
+                identity,
+                MESSAGE_SCOPES[message["kind"]],
+                agent=message["senderAgentId"],
+            )
+            require_first_bound(self.store, connection, "inbox", identifier)
+        return result
+
+    def _receive(
         self, identity: AuthenticatedIdentity, content: bytes, receipt: UUID | None
     ) -> dict[str, Any]:
         """Record a bounded request durably; only a later guarded commit can expose TaskRef."""
@@ -705,10 +835,17 @@ class WorkStore:
             known = self._known_receipt(identity, message)
             if known is not None:
                 return known
-            if message["kind"] == "task.cancel":
-                return self._receive_cancel(identity, message, content)
-            if message["kind"] == "work.withdraw":
-                return self._receive_withdrawal(identity, message, content)
+            if message["kind"] in {"task.cancel", "work.withdraw"}:
+                capture_gap = False
+                try:
+                    self._prepare_inbox(identity, message)
+                except ServiceFault as error:
+                    if not capture_unavailable(error):
+                        raise
+                    capture_gap = True
+                if message["kind"] == "task.cancel":
+                    return self._receive_cancel(identity, message, content, capture_gap=capture_gap)
+                return self._receive_withdrawal(identity, message, content, capture_gap=capture_gap)
             if message["kind"] == "task.input":
                 return self._receive_input(identity, message, content, receipt)
         except SQLAlchemyError:
@@ -767,6 +904,7 @@ class WorkStore:
             # They must not age the earlier original-authority observation past
             # its five-second fence. Recheck the same exact permissions, without
             # extending their deadlines, immediately before durable admission.
+            self._prepare_inbox(identity, message, permission)
             permission = self._permission(identity, message, receipt)
             with self.store.pools.ordinary.begin() as connection:
                 require_peer(

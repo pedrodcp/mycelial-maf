@@ -1,0 +1,205 @@
+"""Capture installed requester history through actual service credentials and HTTP peers."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+from datetime import UTC, datetime, timedelta
+from typing import Any, cast
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import text
+
+from mycelial.policy import definition_reference
+from tests.integration.test_work_postgres import WorkEnvironment
+from tests.integration.test_work_postgres import allocation_case as allocation_case
+from tests.integration.test_work_postgres import authority_environment as authority_environment
+from tests.integration.test_work_postgres import disclosure_environment as disclosure_environment
+from tests.integration.test_work_postgres import work_environment as work_environment
+from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_requester_fixture import requester_call
+from tools.restore_drill_fixture import RestoreDrillDatabase
+
+pytestmark = [
+    pytest.mark.acceptance("A19", "A55", "A71", "A77", "A82"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_RECOVERY_HISTORY_WORK_INTEGRATION") != "1"
+        or platform.system() != "Linux",
+        reason="requires installed requester, real OAuth peers, TLS PostgreSQL, and custody",
+    ),
+]
+
+CAPTURED = {
+    "acceptance": 60,
+    "candidates": 3,
+    "capture_root": True,
+    "capture_provider": True,
+    "capture_provider_checkpoint": True,
+}
+
+
+def _setup(e: WorkEnvironment) -> dict[str, Any]:
+    base, _goals, owner, _peer, _provider, goal = e.disclosure.case
+    policy = e.disclosure.policies.read(e.source_policy["definitionRef"])["body"]
+    policy.update(name="capture-requester-" + uuid4().hex)
+    policy["rules"].append(
+        {
+            "ruleId": "request-echo",
+            "operations": ["work.request"],
+            "when": {"fact": "/contract/name", "op": "eq", "valueType": "string", "value": "echo"},
+            "effect": "allow",
+            "reasonCode": "owner_policy",
+        }
+    )
+    e.disclosure.policies.register("policy", policy, command_id=uuid4())
+    e.disclosure.policies.change(
+        "policy", definition_reference(policy), e.source_policy["revision"], command_id=uuid4()
+    )
+    content = str(uuid4())
+    # This exact application contract accepts only the fixture's finite decision metadata shape.
+    registration = {
+        "operation": "register",
+        "principalId": str(owner.principal_id),
+        "contentId": content,
+        "deleteBy": (datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+        "body": {
+            "decisionMetadata": {"format": "json", "size": 10},
+            "inputDelivery": {"mode": "deferred", "inputRequired": True},
+            "constraints": {},
+        },
+    }
+    actual = requester_call(base.fixture, base.service_container, registration)
+    assert actual == {"registered": True, "contentId": content}, actual
+    now = datetime.now(UTC)
+    request = {
+        "operation": "run",
+        "contentId": content,
+        "scopeId": str(uuid4()),
+        "operationId": str(uuid4()),
+        "goalId": goal["goalRef"]["goalId"],
+        "startedAt": now.isoformat(),
+        "acceptBy": (now + timedelta(seconds=60)).isoformat(),
+        "inputDueBy": (now + timedelta(seconds=90)).isoformat(),
+        "completeBy": (now + timedelta(seconds=180)).isoformat(),
+    }
+    return request
+
+
+@pytest.mark.parametrize("authority_environment", ["history_requester_loss"], indirect=True)
+@pytest.mark.parametrize("work_environment", [CAPTURED], indirect=True)
+def test_requester_original_decision_send_and_recipient_history_survive_source_loss(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    root, provider = e.recovery_journal, e.provider_journal
+    assert root is not None and provider is not None
+    base = e.disclosure.case[0]
+    request = _setup(e)
+    accepted = requester_call(base.fixture, base.service_container, request)
+    assert accepted.get("state") == "accepted", accepted
+    before = read_record_page(root, after_sequence=0, limit=64)["records"]
+    assert (
+        requester_call(base.fixture, base.service_container, request | {"advance": True})
+        == accepted
+    )
+    after_retry = read_record_page(root, after_sequence=0, limit=64)["records"]
+    history_kinds = {"work_attempt", "disclosure_decision", "disclosure_send"}
+
+    def own_history(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
+            entry
+            for entry in records
+            if entry["record"]["data"].get("kind", "").startswith("first_retention_bound")
+            and entry["record"]["data"]["boundPlan"]["recordRef"]["recordKind"] in history_kinds
+        ]
+
+    assert own_history(after_retry) == own_history(before)
+    kinds = {
+        entry["record"]["data"]["boundPlan"]["recordRef"]["recordKind"]
+        for entry in before
+        if entry["record"]["data"].get("kind") == "first_retention_bound"
+    }
+    assert {"work_attempt", "disclosure_decision", "disclosure_send"} <= kinds
+    recipient = read_record_page(provider, after_sequence=0, limit=64)["records"]
+    received_kinds = {
+        entry["record"]["data"]["boundPlan"]["recordRef"]["recordKind"]
+        for entry in recipient
+        if entry["record"]["data"].get("kind") == "first_retention_bound"
+    }
+    assert {"disclosure_offer", "inbox"} <= received_kinds
+    assert '"decisionMetadata"' not in json.dumps(before)
+    e.operator.dispose()
+    base.operator.dispose()
+    fixture = base.fixture
+    # All removed containers and the anonymous PG volume belong to this disposable fixture.
+    for container in tuple(fixture.containers):
+        if not container.startswith("mycelial-identity-pg-"):
+            fixture.docker("rm", "--force", "--volumes", container)
+            fixture.containers.remove(container)
+    before = read_record_page(root, after_sequence=0, limit=64)["records"]
+    RestoreDrillDatabase.destroy_database_volume(cast(RestoreDrillDatabase, fixture))
+    restored = read_restore_prefix(root)
+    assert restored["records"] == before
+    assert restored["checkpoint"]["coverageScopes"] == []
+
+
+@pytest.mark.parametrize("authority_environment", ["history_requester_faults"], indirect=True)
+@pytest.mark.parametrize("work_environment", [CAPTURED], indirect=True)
+def test_requester_sql_abort_and_custody_outage_keep_first_identity_before_request_unit(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    journal = e.recovery_journal
+    assert journal is not None
+    base = e.disclosure.case[0]
+    request = _setup(e)
+    with base.operator.begin() as connection:
+        connection.execute(
+            text("""
+            CREATE FUNCTION control.abort_request_history_fixture() RETURNS trigger
+            LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture_abort'; END $$;
+            CREATE TRIGGER abort_request_history_fixture BEFORE INSERT ON payload.work_attempts
+                FOR EACH ROW EXECUTE FUNCTION control.abort_request_history_fixture();
+        """)
+        )
+    assert requester_call(base.fixture, base.service_container, request).get("status") == 503
+    with base.operator.begin() as connection:
+        first = connection.execute(
+            text(
+                "SELECT record_id,bound_plan FROM control.recovery_retention_records "
+                "WHERE record_kind='work_attempt'"
+            )
+        ).one()
+        assert (
+            connection.execute(text("SELECT count(*) FROM control.work_attempts")).scalar_one() == 0
+        )
+        connection.execute(
+            text("DROP TRIGGER abort_request_history_fixture ON payload.work_attempts")
+        )
+    journal.pause_custodian()
+    try:
+        assert requester_call(base.fixture, base.service_container, request).get("status") == 503
+    finally:
+        journal.resume_custodian()
+    with base.operator.begin() as connection:
+        after = connection.execute(
+            text(
+                "SELECT record_id,bound_plan FROM control.recovery_retention_records "
+                "WHERE record_kind='work_attempt'"
+            )
+        ).one()
+        assert tuple(after) == tuple(first)
+        assert (
+            connection.execute(
+                text(
+                    "SELECT count(*) FROM control.request_allocations "
+                    "WHERE record->'binding'->>'operationId'=:operation"
+                ),
+                {"operation": request["operationId"]},
+            ).scalar_one()
+            == 0
+        )
+    accepted = requester_call(base.fixture, base.service_container, request | {"advance": True})
+    assert accepted.get("state") == "accepted", accepted

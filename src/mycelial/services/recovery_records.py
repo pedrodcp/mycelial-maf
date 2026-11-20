@@ -20,10 +20,11 @@ from mycelial.services.recovery_first_bound import (
     digest,
     record_id,
     require_first_bound,
+    runtime_enrolled,
 )
 from mycelial.services.recovery_journal import RETENTION_RECORD_ROLES, RetentionRecordKind
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore
+from mycelial.services.store import ControlStore, charge_publisher
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,8 @@ def prepare_records(
     store: ControlStore,
     records: Sequence[RecordAdmission],
     guard: Callable[[Connection], None],
+    *,
+    publisher: UUID | None = None,
 ) -> None:
     """Reserve finite records outside owning SQL after current owner authorization."""
     capture = FirstBoundCapture(store)
@@ -75,6 +78,11 @@ def prepare_records(
             guard=authorize,
             source_bounds=record.source_bounds,
             source_bindings=record.source_bindings,
+            on_reserve=(
+                lambda connection, amount: charge_publisher(connection, publisher, amount, 0)
+            )
+            if publisher is not None
+            else None,
         )
 
 
@@ -87,17 +95,19 @@ def complete_record(
     metadata: Any,
     *,
     until: datetime | None = None,
+    binding: str | None = None,
 ) -> datetime | None:
     """Commit exact encoded private bytes and provenance with their first proposal."""
     identifier = RecordAdmission(kind, key, digest(None)).identifier(store)
     record = _record(connection, kind, identifier)
     if record is None:
-        if connection.execute(
-            text("SELECT 1 FROM control.recovery_retention_enrollment WHERE record_kind=:kind"),
-            {"kind": kind},
-        ).scalar_one_or_none():
+        if store.settings.recovery_journal_profile is not None or runtime_enrolled(
+            connection, network=store.settings.kind == "network"
+        ):
             raise ServiceFault("journal_capture_pending")
         return until
+    if binding is not None and record.plan.requestBindingSha256 != binding:
+        raise ServiceFault("conflict", 409)
     return FirstBoundCapture(store).complete(connection, record, content, metadata, until=until)
 
 
@@ -150,3 +160,22 @@ def require_record(
 def mark_record_gap(connection: Connection) -> None:
     """Use preallocated monotonic bookkeeping when a mandatory denial cannot capture."""
     connection.execute(text("UPDATE control.retention_health SET capture_gap=true WHERE singleton"))
+
+
+def capture_unavailable(error: ServiceFault) -> bool:
+    """Permit only a failed-capture safety path; exact-identity conflicts still refuse SQL."""
+    return (
+        error.code.startswith("journal_") and error.code != "journal_conflict"
+    ) or error.code in {
+        "rate_limited",
+        "storage_pressure",
+        "storage_unavailable",
+        "configuration_retention_unconfigured",
+        "content_expired",
+    }
+
+
+def verify_record_transaction(connection: Connection) -> None:
+    """Check only new first-bound constraints before releasing a safety savepoint."""
+    connection.execute(text("SET CONSTRAINTS control.complete_retention_record IMMEDIATE"))
+    connection.execute(text("SET CONSTRAINTS control.complete_retention_record DEFERRED"))

@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -21,6 +21,14 @@ from mycelial.services.disclosure_broker import DisclosureOffer, DisclosureRecip
 from mycelial.services.disclosure_client import DisclosureClient
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.peer_access import require_peer
+from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    complete_record,
+    prepare_records,
+    publish_records,
+    require_record,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
@@ -95,6 +103,7 @@ class DisclosureInbox:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
+        require_record(self.store, connection, "disclosure_offer", str(receipt))
         require_history(
             connection,
             row["received_at"],
@@ -124,6 +133,82 @@ class DisclosureInbox:
         return receipt
 
     def submit(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
+        """Reserve receipt history only after all original claims authorize retention."""
+        offer, content_digest = self._offer(content)
+        binding = offer.binding
+        if binding["recipientAgentId"] != self.store.settings.instance_id:
+            raise ServiceFault("forbidden", 403)
+        identifier = record_id(
+            "disclosure_offer",
+            self.store.settings.instance_id,
+            [binding["senderAgentId"], binding["actionId"]],
+        )
+        with self.store.pools.ordinary.begin() as connection:
+            sender = require_peer(
+                self.store,
+                connection,
+                identity,
+                "peer:disclosure:request",
+                agent=binding["senderAgentId"],
+            )
+            prior = (
+                connection.execute(
+                    text(
+                        "SELECT receipt_id,offer_sha256 FROM control.disclosure_offers "
+                        "WHERE sender_id=:sender AND action_id=:action"
+                    ),
+                    {"sender": sender, "action": UUID(binding["actionId"])},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if prior is not None:
+                if prior["offer_sha256"] != content_digest:
+                    raise ServiceFault("conflict", 409)
+                identifier = prior["receipt_id"]
+        ends = self.recipient.claim(offer)
+        permit = self._membership(sender)
+
+        def authorize(connection: Connection) -> None:
+            require_peer(
+                self.store,
+                connection,
+                identity,
+                "peer:disclosure:request",
+                agent=binding["senderAgentId"],
+            )
+            self._current(connection, permit)
+
+        records = (
+            RecordAdmission(
+                "disclosure_offer",
+                str(identifier),
+                content_digest,
+                OFFER_BYTES,
+                (ends,),
+                offer.decisions,
+            ),
+        )
+        prepare_records(self.store, records, authorize)
+        # Capture can take time. The owning path makes fresh original claims afterward.
+        result = self._submit(identity, content, identifier)
+        actual = UUID(result["receiptId"])
+        publish_records(
+            self.store, (RecordAdmission("disclosure_offer", str(actual), content_digest),)
+        )
+        with self.store.pools.ordinary.begin() as connection:
+            require_peer(
+                self.store,
+                connection,
+                identity,
+                "peer:disclosure:request",
+                agent=binding["senderAgentId"],
+            )
+            return self._receipt(self._load(connection, actual))
+
+    def _submit(
+        self, identity: AuthenticatedIdentity, content: bytes, identifier: UUID
+    ) -> dict[str, Any]:
         """Claim original retention authority before retaining a receipt; never refresh age."""
         offer, digest = self._offer(content)
         binding = offer.binding
@@ -186,7 +271,7 @@ class DisclosureInbox:
                 else:
                     received_at = datetime.now(UTC)
                     row = {
-                        "receipt_id": uuid4(),
+                        "receipt_id": identifier,
                         "sender_id": sender,
                         "action_id": UUID(binding["actionId"]),
                         "offer_sha256": digest,
@@ -197,6 +282,17 @@ class DisclosureInbox:
                             connection, received_at, self.store.settings.history_retention_seconds
                         ),
                     }
+                    first_until = complete_record(
+                        self.store,
+                        connection,
+                        "disclosure_offer",
+                        str(identifier),
+                        rfc8785.dumps(row["offer"]),
+                        offer.decisions,
+                        until=min(ends, row["history_delete_by"]),
+                    )
+                    if first_until is not None:
+                        row["history_delete_by"] = min(row["history_delete_by"], first_until)
                     charge(connection, 2048, len(rfc8785.dumps(row["offer"])))
                     connection.execute(
                         text(

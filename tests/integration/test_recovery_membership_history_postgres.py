@@ -1,0 +1,273 @@
+"""Exercise actual network history and the explicit restrictive-denial gap decision."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import Engine, text
+
+from mycelial.services.database import create_pool
+from tools.network_fixture import ADMIN_ID, NETWORK_ID
+from tools.recovery_capture_fixture import source_profile
+from tools.recovery_journal_fixture import RecoveryJournalFixture
+from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_membership_fixture import RecoveryNetworkDatabase, membership_call
+
+pytestmark = [
+    pytest.mark.acceptance("A08", "A55", "A77", "A82"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_RECOVERY_MEMBERSHIP_HISTORY_INTEGRATION") != "1"
+        or platform.system() != "Linux",
+        reason="requires actual network SDK, TLS PostgreSQL, and independent custody",
+    ),
+]
+
+
+@dataclass
+class _Network:
+    journal: RecoveryJournalFixture
+    source: RecoveryNetworkDatabase
+    operator: Engine
+    volume: str
+
+    def manage(self, body: dict[str, Any], **flags: Any) -> dict[str, Any]:
+        return membership_call(
+            self.journal,
+            self.volume,
+            {
+                "operation": "manage",
+                "principalId": ADMIN_ID,
+                "body": body,
+                **flags,
+            },
+        )
+
+    def suspension(self) -> dict[str, Any]:
+        return {
+            "commandId": str(uuid4()),
+            "agentId": self.source.agent_id,
+            "expectedRevision": 2,
+            "state": "suspended",
+            "reasonCode": "private-suspension-" + uuid4().hex,
+        }
+
+
+@contextmanager
+def _network() -> Iterator[_Network]:
+    journal = RecoveryJournalFixture.start(authority_id=NETWORK_ID, authority_kind="network")
+    source = None
+    operator = None
+    try:
+        registry = journal.read_registry()
+        registry["registryRevision"] += 1
+        for producer in registry["authorities"][0]["sources"]:
+            producer["scopes"] = ["deletion", "fencing", "revocation"]
+        journal.replace_registry(registry)
+        journal.start_custodian()
+        source = RecoveryNetworkDatabase.start()
+        assert isinstance(source, RecoveryNetworkDatabase)
+        settings = source.provision_network()
+        runtime = settings.database
+        operator = create_pool(
+            runtime.model_copy(
+                update={
+                    "role": runtime.role.replace("runtime_", "migrator_", 1),
+                    "password_file": str(
+                        Path(runtime.password_file).with_name(
+                            Path(runtime.password_file).name.replace(".runtime.", ".migrator.")
+                        )
+                    ),
+                }
+            ),
+            2,
+            control=False,
+        )
+        with source_profile(journal, settings) as volume:
+            e = _Network(journal, source, operator, volume)
+            enrolled = membership_call(
+                journal,
+                volume,
+                {
+                    "operation": "enroll",
+                    "principalId": source.agent_principal_id,
+                    "omitProfile": True,
+                    "body": {
+                        "commandId": str(uuid4()),
+                        "networkId": NETWORK_ID,
+                        "agentId": source.agent_id,
+                        "principalId": source.agent_principal_id,
+                        "apiBaseUri": "https://localhost:9444/",
+                    },
+                },
+            )
+            assert enrolled.get("state") == "requested", enrolled
+            approved = e.manage(
+                {
+                    "commandId": str(uuid4()),
+                    "agentId": source.agent_id,
+                    "expectedRevision": 1,
+                    "state": "approved",
+                    "reasonCode": "initial_review",
+                },
+                omitProfile=True,
+            )
+            assert approved.get("state") == "approved", approved
+            yield e
+    finally:
+        if operator is not None:
+            operator.dispose()
+        if source is not None:
+            source.close()
+        journal.close()
+
+
+def test_membership_reason_and_event_first_facts_survive_source_loss() -> None:
+    with _network() as e:
+        body = e.suspension()
+        accepted = e.manage(body)
+        assert accepted.get("state") == "suspended", accepted
+        before = read_record_page(e.journal, after_sequence=0, limit=64)["records"]
+        assert e.manage(body) == accepted
+        assert read_record_page(e.journal, after_sequence=0, limit=64)["records"] == before
+        assert body["reasonCode"] not in json.dumps(before)
+        first = [
+            entry["record"]["data"]
+            for entry in before
+            if entry["record"]["data"].get("kind") == "first_retention_bound"
+        ]
+        assert {entry["boundPlan"]["recordRef"]["recordKind"] for entry in first} == {
+            "membership_event",
+            "membership_reason",
+            "safety_result",
+        }
+        e.operator.dispose()
+        e.source.destroy_database_volume()
+        restored = read_restore_prefix(e.journal)
+        assert restored["records"] == before
+        assert restored["checkpoint"]["coverageScopes"] == []
+
+
+@pytest.mark.parametrize("fault", ["custody", "quota", "profile", "history_sql"])
+def test_membership_denial_commits_with_explicit_gap_without_fresh_authority(fault: str) -> None:
+    with _network() as e:
+        body = e.suspension()
+        if fault == "profile":
+            assert e.manage(body).get("state") == "suspended"
+            body = dict(body, commandId=str(uuid4()), expectedRevision=3, state="removed")
+        elif fault == "quota":
+            with e.operator.begin() as connection:
+                connection.execute(
+                    text("UPDATE control.storage_usage SET control_bytes=134217728 WHERE singleton")
+                )
+        elif fault == "history_sql":
+            with e.operator.begin() as connection:
+                connection.execute(
+                    text("""
+                    CREATE FUNCTION control.abort_membership_history_fixture() RETURNS trigger
+                    LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture_abort'; END $$;
+                    CREATE TRIGGER abort_membership_history_fixture BEFORE INSERT
+                        ON payload.membership_reasons FOR EACH ROW EXECUTE FUNCTION
+                        control.abort_membership_history_fixture();
+                """)
+                )
+        else:
+            e.journal.pause_custodian()
+        try:
+            result = e.manage(body, omitProfile=fault == "profile")
+        finally:
+            if fault == "custody":
+                e.journal.resume_custodian()
+        assert result == {"error": "journal_capture_pending", "status": 503}, result
+        with e.operator.begin() as connection:
+            state = connection.execute(
+                text(
+                    "SELECT state,revision FROM control.memberships "
+                    "WHERE agent_id=CAST(:id AS uuid)"
+                ),
+                {"id": e.source.agent_id},
+            ).one()
+            assert state.state == body["state"] and state.revision == body["expectedRevision"] + 1
+            assert (
+                connection.execute(
+                    text("SELECT capture_gap FROM control.retention_health WHERE singleton")
+                ).scalar_one()
+                is True
+            )
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM payload.membership_reasons "
+                        "WHERE agent_id=CAST(:id AS uuid) AND revision=:revision"
+                    ),
+                    {"id": e.source.agent_id, "revision": state.revision},
+                ).scalar_one()
+                == 0
+            )
+        grant = dict(
+            body, commandId=str(uuid4()), expectedRevision=state.revision, state="approved"
+        )
+        assert "error" in e.manage(grant)
+        with e.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT state FROM control.memberships WHERE agent_id=CAST(:id AS uuid)"),
+                    {"id": e.source.agent_id},
+                ).scalar_one()
+                == body["state"]
+            )
+
+
+def test_network_command_first_reservation_charges_the_actual_agent_publisher() -> None:
+    with _network() as e:
+        principal = e.source.second_principal_id
+        with e.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO control.publication_usage "
+                    "(principal_id,control_bytes,payload_bytes) "
+                    "VALUES(CAST(:id AS uuid),4193280,0) ON CONFLICT(principal_id) DO UPDATE "
+                    "SET control_bytes=4193280,payload_bytes=0"
+                ),
+                {"id": principal},
+            )
+        response = membership_call(
+            e.journal,
+            e.volume,
+            {
+                "operation": "enroll",
+                "principalId": principal,
+                "body": {
+                    "commandId": str(uuid4()),
+                    "networkId": NETWORK_ID,
+                    "agentId": e.source.second_agent_id,
+                    "principalId": principal,
+                    "apiBaseUri": "https://localhost:9445/",
+                },
+            },
+        )
+        assert response == {"error": "rate_limited", "status": 429}, response
+        with e.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM control.memberships WHERE agent_id=CAST(:id AS uuid)"
+                    ),
+                    {"id": e.source.second_agent_id},
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                connection.execute(
+                    text("SELECT control_bytes FROM control.storage_usage WHERE singleton")
+                ).scalar_one()
+                < 1000000
+            )
