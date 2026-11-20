@@ -202,3 +202,14 @@ Independent correction review remains pending.
 Both original D5 reviewers inspect `4bd4b23...a669de9` and confirm zero remaining or new findings.
 All implemented rows through D8 and D14/D15 now have completed independent review.
 D9–D13 and D16 remain pending.
+
+### Closed first-bound models, 2026-11-20
+
+The closed `first_retention_bound` proposal and completion models now reject arbitrary record kinds, private fields, wrong roles, changed identities, and extended bounds.
+These models remain inert until the source adapters and custody protocol are implemented.
+No active D9–D13 capture is claimed at this step.
+
+Validation: `UV_CACHE_DIR="$PWD/.runtime/uv-cache" .venv/bin/uv sync --frozen --all-groups --offline --no-editable --no-build-isolation --reinstall-package mycelial-maf`, then `UV_CACHE_DIR="$PWD/.runtime/uv-cache" .venv/bin/python tools/check.py`.
+Format, lint, strict types, imports, contracts, and default tests pass.
+Result: 491 passed, 727 explicit opt-in skips, 168.66 seconds.
+Full log: [first-bound-model-quality.log.gz](evidence/41/first-bound-model-quality.log.gz).

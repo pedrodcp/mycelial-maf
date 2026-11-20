@@ -393,6 +393,7 @@ class EntityRef(JournalModel):
         "worker_jobs",
         "worker_checkpoints",
         "storage_usage",
+        "retention_records",
     ]
     id: Uuid
 
@@ -891,6 +892,175 @@ class DeletionRemovalCapsule(JournalModel):
     def transition_binding(self) -> str:
         """Bind the exact observed proof and the independently recorded obligation."""
         return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+RetentionRecordKind = Literal[
+    "configuration_body",
+    "event_configuration",
+    "network_configuration",
+    "work_request",
+    "task_input",
+    "worker_result",
+    "plan_body",
+    "broker_action",
+    "broker_result",
+    "work_attempt",
+    "validation",
+    "disclosure_decision",
+    "disclosure_send",
+    "disclosure_offer",
+    "membership_event",
+    "membership_reason",
+    "command_result",
+    "safety_result",
+    "performance",
+    "observation",
+    "inbox",
+    "outbox",
+]
+RetentionRole = Literal["input", "result", "knowledge", "history", "configuration"]
+RETENTION_RECORD_ROLES: dict[RetentionRecordKind, RetentionRole] = {
+    "configuration_body": "configuration",
+    "event_configuration": "configuration",
+    "network_configuration": "configuration",
+    "work_request": "input",
+    "task_input": "input",
+    "worker_result": "result",
+    "plan_body": "input",
+    "broker_action": "input",
+    "broker_result": "result",
+    "work_attempt": "history",
+    "validation": "result",
+    "disclosure_decision": "history",
+    "disclosure_send": "history",
+    "disclosure_offer": "history",
+    "membership_event": "history",
+    "membership_reason": "history",
+    "command_result": "history",
+    "safety_result": "history",
+    "performance": "history",
+    "observation": "knowledge",
+    "inbox": "history",
+    "outbox": "history",
+}
+
+
+class RetentionRecordRef(JournalModel):
+    """Name one fixed catalogue record without exposing private composite keys."""
+
+    recordKind: RetentionRecordKind
+    recordId: Uuid
+    recordKeySha256: Digest
+
+
+class FirstRetentionBoundPlan(JournalModel):
+    """Pin a first clock and a finite future body before its owning SQL mutation."""
+
+    recordRef: RetentionRecordRef
+    contentRole: RetentionRole
+    requestBindingSha256: Digest
+    collectedAt: str = Field(min_length=20, max_length=40)
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+    maximumBytes: int = Field(ge=0, le=1048576)
+    retentionPolicyRevision: PositiveInt
+    sourceBindingsSha256: Digest
+    sourceDeleteBy: list[Annotated[str, Field(min_length=20, max_length=40)]] = Field(max_length=64)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject invented clocks, extended source ceilings, and mismatched catalogue roles."""
+        collected = _utc_instant(self.collectedAt)
+        original = _utc_instant(self.originalDeleteBy)
+        effective = _utc_instant(self.effectiveDeleteBy)
+        expected = RETENTION_RECORD_ROLES.get(self.recordRef.recordKind)
+        if (
+            self.contentRole != expected
+            or not collected < effective <= original
+            or any(original > _utc_instant(value) for value in self.sourceDeleteBy)
+        ):
+            raise ValueError("journal_invalid_first_retention_bound")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind one complete first plan without claiming that its body exists."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+class FirstRetentionBoundCapsule(JournalModel):
+    """Observe the exact body bound in owning SQL without retaining private body values."""
+
+    kind: Literal["first_retention_bound"]
+    intentHash: Digest
+    boundPlan: FirstRetentionBoundPlan
+    contentSha256: Digest
+    metadataSha256: Digest
+    sizeBytes: SafeInt
+    boundAt: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Permit only actual bounded collection beneath the independently planned ceiling."""
+        if (
+            self.sizeBytes > self.boundPlan.maximumBytes
+            or not _utc_instant(self.boundPlan.collectedAt)
+            <= _utc_instant(self.boundAt)
+            < _utc_instant(self.effectiveDeleteBy)
+            or _utc_instant(self.effectiveDeleteBy) > _utc_instant(self.boundPlan.effectiveDeleteBy)
+        ):
+            raise ValueError("journal_invalid_first_retention_completion")
+        return self
+
+    def transition_binding(self) -> str:
+        """Join actual body facts to their independently prior first plan."""
+        return self.boundPlan.transition_binding()
+
+
+def first_retention_transaction_id(authority: AuthorityRef, record: RetentionRecordRef) -> str:
+    """Keep one first transaction for each fixed catalogue key within an authority."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-first-retention-bound-v1",
+                    authority.model_dump(),
+                    record.recordKind,
+                    record.recordId,
+                    record.recordKeySha256,
+                ]
+            ).decode(),
+        )
+    )
+
+
+class FirstRetentionBoundIntent(JournalModel):
+    """Retain one complete first-bound plan independently before source mutation."""
+
+    kind: Literal["first_retention_bound_planned"] = "first_retention_bound_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    boundPlan: FirstRetentionBoundPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the exact closed record and first plan without granting content authority."""
+        if (
+            self.scopes != ["deletion"]
+            or self.bindingSha256 != self.boundPlan.transition_binding()
+            or self.entities
+            != [
+                EntityRef(
+                    family="retention_records",
+                    id=self.boundPlan.recordRef.recordId,
+                )
+            ]
+        ):
+            raise ValueError("journal_invalid_first_retention_intent")
+        return self
 
 
 class AllocationIssueInputs(JournalModel):

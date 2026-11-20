@@ -1,0 +1,86 @@
+"""Keep the fixed first-bound schema private, finite, and temporally conservative."""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from mycelial.services.recovery_journal import (
+    FirstRetentionBoundCapsule,
+    FirstRetentionBoundIntent,
+    FirstRetentionBoundPlan,
+)
+
+
+def _plan() -> dict[str, Any]:
+    now = datetime.now(UTC)
+    return {
+        "recordRef": {
+            "recordKind": "configuration_body",
+            "recordId": str(uuid4()),
+            "recordKeySha256": "a" * 64,
+        },
+        "contentRole": "configuration",
+        "requestBindingSha256": "b" * 64,
+        "collectedAt": now.isoformat(),
+        "originalDeleteBy": (now + timedelta(minutes=5)).isoformat(),
+        "effectiveDeleteBy": (now + timedelta(minutes=4)).isoformat(),
+        "maximumBytes": 65536,
+        "retentionPolicyRevision": 1,
+        "sourceBindingsSha256": "c" * 64,
+        "sourceDeleteBy": [(now + timedelta(minutes=6)).isoformat()],
+    }
+
+
+@pytest.mark.parametrize("invalid", ["private", "selector", "role", "coerced", "extended"])
+def test_first_bound_plan_rejects_private_selectors_and_extended_or_coerced_limits(
+    invalid: str,
+) -> None:
+    plan = _plan()
+    FirstRetentionBoundPlan.model_validate(plan)
+    if invalid == "private":
+        plan["privateValue"] = "private-policy-value"
+    elif invalid == "selector":
+        plan["recordRef"]["recordKind"] = "payload.arbitrary_table"
+    elif invalid == "role":
+        plan["contentRole"] = "history"
+    elif invalid == "coerced":
+        plan["maximumBytes"] = True
+    else:
+        plan["effectiveDeleteBy"] = plan["sourceDeleteBy"][0]
+    with pytest.raises(ValueError):
+        FirstRetentionBoundPlan.model_validate(plan)
+
+
+def test_first_bound_intent_and_completion_bind_one_bounded_record() -> None:
+    plan = FirstRetentionBoundPlan.model_validate(_plan())
+    binding = plan.transition_binding()
+    request: dict[str, Any] = {
+        "transactionId": str(uuid4()),
+        "bindingSha256": binding,
+        "scopes": ["deletion"],
+        "entities": [{"family": "retention_records", "id": plan.recordRef.recordId}],
+        "boundPlan": plan.model_dump(),
+    }
+    FirstRetentionBoundIntent.model_validate(request)
+    with pytest.raises(ValueError):
+        FirstRetentionBoundIntent.model_validate(request | {"scopes": ["action"]})
+    completion = {
+        "kind": "first_retention_bound",
+        "intentHash": "d" * 64,
+        "boundPlan": plan.model_dump(),
+        "contentSha256": "e" * 64,
+        "metadataSha256": "f" * 64,
+        "sizeBytes": 1024,
+        "boundAt": (datetime.fromisoformat(plan.collectedAt) + timedelta(seconds=1)).isoformat(),
+        "effectiveDeleteBy": plan.effectiveDeleteBy,
+    }
+    assert FirstRetentionBoundCapsule.model_validate(completion).transition_binding() == binding
+    for invalid in (
+        completion | {"sizeBytes": plan.maximumBytes + 1},
+        completion | {"effectiveDeleteBy": plan.originalDeleteBy},
+        completion | {"content": {"privateValue": "private-policy-value"}},
+    ):
+        with pytest.raises(ValueError):
+            FirstRetentionBoundCapsule.model_validate(invalid)
