@@ -68,3 +68,23 @@ Format, lint, and strict types pass through 545 checked files.
 The full native suite, expanded actual-owner deletion cohort, and independent review remain pending.
 These checks establish component behavior in the existing ARM64 Linux VM.
 They do not establish Linux sandbox, workload, or release qualification.
+
+## Expanded owner correction
+
+Both independent reviewers report zero findings through `a4905c9`.
+That follow-up checks actual body-binding time and the authority-derived folded input identity.
+It also keeps poll storage failures inside the pending-proof error path.
+Thirty-nine native capsule/catalogue checks pass in 1.09 seconds.
+The first full native quality run passes 522 tests, with 785 explicit opt-in skips, in 165.16 seconds.
+
+The expanded owner cohort exposes an existing validation-accounting error in copied cleanup SQL.
+Validation prepays its mutable private record from fixed control quota.
+Cleanup incorrectly refunds that record from the unrelated payload counter.
+A direct installed red measures a change from 2,520 bytes to 1,231 bytes.
+A combined expiry cohort also exhausts that counter and rolls back the whole cleanup transaction.
+
+The correction erases the private validation row and records zero payload-byte refund.
+It conservatively retains the existing fixed control charge.
+The corrected direct case preserves both the unrelated payload counter and readable live input.
+The first seven accounting/owner cases pass in the continuing expanded cohort.
+The remaining network, membership, planning, requester, broker, and worker checks remain pending.

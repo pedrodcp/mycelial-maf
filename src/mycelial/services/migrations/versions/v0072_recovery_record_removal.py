@@ -374,8 +374,10 @@ def upgrade() -> None:
                 DELETE FROM payload.work_attempts p WHERE p.action_id::text=candidate.record_key ;
                 GET DIAGNOSTICS changed=ROW_COUNT;
                 WHEN 'validation' THEN
-                SELECT control.retention_json_bytes(p.record) INTO amount FROM
-                    payload.result_validations p WHERE p.validation_id::text=candidate.record_key;
+                -- Validation prepays its mutable record from fixed control
+                -- quota. Removing its private SQL body cannot refund payload
+                -- quota charged to unrelated retained content.
+                amount:=0;
                 DELETE FROM payload.result_validations p WHERE
                     p.validation_id::text=candidate.record_key ;
                 GET DIAGNOSTICS changed=ROW_COUNT;
