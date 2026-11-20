@@ -192,3 +192,6 @@ Five installed reds reproduce both findings.
 The correction publishes historical first outcomes from immutable relays and preserves profile-omission detection.
 The corrected installed module passes nine cases in 342.87 seconds.
 Independent correction review remains pending.
+
+Both original reviewers inspect `4bd4b23...a669de9` and confirm zero remaining or new findings.
+Standards: zero remaining findings. Spec: zero remaining findings.

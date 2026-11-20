@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: D1–D8 and D14/D15 are implemented. D5 awaits review; all other implemented rows pass review. D9–D13 and D16 remain pending. The original disclosure regression passes its installed Linux check.
+Execution: D1–D8 and D14/D15 are implemented and independently reviewed. D9–D13 and D16 remain pending. The original disclosure regression passes its installed Linux check.
 Updated: 2026-11-20
 
 **What to build:** Complete the finite missing `deletion` producer/guard matrix

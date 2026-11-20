@@ -198,3 +198,7 @@ It performs no fresh registration, payload lookup, or business mutation.
 Deletion profile checks now honor existing original/file enrollment.
 The corrected full installed cohort passes nine cases in 342.87 seconds.
 Independent correction review remains pending.
+
+Both original D5 reviewers inspect `4bd4b23...a669de9` and confirm zero remaining or new findings.
+All implemented rows through D8 and D14/D15 now have completed independent review.
+D9–D13 and D16 remain pending.

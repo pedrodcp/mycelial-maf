@@ -39,6 +39,20 @@ verification status are in [ticket31](issues/31-quarantined-control-restore.md).
 
 ## What completeness means
 
+### Ticket 41 progress, 2026-11-20
+
+The fixed inventory above records the conservative ticket 31 baseline.
+Ticket 41 later implements D1–D8 and D14/D15 from its user-approved finite matrix.
+All those implemented rows pass independent Standards and Spec review after corrections.
+The source owners now include original-file floors, staging outcomes, available-file removal,
+task/received/transitive provenance, and owner consent changes.
+The disclosure deadline correction also passes the original installed worker-input regression.
+
+Exact commands, component results, skipped checks, and failed probes remain in the
+[ticket 41 execution record](41-execution.md) and [matrix](41-deletion-matrix.md).
+D9–D13 and D16 remain unfinished.
+No deletion scope, qualified epoch, complete latest-state replay, workload, release, or restored work is claimed.
+
 The custodian currently proves mechanical properties of its own signed prefix:
 chain continuity, registered producers, typed intent/terminal pairing, retained
 unresolved intents and a fresh challenged checkpoint with accepted head floors.

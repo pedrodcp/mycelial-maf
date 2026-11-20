@@ -86,8 +86,9 @@ The matrix above records the frozen baseline. This section records later progres
   [Evidence](evidence/41/received.md): six installed capture/fault cases pass across corrected cohorts.
   Two installed worker compatibility checks also pass, including the original regression.
   Both independent reviewers confirm all corrections, with zero remaining or new findings.
-- D5 implementation passes four installed cases. Its independent review remains pending.
-- D9–D13 and D16 remain pending.
+- D5 passes nine installed cases, including derived-source copies, expiry, full quota, historical publication, and profile omission.
+  Both independent reviewers confirm all corrections, with zero remaining or new findings.
+- D9–D13 and D16 remain pending. The closed first-bound schema draft adds no active capture path.
 
 ## Verification seam
 

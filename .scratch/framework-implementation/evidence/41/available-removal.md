@@ -1,6 +1,6 @@
 # Available-file removal, D5
 
-Status: installed correction passes; independent review remains pending.
+Status: installed correction and both independent reviews pass.
 
 Deletion publication now obtains first clocks, original limits, and digests from authenticated collection relays.
 Current SQL expiry can shorten the observed bound. It cannot replace the first original deadline.
@@ -66,4 +66,4 @@ Local cleanup still completes before reporting an omitted profile's pending proo
 The [corrected installed cohort](available-removal-reviewed-green.xml) passes nine cases in 342.87 seconds.
 Its command matches the full installed module command above and writes `/tmp/ticket41-available-removal-reviewed-green.xml`.
 All cases use the isolated guest source without the uncommitted generic first-bound models.
-Both independent correction reviews remain pending.
+Both original reviewers inspect `4bd4b23...a669de9` and confirm zero remaining or new findings.
