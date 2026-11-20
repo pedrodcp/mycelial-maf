@@ -58,6 +58,33 @@ MAX_TASK_DERIVATIONS = 4096
 TASK_DERIVATION_RELAY_BYTES = 98304
 
 
+def _provenance_bindings(provenance: Any) -> tuple[dict[str, Any], ...]:
+    """Validate actual retained disclosure bindings and historical retention observations.
+
+    Accepted tasks retain the disclosure offer binding, rather than a content
+    retention binding. Both closed contracts contain the observed delete-by and
+    origin references. Neither observation proves independent parent capture.
+    """
+    try:
+        if not isinstance(provenance, dict):
+            raise ValueError
+        bindings: tuple[dict[str, Any], ...]
+        if "request" in provenance:
+            if set(provenance) != {"request", "input"}:
+                raise ValueError
+            bindings = (provenance["request"], provenance["input"])
+        else:
+            bindings = (provenance,)
+        for binding in bindings:
+            if not isinstance(binding, dict):
+                raise ValueError
+            schema = "DisclosureOfferBinding" if "transferId" in binding else "RetentionBinding"
+            validate_record(schema, binding)
+        return bindings
+    except ValueError, KeyError, ServiceFault:
+        raise ServiceFault("source_evidence_missing", 409) from None
+
+
 @dataclass(frozen=True)
 class _Relay:
     """Source-local outbox progress: the first plan, its intent and any terminal."""
@@ -183,20 +210,7 @@ class TaskDerivationCapture:
         if row["input_collected_at"] is None or row["input_delete_by"] is None:
             raise ServiceFault("source_evidence_missing", 409)
         provenance = row["provenance"]
-        # Retained provenance is source-local data, so check its shape before use:
-        # malformed bindings refuse with a typed fault rather than a raw KeyError.
-        try:
-            bindings = (
-                (provenance["request"], provenance["input"])
-                if isinstance(provenance, dict) and "request" in provenance
-                else (provenance,)
-            )
-            for binding in bindings:
-                if not isinstance(binding, dict):
-                    raise ServiceFault("source_evidence_missing", 409)
-                validate_record("RetentionBinding", binding)
-        except KeyError, ServiceFault:
-            raise ServiceFault("source_evidence_missing", 409) from None
+        bindings = _provenance_bindings(provenance)
         return _TaskParent(
             row["input_collected_at"],
             row["input_delete_by"],

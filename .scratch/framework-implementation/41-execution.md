@@ -134,3 +134,15 @@ Eleven native model/guard/catalogue cases pass in 1.30 seconds.
 Format, lint, and strict types pass. Independent review is next.
 Received parents remain pending with D7, so D8 is not yet complete.
 See [transitive evidence](evidence/41/transitive.md).
+
+## Real accepted-task provenance correction
+
+The D7 installed fixture uses real accepted tasks and original-authority services.
+It exposes a D6 validation defect before received capture reaches custody.
+Real tasks retain `DisclosureOfferBinding`; the D6 fixture retains historical `RetentionBinding` observations.
+The shared task reader now validates both closed contracts and rejects malformed or extra fields.
+Neither observation claims independent task-input capture or grants restored work.
+The [installed failure](evidence/41/received-real-provenance-red.xml) reports `source_evidence_missing`.
+The native affected cohort passes 26 cases in 1.30 seconds.
+Command: `.venv/bin/python -m pytest tests/test_task_derivation_capture.py tests/test_received_capture.py tests/test_transitive_capture.py tests/test_file_staging_capture.py tests/test_file_floor_capture.py tests/test_restore_catalog_compatibility.py -q -p no:cacheprovider --junitxml=/tmp/ticket41-received-provenance-native.xml`.
+The installed correction cohort remains in progress.

@@ -134,3 +134,39 @@ def test_task_derivation_capsule_binds_the_exact_task() -> None:
         task_derivation_capsule(
             TaskDerivationInputs.model_validate({**inputs, "taskId": str(uuid4())}), plan
         )
+
+
+def test_real_task_provenance_accepts_closed_disclosure_bindings_without_granting_capture() -> None:
+    from mycelial.services.recovery_task_derivation import _provenance_bindings
+
+    until = (datetime.now(UTC) + timedelta(minutes=5)).isoformat().replace("+00:00", "Z")
+    binding = {
+        "transferId": str(uuid4()),
+        "actionId": str(uuid4()),
+        "senderAgentId": str(uuid4()),
+        "recipientAgentId": str(uuid4()),
+        "context": {"kind": "goal", "goalRef": {"agentId": str(uuid4()), "goalId": str(uuid4())}},
+        "dataSha256": "a" * 64,
+        "purpose": "task.input",
+        "deleteBy": until,
+        "completeBy": until,
+        "originRefs": [
+            {
+                "authorityAgentId": str(uuid4()),
+                "artifactId": str(uuid4()),
+                "sha256": "b" * 64,
+                "originalOwnerId": str(uuid4()),
+            }
+        ],
+    }
+    assert _provenance_bindings(binding) == (binding,)
+    assert _provenance_bindings({"request": binding, "input": binding}) == (binding, binding)
+    for invalid in (
+        {**binding, "parentCaptured": True},
+        {"request": binding},
+        {"request": binding, "input": binding, "permission": True},
+        {**binding, "deleteBy": "invalid"},
+    ):
+        with pytest.raises(ServiceFault) as refused:
+            _provenance_bindings(invalid)
+        assert (refused.value.code, refused.value.status) == ("source_evidence_missing", 409)
