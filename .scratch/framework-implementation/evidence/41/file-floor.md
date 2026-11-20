@@ -63,4 +63,4 @@ It uses an isolated `7f02f45` source archive with only the five D1 correction fi
 Later uncommitted transitive-provenance work is excluded from this image.
 The command matches the earlier installed cohort and writes `/tmp/ticket41-file-floor-reviewed-green.xml`.
 The fourth case verifies both inline-child denial and explicit pending maintenance state.
-Independent correction verification remains pending.
+Both independent reviewers inspect `7f02f45...d7a4c73` and confirm zero remaining or new findings.

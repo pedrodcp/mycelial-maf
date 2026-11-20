@@ -25,7 +25,7 @@ from uuid import NAMESPACE_URL, uuid5
 import rfc8785
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from mycelial.services.contracts import validate_record
 from mycelial.services.control_backup_v29 import LIMITS
@@ -3344,6 +3344,38 @@ class DerivedCollectionPlan(OriginalCollectionPlan):
         return self
 
 
+class CollectionOriginRef(JournalModel):
+    """Retain a closed origin identity and digest without treating it as permission."""
+
+    authorityAgentId: Uuid
+    artifactId: Uuid
+    sha256: Digest
+    originalOwnerId: Uuid
+
+
+class TransitiveDerivedCollectionPlan(DerivedCollectionPlan):
+    """Separate direct sources from complete local ancestry and inherited origin references."""
+
+    directSourceIds: list[Uuid] = Field(min_length=1, max_length=63)
+    originRefs: list[CollectionOriginRef] = Field(min_length=1, max_length=63)
+
+    @model_validator(mode="after")
+    def valid_transitive(self) -> Self:
+        """Reject ambiguous direct sources and duplicate or unbounded inherited origins."""
+        refs = [canonical(value) for value in self.originRefs]
+        if (
+            len(set(self.directSourceIds)) != len(self.directSourceIds)
+            or not set(self.directSourceIds) <= set(self.sourceIds)
+            or refs != sorted(set(refs))
+        ):
+            raise ValueError("journal_invalid_transitive_sources")
+        return self
+
+
+DerivedPlan = TransitiveDerivedCollectionPlan | DerivedCollectionPlan
+DERIVED_PLAN = TypeAdapter(DerivedPlan)
+
+
 def derived_collection_transaction_id(authority: AuthorityRef, content_id: str) -> str:
     """Pin the target and derived phase without a new identity after source rollback."""
     authority = AuthorityRef.model_validate(authority.model_dump())
@@ -3364,7 +3396,7 @@ def derived_collection_transaction_id(authority: AuthorityRef, content_id: str) 
 
 
 def derived_collection_capsule(
-    inputs: DerivedCollectionInputs, plan: DerivedCollectionPlan, intent_hash: str = "0" * 64
+    inputs: DerivedCollectionInputs, plan: DerivedPlan, intent_hash: str = "0" * 64
 ) -> DeletionObligationCapsule:
     """Join exact stable child facts with its pinned ordered-parent first plan."""
     if (
@@ -3373,7 +3405,14 @@ def derived_collection_capsule(
             for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
         )
         or _utc_instant(plan.originalDeleteBy) > _utc_instant(inputs.requiredDeleteBy)
-        or ([source.contentId for source in plan.sourceBindings] != inputs.sourceIds)
+        or (
+            (
+                plan.directSourceIds
+                if isinstance(plan, TransitiveDerivedCollectionPlan)
+                else [source.contentId for source in plan.sourceBindings]
+            )
+            != inputs.sourceIds
+        )
     ):
         raise ValueError("journal_derived_inputs_mismatch")
     return plan.obligation(intent_hash)
@@ -3385,18 +3424,15 @@ def validate_derived_parent(
     floors: tuple[OriginalRetentionFloorCapsule, ...] = (),
 ) -> None:
     """Authenticate parent first facts and every captured monotonic original floor."""
-    if (
-        any(
-            getattr(binding, key) != getattr(parent, key)
-            for key in (
-                "contentId",
-                "contentSha256",
-                "metadataSha256",
-                "collectedAt",
-                "originalDeleteBy",
-            )
+    if any(
+        getattr(binding, key) != getattr(parent, key)
+        for key in (
+            "contentId",
+            "contentSha256",
+            "metadataSha256",
+            "collectedAt",
+            "originalDeleteBy",
         )
-        or parent.sourceIds
     ):
         raise ValueError("journal_derived_parent_mismatch")
     collected = _utc_instant(parent.collectedAt)
@@ -3405,8 +3441,11 @@ def validate_derived_parent(
     applicable_floors = tuple(
         floor
         for floor in floors
-        if not isinstance(parent, FileCollectionPlan)
-        or floor.family == "original_and_file_collection"
+        if not isinstance(parent, (DerivedCollectionPlan, TaskDerivationPlan))
+        and (
+            not isinstance(parent, FileCollectionPlan)
+            or floor.family == "original_and_file_collection"
+        )
     )
     for capsule in applicable_floors:
         if parent.retentionPolicyRevision <= capsule.coveredThroughRetentionRevision:
@@ -3466,7 +3505,7 @@ class DerivedCollectionPlanRequest(JournalModel):
 
     transactionId: TransactionId
     inputs: DerivedCollectionInputs
-    proposal: DerivedCollectionPlan
+    proposal: DerivedPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -3490,7 +3529,7 @@ class DerivedCollectionPlanIntent(JournalModel):
     scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
     entities: list[EntityRef] = Field(min_length=1, max_length=1)
     inputs: DerivedCollectionInputs
-    collectionPlan: DerivedCollectionPlan
+    collectionPlan: DerivedPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -4420,7 +4459,15 @@ def validate_derived_parent_record(
     """
     original, derived = parent.data, child.data
     if (
-        not isinstance(original, (CollectionPlanIntent, FileCollectionPlanIntent))
+        not isinstance(
+            original,
+            (
+                CollectionPlanIntent,
+                FileCollectionPlanIntent,
+                DerivedCollectionPlanIntent,
+                TaskDerivationPlanIntent,
+            ),
+        )
         or not isinstance(derived, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent))
         or parent.producerServiceId != child.producerServiceId
         or parent.producerKeyId != child.producerKeyId
@@ -4428,7 +4475,68 @@ def validate_derived_parent_record(
         or original.inputs.classificationSha256 != derived.inputs.classificationSha256
     ):
         raise ValueError("journal_derived_parent_provenance_mismatch")
-    validate_derived_parent(binding, original.collectionPlan, floors)
+    parent_plan, child_plan = original.collectionPlan, derived.collectionPlan
+    if isinstance(original, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent)) and not (
+        isinstance(child_plan, TransitiveDerivedCollectionPlan)
+    ):
+        raise ValueError("journal_derived_ancestry_missing")
+    if parent_plan.sourceIds and (
+        not isinstance(child_plan, TransitiveDerivedCollectionPlan)
+        or not set(parent_plan.sourceIds) <= set(child_plan.sourceIds)
+    ):
+        raise ValueError("journal_derived_ancestry_missing")
+    validate_derived_parent(binding, parent_plan, floors)
+
+
+def validate_transitive_ancestry(
+    planned: DerivedCollectionPlanIntent | TaskDerivationPlanIntent,
+    authority: AuthorityRef,
+    parents: list[JournalRecord],
+) -> None:
+    """Require the exact flat local ancestry and all independently known inherited origins."""
+    plan = planned.collectionPlan
+    if not isinstance(plan, TransitiveDerivedCollectionPlan):
+        return
+    indexed = {
+        parent.data.collectionPlan.contentId: parent.data
+        for parent in parents
+        if isinstance(
+            parent.data,
+            (
+                CollectionPlanIntent,
+                FileCollectionPlanIntent,
+                DerivedCollectionPlanIntent,
+                TaskDerivationPlanIntent,
+            ),
+        )
+    }
+    expected = set(plan.directSourceIds)
+    for source in plan.directSourceIds:
+        if source not in indexed:
+            raise ValueError("journal_derived_ancestry_missing")
+        expected.update(indexed[source].collectionPlan.sourceIds)
+    observed_task = any(isinstance(parent, TaskDerivationPlanIntent) for parent in indexed.values())
+    if not expected <= set(plan.sourceIds) or (
+        not observed_task and expected != set(plan.sourceIds)
+    ):
+        raise ValueError("journal_derived_ancestry_mismatch")
+    origins = {canonical(value) for value in plan.originRefs}
+    for binding in plan.sourceBindings:
+        parent = indexed.get(binding.contentId)
+        if parent is None:
+            raise ValueError("journal_derived_ancestry_missing")
+        local = CollectionOriginRef(
+            authorityAgentId=authority.id,
+            artifactId=binding.contentId,
+            sha256=binding.contentSha256,
+            originalOwnerId=parent.inputs.originalOwnerId,
+        )
+        if canonical(local) not in origins:
+            raise ValueError("journal_derived_origin_missing")
+        if isinstance(parent.collectionPlan, TransitiveDerivedCollectionPlan) and any(
+            canonical(origin) not in origins for origin in parent.collectionPlan.originRefs
+        ):
+            raise ValueError("journal_derived_origin_missing")
 
 
 def validate_allocation_observation_records(
@@ -4795,7 +4903,7 @@ class ReservedDerivedCollectionPlan(JournalModel):
     kind: Literal["derived_collection_reserved"] = "derived_collection_reserved"
     intentReceipt: AppendReceipt
     requestBindingSha256: Digest
-    collectionPlan: DerivedCollectionPlan
+    collectionPlan: DerivedPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -4821,7 +4929,7 @@ class DerivedCollectionTransactionState(JournalModel):
     intentReceipt: AppendReceipt
     terminalReceipt: AppendReceipt | None
     requestBindingSha256: Digest
-    collectionPlan: DerivedCollectionPlan
+    collectionPlan: DerivedPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:

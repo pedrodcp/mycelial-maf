@@ -86,6 +86,7 @@ from mycelial.services.recovery_journal import (
     validate_derived_parent_record,
     validate_file_completion,
     validate_file_staging_parent,
+    validate_transitive_ancestry,
     validate_worker_checkpoint_parent,
     validate_worker_session_parent,
     validate_worker_stop_parent,
@@ -430,15 +431,24 @@ def _derived_parents(
         for signed in terminals.values()
         if isinstance(signed.record.data, DeletionRemovalCapsule)
     }
+    parents: list[JournalRecord] = []
     for binding in planned.collectionPlan.sourceBindings:
-        identifier = collection_transaction_id(record.authorityRef, binding.contentId)
-        parent = intents.get(identifier)
-        if parent is None:
-            identifier = file_collection_transaction_id(record.authorityRef, binding.contentId)
+        parent = None
+        for transaction_id in (
+            collection_transaction_id,
+            file_collection_transaction_id,
+            derived_collection_transaction_id,
+            task_derivation_transaction_id,
+        ):
+            identifier = transaction_id(record.authorityRef, binding.contentId)
             parent = intents.get(identifier)
+            if parent is not None:
+                break
         if parent is None or identifier not in terminals or binding.contentId in removed:
             raise ServiceFault("restore_journal_unavailable")
         validate_derived_parent_record(binding, parent.record, record, floors)
+        parents.append(parent.record)
+    validate_transitive_ancestry(planned, record.authorityRef, parents)
 
 
 def _read(

@@ -25,6 +25,7 @@ from mycelial.services.recovery_journal import (
     FileCollectionPlanIntent,
     OriginalCollectionPlan,
     OriginalRetentionFloorCapsule,
+    TaskDerivationPlanIntent,
 )
 from mycelial.services.restore_replay import RecoverySnapshot
 from mycelial.services.settings import ServiceFault
@@ -121,6 +122,12 @@ class RetentionReplay:
         committed = {
             signed.record.transactionId for signed in records if signed.record.phase == "commit"
         }
+        task_contents = {
+            signed.record.data.inputs.contentId
+            for signed in records
+            if isinstance(signed.record.data, TaskDerivationPlanIntent)
+            and signed.record.transactionId in committed
+        }
         file_completions = {
             signed.record.transactionId: signed.record.data
             for signed in records
@@ -196,6 +203,10 @@ class RetentionReplay:
 
         for content, intent in creations.items():
             guard()
+            if any(source in task_contents for source in intent.collectionPlan.sourceIds):
+                # The task-input parent remains an uncaptured observation.
+                # Its descendants cannot manufacture recoverable source rows.
+                continue
             if (
                 content in origins
                 or content in ledgers

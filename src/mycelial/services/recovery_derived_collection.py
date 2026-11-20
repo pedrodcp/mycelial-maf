@@ -1,11 +1,11 @@
-"""Capture derived inline content from authenticated captured local originals.
+"""Capture derived inline content with bounded authenticated transitive provenance.
 
 The first plan binds source identities, clocks and raw metadata fingerprint before
 SQL. Repeated owner inputs recover that plan after process loss. Custody contains
 only typed references, bounds and hashes; it grants no new source permission.
-File-backed original parents require their independently committed completion.
-Task derivations have their own seam (``recovery_task_derivation``). Derived-file
-outputs and legacy parents remain uncovered.
+File parents require their independently committed availability.
+Observed task-input ancestry remains quarantined during restore.
+Derived-file outputs and legacy parents remain uncovered.
 """
 
 from __future__ import annotations
@@ -44,11 +44,14 @@ from mycelial.services.recovery_file_collection import (
 )
 from mycelial.services.recovery_file_collection import require_file_collection_publication
 from mycelial.services.recovery_journal import (
+    DERIVED_PLAN,
     AppendReceipt,
     DerivedCollectionInputs,
-    DerivedCollectionPlan,
     DerivedCollectionPlanRequest,
+    DerivedPlan,
     JournalClient,
+    OriginalCollectionPlan,
+    TransitiveDerivedCollectionPlan,
     derived_collection_capsule,
     derived_collection_transaction_id,
     verify_append_receipt,
@@ -65,7 +68,7 @@ DERIVED_RELAY_BYTES = 98304
 class _Relay:
     transaction_id: UUID
     request_binding: str
-    plan: DerivedCollectionPlan
+    plan: DerivedPlan
     intent: AppendReceipt
     terminal: AppendReceipt | None
 
@@ -104,7 +107,7 @@ def _relay(connection: Connection, artifact: UUID) -> _Relay | None:
     if row is None:
         return None
     try:
-        plan = DerivedCollectionPlan.model_validate(row["collection_plan"])
+        plan = DERIVED_PLAN.validate_python(row["collection_plan"])
         intent = AppendReceipt.model_validate(row["intent_receipt"])
         terminal = (
             AppendReceipt.model_validate(row["terminal_receipt"])
@@ -141,7 +144,12 @@ class DerivedCollectionCapture:
         self.origins, self.store = origins, origins.store
 
     def _parents(
-        self, connection: Connection, sources: tuple[UUID, ...], classification: str
+        self,
+        connection: Connection,
+        sources: tuple[UUID, ...],
+        classification: str,
+        *,
+        transitive: bool = False,
     ) -> list[dict[str, Any]]:
         """Read current authenticated sources; portable assertions cannot create ancestry."""
         result = []
@@ -150,11 +158,26 @@ class DerivedCollectionCapture:
             # an inline byte value. File bytes stay behind their stream API.
             content = self.origins.describe(connection, source)
             captured = original_relay(connection, source)
+            plan: OriginalCollectionPlan | None
+            if captured is None and transitive:
+                from mycelial.services.recovery_task_derivation import _relay as task_relay
+
+                descendant = _relay(connection, source)
+                task = task_relay(connection, source)
+                candidate = descendant or task
+                if candidate is not None:
+                    if candidate.terminal is None:
+                        raise ServiceFault("source_evidence_missing", 409)
+                    plan = candidate.plan
+                else:
+                    plan = None
+            else:
+                plan = None
             if captured is not None:
                 if captured.terminal is None or captured.plan.sourceIds:
                     raise ServiceFault("source_evidence_missing", 409)
                 plan = captured.plan
-            else:
+            elif plan is None:
                 file = file_relay(connection, source)
                 if file is None:
                     raise ServiceFault("source_evidence_missing", 409)
@@ -186,8 +209,35 @@ class DerivedCollectionCapture:
             )
         return result
 
+    def _ancestry(
+        self,
+        connection: Connection,
+        sources: tuple[UUID, ...],
+        classification: str,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Join bounded local ancestry and exact current metadata before proposing the child."""
+        identifiers = set(sources)
+        origins: dict[bytes, dict[str, Any]] = {}
+        for source in sources:
+            content = self.origins.describe(connection, source)
+            local = connection.execute(
+                text("SELECT source_ids FROM control.retained_contents WHERE content_id=:id"),
+                {"id": source},
+            ).scalar_one_or_none()
+            if local is None:
+                raise ServiceFault("source_evidence_missing", 409)
+            identifiers.update(local)
+            for origin in content.retention["originRefs"]:
+                origins[rfc8785.dumps(origin)] = origin
+        if len(identifiers) > 63 or len(origins) > 63:
+            raise ServiceFault("payload_too_large", 413)
+        parents = self._parents(
+            connection, tuple(sorted(identifiers)), classification, transitive=True
+        )
+        return parents, [origins[key] for key in sorted(origins)]
+
     def _metadata(
-        self, inputs: DerivedCollectionInputs, plan: DerivedCollectionPlan, classification: str
+        self, inputs: DerivedCollectionInputs, plan: DerivedPlan, classification: str
     ) -> bytes:
         bindings = plan.model_dump(mode="json")["sourceBindings"]
         reference = {
@@ -205,6 +255,12 @@ class DerivedCollectionCapture:
             }
             for source in bindings
         ]
+        direct = set(inputs.sourceIds)
+        inherited = (
+            [value.model_dump() for value in plan.originRefs]
+            if isinstance(plan, TransitiveDerivedCollectionPlan)
+            else parents
+        )
         validate_record("DataOriginRef", reference)
         retention = {
             "originalOwnerId": self.store.settings.owner_id,
@@ -218,9 +274,12 @@ class DerivedCollectionCapture:
                     "sha256": source["sha256"],
                 }
                 for source in parents
+                if source["artifactId"] in direct
             ],
-            "sourceDeleteBy": [source["effectiveDeleteBy"] for source in bindings],
-            "originRefs": [*parents, reference],
+            "sourceDeleteBy": [
+                source["effectiveDeleteBy"] for source in bindings if source["contentId"] in direct
+            ],
+            "originRefs": [*inherited, reference],
             "policyRef": plan.model_dump(mode="json")["policyRef"],
         }
         validate_record("RetentionBinding", retention)
@@ -348,7 +407,20 @@ class DerivedCollectionCapture:
                         is None
                     ):
                         raise ServiceFault("journal_profile_required")
-                    parents = self._parents(connection, sources, classification)
+                    parents, inherited = self._ancestry(connection, sources, classification)
+                    extended = connection.execute(
+                        text(
+                            "SELECT EXISTS(SELECT 1 FROM "
+                            "control.recovery_derived_collection_outbox "
+                            "WHERE content_id=ANY(:ids) UNION ALL SELECT 1 FROM "
+                            "control.recovery_task_derivation_outbox WHERE content_id=ANY(:ids))"
+                        ),
+                        {"ids": list(sources)},
+                    ).scalar_one()
+                    if not extended:
+                        # Direct original parents keep their established wire
+                        # and metadata order. New ancestry uses the additive plan.
+                        parents = self._parents(connection, sources, classification)
                     policy, _ = self.origins.policy.current(connection, "policy")
                     retention_revision, seconds = _retention(connection, content_class)
                     collected = datetime.now(UTC)
@@ -382,13 +454,15 @@ class DerivedCollectionCapture:
                         "policyRef": policy["definitionRef"],
                         "policyRevision": policy["revision"],
                         "retentionPolicyRevision": retention_revision,
-                        "sourceIds": sorted(inputs.sourceIds),
+                        "sourceIds": sorted(parent["contentId"] for parent in parents),
                         "sourceBindings": parents,
                     }
-                    initial = DerivedCollectionPlan.model_validate(proposal_data)
+                    if extended:
+                        proposal_data.update(directSourceIds=inputs.sourceIds, originRefs=inherited)
+                    initial = DERIVED_PLAN.validate_python(proposal_data)
                     encoded = self._metadata(inputs, initial, classification)
                     proposal_data["metadataSha256"] = hashlib.sha256(encoded).hexdigest()
-                    proposal = DerivedCollectionPlan.model_validate(proposal_data)
+                    proposal = DERIVED_PLAN.validate_python(proposal_data)
             if prior is not None and existing is None:
                 # Surviving legacy metadata stays legacy. Never manufacture an
                 # independently pre-existing intent for content already collected.
@@ -425,7 +499,12 @@ class DerivedCollectionCapture:
                         self.origins._owner(connection, identity)
                         if _profile(self.store, connection).sha256 != profile.sha256:
                             raise ServiceFault("journal_identity_mismatch", 403)
-                        parents = self._parents(connection, sources, classification)
+                        if isinstance(plan, TransitiveDerivedCollectionPlan):
+                            parents, inherited = self._ancestry(connection, sources, classification)
+                            if inherited != [value.model_dump() for value in plan.originRefs]:
+                                raise ServiceFault("source_evidence_missing", 409)
+                        else:
+                            parents = self._parents(connection, sources, classification)
                         first = plan.model_dump(mode="json")["sourceBindings"]
                         if [
                             {

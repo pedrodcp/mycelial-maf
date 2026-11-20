@@ -147,3 +147,7 @@ The corrected isolated cohort passes four cases.
 Independent correction verification remains pending.
 
 Standards: one heuristic finding; worst P3. Spec: two findings; worst P1.
+
+Both original reviewers inspect `7f02f45...d7a4c73`.
+Both confirm zero remaining or new findings.
+Standards: zero remaining findings; no worst issue. Spec: zero remaining findings; no worst issue.

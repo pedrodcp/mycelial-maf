@@ -118,5 +118,19 @@ An installed case reproduces a readable inline child during its parent's unpubli
 The correction checks every bounded local ancestor and exposes pending floor proof through maintenance.
 The isolated corrected file-floor cohort passes four cases in 81.31 seconds.
 The restrictive-period calculation also moves into one shared pure helper.
-Independent correction verification remains pending.
+Both independent reviewers confirm `d7a4c73` resolves their findings and adds no new findings.
 See [file-floor evidence](evidence/41/file-floor.md).
+
+## D8 local transitive provenance
+
+Derived inline registrations now retain complete bounded local ancestry and inherited origin references.
+The additive plan keeps direct source order separate from flat local ancestry.
+Historical plans and new direct-original registrations retain their existing wire and metadata order.
+Custody and restore readers join committed derived and task-derived parents.
+Observed task-input parents and their descendants remain quarantined during passive restore.
+The pre-change installed case refuses every transitive child with `source_evidence_missing`.
+Five installed cases pass in 99.51 seconds after correcting a fixture operation and preserving original-parent order.
+Eleven native model/guard/catalogue cases pass in 1.30 seconds.
+Format, lint, and strict types pass. Independent review is next.
+Received parents remain pending with D7, so D8 is not yet complete.
+See [transitive evidence](evidence/41/transitive.md).

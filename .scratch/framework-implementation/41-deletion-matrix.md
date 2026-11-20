@@ -78,8 +78,11 @@ The matrix above records the frozen baseline. This section records later progres
   Both independent reviews confirm the correction, with no remaining findings.
 - D1 now captures explicit original-file floors and preserves restrictions at full source quota.
   [Evidence](evidence/41/file-floor.md): four installed Linux checks pass after review corrections.
-  Independent correction verification remains pending.
-- D5, D7–D13, and D16 remain pending.
+  Both independent reviewers confirm the correction, with no remaining findings.
+- D8 now captures local derived, file, and task-derived ancestry.
+  [Evidence](evidence/41/transitive.md): five installed Linux checks pass.
+  Independent review remains pending. Received parents remain pending with D7.
+- D5, D7, D9–D13, and D16 remain pending.
 
 ## Verification seam
 

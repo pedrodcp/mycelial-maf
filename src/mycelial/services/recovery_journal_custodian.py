@@ -169,6 +169,7 @@ from mycelial.services.recovery_journal import (
     validate_derived_parent_record,
     validate_file_completion,
     validate_file_staging_parent,
+    validate_transitive_ancestry,
     validate_worker_checkpoint_parent,
     validate_worker_session_parent,
     validate_worker_stop_parent,
@@ -1012,18 +1013,33 @@ class JournalCustodian:
             if value.terminal is not None
             and isinstance(value.terminal.signed.record.data, DeletionRemovalCapsule)
         }
+        parents: list[JournalRecord] = []
         for binding in planned.collectionPlan.sourceBindings:
-            parent = ledger.transactions.get(
-                collection_transaction_id(record.authorityRef, binding.contentId)
-            ) or ledger.transactions.get(
-                file_collection_transaction_id(record.authorityRef, binding.contentId)
+            parent = (
+                ledger.transactions.get(
+                    collection_transaction_id(record.authorityRef, binding.contentId)
+                )
+                or ledger.transactions.get(
+                    file_collection_transaction_id(record.authorityRef, binding.contentId)
+                )
+                or ledger.transactions.get(
+                    derived_collection_transaction_id(record.authorityRef, binding.contentId)
+                )
+                or ledger.transactions.get(
+                    task_derivation_transaction_id(record.authorityRef, binding.contentId)
+                )
             )
             if parent is None or parent.terminal is None or binding.contentId in removed:
                 raise ServiceFault("journal_conflict", 409)
             try:
                 validate_derived_parent_record(binding, parent.intent.signed.record, record, floors)
+                parents.append(parent.intent.signed.record)
             except ValueError:
                 raise ServiceFault("journal_conflict", 409) from None
+        try:
+            validate_transitive_ancestry(planned, record.authorityRef, parents)
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
 
     @staticmethod
     def _claim_issue(
