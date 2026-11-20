@@ -96,4 +96,6 @@ Exact retry, grant publication, conflicting CAS, private fields, and unknown out
 Standards: one finding; worst P1. Spec: one finding; worst P1.
 
 The correction has two observed installed reds and an 11-case passing installed cohort.
-Independent correction verification is pending.
+Both original reviewers inspect correction commit `02651fb` against `5614e1a`.
+Both confirm that the correction resolves P1 and introduces no new findings.
+Standards: zero remaining findings; no worst issue. Spec: zero remaining findings; no worst issue.

@@ -50,7 +50,7 @@ Independent Standards and Spec reviews report zero findings for this commit.
 
 ## D14/D15 consent capture
 
-Implementation passes its installed consent cohort. Independent review is next.
+Implementation passes its installed consent cohort and independent correction reviews.
 The native capsule tests reject private fields, invalid revisions, and retrospective grants.
 The installed pre-change SDK test observes a successful consent change with no independent record.
 The new migration and owning SQL guard require typed relays after enrollment.
@@ -71,4 +71,19 @@ With healthy custody, full relay or control quota can block owner withdrawal.
 Two installed cases reproduce the defect.
 The correction routes restrictive quota failures through the preallocated denial gap.
 The installed cohort then passes 11 cases in 130.29 seconds.
-Correction verification is pending.
+Correction commit: `02651fb`.
+Both independent reviewers confirm that the correction resolves P1 and introduces no new findings.
+
+## D2/D3/D4 staging capture
+
+The pre-change installed checksum failure returns no staging terminal.
+Each new attempt now reserves its token, first collection reference, and deadlines before reservation SQL or file writes.
+The owning transaction retains the actual failure observation separately from completed namespace removal.
+Failed removal retains quota and pending proof. Cleanup retries unlink and directory fsync before releasing quota.
+Abandonment keeps the original collection clock and fences the old staging token.
+Mandatory cleanup uses the existing intent and performs no custody RPC.
+A custody outage keeps the terminal pending after local cleanup.
+Closed capsule and catalogue checks pass nine native cases.
+Four installed Linux cases pass in 76.40 seconds.
+Existing file collection/removal regression checks and independent reviews remain pending.
+See [staging evidence](evidence/41/file-staging.md).

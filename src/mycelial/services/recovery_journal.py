@@ -114,15 +114,15 @@ class BaselineHeader(JournalModel):
     headSequence: SafeInt
     headHash: Digest
     checkpointRevision: PositiveInt
-    schemaRevision: Literal["0060_recovery_consent"]
-    tableSetVersion: Literal["agent-control-v60", "network-control-v60"]
+    schemaRevision: Literal["0061_recovery_file_staging"]
+    tableSetVersion: Literal["agent-control-v61", "network-control-v61"]
     fence: BaselineFence
     coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject a catalogue belonging to a different authority kind."""
-        if self.tableSetVersion != self.authorityRef.kind + "-control-v60":
+        if self.tableSetVersion != self.authorityRef.kind + "-control-v61":
             raise ValueError("baseline_authority_mismatch")
         return self
 
@@ -2207,6 +2207,126 @@ def consent_transaction_id(authority: AuthorityRef, capsule: ContentConsentCapsu
     )
 
 
+class FileStagingPlan(JournalModel):
+    """Pin one bounded staging attempt while preserving its original collection identity."""
+
+    contentId: Uuid
+    stagingId: Uuid
+    collectionIntentHash: Digest
+    contentSha256: Digest
+    metadataSha256: Digest
+    artifactBindingSha256: Digest
+    sizeBytes: SafeInt
+    collectedAt: str = Field(min_length=20, max_length=40)
+    startedAt: str = Field(min_length=20, max_length=40)
+    dueBy: str = Field(min_length=20, max_length=40)
+    deleteBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject invented retry clocks, expired admission, and unbounded staging."""
+        collected, started, due, deletion = (
+            _utc_instant(value)
+            for value in (self.collectedAt, self.startedAt, self.dueBy, self.deleteBy)
+        )
+        if not collected <= started < due <= deletion:
+            raise ValueError("journal_invalid_file_staging_bound")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact attempt and its pre-existing first clock."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+def file_staging_transaction_id(authority: AuthorityRef, staging: str) -> str:
+    """Use one immutable transaction for each generated staging token."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=staging)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-file-staging-v1",
+                    authority.model_dump(),
+                    staging,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+class FileStagingIntent(JournalModel):
+    """Retain staging bounds before receiving SQL or any service-owned copy."""
+
+    kind: Literal["file_staging_planned"] = "file_staging_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    stagingPlan: FileStagingPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact typed attempt and one registered-content entity."""
+        if (
+            self.scopes != ["deletion"]
+            or self.entities
+            != [EntityRef(family="registered_content", id=self.stagingPlan.contentId)]
+            or self.bindingSha256 != self.stagingPlan.transition_binding()
+        ):
+            raise ValueError("journal_invalid_file_staging_intent")
+        return self
+
+
+class FileStagingCompletionCapsule(JournalModel):
+    """Observe one completed attempt without claiming physical or remote erasure."""
+
+    kind: Literal["file_staging_finished"]
+    intentHash: Digest
+    stagingPlan: FileStagingPlan
+    outcome: Literal["available", "failed", "abandoned"]
+    outcomeObservedAt: str = Field(min_length=20, max_length=40)
+    finishedAt: str = Field(min_length=20, max_length=40)
+    effectiveDueBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+    namespaceRemoved: bool
+    releasedBytes: SafeInt
+
+    @property
+    def contentId(self) -> str:
+        """Expose the exact content entity bound by the staging intent."""
+        return self.stagingPlan.contentId
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject extended deadlines and false completion or namespace-removal claims."""
+        plan = self.stagingPlan
+        finished, due, deletion = (
+            _utc_instant(value)
+            for value in (self.finishedAt, self.effectiveDueBy, self.effectiveDeleteBy)
+        )
+        observed = _utc_instant(self.outcomeObservedAt)
+        if (
+            not _utc_instant(plan.startedAt) <= observed <= finished
+            or due > _utc_instant(plan.dueBy)
+            or deletion > _utc_instant(plan.deleteBy)
+        ):
+            raise ValueError("journal_invalid_file_staging_clock")
+        if self.outcome == "available":
+            if self.namespaceRemoved or self.releasedBytes != 0 or finished >= min(due, deletion):
+                raise ValueError("journal_invalid_file_staging_availability")
+        elif not self.namespaceRemoved or self.releasedBytes != plan.sizeBytes:
+            raise ValueError("journal_invalid_file_staging_removal")
+        elif self.outcome == "abandoned" and observed < min(due, deletion):
+            raise ValueError("journal_invalid_file_staging_abandonment")
+        return self
+
+    def transition_binding(self) -> str:
+        """Join the prior plan; the signed terminal also binds actual observations."""
+        return self.stagingPlan.transition_binding()
+
+
 class OriginalRetentionFloor(JournalModel):
     """Bound one covered original-content class without arbitrary configuration JSON."""
 
@@ -2873,6 +2993,7 @@ TransitionCapsule = (
     | DeletionObligationCapsule
     | DeletionRemovalCapsule
     | ContentConsentCapsule
+    | FileStagingCompletionCapsule
     | RecoverableAllocationIssuedCapsule
     | AllocationIssuedCapsule
     | AllocationClaimClosedCapsule
@@ -2910,6 +3031,7 @@ CAPSULE_SCOPES = {
     "content_expiry_obligated": ("deletion", "registered_content"),
     "content_local_removed": ("deletion", "registered_content"),
     "content_consent_changed": ("deletion", "registered_content"),
+    "file_staging_finished": ("deletion", "registered_content"),
     "allocation_issued": ("accounting", "request_allocations"),
     "allocation_claim_closed": ("accounting", "request_allocations"),
     "allocation_claimed": ("accounting", "request_allocations"),
@@ -3642,6 +3764,7 @@ CAPSULE_TYPES = (
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     ContentConsentCapsule,
+    FileStagingCompletionCapsule,
     AllocationIssuedCapsule,
     AllocationClaimClosedCapsule,
     AllocationClaimedCapsule,
@@ -3905,6 +4028,7 @@ class JournalRecord(JournalModel):
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
         | TaskDerivationPlanIntent
+        | FileStagingIntent
         | FileCollectionPlanIntent
         | FileCollectionCompletionCapsule
         | AllocationPlanIntent
@@ -3951,6 +4075,7 @@ class JournalRecord(JournalModel):
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
+                    FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
@@ -3988,6 +4113,13 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.inputs.contentId
             ):
                 raise ValueError("journal_invalid_task_derivation_transaction")
+        elif self.phase == "intent" and isinstance(self.data, FileStagingIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.transactionId
+                != file_staging_transaction_id(self.authorityRef, self.data.stagingPlan.stagingId)
+            ):
+                raise ValueError("journal_invalid_file_staging_transaction")
         elif self.phase == "intent" and isinstance(self.data, FileCollectionPlanIntent):
             if self.transactionId != file_collection_transaction_id(
                 self.authorityRef, self.data.inputs.contentId
@@ -4150,6 +4282,7 @@ class JournalRecord(JournalModel):
                     DeletionObligationCapsule,
                     DeletionRemovalCapsule,
                     ContentConsentCapsule,
+                    FileStagingCompletionCapsule,
                     FileCollectionCompletionCapsule,
                 ),
             ) and (len(self.entities) != 1 or self.entities[0].id != self.data.contentId):
@@ -4159,6 +4292,12 @@ class JournalRecord(JournalModel):
                 or self.transactionId != consent_transaction_id(self.authorityRef, self.data)
             ):
                 raise ValueError("journal_consent_transaction_mismatch")
+            if isinstance(self.data, FileStagingCompletionCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.transactionId
+                != file_staging_transaction_id(self.authorityRef, self.data.stagingPlan.stagingId)
+            ):
+                raise ValueError("journal_file_staging_transaction_mismatch")
             if isinstance(
                 self.data,
                 (
@@ -4242,6 +4381,25 @@ class JournalRecord(JournalModel):
         if len(canonical(self)) > MAX_CAPSULE:
             raise ValueError("journal_record_too_large")
         return self
+
+
+def validate_file_staging_parent(plan: FileStagingPlan, parent: SignedRecord) -> None:
+    """Join an attempt to the exact independent first-file plan without renewing its clock."""
+    data = parent.record.data
+    if not isinstance(data, FileCollectionPlanIntent) or parent.record.phase != "intent":
+        raise ValueError("journal_file_staging_parent_missing")
+    first = data.collectionPlan
+    if (
+        parent.recordHash != plan.collectionIntentHash
+        or plan.contentId != first.contentId
+        or plan.contentSha256 != first.contentSha256
+        or plan.metadataSha256 != first.metadataSha256
+        or plan.artifactBindingSha256 != first.artifactBindingSha256
+        or plan.sizeBytes != first.sizeBytes
+        or plan.collectedAt != first.collectedAt
+        or _utc_instant(plan.deleteBy) > _utc_instant(first.effectiveDeleteBy)
+    ):
+        raise ValueError("journal_file_staging_parent_mismatch")
 
 
 def validate_derived_parent_record(
@@ -5018,6 +5176,7 @@ class RpcRequest(JournalModel):
     operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
     intent: (
         IntentRequest
+        | FileStagingIntent
         | TaskDerivationPlanIntent
         | AllocationTaskIntent
         | TaskAcceptanceIntent
@@ -5864,6 +6023,24 @@ class JournalClient:
                 result.transactionId != request.transactionId
                 or result.bindingSha256 != request.bindingSha256
             )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_file_staging(self, request: FileStagingIntent) -> AppendReceipt:
+        """Pin one exact staging attempt before SQL reservation or private-volume writes."""
+        request = FileStagingIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != file_staging_transaction_id(
+            profile.authorityRef, request.stagingPlan.stagingId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result

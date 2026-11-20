@@ -418,6 +418,10 @@ class RetentionStore:
                 from mycelial.services.recovery_consent import ConsentCapture
 
                 capture_pending = ConsentCapture(OriginStore(self.store)).pending()
+            if self.store.settings.kind == "agent" and not capture_pending:
+                from mycelial.services.recovery_file_staging import staging_pending
+
+                capture_pending = staging_pending(self.store)
         except ServiceFault, SQLAlchemyError, ValidationError:
             capture_pending = True
         if capture_pending:
@@ -456,6 +460,13 @@ class RetentionStore:
                 consent = ConsentCapture(OriginStore(self.store))
                 consent.publish()
                 pending = pending or consent.pending()
+            except ServiceFault, SQLAlchemyError, ValidationError:
+                failed = True
+            try:
+                from mycelial.services.recovery_file_staging import publish_staging, staging_pending
+
+                publish_staging(self.store)
+                pending = pending or staging_pending(self.store)
             except ServiceFault, SQLAlchemyError, ValidationError:
                 failed = True
         if failed:

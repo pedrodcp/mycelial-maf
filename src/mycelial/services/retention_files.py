@@ -49,7 +49,8 @@ class ArtifactCleanup:
         candidate = (
             connection.execute(
                 text(
-                    "SELECT c.delete_by,a.token FROM control.retention_candidates() c "
+                    "SELECT a.*,c.delete_by AS cleanup_delete_by "
+                    "FROM control.retention_candidates() c "
                     "JOIN control.artifacts a ON a.artifact_id::text=c.record_key "
                     "WHERE c.kind='artifact' AND a.artifact_id=:id AND c.source_known "
                     "AND NOT c.removal_blocked "
@@ -62,14 +63,29 @@ class ArtifactCleanup:
         )
         if candidate is None:
             return ArtifactCleanupResult(artifact, None, False, "no_expired_source_proof")
-        delete_by = candidate["delete_by"]
+        delete_by = candidate["cleanup_delete_by"]
         token = candidate["token"]
+        from mycelial.services.recovery_file_staging import (
+            observe_staging_end,
+            record_staging_end,
+        )
+
+        current = dict(candidate)
+        if current["state"] != "available":
+            observe_staging_end(connection, current)
         try:
             # Both staging and published names are generated from this locked token.
             # remove() never follows a link and fsyncs even when names are absent.
             self.volume.remove(token)
         except OSError:
+            if current["state"] != "available":
+                connection.execute(
+                    text("UPDATE control.artifacts SET state='failed' WHERE artifact_id=:id"),
+                    {"id": artifact},
+                )
             return ArtifactCleanupResult(artifact, delete_by, False, "artifact_removal_failed")
+        if current["state"] != "available":
+            record_staging_end(connection, current, "abandoned")
         finalized = connection.execute(
             text("SELECT control.finish_artifact_cleanup(:id,:token)"),
             {"id": artifact, "token": token},

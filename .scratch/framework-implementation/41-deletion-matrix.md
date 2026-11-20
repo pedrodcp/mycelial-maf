@@ -71,9 +71,12 @@ The matrix above records the frozen baseline. This section records later progres
 - D14/D15 now capture consent CAS operations and enforce grant publication.
   Local denial retains an explicit capture gap during custody failure.
   File-only enrollment also prevents profile-removal bypass.
-  [Evidence](evidence/41/consent.md): nine installed Linux checks pass.
-  Independent review is pending for this slice.
-- D1–D5, D7–D13, and D16 remain pending.
+  [Evidence](evidence/41/consent.md): 11 installed Linux checks pass.
+  Both independent reviews confirm the quota-boundary correction.
+- D2/D3/D4 now record each staging attempt, actual failure, and completed namespace removal.
+  [Evidence](evidence/41/file-staging.md): four installed Linux checks pass.
+  Existing file regression checks and independent review remain pending.
+- D1, D5, D7–D13, and D16 remain pending.
 
 ## Verification seam
 

@@ -65,6 +65,9 @@ from mycelial.services.recovery_journal import (
     FileCollectionCompletionCapsule,
     FileCollectionPlanIntent,
     FileCollectionTransactionState,
+    FileStagingCompletionCapsule,
+    FileStagingIntent,
+    FileStagingPlan,
     IntentRequest,
     JournalCheckpoint,
     JournalRecord,
@@ -165,6 +168,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
+    validate_file_staging_parent,
     validate_worker_checkpoint_parent,
     validate_worker_session_parent,
     validate_worker_stop_parent,
@@ -638,6 +642,7 @@ class JournalCustodian:
                         CollectionPlanIntent,
                         DerivedCollectionPlanIntent,
                         TaskDerivationPlanIntent,
+                        FileStagingIntent,
                         FileCollectionPlanIntent,
                         AllocationPlanIntent,
                         OriginalRetentionFloorIntent,
@@ -712,6 +717,10 @@ class JournalCustodian:
                     record.authorityRef, record.data.inputs.contentId
                 ):
                     raise ServiceFault("journal_unavailable")
+            if isinstance(record.data, FileStagingIntent):
+                self._file_staging_parent(
+                    ledger, record.data.stagingPlan, record.producerServiceId, record.producerKeyId
+                )
             if isinstance(record.data, COLLECTION_INTENTS):
                 self._collection_target(ledger, record)
             if isinstance(record.data, AllocationObservationIntent):
@@ -830,6 +839,14 @@ class JournalCustodian:
                 planned.inputs, planned.collectionPlan, intent.recordHash
             ):
                 raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, FileStagingIntent):
+            if (
+                not isinstance(record.data, FileStagingCompletionCapsule)
+                or record.data.stagingPlan != intent.record.data.stagingPlan
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, FileStagingCompletionCapsule):
+            raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, AllocationPlanIntent):
             allocation = intent.record.data
             if record.data != allocation_capsule(
@@ -1361,6 +1378,7 @@ class JournalCustodian:
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
         | TaskDerivationPlanIntent
+        | FileStagingIntent
         | FileCollectionPlanIntent
         | AllocationPlanIntent
         | OriginalRetentionFloorIntent
@@ -1389,6 +1407,7 @@ class JournalCustodian:
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
+                    FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
@@ -1422,6 +1441,7 @@ class JournalCustodian:
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
+                    FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
@@ -1460,6 +1480,7 @@ class JournalCustodian:
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
+                    FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
@@ -1727,11 +1748,17 @@ class JournalCustodian:
                 return self._reserve_task_derivation(request, intent, source, ledger)
             if isinstance(intent, AllocationTaskIntent):
                 return self._reserve_task(request, intent, source, ledger)
+            if isinstance(intent, FileStagingIntent):
+                self._file_staging_parent(
+                    ledger, intent.stagingPlan, source.serviceId, source.keyId
+                )
             for entity in intent.entities:
                 if entity.family == "memberships":
                     if request.authorityRef.kind != "network":
                         raise ServiceFault("journal_identity_mismatch", 403)
                 elif entity.family == "worker_checkpoints":
+                    if not isinstance(intent, IntentRequest):
+                        raise ServiceFault("journal_invalid_request", 400)
                     self._require_checkpoint_removal_intent(request, intent)
                 elif entity.family not in {"registered_content", "broker_actions"} and (
                     entity.id != request.authorityRef.id
@@ -1774,6 +1801,14 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, FileStagingIntent):
+                if (
+                    not isinstance(capsule, FileStagingCompletionCapsule)
+                    or capsule.stagingPlan != planned_commit.stagingPlan
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, FileStagingCompletionCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, WorkerCheckpointIntent):
                 if not isinstance(capsule, WorkerCheckpointCreatedCapsule) or (
                     capsule.plan() != planned_commit.checkpoint
@@ -1895,6 +1930,24 @@ class JournalCustodian:
         if entry.receipt is None:
             raise ServiceFault("journal_unavailable")
         return entry.receipt
+
+    @staticmethod
+    def _file_staging_parent(
+        ledger: _Ledger, plan: FileStagingPlan, service: str | None, key: str | None
+    ) -> None:
+        """Require this producer's exact independent first-file plan before staging."""
+        parent = ledger.transactions.get(
+            file_collection_transaction_id(ledger.registration.authorityRef, plan.contentId)
+        )
+        if parent is None or (
+            parent.intent.signed.record.producerServiceId,
+            parent.intent.signed.record.producerKeyId,
+        ) != (service, key):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_file_staging_parent(plan, parent.intent.signed)
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
 
     @staticmethod
     def _launch_target(ledger: _Ledger, intent: WorkerLaunchIntent) -> None:

@@ -37,6 +37,8 @@ from mycelial.services.recovery_journal import (
     EpochOpenData,
     FileCollectionCompletionCapsule,
     FileCollectionPlanIntent,
+    FileStagingCompletionCapsule,
+    FileStagingIntent,
     IntentRequest,
     JournalCheckpoint,
     JournalClient,
@@ -83,6 +85,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
+    validate_file_staging_parent,
     validate_worker_checkpoint_parent,
     validate_worker_session_parent,
     validate_worker_stop_parent,
@@ -141,6 +144,13 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     ):
         raise ServiceFault("restore_journal_unavailable")
     planned = prior.data
+    if isinstance(planned, FileStagingIntent):
+        if not isinstance(capsule, FileStagingCompletionCapsule) or (
+            capsule.stagingPlan != planned.stagingPlan
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, FileStagingCompletionCapsule):
+        raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, WorkerCheckpointIntent):
         if (
             not isinstance(capsule, WorkerCheckpointCreatedCapsule)
@@ -518,6 +528,7 @@ def _read(
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,
                             TaskDerivationPlanIntent,
+                            FileStagingIntent,
                             FileCollectionPlanIntent,
                             AllocationPlanIntent,
                             OriginalRetentionFloorIntent,
@@ -535,6 +546,18 @@ def _read(
                         ),
                     ):
                         raise ServiceFault("restore_journal_unavailable")
+                    if isinstance(record.data, FileStagingIntent):
+                        parent = intents.get(
+                            file_collection_transaction_id(
+                                record.authorityRef, record.data.stagingPlan.contentId
+                            )
+                        )
+                        if parent is None or (
+                            parent.record.producerServiceId,
+                            parent.record.producerKeyId,
+                        ) != (record.producerServiceId, record.producerKeyId):
+                            raise ServiceFault("restore_journal_unavailable")
+                        validate_file_staging_parent(record.data.stagingPlan, parent)
                     if isinstance(record.data, WorkerCheckpointIntent):
                         if any(
                             (

@@ -145,14 +145,22 @@ class ArtifactStore:
                 self._lock(connection)
                 rows = connection.execute(
                     text(
-                        "SELECT artifact_id,token FROM control.artifacts WHERE "
+                        "SELECT * FROM control.artifacts WHERE "
                         "(state='failed' AND reserved_bytes>0) OR "
                         "(state='receiving' AND due_by<=clock_timestamp()) LIMIT 64"
                     )
                 ).mappings()
                 cleaned = 0
                 for row in rows:
+                    from mycelial.services.recovery_file_staging import (
+                        observe_staging_end,
+                        record_staging_end,
+                    )
+
+                    current = dict(row)
+                    observe_staging_end(connection, current)
                     self.volume.remove(row["token"])
+                    record_staging_end(connection, current, "abandoned")
                     connection.execute(
                         text(
                             "UPDATE control.artifacts SET state='failed',reserved_bytes=0 "
@@ -161,7 +169,10 @@ class ArtifactStore:
                         {"id": row["artifact_id"]},
                     )
                     cleaned += 1
-                return cleaned
+            from mycelial.services.recovery_file_staging import publish_staging
+
+            publish_staging(self.store)
+            return cleaned
         except OSError, SQLAlchemyError:
             raise ServiceFault("artifact_storage_unavailable") from None
 
@@ -284,6 +295,10 @@ class ArtifactStore:
             ends = min(delete_by, now + timedelta(seconds=self.limits.total_seconds))
             slot = self._slot(connection, ends)
             token = uuid4()
+            if collection is not None:
+                if collection.staging is None:
+                    raise ServiceFault("journal_capture_pending")
+                token, ends = collection.staging.admit(connection, old, delete_by)
             if old:
                 connection.execute(
                     text(
@@ -467,6 +482,10 @@ class ArtifactStore:
                     ),
                     {"id": artifact, "manifest": rfc8785.dumps(manifest).decode()},
                 )
+                if collection is not None:
+                    from mycelial.services.recovery_file_staging import record_staging_end
+
+                    record_staging_end(connection, current, "available")
                 connection.execute(
                     text("UPDATE control.artifacts SET state='available' WHERE artifact_id=:id"),
                     {"id": artifact},
@@ -516,22 +535,42 @@ class ArtifactStore:
             self.origins.policy.current(connection, "policy")
 
     def _finish(self, row: dict[str, Any], slot: UUID) -> None:
+        removal_failed = False
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
                 current = self._row(connection, row["artifact_id"])
                 if current["token"] == row["token"] and current["state"] != "available":
-                    self.volume.remove(row["token"])
+                    from mycelial.services.recovery_file_staging import (
+                        observe_staging_end,
+                        record_staging_end,
+                    )
+
+                    observe_staging_end(connection, current)
+                    try:
+                        self.volume.remove(row["token"])
+                    except OSError:
+                        removal_failed = True
+                    else:
+                        record_staging_end(connection, current, "failed")
                     connection.execute(
                         text(
                             "UPDATE control.artifacts SET state='failed',"
-                            "reserved_bytes=0 WHERE artifact_id=:id"
+                            "reserved_bytes=:reserved WHERE artifact_id=:id"
                         ),
-                        {"id": row["artifact_id"]},
+                        {
+                            "id": row["artifact_id"],
+                            "reserved": current["reserved_bytes"] if removal_failed else 0,
+                        },
                     )
                 connection.execute(
                     text("DELETE FROM control.artifact_streams WHERE stream_id=:id"), {"id": slot}
                 )
+            from mycelial.services.recovery_file_staging import publish_staging
+
+            publish_staging(self.store, content=row["artifact_id"])
+            if removal_failed:
+                raise ServiceFault("artifact_storage_unavailable")
         except OSError, SQLAlchemyError:
             # Preserve reservation on uncertain cleanup; reconcile after fixed expiry.
             raise ServiceFault("artifact_storage_unavailable") from None
