@@ -123,6 +123,7 @@ def test_inbox_outbox_actual_first_bounds_and_source_loss() -> None:
             )
         _release(h)
         assert h.call({"operation": "dispatch_outbox"}) == {"dispatched": True}
+        after = h.records()
         if os.environ.get("MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION") == "1":
             after = erase_captured_records(
                 h.journal,
@@ -134,6 +135,7 @@ def test_inbox_outbox_actual_first_bounds_and_source_loss() -> None:
         h.operator.dispose()
         h.source.destroy_database_volume()
         restored = read_restore_prefix(h.journal)
+        assert restored["records"] == after
         assert any(entry["record"]["scopes"] == ["fencing"] for entry in restored["records"])
         assert restored["checkpoint"]["coverageScopes"] == []
         captured = [

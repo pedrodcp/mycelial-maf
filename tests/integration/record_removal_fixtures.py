@@ -105,10 +105,16 @@ def erase_captured_records(
     ]
     kinds = {item["removalPlan"]["firstBoundPlan"]["recordRef"]["recordKind"] for item in removed}
     assert expected <= kinds, kinds
+    eligible = {key for key in first if key[0] != "event_configuration"}
+    observed = []
     for item in removed:
         ref = item["removalPlan"]["firstBoundPlan"]["recordRef"]
         key = (ref["recordKind"], ref["recordId"])
+        if ref["recordKind"] != "event_configuration":
+            observed.append(key)
         assert item["parts"][0]["firstBound"] == first[key]
+    assert set(observed) == eligible, (eligible, observed)
+    assert len(observed) == len(eligible), observed
     collection_call(
         journal, volume, {"operation": "publish_record_removals", "principalId": principal}
     )
