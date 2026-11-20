@@ -10,10 +10,11 @@ import hashlib
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import rfc8785
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
@@ -21,6 +22,13 @@ from mycelial.services.decisions import DecisionStore
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.history_retention import history_available, pin_history
 from mycelial.services.pagination import PageQuery
+from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    complete_record,
+    prepare_records,
+    require_record,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -83,6 +91,47 @@ class PerformanceStore:
             {"name": capability, "provider": provider},
         )
 
+    def prepare(
+        self,
+        *,
+        guard: Callable[[Connection], None],
+        contract: dict[str, Any],
+        request: UUID,
+        provider_state: str,
+        attribution: str,
+        requested_at: datetime,
+        delete_by: datetime,
+        task: dict[str, Any] | None = None,
+        accepted_at: datetime | None = None,
+        settled_at: datetime | None = None,
+        validation: UUID | None = None,
+        reason_code: str | None = None,
+    ) -> RecordAdmission:
+        """Plan the actual stable sample lineage outside the caller's owning SQL transaction."""
+        try:
+            args: dict[str, Any] = dict(
+                contract=contract,
+                request=request,
+                provider_state=provider_state,
+                attribution=attribution,
+                requested_at=requested_at,
+                delete_by=delete_by,
+                task=task,
+                accepted_at=accepted_at,
+                settled_at=settled_at,
+                validation=validation,
+                reason_code=reason_code,
+            )
+            with self.store.pools.ordinary.begin() as connection:
+                guard(connection)
+                item = self._observe(connection, _preparing=True, **args)
+            if not isinstance(item, RecordAdmission):
+                raise ServiceFault("journal_capture_pending")
+            prepare_records(self.store, (item,), guard)
+            return item
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
     def observe(
         self,
         connection: Connection,
@@ -99,6 +148,46 @@ class PerformanceStore:
         validation: UUID | None = None,
         reason_code: str | None = None,
     ) -> dict[str, Any]:
+        """Write one previously prepared sample in the authenticated caller transaction."""
+        try:
+            args: dict[str, Any] = dict(
+                contract=contract,
+                request=request,
+                provider_state=provider_state,
+                attribution=attribution,
+                requested_at=requested_at,
+                delete_by=delete_by,
+                task=task,
+                accepted_at=accepted_at,
+                settled_at=settled_at,
+                validation=validation,
+                reason_code=reason_code,
+            )
+
+            actual = self._observe(connection, **args)
+            if isinstance(actual, RecordAdmission):
+                raise ServiceFault("journal_capture_pending")
+            return actual
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def _observe(
+        self,
+        connection: Connection,
+        *,
+        contract: dict[str, Any],
+        request: UUID,
+        provider_state: str,
+        attribution: str,
+        requested_at: datetime,
+        delete_by: datetime,
+        task: dict[str, Any] | None = None,
+        accepted_at: datetime | None = None,
+        settled_at: datetime | None = None,
+        validation: UUID | None = None,
+        reason_code: str | None = None,
+        _preparing: bool = False,
+    ) -> dict[str, Any] | RecordAdmission:
         """Record installed authenticated observations, never accept peer-supplied scores.
 
         The caller establishes provenance and current authority in this transaction.
@@ -230,6 +319,17 @@ class PerformanceStore:
         if existing is not None:
             if existing["binding_sha256"] != fingerprint:
                 raise ServiceFault("performance_conflict", 409)
+            if _preparing:
+                return RecordAdmission(
+                    "performance",
+                    str(existing["sample_id"]),
+                    fingerprint,
+                    maximum_bytes=4096,
+                    source_bounds=(delete_by,),
+                    source_bindings=binding_record,
+                    collected_at=settled_at or requested_at,
+                )
+            require_record(self.store, connection, "performance", str(existing["sample_id"]))
             previous = existing["record"]
             if previous is None or not history_available(
                 connection,
@@ -249,10 +349,32 @@ class PerformanceStore:
         )
         if history_ends <= now:
             raise ServiceFault("content_expired", 410)
-        record = dict(binding_record, sampleId=str(uuid4()), deleteBy=timestamp(history_ends))
+        identifier = record_id("performance", self.store.settings.instance_id, lineage)
+        admission = RecordAdmission(
+            "performance",
+            str(identifier),
+            fingerprint,
+            maximum_bytes=4096,
+            source_bounds=(delete_by,),
+            source_bindings=binding_record,
+            collected_at=settled_at or requested_at,
+        )
+        if _preparing:
+            return admission
+        record = dict(binding_record, sampleId=str(identifier), deleteBy=timestamp(history_ends))
         validate_record("PerformanceSample", record)
         if len(rfc8785.dumps(record)) > 4096:
             raise ServiceFault("payload_too_large", 413)
+        complete_record(
+            self.store,
+            connection,
+            "performance",
+            str(identifier),
+            rfc8785.dumps(record),
+            binding_record,
+            until=history_ends,
+            binding=fingerprint,
+        )
         charge(connection, 5120, 0)
         connection.execute(
             text(
@@ -304,6 +426,7 @@ class PerformanceStore:
             )
             items = [dict(row["record"]) for row in rows[: query.page.limit]]
             for record in items:
+                require_record(self.store, connection, "performance", record["sampleId"])
                 validate_record("PerformanceSample", record)
                 if record["observerAgentId"] != self.store.settings.instance_id:
                     raise ServiceFault("performance_unavailable")
@@ -380,6 +503,8 @@ class PerformanceStore:
                         },
                     ).mappings()
                 )
+                for row in rows:
+                    require_record(self.store, connection, "performance", row["record"]["sampleId"])
                 samples.append(
                     dict(
                         contractRef=contract,

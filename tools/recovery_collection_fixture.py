@@ -74,6 +74,48 @@ try:
         from mycelial.services.planning import PlanningStore
         from mycelial.services.reassessment import GoalController
         result={'processed':GoalController(PlanningStore(GoalStore(store)),identity).ingest()}
+    elif value['operation'] in {'record_observation','read_observation'}:
+        from mycelial.services.knowledge import FactType,KnowledgeStore
+        facts=KnowledgeStore(store)
+        if value['operation']=='read_observation':
+            result=facts.read(identity,UUID(value['recordId']))
+        else:
+            fact=FactType('payload-fact','1',rfc8785.dumps({'type':'integer'}),('fixture-check',))
+            result=facts.record(identity,UUID(value['recordId']),UUID(value['contentId']),fact,
+                subject=value['privateLabel'],context='finite-context',source='fixture-check',
+                checked=True,observed_at=datetime.fromisoformat(value['observedAt']))
+    elif value['operation'] in {'pin_validation','read_validation'}:
+        from mycelial.services.validation import ValidationStore
+        checks=ValidationStore(store)
+        if value['operation']=='read_validation':
+            result=checks.read(identity,UUID(value['recordId']))
+        else:
+            result=checks.pin(identity,UUID(value['recordId']),context=value['context'],
+                task_ref=value['taskRef'],contract_ref=value['contractRef'],
+                output_schema={'type':'integer'},
+                criteria={'name':value['privateLabel'],'version':'1','expected':42},
+                validator_ref=None,result=UUID(value['contentId']),
+                authority_ends_at=datetime.fromisoformat(value['deleteBy']),
+                execution_completed=True,settled=True)
+    elif value['operation']=='record_performance':
+        from mycelial.services.performance import PerformanceStore
+        from mycelial.services.recovery_records import publish_records,require_record
+        performance=PerformanceStore(store)
+        def authorize(connection):
+            store.authorize(connection,identity.principal_id,'owner:policy:manage',identity.receiver_id)
+            store.assert_identity_current(connection,identity)
+        args=dict(contract=value['contractRef'],request=UUID(value['recordId']),
+            provider_state='declined',attribution=value.get('attribution','unknown'),
+            requested_at=datetime.fromisoformat(value['observedAt']),
+            delete_by=datetime.fromisoformat(value['deleteBy']))
+        admission=performance.prepare(guard=authorize,**args)
+        with pools.ordinary.begin() as connection:
+            authorize(connection)
+            result=performance.observe(connection,**args)
+        publish_records(store,(admission,))
+        with pools.ordinary.begin() as connection:
+            authorize(connection)
+            require_record(store,connection,'performance',result['sampleId'])
     elif value['operation'] in {'process_event','dispatch_outbox'}:
         import hashlib
         from datetime import UTC,datetime

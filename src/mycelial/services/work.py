@@ -31,9 +31,13 @@ from mycelial.services.recovery_first_bound import require_first_bound
 from mycelial.services.recovery_records import (
     RecordAdmission,
     capture_unavailable,
+    complete_record,
+    local_record_deadline,
     mark_record_gap,
     prepare_records,
     publish_records,
+    record_clock,
+    require_record,
 )
 from mycelial.services.recovery_work import (
     AcceptanceProposal,
@@ -136,6 +140,9 @@ class WorkStore:
             self.store, connection, task["requester_id"], task["request_id"]
         )
         require_launch_publication(self.store, connection, task["task_id"])
+        require_record(self.store, connection, "task_input", str(task["task_id"]))
+        if task["input_received"]:
+            require_record(self.store, connection, "task_input", f"{task['task_id']}/input")
         view = task["record"]
         if view["lifecycle"] != "open" or view["cancellation"]["state"] != "none":
             raise ServiceFault("parent_task_authority_unavailable", 403)
@@ -423,9 +430,13 @@ class WorkStore:
     def input_expiry(self, connection: Connection, row: dict[str, Any]) -> datetime | None:
         """Recheck first-receipt local retention without resetting inherited source bounds."""
         until, collected = row["input_delete_by"], row["input_collected_at"]
+        metadata_until = local_record_deadline(
+            self.store, connection, "task_input", str(row["task_id"])
+        )
         if until is None or collected is None:
-            return None
-        return self._content_expiry(connection, "input", collected, until)
+            return metadata_until
+        until = self._content_expiry(connection, "input", collected, until)
+        return min(until, metadata_until) if metadata_until is not None else until
 
     def _advance_task(self, connection: Connection, row: dict[str, Any]) -> None:
         view, now = row["record"], datetime.now(UTC)
@@ -695,6 +706,38 @@ class WorkStore:
         ):
             raise ServiceFault("disclosure_binding_changed", 403)
         self._prepare_inbox(identity, message, permission)
+        with self.store.pools.ordinary.begin() as connection:
+            ceiling = local_record_deadline(self.store, connection, "task_input", str(task))
+        provenance = {"request": row["provenance"], "input": binding}
+        bounds = [
+            datetime.fromisoformat(binding["deleteBy"]),
+            datetime.fromisoformat(row["provenance"]["deleteBy"]),
+        ]
+        if ceiling is not None:
+            bounds.append(ceiling)
+
+        def authorize_input(connection: Connection) -> None:
+            require_peer(self.store, connection, identity, "peer:task:input", agent=str(sender))
+            self.disclosures.assert_current(connection, identity, permission)
+            require_acceptance_publication(self.store, connection, sender, row["request_id"])
+            current = self._task_row(connection, sender, task)
+            if current["input_received"] or current["record"]["lifecycle"] != "open":
+                raise ServiceFault("conflict", 409)
+
+        prepare_records(
+            self.store,
+            (
+                RecordAdmission(
+                    "task_input",
+                    f"{task}/input",
+                    digest(message),
+                    maximum_bytes=2097152,
+                    source_bounds=tuple(bounds),
+                    source_bindings=provenance,
+                ),
+            ),
+            authorize_input,
+        )
         permission = self.disclosures.authorize(
             identity, receipt, digest(disclosure_content(message))
         )
@@ -716,7 +759,9 @@ class WorkStore:
             encoded = rfc8785.dumps(payload["delivery"]["input"])
             # Receipt expiry limits transfer, not already-retained input use.
             # Preserve the earliest actual content-retention bound instead.
-            collected = datetime.now(UTC)
+            collected = record_clock(
+                self.store, connection, "task_input", f"{task}/input", datetime.now(UTC)
+            )
             deletion = self._content_expiry(
                 connection,
                 "input",
@@ -729,6 +774,19 @@ class WorkStore:
             provenance = {"request": row["provenance"], "input": binding}
             if len(rfc8785.dumps(provenance)) > 65536:
                 raise ServiceFault("payload_too_large", 413)
+            deletion = (
+                complete_record(
+                    self.store,
+                    connection,
+                    "task_input",
+                    f"{task}/input",
+                    encoded,
+                    provenance,
+                    until=deletion,
+                    binding=digest(message),
+                )
+                or deletion
+            )
             charge(connection, 0, len(encoded))
             connection.execute(
                 text(
@@ -807,6 +865,26 @@ class WorkStore:
         identifier = UUID(result["receiptId"])
         publish_records(self.store, (RecordAdmission("inbox", str(identifier), "0" * 64),))
         message = decode_body(content)
+        if message["kind"] == "work.request":
+            publish_records(
+                self.store,
+                (
+                    RecordAdmission(
+                        "work_request",
+                        f"{message['senderAgentId']}/{message['payload']['requestId']}",
+                        "0" * 64,
+                    ),
+                ),
+            )
+        elif message["kind"] == "task.input":
+            publish_records(
+                self.store,
+                (
+                    RecordAdmission(
+                        "task_input", f"{message['payload']['taskRef']['taskId']}/input", "0" * 64
+                    ),
+                ),
+            )
         with self.store.pools.control.begin() as connection:
             require_peer(
                 self.store,
@@ -905,6 +983,28 @@ class WorkStore:
             # its five-second fence. Recheck the same exact permissions, without
             # extending their deadlines, immediately before durable admission.
             self._prepare_inbox(identity, message, permission)
+
+            def authorize_request(connection: Connection) -> None:
+                require_peer(
+                    self.store, connection, identity, "peer:work:request", agent=str(sender)
+                )
+                self.disclosures.assert_current(connection, identity, permission)
+
+            prepare_records(
+                self.store,
+                (
+                    RecordAdmission(
+                        "work_request",
+                        f"{sender}/{request['requestId']}",
+                        digest(message),
+                        source_bounds=(
+                            datetime.fromisoformat(permission.offer.binding["deleteBy"]),
+                        ),
+                        source_bindings=permission.offer.binding,
+                    ),
+                ),
+                authorize_request,
+            )
             permission = self._permission(identity, message, receipt)
             with self.store.pools.ordinary.begin() as connection:
                 require_peer(
@@ -999,6 +1099,16 @@ class WorkStore:
                             )
                             row["reserved"] = True
                     validate_record("RequestDecision", decision)
+                    row["delete_by"] = complete_record(
+                        self.store,
+                        connection,
+                        "work_request",
+                        f"{sender}/{request['requestId']}",
+                        rfc8785.dumps(message),
+                        permission.offer.binding,
+                        until=row["delete_by"],
+                        binding=digest(message),
+                    )
                     charge(connection, REQUEST_CONTROL_BYTES, len(rfc8785.dumps(message)))
                     connection.execute(
                         text(
@@ -1063,10 +1173,80 @@ class WorkStore:
         proposal = self._process_acceptance(sender, request, None)
         if proposal is not None:
             prepared = reserve_acceptance(proposal)
+            self._prepare_task_payload(sender, request, prepared)
             # Requery claim/disclosure and repeat all final authorization checks;
             # no SQL lock is held during custody or external peer I/O.
             self._process_acceptance(sender, request, prepared)
+        with self.store.pools.ordinary.begin() as connection:
+            task = connection.execute(
+                text(
+                    "SELECT task_id FROM control.work_requests "
+                    "WHERE requester_id=:sender AND request_id=:request"
+                ),
+                {"sender": sender, "request": request},
+            ).scalar_one_or_none()
+        if task is not None:
+            publish_records(
+                self.store,
+                (
+                    RecordAdmission("task_input", str(task), "0" * 64),
+                    RecordAdmission("task_input", f"{task}/input", "0" * 64),
+                ),
+            )
         publish_acceptance(self.store, sender, request)
+
+    def _prepare_task_payload(
+        self, sender: UUID, request: UUID, prepared: PreparedAcceptance
+    ) -> None:
+        """Plan private task parts after acceptance reserves the actual task ID."""
+        with self.store.pools.ordinary.begin() as connection:
+            row = self._load(connection, sender, request)
+            identity = self._identity(row)
+            require_record(self.store, connection, "work_request", f"{sender}/{request}")
+            message = row["message"]
+            if message is None:
+                raise ServiceFault("content_expired", 410)
+            entry = self.contracts.select(row["terms"]["capabilityRef"], new=True)
+        permission = self._permission(identity, message, row["disclosure_receipt_id"])
+
+        def authorize(connection: Connection) -> None:
+            require_peer(self.store, connection, identity, "peer:work:request", agent=str(sender))
+            self.disclosures.assert_current(connection, identity, permission)
+            current = self._load(connection, sender, request)
+            if current["request_sha256"] != row["request_sha256"]:
+                raise ServiceFault("conflict", 409)
+            self.contracts.select(row["terms"]["capabilityRef"], new=True)
+
+        task = prepared.proposal.plan.taskRef.taskId
+        metadata = {
+            "contract": entry.definition.publication()["body"],
+            "provenance": permission.offer.binding,
+        }
+        bound = min(row["delete_by"], datetime.fromisoformat(permission.offer.binding["deleteBy"]))
+        records = [
+            RecordAdmission(
+                "task_input",
+                task,
+                digest([row["request_sha256"], "metadata"]),
+                maximum_bytes=2097152,
+                source_bounds=(bound,),
+                source_bindings=metadata,
+                collected_at=row["received_at"],
+            )
+        ]
+        if row["terms"]["inputMode"] == "inline" or not row["terms"]["inputRequired"]:
+            records.append(
+                RecordAdmission(
+                    "task_input",
+                    f"{task}/input",
+                    digest([row["request_sha256"], "input"]),
+                    maximum_bytes=2097152,
+                    source_bounds=(bound,),
+                    source_bindings=permission.offer.binding,
+                    collected_at=row["received_at"],
+                )
+            )
+        prepare_records(self.store, records, authorize)
 
     def _process_acceptance(
         self, sender: UUID, request: UUID, prepared: PreparedAcceptance | None
@@ -1096,6 +1276,7 @@ class WorkStore:
                     require_first_bound(self.store, connection, "inbox", receipt_id)
                 elif self.store.settings.recovery_journal_profile is not None:
                     raise ServiceFault("journal_capture_pending")
+                require_record(self.store, connection, "work_request", f"{sender}/{request}")
                 message = row["message"]
                 if message is None or digest(message["payload"]) != row["request_sha256"]:
                     self._close(connection, row, "declined", "invalid_request")
@@ -1310,6 +1491,28 @@ class WorkStore:
                     if terms["inputMode"] == "inline"
                     else None
                 )
+                metadata_until = complete_record(
+                    self.store,
+                    connection,
+                    "task_input",
+                    str(task),
+                    rfc8785.dumps(
+                        {"contract": contract_body, "provenance": permission.offer.binding}
+                    ),
+                    permission.offer.binding,
+                    until=row["delete_by"],
+                )
+                input_until = row["delete_by"]
+                if not missing:
+                    input_until = complete_record(
+                        self.store,
+                        connection,
+                        "task_input",
+                        f"{task}/input",
+                        encoded_input if encoded_input is not None else b"null",
+                        permission.offer.binding,
+                        until=metadata_until or row["delete_by"],
+                    )
                 encoded_provenance = rfc8785.dumps(permission.offer.binding)
                 if len(encoded_provenance) > 65536:
                     raise ServiceFault("payload_too_large", 413)
@@ -1345,7 +1548,7 @@ class WorkStore:
                         "input_sha": digest(payload["inputDelivery"]["input"])
                         if terms["inputMode"] == "inline"
                         else None,
-                        "delete_by": row["delete_by"] if not missing else None,
+                        "delete_by": input_until if not missing else None,
                         "collected": row["received_at"] if not missing else None,
                         "record": rfc8785.dumps(view).decode(),
                     },

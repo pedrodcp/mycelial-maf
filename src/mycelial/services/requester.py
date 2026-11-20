@@ -45,10 +45,13 @@ from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.recovery_first_bound import publish_first_bounds, record_id
 from mycelial.services.recovery_records import (
     RecordAdmission,
+    capture_unavailable,
     complete_record,
+    mark_record_gap,
     prepare_records,
     publish_records,
     require_record,
+    verify_record_transaction,
 )
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
@@ -1076,6 +1079,32 @@ class WorkRequester:
                 decision = peer.work.request(attempt["request_id"])
             except ServiceFault:
                 decision = None
+            performance_args: dict[str, Any] | None = None
+            performance_gap = False
+            if decision is not None and decision["decision"] == "declined":
+                requested = datetime.fromisoformat(attempt["message"]["sentAt"])
+                if datetime.now(UTC) < requested + timedelta(days=30):
+                    performance_args = dict(
+                        contract=attempt["message"]["payload"]["capabilityRef"],
+                        request=attempt["request_id"],
+                        provider_state="declined",
+                        attribution="unknown",
+                        reason_code=decision["decline"]["code"],
+                        requested_at=requested,
+                        delete_by=requested + timedelta(days=30),
+                    )
+
+                    def authorize_sample(connection: Connection) -> None:
+                        scope = self._scope(connection, session)
+                        current = self._attempt(connection, action)
+                        self._guard(connection, scope, search, current)
+
+                    try:
+                        self.performance.prepare(guard=authorize_sample, **performance_args)
+                    except ServiceFault as error:
+                        if not capture_unavailable(error):
+                            raise
+                        performance_gap = True
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
                 current_search = self._load(connection, scope)
@@ -1114,27 +1143,24 @@ class WorkRequester:
                     if current["record"].pop("attemptCharged", False):
                         current_search["record"]["attemptsUsed"] -= 1
                     current["record"]["state"] = "declined"
-                    if decision["decision"] == "declined" and datetime.now(UTC) < (
-                        datetime.fromisoformat(current["message"]["sentAt"]) + timedelta(days=30)
-                    ):
-                        # The authenticated peer establishes a decline, not fault
-                        # attribution. Never import a peer-selected score/reason.
-                        requested = datetime.fromisoformat(current["message"]["sentAt"])
-                        self.performance.observe(
-                            connection,
-                            contract=current["message"]["payload"]["capabilityRef"],
-                            request=current["request_id"],
-                            provider_state="declined",
-                            attribution="unknown",
-                            reason_code=decision["decline"]["code"],
-                            requested_at=requested,
-                            delete_by=requested + timedelta(days=30),
-                        )
+                    if performance_gap:
+                        mark_record_gap(connection)
+                    elif performance_args is not None:
+                        try:
+                            with connection.begin_nested():
+                                self.performance.observe(connection, **performance_args)
+                                verify_record_transaction(connection)
+                        except ServiceFault, SQLAlchemyError:
+                            performance_gap = True
+                            mark_record_gap(connection)
                 else:
                     current_search["record"].update(state="uncertain")
                 self._save(connection, current, attempt=True)
                 self._save(connection, current_search)
-                return self._view(current_search)
+                response = self._view(current_search)
+            if performance_args is not None and not performance_gap:
+                publish_first_bounds(self.store)
+            return response
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 

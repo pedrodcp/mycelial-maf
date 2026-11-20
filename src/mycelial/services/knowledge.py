@@ -24,6 +24,15 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.origins import OriginStore
 from mycelial.services.pagination import PageQuery
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    complete_record,
+    local_record_deadline,
+    prepare_records,
+    publish_records,
+    record_clock,
+    require_record,
+)
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -153,6 +162,63 @@ class KnowledgeStore:
         observed_at: datetime | None = None,
         supersedes: UUID | None = None,
     ) -> dict[str, Any]:
+        """Reserve independent observation bounds before the actual owner transaction."""
+        args: dict[str, Any] = dict(
+            subject=subject,
+            context=context,
+            source=source,
+            source_kind=source_kind,
+            checked=checked,
+            observed_at=observed_at,
+            supersedes=supersedes,
+        )
+        item = RecordAdmission("observation", str(observation), "0" * 64)
+        with self.store.pools.ordinary.begin() as connection:
+            self.goals._owner(connection, identity)
+            self.store.authorize(
+                connection, identity.principal_id, "owner:policy:manage", identity.receiver_id
+            )
+            self.store.authorize(
+                connection, identity.principal_id, "owner:artifact:manage", identity.receiver_id
+            )
+        publish_records(self.store, (item,))
+        proposed = self._record(identity, observation, content, fact, _preparing=True, **args)
+        if not isinstance(proposed, RecordAdmission):
+            return proposed
+
+        def authorize(connection: Connection) -> None:
+            self.goals._owner(connection, identity)
+            self.store.authorize(
+                connection, identity.principal_id, "owner:policy:manage", identity.receiver_id
+            )
+            self.store.authorize(
+                connection, identity.principal_id, "owner:artifact:manage", identity.receiver_id
+            )
+            retained = self.origins.load(connection, content)
+            if not retained.control_retention_allowed:
+                raise ServiceFault("control_retention_not_permitted", 403)
+
+        prepare_records(self.store, (proposed,), authorize)
+        self._record(identity, observation, content, fact, **args)
+        publish_records(self.store, (proposed,))
+        return self.read(identity, observation)
+
+    def _record(
+        self,
+        identity: AuthenticatedIdentity,
+        observation: UUID,
+        content: UUID,
+        fact: FactType,
+        *,
+        subject: str,
+        context: str,
+        source: str,
+        source_kind: str = "local_check",
+        checked: bool = False,
+        observed_at: datetime | None = None,
+        supersedes: UUID | None = None,
+        _preparing: bool = False,
+    ) -> dict[str, Any] | RecordAdmission:
         """Record only owner-ingested or separately authorised derived original content.
 
         `checked` is a local adapter assertion, never accepted from a wire report.
@@ -175,7 +241,9 @@ class KnowledgeStore:
                 self.store.authorize(
                     connection, identity.principal_id, "owner:artifact:manage", identity.receiver_id
                 )
-                now = datetime.now(UTC)
+                now = record_clock(
+                    self.store, connection, "observation", str(observation), datetime.now(UTC)
+                )
                 existing = self._load(connection, observation, missing_ok=True)
                 # Binding includes source time, but never server receipt time.
                 binding: dict[str, Any] = dict(
@@ -208,6 +276,11 @@ class KnowledgeStore:
                 until_delete = self._knowledge_expiry(
                     connection, now, datetime.fromisoformat(retained.retention["deleteBy"])
                 )
+                first_until = local_record_deadline(
+                    self.store, connection, "observation", str(observation)
+                )
+                if first_until is not None:
+                    until_delete = min(until_delete, first_until)
                 assessment, until = assess_time(fact, observed_at, now, until_delete)
                 trusted = checked and source_kind != "peer_report" and source in fact.sources
                 record: dict[str, Any] = dict(
@@ -259,6 +332,30 @@ class KnowledgeStore:
                 ).scalar_one()
                 if count >= BUCKET_LIMIT:
                     raise ServiceFault("knowledge_capacity", 429)
+                admission = RecordAdmission(
+                    "observation",
+                    str(observation),
+                    fingerprint,
+                    maximum_bytes=RECORD_BYTES,
+                    source_bounds=(until_delete,),
+                    source_bindings=binding,
+                    collected_at=now,
+                )
+                if _preparing:
+                    return admission
+                until_delete = (
+                    complete_record(
+                        self.store,
+                        connection,
+                        "observation",
+                        str(observation),
+                        encoded,
+                        binding,
+                        until=until_delete,
+                        binding=fingerprint,
+                    )
+                    or until_delete
+                )
                 charge(connection, RECORD_BYTES + 1024, 0)
                 rank = fact.precedence.index(source) if trusted and fact.precedence else 0
                 connection.execute(
@@ -279,7 +376,7 @@ class KnowledgeStore:
                 row = self._load(connection, observation)
                 if row is None:
                     raise ServiceFault("not_found", 404)
-                return self._view(connection, row)
+                return record
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -364,6 +461,7 @@ class KnowledgeStore:
             try:
                 if not isinstance(row["retention_delete_by"], datetime):
                     raise ServiceFault("source_evidence_missing", 409)
+                require_record(self.store, connection, "observation", str(row["observation_id"]))
                 effective = min(
                     RetentionLedger(self.store).bound(connection, UUID(record["contentId"])),
                     row["retention_delete_by"],
@@ -404,6 +502,7 @@ class KnowledgeStore:
         return current, contents
 
     def _view(self, connection: Connection, row: dict[str, Any]) -> dict[str, Any]:
+        require_record(self.store, connection, "observation", str(row["observation_id"]))
         record = dict(row["record"])
         candidates, contents = self._resolve(connection, row["bucket"])
         record["contentState"] = contents[record["observationId"]][0]

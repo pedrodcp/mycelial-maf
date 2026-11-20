@@ -37,6 +37,7 @@ class RecordAdmission:
     maximum_bytes: int = 1048576
     source_bounds: tuple[datetime, ...] = ()
     source_bindings: Any = None
+    collected_at: datetime | None = None
 
     def identifier(self, store: ControlStore) -> UUID:
         """Use actual UUID keys and deterministic UUIDs for fixed composite keys."""
@@ -78,6 +79,7 @@ def prepare_records(
             guard=authorize,
             source_bounds=record.source_bounds,
             source_bindings=record.source_bindings,
+            first_collected_at=record.collected_at,
             on_reserve=(
                 lambda connection, amount: charge_publisher(connection, publisher, amount, 0)
             )
@@ -116,6 +118,24 @@ def publish_records(store: ControlStore, records: Sequence[RecordAdmission]) -> 
     capture = FirstBoundCapture(store)
     for record in records:
         capture.publish(record.kind, record.identifier(store))
+
+
+def record_clock(
+    store: ControlStore,
+    connection: Connection,
+    kind: RetentionRecordKind,
+    key: str,
+    fallback: datetime,
+) -> datetime:
+    """Reuse immutable source-local first metadata without depending on custody availability."""
+    collected = connection.execute(
+        text(
+            "SELECT bound_plan->>'collectedAt' FROM control.recovery_retention_records "
+            "WHERE record_kind=:kind AND record_key_sha256=:key"
+        ),
+        {"kind": kind, "key": digest(key)},
+    ).scalar_one_or_none()
+    return datetime.fromisoformat(collected) if collected is not None else fallback
 
 
 def require_record(

@@ -52,6 +52,7 @@ from mycelial.services.recovery_journal import (
     ApprovedTaskAcceptancePlan,
     AuthorityRegistration,
     BaselineChunk,
+    CapturedTaskInputParent,
     CollectionPlanIntent,
     CollectionTransactionState,
     CommitFileCollectionRpcRequest,
@@ -156,6 +157,7 @@ from mycelial.services.recovery_journal import (
     file_collection_binding,
     file_collection_transaction_id,
     file_staging_transaction_id,
+    first_retention_transaction_id,
     peer_credentials,
     protected_json,
     read_private_key,
@@ -172,6 +174,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_close_issue,
     validate_allocation_observation_records,
     validate_allocation_task_parent,
+    validate_captured_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
     validate_file_staging_parent,
@@ -734,6 +737,7 @@ class JournalCustodian:
                     ledger, record.data.stagingPlan, record.producerServiceId, record.producerKeyId
                 )
             if isinstance(record.data, COLLECTION_INTENTS):
+                self._captured_task_parent(ledger, record)
                 self._collection_target(ledger, record)
             if isinstance(record.data, AllocationObservationIntent):
                 if record.transactionId != allocation_observation_transaction_id(
@@ -1018,6 +1022,26 @@ class JournalCustodian:
             raise ServiceFault("journal_conflict", 409)
 
     @staticmethod
+    def _captured_task_parent(ledger: _Ledger, record: JournalRecord) -> None:
+        """Require exact prior signed input capture for the explicit captured-parent subtype."""
+        if not isinstance(record.data, (TaskDerivationPlanIntent, ReceivedCollectionIntent)):
+            return
+        parent = record.data.collectionPlan.taskParent
+        if not isinstance(parent, CapturedTaskInputParent):
+            return
+        prior = ledger.transactions.get(
+            first_retention_transaction_id(record.authorityRef, parent.firstBoundRef)
+        )
+        if prior is None or prior.terminal is None:
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_captured_task_parent(
+                parent, prior.intent.signed, prior.terminal.signed, record
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
     def _derived_parents(
         ledger: _Ledger,
         planned: DerivedCollectionPlanIntent | TaskDerivationPlanIntent,
@@ -1028,6 +1052,7 @@ class JournalCustodian:
         A task derivation's explicit sources follow the same rule. Its observed
         task parent has no ledger record and is deliberately not joined here.
         """
+        JournalCustodian._captured_task_parent(ledger, record)
         floors = tuple(
             value.terminal.signed.record.data
             for value in ledger.transactions.values()
@@ -1820,7 +1845,9 @@ class JournalCustodian:
                 isinstance(intent, ReceivedCollectionIntent)
                 and intent.transactionId not in ledger.transactions
             ):
-                self._collection_target(ledger, self._record(ledger, request, intent))
+                received_record = self._record(ledger, request, intent)
+                self._captured_task_parent(ledger, received_record)
+                self._collection_target(ledger, received_record)
             for entity in intent.entities:
                 if entity.family == "memberships":
                     if request.authorityRef.kind != "network":

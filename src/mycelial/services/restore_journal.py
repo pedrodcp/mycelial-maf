@@ -30,6 +30,7 @@ from mycelial.services.recovery_journal import (
     AllocationTaskReconciledCapsule,
     ApprovedTaskAcceptancePlan,
     AuthorityRef,
+    CapturedTaskInputParent,
     ClientProfile,
     CollectionPlanIntent,
     DeletionRemovalCapsule,
@@ -81,6 +82,7 @@ from mycelial.services.recovery_journal import (
     digest,
     file_collection_transaction_id,
     file_staging_transaction_id,
+    first_retention_transaction_id,
     protected_json,
     received_collection_transaction_id,
     task_derivation_capsule,
@@ -89,6 +91,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_close_issue,
     validate_allocation_observation_records,
     validate_allocation_task_parent,
+    validate_captured_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
     validate_file_staging_parent,
@@ -432,6 +435,22 @@ def _task_parent(
     validate_allocation_task_parent(capsule, data)
 
 
+def _captured_task_parent(
+    record: JournalRecord, intents: dict[str, SignedRecord], terminals: dict[str, SignedRecord]
+) -> None:
+    """Join captured task ancestry to an earlier verified first input terminal."""
+    if not isinstance(record.data, (TaskDerivationPlanIntent, ReceivedCollectionIntent)):
+        return
+    parent = record.data.collectionPlan.taskParent
+    if not isinstance(parent, CapturedTaskInputParent):
+        return
+    identifier = first_retention_transaction_id(record.authorityRef, parent.firstBoundRef)
+    first, terminal = intents.get(identifier), terminals.get(identifier)
+    if first is None or terminal is None:
+        raise ServiceFault("restore_journal_unavailable")
+    validate_captured_task_parent(parent, first, terminal, record)
+
+
 def _derived_parents(
     record: JournalRecord, intents: dict[str, SignedRecord], terminals: dict[str, SignedRecord]
 ) -> None:
@@ -747,6 +766,7 @@ def _read(
                             )
                         ):
                             raise ServiceFault("restore_journal_unavailable")
+                    _captured_task_parent(record, intents, terminals)
                     if isinstance(
                         record.data, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent)
                     ):

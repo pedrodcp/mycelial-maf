@@ -170,3 +170,39 @@ def test_real_task_provenance_accepts_closed_disclosure_bindings_without_grantin
         with pytest.raises(ServiceFault) as refused:
             _provenance_bindings(invalid)
         assert (refused.value.code, refused.value.status) == ("source_evidence_missing", 409)
+
+
+def test_captured_task_parent_requires_explicit_true_and_the_fixed_input_part() -> None:
+    import hashlib
+
+    import rfc8785
+
+    from mycelial.services.recovery_journal import TaskDerivationPlan
+
+    plan = _plan()
+    parent = dict(plan["taskParent"])  # type: ignore[call-overload]
+    parent.update(
+        parentCaptured=True,
+        firstBoundRef={
+            "recordKind": "task_input",
+            "recordId": str(uuid4()),
+            "recordKeySha256": hashlib.sha256(
+                rfc8785.dumps(f"{parent['taskId']}/input")
+            ).hexdigest(),
+        },
+        firstIntentHash="a" * 64,
+        firstCommitHash="b" * 64,
+    )
+    captured = TaskDerivationPlan.model_validate(plan | {"taskParent": parent})
+    assert captured.taskParent.parentCaptured is True
+    missing = dict(parent)
+    missing.pop("parentCaptured")
+    for invalid in (
+        missing,
+        parent | {"parentCaptured": 1},
+        parent | {"parentCaptured": False},
+        parent | {"firstBoundRef": dict(parent["firstBoundRef"], recordKind="worker_result")},
+        parent | {"firstBoundRef": dict(parent["firstBoundRef"], recordKeySha256="c" * 64)},
+    ):
+        with pytest.raises(ValueError):
+            TaskDerivationPlan.model_validate(plan | {"taskParent": invalid})

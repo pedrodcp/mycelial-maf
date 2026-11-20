@@ -20,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from types import TracebackType
 from typing import Annotated, Any, Literal, Self
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import rfc8785
 from cryptography.exceptions import InvalidSignature
@@ -2442,7 +2442,7 @@ class ReceivedCollectionPlan(JournalModel):
     localPolicyRef: CollectionPolicyRef
     localPolicyRevision: PositiveInt
     retentionPolicyRevision: PositiveInt
-    taskParent: TaskInputParent
+    taskParent: TaskInputParent | CapturedTaskInputParent
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -3954,14 +3954,8 @@ class DerivedCollectionPlanIntent(JournalModel):
         return self
 
 
-class TaskInputParent(JournalModel):
-    """Pin observed accepted-task input facts; never an independently captured parent.
-
-    The task's input clocks and provenance are read from source SQL at first
-    registration. ``parentCaptured`` stays false until task-input capture exists,
-    so restore keeps this parent quarantined rather than trusting the observation.
-    Only a digest of the provenance is retained, never its origin values.
-    """
+class TaskInputFacts(JournalModel):
+    """Pin accepted-task input clocks and a private-provenance digest."""
 
     taskId: Uuid
     inputCollectedAt: str = Field(min_length=20, max_length=40)
@@ -3970,7 +3964,6 @@ class TaskInputParent(JournalModel):
     provenanceDeleteBy: list[Annotated[str, Field(min_length=20, max_length=40)]] = Field(
         min_length=1, max_length=2
     )
-    parentCaptured: Literal[False] = False
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -3978,6 +3971,39 @@ class TaskInputParent(JournalModel):
         for value in self.provenanceDeleteBy:
             _utc_instant(value)
         if not _utc_instant(self.inputCollectedAt) < _utc_instant(self.inputDeleteBy):
+            raise ValueError("journal_invalid_task_parent")
+        return self
+
+
+class TaskInputParent(TaskInputFacts):
+    """Keep historical observed parents explicitly uncaptured, including omitted false flags."""
+
+    parentCaptured: Literal[False] = False
+
+
+class CapturedTaskInputParent(TaskInputFacts):
+    """Join the actual input part to exact independently committed first-bound records."""
+
+    parentCaptured: Literal[True]
+    firstBoundRef: RetentionRecordRef
+    firstIntentHash: Digest
+    firstCommitHash: Digest
+
+    @model_validator(mode="before")
+    @classmethod
+    def explicit_capture(cls, value: Any) -> Any:
+        """Require explicit boolean true; missing flags and integers grant no capture."""
+        if not isinstance(value, dict) or value.get("parentCaptured") is not True:
+            raise ValueError("journal_invalid_task_parent")
+        return value
+
+    @model_validator(mode="after")
+    def valid_capture(self) -> Self:
+        """Require a fixed task-input key; missing true flags cannot upgrade historical parents."""
+        if self.firstBoundRef.recordKind != "task_input" or (
+            self.firstBoundRef.recordKeySha256
+            != hashlib.sha256(rfc8785.dumps(f"{self.taskId}/input")).hexdigest()
+        ):
             raise ValueError("journal_invalid_task_parent")
         return self
 
@@ -4001,7 +4027,7 @@ class TaskDerivationPlan(OriginalCollectionPlan):
 
     sourceIds: list[Uuid] = Field(max_length=63)
     sourceBindings: list[DerivedSourceBinding] = Field(max_length=63)
-    taskParent: TaskInputParent
+    taskParent: TaskInputParent | CapturedTaskInputParent
 
     @model_validator(mode="after")
     def valid_task_derivation(self) -> Self:
@@ -7127,3 +7153,47 @@ class JournalClient:
         if not isinstance(result, RecordPage):
             raise ServiceFault("journal_identity_mismatch", 403)
         yield from result.records
+
+
+def validate_captured_task_parent(
+    parent: CapturedTaskInputParent,
+    intent: SignedRecord,
+    terminal: SignedRecord,
+    child: JournalRecord,
+) -> None:
+    """Join exact immutable first input facts within one authority, stream, and epoch."""
+    first, completed = intent.record, terminal.record
+    planned, capsule = first.data, completed.data
+    expected_id = UUID(
+        bytes=hashlib.sha256(
+            rfc8785.dumps(["task_input", child.authorityRef.id, f"{parent.taskId}/input"])
+        ).digest()[:16],
+        version=4,
+    )
+    if not isinstance(planned, FirstRetentionBoundIntent) or not isinstance(
+        capsule, FirstRetentionBoundCapsule
+    ):
+        raise ValueError("journal_invalid_task_parent")
+    if (
+        parent.firstBoundRef != planned.boundPlan.recordRef
+        or parent.firstBoundRef.recordId != str(expected_id)
+        or intent.recordHash != parent.firstIntentHash
+        or terminal.recordHash != parent.firstCommitHash
+        or capsule.intentHash != intent.recordHash
+        or capsule.boundPlan != planned.boundPlan
+        or parent.inputCollectedAt != planned.boundPlan.collectedAt
+        or parent.inputDeleteBy != capsule.effectiveDeleteBy
+        or parent.provenanceSha256 != capsule.metadataSha256
+        or first.producerServiceId != child.producerServiceId
+        or first.producerKeyId != child.producerKeyId
+        or first.authorityRef != child.authorityRef
+        or completed.authorityRef != child.authorityRef
+        or first.streamId != child.streamId
+        or completed.streamId != child.streamId
+        or first.epoch != child.epoch
+        or completed.epoch != child.epoch
+        or not first.sequence < completed.sequence < child.sequence
+        or not isinstance(child.data, (TaskDerivationPlanIntent, ReceivedCollectionIntent))
+        or _utc_instant(capsule.boundAt) > _utc_instant(child.data.collectionPlan.collectedAt)
+    ):
+        raise ValueError("journal_invalid_task_parent")

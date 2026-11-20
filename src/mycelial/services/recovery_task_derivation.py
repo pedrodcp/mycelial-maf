@@ -39,6 +39,7 @@ from mycelial.services.recovery_collection import (
     _retention,
 )
 from mycelial.services.recovery_derived_collection import DerivedCollectionCapture
+from mycelial.services.recovery_first_bound import BoundRecord, require_first_bound
 from mycelial.services.recovery_journal import (
     AppendReceipt,
     EntityRef,
@@ -50,6 +51,7 @@ from mycelial.services.recovery_journal import (
     task_derivation_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_records import RecordAdmission, require_record
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -104,15 +106,29 @@ class _TaskParent:
     delete_by: datetime
     bindings: tuple[dict[str, Any], ...]
     provenance_sha256: str
+    captured: BoundRecord | None = None
 
     def observation(self) -> dict[str, Any]:
-        return {
+        facts: dict[str, Any] = {
             "inputCollectedAt": timestamp(self.collected_at),
             "inputDeleteBy": timestamp(self.delete_by),
             "provenanceSha256": self.provenance_sha256,
             "provenanceDeleteBy": [binding["deleteBy"] for binding in self.bindings],
             "parentCaptured": False,
         }
+        if self.captured is not None:
+            first = self.captured
+            if first.intent is None or first.terminal is None or first.completion is None:
+                raise ServiceFault("journal_capture_pending")
+            facts.update(
+                parentCaptured=True,
+                firstBoundRef=first.plan.recordRef.model_dump(),
+                firstIntentHash=first.intent.recordHash,
+                firstCommitHash=first.terminal.recordHash,
+                inputCollectedAt=first.plan.collectedAt,
+                inputDeleteBy=first.completion.effectiveDeleteBy,
+            )
+        return facts
 
 
 def require_task_derivation_publication(
@@ -211,11 +227,23 @@ class TaskDerivationCapture:
             raise ServiceFault("source_evidence_missing", 409)
         provenance = row["provenance"]
         bindings = _provenance_bindings(provenance)
+        require_record(self.store, connection, "task_input", str(task))
+        require_record(self.store, connection, "task_input", f"{task}/input")
+        part = RecordAdmission("task_input", f"{task}/input", "0" * 64)
+        captured = require_first_bound(
+            self.store, connection, "task_input", part.identifier(self.store)
+        )
+        provenance_sha256 = hashlib.sha256(rfc8785.dumps(provenance)).hexdigest()
+        if captured is not None and (
+            captured.completion is None or captured.completion.metadataSha256 != provenance_sha256
+        ):
+            raise ServiceFault("source_evidence_missing", 409)
         return _TaskParent(
             row["input_collected_at"],
             row["input_delete_by"],
             bindings,
-            hashlib.sha256(rfc8785.dumps(provenance)).hexdigest(),
+            provenance_sha256,
+            captured,
         )
 
     def _bounds(self, task: _TaskParent) -> list[datetime]:
@@ -359,6 +387,13 @@ class TaskDerivationCapture:
 
         first = plan.model_dump(mode="json")
         observed = {"taskId": plan.taskParent.taskId, **task.observation()}
+        if not plan.taskParent.parentCaptured:
+            observed = {
+                "taskId": plan.taskParent.taskId,
+                **_TaskParent(
+                    task.collected_at, task.delete_by, task.bindings, task.provenance_sha256
+                ).observation(),
+            }
         if stable(parents) != stable(first["sourceBindings"]) or observed != first["taskParent"]:
             raise ServiceFault("source_evidence_missing", 409)
         current, _ = self.origins.policy.current(connection, "policy")

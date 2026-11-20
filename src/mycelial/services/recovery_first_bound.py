@@ -365,6 +365,7 @@ class FirstBoundCapture:
         source_bounds: Sequence[datetime] = (),
         publish_existing: bool = True,
         on_reserve: Callable[[Connection, int], None] | None = None,
+        first_collected_at: datetime | None = None,
     ) -> BoundRecord | None:
         """Authorize and reserve before SQL; the guard reports an existing legacy body."""
         if self.operator and kind != "event_configuration":
@@ -410,7 +411,10 @@ class FirstBoundCapture:
                     if operator_seconds is None or (local_seconds is None and not self.operator):
                         raise ServiceFault("configuration_retention_unconfigured", 503)
                     seconds = min(int(operator_seconds), local_seconds or int(operator_seconds))
-                    collected = connection.execute(text("SELECT clock_timestamp()")).scalar_one()
+                    now = connection.execute(text("SELECT clock_timestamp()")).scalar_one()
+                    collected = first_collected_at or now
+                    if collected.tzinfo is None or collected > now:
+                        raise ServiceFault("invalid_request", 400)
                     until = (
                         min(collected + timedelta(seconds=seconds), *source_bounds)
                         if source_bounds
@@ -463,6 +467,10 @@ class FirstBoundCapture:
                     existing.plan.requestBindingSha256 != request_binding
                     or existing.plan.recordRef.recordKeySha256 != digest(key)
                     or existing.profile_sha256 != digest(profile.model_dump())
+                    or (
+                        first_collected_at is not None
+                        and datetime.fromisoformat(existing.plan.collectedAt) != first_collected_at
+                    )
                 ):
                     raise ServiceFault("conflict", 409)
             if existing.intent is None:
