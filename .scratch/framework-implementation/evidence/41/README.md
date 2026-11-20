@@ -156,3 +156,12 @@ before task derivation: the disclosure offer returns `temporarily_unavailable`
 (`test_work_retention_postgres.py:273`). Service containers logged nothing, and
 no root cause has been found. The candidate commit `531b8ce` was not re-run on
 this case. Treat this branch as **not merge-ready** until it is diagnosed.
+
+## 2026-11-20 diagnosis update
+
+The [diagnosis](disclosure-diagnosis.md) reproduces disclosure deadline exhaustion on both revisions.
+The correction removes a redundant read before the exact authenticated claim.
+The native latency regression and original installed Linux integration case pass after correction.
+Extreme CPU pressure still causes safe deadline refusal.
+The diagnosis records the host differences, failed diagnostic expectations, and remaining validation limits.
+The remaining matrix entries still prevent ticket closure.

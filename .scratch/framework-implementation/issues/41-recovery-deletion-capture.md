@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Matrix frozen; D6 capture implemented on draft PR #43 with one unresolved legacy regression; D1–D5, D7–D16 not started.
-Updated: 2026-11-19
+Execution: Matrix frozen; D6 capture implemented on draft PR #43. The legacy disclosure deadline failure is diagnosed and corrected. D1–D5, D7–D16 remain pending.
+Updated: 2026-11-20
 
 **What to build:** Complete the finite missing `deletion` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -54,6 +54,8 @@ passed. Existing source specification requirements remain authoritative.
 
 ## Comments
 
+- 2026-11-20: Claimed for the user's requested regression diagnosis and remaining implementation. The user requests incremental commits. See [execution record](../41-execution.md).
+- 2026-11-20: The [diagnosis](../evidence/41/disclosure-diagnosis.md) reproduces deadline exhaustion on both revisions. The correction uses one exact current claim. The original installed integration case passes. Extreme source pressure still causes safe refusal.
 - 2026-11-19: Claimed after ticket 33 merged (PR #42, `829cf69`). User approved the [frozen matrix](../41-deletion-matrix.md) D1–D16, an immediate fail-closed guard on task derivation under capture, and one closed capsule per phase for SQL history/payload kinds.
 - 2026-11-19: Slice 1 committed on `codex/41-recovery-deletion-capture`; [draft PR #43](https://github.com/pedrodcp/mycelial-maf/pull/43) into `develop`. Starting D6 capture.
 - 2026-11-19: D6 capture implemented and reviewed (fail-open after profile removal fixed). Open: the unprofiled work-retention case fails in its disclosure setup (`temporarily_unavailable`); undiagnosed. Not merge-ready.

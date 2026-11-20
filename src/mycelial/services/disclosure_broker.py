@@ -208,13 +208,17 @@ class DisclosureRecipient:
             if time.monotonic() >= deadline or datetime.now(UTC) >= ends:
                 raise ServiceFault("authority_expired", 403)
             client = self.authorities.client(decision["originRef"]["authorityAgentId"])
-            record = client.read(UUID(decision["disclosureId"]), deadline=deadline)
-            _check_decision(offer, decision, record, claimed=not claim)
+            request = _request(binding, decision["originRef"])
+            if disclosure_digest(request) != decision["requestSha256"]:
+                raise ServiceFault("disclosure_binding_changed", 403)
             if claim:
-                record = client.claim(
-                    UUID(decision["disclosureId"]), record["request"], deadline=deadline
-                )
-                _check_decision(offer, decision, record, claimed=True)
+                # The owning claim checks current authority and returns the exact
+                # retained decision atomically. A preceding read adds a second
+                # network round trip without preserving authority across it.
+                record = client.claim(UUID(decision["disclosureId"]), request, deadline=deadline)
+            else:
+                record = client.read(UUID(decision["disclosureId"]), deadline=deadline)
+            _check_decision(offer, decision, record, claimed=True)
             return datetime.fromisoformat(record["expiresAt"])
 
         # Independent authorities may be slow without being unavailable. Bound
