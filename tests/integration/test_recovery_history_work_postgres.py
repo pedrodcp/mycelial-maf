@@ -24,7 +24,7 @@ from tests.integration.test_work_postgres import authority_environment as author
 from tests.integration.test_work_postgres import disclosure_environment as disclosure_environment
 from tests.integration.test_work_postgres import work_environment as work_environment
 from tools.recovery_capture_fixture import source_profile
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_requester_fixture import requester_call
 from tools.restore_drill_fixture import RestoreDrillDatabase
 
@@ -164,12 +164,12 @@ def test_requester_original_decision_send_and_recipient_history_survive_source_l
     request = _setup(e)
     accepted = requester_call(base.fixture, base.service_container, request)
     assert accepted.get("state") == "accepted", accepted
-    before = read_record_page(root, after_sequence=0, limit=64)["records"]
+    before = all_records(root)
     assert (
         requester_call(base.fixture, base.service_container, request | {"advance": True})
         == accepted
     )
-    after_retry = read_record_page(root, after_sequence=0, limit=64)["records"]
+    after_retry = all_records(root)
     history_kinds = {"work_attempt", "disclosure_decision", "disclosure_send"}
 
     def own_history(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -187,7 +187,7 @@ def test_requester_original_decision_send_and_recipient_history_survive_source_l
         if entry["record"]["data"].get("kind") == "first_retention_bound"
     }
     assert {"work_attempt", "disclosure_decision", "disclosure_send"} <= kinds
-    recipient = read_record_page(provider, after_sequence=0, limit=64)["records"]
+    recipient = all_records(provider)
     received_kinds = {
         entry["record"]["data"]["boundPlan"]["recordRef"]["recordKind"]
         for entry in recipient

@@ -33,7 +33,7 @@ from tests.integration.test_work_postgres import work_environment as work_enviro
 from tests.integration.test_workers_postgres import install_worker
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_call
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_worker_stop_fixture import release_stop_boundary, wait_stop_boundary
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.service_fixture import start_service
@@ -115,7 +115,7 @@ def test_real_worker_payloads_captured_parent_and_stopping_at_ordinary_quota(
             time.sleep(0.1)
         assert task["lifecycle"] == "completed", task
         assert json.loads(client.result(task_id)) == {"message": "hello"}
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     first = [
         r["record"]["data"]
         for r in records
@@ -161,7 +161,7 @@ def test_real_worker_payloads_captured_parent_and_stopping_at_ordinary_quota(
         }
         derived = collection_call(journal, source, request)
         assert derived.get("readable") is True, derived
-    records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+    records = all_records(journal)
     parents = [
         r["record"]["data"]["collectionPlan"]["taskParent"]
         for r in records

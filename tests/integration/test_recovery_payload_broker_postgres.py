@@ -24,7 +24,7 @@ from tools.recovery_action_fixture import action_as_producer, source_action_tran
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_call
 from tools.recovery_journal_fixture import RecoveryJournalFixture
-from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_journal_records_fixture import read_restore_prefix
 
 broker_environment = _broker_environment
 
@@ -112,7 +112,7 @@ def test_action_and_actual_result_first_bounds_precede_ack_and_survive_source_lo
             actual = action_as_producer(journal, source, network, transport, request)
             assert actual.get("resultAvailable") is True, actual
             assert e.destination.effects == [{"amount": 1}]
-            before = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            before = all_records(journal)
             first = [
                 r["record"]["data"]
                 for r in before
@@ -124,7 +124,7 @@ def test_action_and_actual_result_first_bounds_precede_ack_and_survive_source_lo
             }
             assert action_as_producer(journal, source, network, transport, request) == actual
             assert e.destination.effects == [{"amount": 1}]
-            assert read_record_page(journal, after_sequence=0, limit=64)["records"] == before
+            assert all_records(journal) == before
             assert '"amount"' not in json.dumps(before)
             from tools.restore_drill_fixture import RestoreDrillDatabase
 
