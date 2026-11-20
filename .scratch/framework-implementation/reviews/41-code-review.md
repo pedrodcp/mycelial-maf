@@ -180,3 +180,15 @@ Standards: one heuristic finding; worst P3. Spec: two findings; worst P1.
 Both original reviewers inspect `7f02f45...d7a4c73`.
 Both confirm zero remaining or new findings.
 Standards: zero remaining findings; no worst issue. Spec: zero remaining findings; no worst issue.
+
+# Available-file removal review, 2026-11-20
+
+Fixed point `8f7a6c1` against `4bd4b23`.
+Fresh independent Standards and Spec agents inspect D5.
+Standards reports zero findings.
+Spec reports two P2 findings: expired unpublished collection terminals block removal publication,
+and omitted file-only profiles hide pending removal proof.
+Five installed reds reproduce both findings.
+The correction publishes historical first outcomes from immutable relays and preserves profile-omission detection.
+The corrected installed module passes nine cases in 342.87 seconds.
+Independent correction review remains pending.

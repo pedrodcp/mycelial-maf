@@ -189,3 +189,12 @@ Four installed cases pass in 175.21 seconds.
 They cover original-file floors, received-file expiry, custody failure, full quota, restart, exact retry, and actual source loss.
 Independent review remains pending.
 See [available-file removal evidence](evidence/41/available-removal.md).
+
+The derived-source full-quota case also passes in 119.78 seconds.
+Standards reports no findings. Spec identifies historical-publication blockage and hidden proof after file-only profile omission.
+Five installed red cases reproduce both findings across four collection families and omitted-profile cleanup.
+The correction retries original first outcomes from the same authenticated immutable relays after expiry.
+It performs no fresh registration, payload lookup, or business mutation.
+Deletion profile checks now honor existing original/file enrollment.
+The corrected full installed cohort passes nine cases in 342.87 seconds.
+Independent correction review remains pending.

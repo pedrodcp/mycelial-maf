@@ -48,9 +48,18 @@ class DeletionCapture:
         path = self.store.settings.recovery_journal_profile
         with self.store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
-            recorded = connection.execute(
-                text("SELECT profile_sha256 FROM control.recovery_deletion_enrollment")
-            ).scalar_one_or_none()
+            recorded = (
+                connection.execute(
+                    text(
+                        "SELECT profile_sha256 FROM control.recovery_deletion_enrollment UNION ALL "
+                        "SELECT profile_sha256 FROM control.recovery_collection_enrollment "
+                        "UNION ALL "
+                        "SELECT profile_sha256 FROM control.recovery_file_collection_enrollment"
+                    )
+                )
+                .scalars()
+                .all()
+            )
             actual = connection.execute(
                 text("SELECT kind,instance_id::text FROM control.instance WHERE singleton")
             ).one()
@@ -60,7 +69,7 @@ class DeletionCapture:
             ):
                 raise ServiceFault("journal_identity_mismatch", 403)
         if path is None:
-            if recorded is not None:
+            if recorded:
                 raise ServiceFault("journal_profile_required")
             return None
         try:
@@ -72,7 +81,7 @@ class DeletionCapture:
         if (profile.authorityRef.kind, profile.authorityRef.id) != (
             self.store.settings.kind,
             self.store.settings.instance_id,
-        ) or (recorded is not None and recorded != digest):
+        ) or any(value != digest for value in recorded):
             raise ServiceFault("journal_identity_mismatch", 403)
         return file, profile, digest
 
@@ -264,6 +273,7 @@ class DeletionCapture:
         or complete source capture. Absence alone cannot attest deletion.
         """
         from mycelial.services.recovery_collection import completed_collection_obligation
+        from mycelial.services.recovery_collection_history import publish_collection_history
 
         selected = self._profile()
         if selected is None or self.store.settings.kind != "agent":
@@ -286,6 +296,7 @@ class DeletionCapture:
             )
         with JournalClient(path) as client:
             for row in rows:
+                publish_collection_history(self.store, client, row["content_id"])
                 with self.store.pools.ordinary.begin() as connection:
                     first, prepaid = self._first_plan(connection, row["content_id"])
                     if prepaid:

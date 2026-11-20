@@ -35,6 +35,7 @@ from tools.recovery_file_collection_fixture import (
 from tools.recovery_floor_fixture import reconfigure_as_operator, retention_operator_profile
 from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
 from tools.recovery_received_fixture import received_call
+from tools.recovery_task_fixture import seed_accepted_task
 
 pytestmark = [
     pytest.mark.acceptance("A19", "A55", "A71", "A77", "A82"),
@@ -162,3 +163,137 @@ def test_received_file_expiry_removes_bytes_during_custody_outage_and_publishes_
         assert obligation["originalDeleteBy"] == first["originalDeleteBy"]
         assert removal["deleteBy"] == first["effectiveDeleteBy"]
         assert request["privateValue"] not in json.dumps(records)
+
+
+@pytest.mark.parametrize("family", ["original", "derived", "task", "file"])
+def test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files(
+    family: str,
+) -> None:
+    with _harness("historical_removal") as h, file_collection_volume(h.journal) as files:
+        until = datetime.now(UTC) + timedelta(seconds=12)
+        request = file_request(h) | {
+            "operation": "register",
+            "contentId": "00000000-0000-4000-8000-000000000001",
+            "deleteBy": until.isoformat(),
+            "sources": [],
+        }
+        if family == "derived":
+            parent, _value = h.original(allowed=True)
+            request |= {
+                "operation": "register_derived",
+                "sources": [str(parent)],
+                "classification": "consent-private-classification",
+            }
+        elif family == "task":
+            task, _provenance = seed_accepted_task(
+                h.operator,
+                h.settings.instance_id,
+                collected_at=datetime.now(UTC) - timedelta(seconds=10),
+                input_delete_by=datetime.now(UTC) + timedelta(minutes=5),
+                provenance_delete_by=datetime.now(UTC) + timedelta(minutes=5),
+            )
+            request |= {"operation": "register_task_derivation", "taskId": str(task)}
+        interrupted = (
+            file_collection_call(
+                h.journal,
+                h.volume,
+                files,
+                request | {"operation": "put", "interruptBeforeTerminal": True},
+            )
+            if family == "file"
+            else h.call(request | {"interruptBeforeTerminal": True})
+        )
+        assert interrupted == {"interruptedBeforeTerminal": True}, interrupted
+        healthy = file_request(h) | {
+            "contentId": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+            "deleteBy": until.isoformat(),
+        }
+        assert file_collection_call(h.journal, h.volume, files, healthy).get("readable") is True
+        time.sleep(max(0, (until - datetime.now(UTC)).total_seconds()) + 0.1)
+        assert file_collection_call(
+            h.journal, h.volume, files, request | {"operation": "poll"}
+        ) == {
+            "error": "journal_capture_pending",
+            "status": 503,
+        }
+        assert file_collection_entries(h.journal, files) == []
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM control.retention_removals "
+                        "WHERE kind='registered_content' AND record_key IN (:first,:later)"
+                    ),
+                    {"first": request["contentId"], "later": healthy["contentId"]},
+                ).scalar_one()
+                == 2
+            )
+        published = file_collection_call(
+            h.journal, h.volume, files, request | {"operation": "publish"}
+        )
+        assert published == {"pending": False}, published
+        records = h.records()
+        removed = {
+            item["record"]["data"]["contentId"]
+            for item in records
+            if item["record"]["data"].get("kind") == "content_local_removed"
+        }
+        assert removed == {request["contentId"], healthy["contentId"]}
+        first_intent = next(
+            item["record"]
+            for item in records
+            if item["record"]["phase"] == "intent"
+            and item["record"]["data"].get("inputs", {}).get("contentId") == request["contentId"]
+        )
+        first_terminals = [
+            item["record"]
+            for item in records
+            if item["record"]["phase"] == "commit"
+            and item["record"]["transactionId"] == first_intent["transactionId"]
+        ]
+        assert len(first_terminals) == 1
+        assert first_terminals[0]["data"]["kind"] in {
+            "content_expiry_obligated",
+            "file_collection_available",
+        }
+        h.journal.restart_custodian()
+        assert (
+            file_collection_call(h.journal, h.volume, files, request | {"operation": "publish"})
+            == published
+        )
+        assert h.records() == records
+
+
+def test_file_only_profile_omission_preserves_cleanup_and_explicit_pending_removal_proof() -> None:
+    with _harness("removal_profile_omission") as h, file_collection_volume(h.journal) as files:
+        until = datetime.now(UTC) + timedelta(seconds=8)
+        request = file_request(h) | {"deleteBy": until.isoformat()}
+        assert file_collection_call(h.journal, h.volume, files, request).get("readable") is True
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM control.recovery_deletion_enrollment")
+                ).scalar_one()
+                == 0
+            )
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM control.recovery_collection_enrollment")
+                ).scalar_one()
+                == 0
+            )
+        time.sleep(max(0, (until - datetime.now(UTC)).total_seconds()) + 0.1)
+        refused = file_collection_call(
+            h.journal, h.volume, files, request | {"operation": "poll", "omitProfile": True}
+        )
+        assert refused == {"error": "journal_capture_pending", "status": 503}, refused
+        assert file_collection_entries(h.journal, files) == []
+        assert file_collection_call(
+            h.journal, h.volume, files, request | {"operation": "publish", "omitProfile": True}
+        ) == {
+            "error": "journal_capture_pending",
+            "status": 503,
+        }
+        assert file_collection_call(
+            h.journal, h.volume, files, request | {"operation": "publish"}
+        ) == {"pending": False}

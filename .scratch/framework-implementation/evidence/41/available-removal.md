@@ -22,8 +22,8 @@ The [installed green](available-removal-green.xml) passes four cases in 175.21 s
 Two cases cover floor-shortened original files, including full quota, exact restart/retry, and subsequent source-volume destruction.
 Two cases cover received-file expiry, including actual byte removal during custody failure and publication at full source quota.
 All cases require an empty file namespace, exact first clocks, bounded retention, and no private values in custody.
-The full-quota received case now adds a derived sender source and genuine original-authority decisions for both ancestors.
-That additional installed case remains in progress.
+The full-quota received case adds a derived sender source and genuine original-authority decisions for both ancestors.
+The [isolated derived-source case](available-derived-removal-green.xml) passes in 119.78 seconds.
 
 The native first-bound reconstruction check also rejects changed metadata and extended deadlines.
 It retains observed task ancestry without claiming that the task parent is independently captured.
@@ -46,3 +46,24 @@ MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_WORK_INTEGRATION=
 ```
 
 These component results grant no scope completeness, epoch qualification, restored work, workload, or release qualification.
+
+## Independent review corrections
+
+Standards reports zero findings on `8f7a6c1...4bd4b23`.
+Spec identifies two P2 defects.
+First, expired collections with unpublished terminals block their removal publication and later healthy file rows.
+Second, file-only profile omission hides pending removal proof before deletion enrollment exists.
+The [five installed reds](available-removal-review-red.xml) reproduce all four collection families and omitted-profile maintenance.
+The first fixture run omits the required actor principal; that failed probe is preserved separately.
+
+Historical publication now uses the same immutable owning relay and transaction identity.
+It authenticates original, derived, task-derived, file, and received facts without fresh payload or expiry authority.
+It publishes staging and actual availability facts before their removal observations.
+It creates no new clock, body, registration, task, or execution permission.
+Deletion profile checks also honor existing original/file enrollment.
+Local cleanup still completes before reporting an omitted profile's pending proof.
+
+The [corrected installed cohort](available-removal-reviewed-green.xml) passes nine cases in 342.87 seconds.
+Its command matches the full installed module command above and writes `/tmp/ticket41-available-removal-reviewed-green.xml`.
+All cases use the isolated guest source without the uncommitted generic first-bound models.
+Both independent correction reviews remain pending.

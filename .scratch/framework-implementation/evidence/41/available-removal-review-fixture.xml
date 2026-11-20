@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="4" skipped="0" tests="4" time="88.516" timestamp="2026-11-20T13:47:33.776963+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files[original]" time="20.219"><failure message="RuntimeError: file_collection_fixture_sdk_failed">tests/integration/test_recovery_available_removal_postgres.py:215: in test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files
+    assert file_collection_call(h.journal, h.volume, files, {"operation": "poll"}) == {
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_file_collection_fixture.py:280: in file_collection_call
+    raise RuntimeError("file_collection_fixture_sdk_failed")
+E   RuntimeError: file_collection_fixture_sdk_failed</failure></testcase><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files[derived]" time="19.735"><failure message="RuntimeError: file_collection_fixture_sdk_failed">tests/integration/test_recovery_available_removal_postgres.py:215: in test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files
+    assert file_collection_call(h.journal, h.volume, files, {"operation": "poll"}) == {
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_file_collection_fixture.py:280: in file_collection_call
+    raise RuntimeError("file_collection_fixture_sdk_failed")
+E   RuntimeError: file_collection_fixture_sdk_failed</failure></testcase><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files[task]" time="19.390"><failure message="RuntimeError: file_collection_fixture_sdk_failed">tests/integration/test_recovery_available_removal_postgres.py:215: in test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files
+    assert file_collection_call(h.journal, h.volume, files, {"operation": "poll"}) == {
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_file_collection_fixture.py:280: in file_collection_call
+    raise RuntimeError("file_collection_fixture_sdk_failed")
+E   RuntimeError: file_collection_fixture_sdk_failed</failure></testcase><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files[file]" time="19.443"><failure message="RuntimeError: file_collection_fixture_sdk_failed">tests/integration/test_recovery_available_removal_postgres.py:215: in test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files
+    assert file_collection_call(h.journal, h.volume, files, {"operation": "poll"}) == {
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tools/recovery_file_collection_fixture.py:280: in file_collection_call
+    raise RuntimeError("file_collection_fixture_sdk_failed")
+E   RuntimeError: file_collection_fixture_sdk_failed</failure></testcase><testcase time="0.000" /></testsuite></testsuites>

@@ -30,7 +30,8 @@ from mycelial.services.settings import ServiceSettings,ServiceFault
 from mycelial.services.store import ControlStore
 value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
-settings=settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json',
+settings=settings.model_copy(update={'recovery_journal_profile':
+                                     None if value.get('omitProfile') else '/producer/profile.json',
                                      'artifact_volume':'/files'})
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
