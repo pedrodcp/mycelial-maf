@@ -85,7 +85,7 @@ The matrix above records the frozen baseline. This section records later progres
 - D7 and the received D8 parent path now capture task-bound received files.
   [Evidence](evidence/41/received.md): six installed capture/fault cases pass across corrected cohorts.
   Two installed worker compatibility checks also pass, including the original regression.
-  Both original review findings are corrected. Final validation-order correction review remains pending.
+  Both independent reviewers confirm all corrections, with zero remaining or new findings.
 - D5 implementation passes four installed cases. Its independent review remains pending.
 - D9–D13 and D16 remain pending.
 

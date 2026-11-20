@@ -9,13 +9,14 @@ complete recovery coverage or remote/physical erasure.
 from __future__ import annotations
 
 import hashlib
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 import rfc8785
 from pydantic import ValidationError
-from sqlalchemy import text
+from sqlalchemy import Connection, text
 
 from mycelial.services.database import require_schema
 from mycelial.services.goals import timestamp
@@ -27,6 +28,8 @@ from mycelial.services.recovery_journal import (
     EntityRef,
     IntentRequest,
     JournalClient,
+    OriginalCollectionPlan,
+    TaskDerivationPlan,
     TransitionCapsule,
     protected_json,
 )
@@ -74,7 +77,30 @@ class DeletionCapture:
         return file, profile, digest
 
     @staticmethod
-    def _obligation(row: dict[str, Any]) -> DeletionObligationCapsule:
+    def _obligation(
+        row: dict[str, Any], first: OriginalCollectionPlan | None = None
+    ) -> DeletionObligationCapsule:
+        """Retain first collection facts while reporting the actual current expiry."""
+        original = timestamp(row["delete_by"])
+        if first is not None:
+            sources = {str(value) for value in row["source_ids"]}
+            first_sources = set(first.sourceIds)
+            compatible_sources = (
+                first_sources <= sources
+                if isinstance(first, TaskDerivationPlan)
+                else first_sources == sources
+            )
+            if (
+                first.contentId != str(row["content_id"])
+                or first.contentSha256 != row["content_sha256"]
+                or first.metadataSha256 != row["metadata_sha256"]
+                or first.contentClass != row["content_class"]
+                or first.collectedAt != timestamp(row["collected_at"])
+                or not compatible_sources
+                or row["effective_delete_by"] > datetime.fromisoformat(first.effectiveDeleteBy)
+            ):
+                raise ServiceFault("journal_capture_pending")
+            original = first.originalDeleteBy
         return DeletionObligationCapsule(
             kind="content_expiry_obligated",
             intentHash="0" * 64,
@@ -83,10 +109,69 @@ class DeletionCapture:
             metadataSha256=row["metadata_sha256"],
             contentClass=row["content_class"],
             collectedAt=timestamp(row["collected_at"]),
-            originalDeleteBy=timestamp(row["delete_by"]),
+            originalDeleteBy=original,
             effectiveDeleteBy=timestamp(row["effective_delete_by"]),
             sourceIds=sorted(str(value) for value in row["source_ids"]),
         )
+
+    def _first_plan(
+        self, connection: Connection, content: UUID
+    ) -> tuple[OriginalCollectionPlan | None, bool]:
+        """Read authenticated first facts without requiring expired payloads or owner authority."""
+        from mycelial.services.recovery_collection import (
+            _relay as original_relay,
+        )
+        from mycelial.services.recovery_collection import (
+            require_collection_publication,
+        )
+        from mycelial.services.recovery_derived_collection import (
+            _relay as derived_relay,
+        )
+        from mycelial.services.recovery_derived_collection import (
+            require_derived_publication,
+        )
+        from mycelial.services.recovery_file_collection import (
+            _relay as file_relay,
+        )
+        from mycelial.services.recovery_file_collection import (
+            require_file_collection_publication,
+        )
+        from mycelial.services.recovery_received_collection import (
+            _relay as received_relay,
+        )
+        from mycelial.services.recovery_received_collection import (
+            require_received_publication,
+        )
+        from mycelial.services.recovery_task_derivation import (
+            _relay as task_relay,
+        )
+        from mycelial.services.recovery_task_derivation import (
+            require_task_derivation_publication,
+        )
+
+        file = file_relay(connection, content)
+        if file is not None:
+            require_file_collection_publication(self.store, connection, content)
+            return file.plan, True
+        received = received_relay(connection, content)
+        if received is not None:
+            require_received_publication(self.store, connection, content)
+            if received.completion is None:
+                raise ServiceFault("journal_capture_pending")
+            return received.completion.available_plan(), True
+        original = original_relay(connection, content)
+        if original is not None:
+            require_collection_publication(self.store, connection, content)
+            return original.plan, False
+        derived = derived_relay(connection, content)
+        if derived is not None:
+            require_derived_publication(self.store, connection, content)
+            return derived.plan, False
+        task = task_relay(connection, content)
+        if task is not None:
+            require_task_derivation_publication(self.store, connection, content)
+            return task.plan, False
+        return None, False
 
     @staticmethod
     def _publish(
@@ -132,7 +217,7 @@ class DeletionCapture:
             raise ServiceFault("journal_identity_mismatch", 403)
         return terminal
 
-    def _enroll(self, digest: str) -> None:
+    def _enroll(self, digest: str, *, prepaid: bool = False) -> None:
         current_profile = self._profile()
         if current_profile is None or current_profile[2] != digest:
             raise ServiceFault("journal_identity_mismatch", 403)
@@ -143,7 +228,8 @@ class DeletionCapture:
                 text("SELECT profile_sha256 FROM control.recovery_deletion_enrollment")
             ).scalar_one_or_none()
             if current is None:
-                charge(connection, 4096, 0, safety=True, admission=False)
+                if not prepaid:
+                    charge(connection, 4096, 0, safety=True, admission=False)
                 connection.execute(
                     text("INSERT INTO control.recovery_deletion_enrollment VALUES(true,:digest)"),
                     {"digest": digest},
@@ -200,7 +286,19 @@ class DeletionCapture:
             )
         with JournalClient(path) as client:
             for row in rows:
-                obligation = self._obligation(dict(row))
+                with self.store.pools.ordinary.begin() as connection:
+                    first, prepaid = self._first_plan(connection, row["content_id"])
+                    if prepaid:
+                        namespace = connection.execute(
+                            text(
+                                "SELECT removed_at FROM control.retention_removals "
+                                "WHERE kind='artifact' AND record_key=:id"
+                            ),
+                            {"id": str(row["content_id"])},
+                        ).scalar_one_or_none()
+                        if namespace is None or namespace < row["removed_at"]:
+                            raise ServiceFault("journal_capture_pending")
+                obligation = self._obligation(dict(row), first)
                 # New originals already recorded this exact obligation before
                 # collection. Reuse its verified terminal rather than appending
                 # a second observation of the same unchanged bound.
@@ -217,7 +315,7 @@ class DeletionCapture:
                     payloadBytesReclaimed=row["payload_bytes_reclaimed"],
                 )
                 terminal = self._publish(client, profile, removal, row["content_id"])
-                self._enroll(digest)
+                self._enroll(digest, prepaid=prepaid)
                 with self.store.pools.ordinary.begin() as connection:
                     require_schema(connection, runtime=True)
                     connection.execute(
@@ -233,7 +331,8 @@ class DeletionCapture:
                         ).scalar_one_or_none()
                         is None
                     ):
-                        charge(connection, 4096, 0, safety=True, admission=False)
+                        if not prepaid:
+                            charge(connection, 4096, 0, safety=True, admission=False)
                         connection.execute(
                             text(
                                 "INSERT INTO control.recovery_deletion_publications "

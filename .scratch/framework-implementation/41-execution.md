@@ -178,3 +178,14 @@ Two installed worker compatibility checks then pass in 177.82 seconds.
 They include three malformed retention cases, real artifact dispatch, and the original differing-bytes regression.
 The affected native cohort passes 84 cases in 38.09 seconds.
 Final independent validation-order review remains pending.
+
+## D5 available-file removal
+
+The installed red reproduces lost first bounds after a floor and blocked publication at full source quota.
+Publication now reads authenticated collection relays and preserves their first clocks and original limits.
+It requires both metadata removal and actual file namespace-finalization proof.
+Fixed publication and enrollment bookkeeping use the first admission's reserved space.
+Four installed cases pass in 175.21 seconds.
+They cover original-file floors, received-file expiry, custody failure, full quota, restart, exact retry, and actual source loss.
+Independent review remains pending.
+See [available-file removal evidence](evidence/41/available-removal.md).

@@ -98,16 +98,20 @@ def artifact_task(
     *,
     retention_seconds: int = 120,
     max_input_bytes: int | None = None,
+    source: RegisteredContent | None = None,
 ) -> tuple[dict[str, Any], RegisteredContent, DisclosureOffer]:
     """Accept work and disclose its reference before separately offering artifact bytes."""
-    source = e.disclosure.origins.register_original(
-        e.disclosure.case[2],
-        uuid4(),
-        data,
-        classification="internal",
-        delete_by=datetime.now(UTC) + timedelta(seconds=retention_seconds),
-        allow_minimal_control=True,
-    )
+    if source is None:
+        source = e.disclosure.origins.register_original(
+            e.disclosure.case[2],
+            uuid4(),
+            data,
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(seconds=retention_seconds),
+            allow_minimal_control=True,
+        )
+    if source.data != data:
+        raise ValueError("fixture_source_bytes_mismatch")
     reference = {
         "ownerAgentId": e.disclosure.case[0].fixture.agent_id,
         "artifactId": str(source.artifact_id),
@@ -152,20 +156,21 @@ def artifact_task(
         "deleteBy": source.retention["deleteBy"],
         "completeBy": terms["completeBy"],
     }
-    decision = e.source.request(request)
     binding = {key: value for key, value in request.items() if key != "originRef"}
-    binding["originRefs"] = [source.origin_ref]
+    binding["originRefs"] = source.retention["originRefs"]
+    decisions = []
+    for origin in binding["originRefs"]:
+        decision = e.source.request(request | {"originRef": origin})
+        decisions.append(
+            {
+                "originRef": origin,
+                "disclosureId": decision["disclosureId"],
+                "requestSha256": decision["requestSha256"],
+            }
+        )
     offer = DisclosureOffer(
         rfc8785.dumps(binding),
-        rfc8785.dumps(
-            [
-                {
-                    "originRef": source.origin_ref,
-                    "disclosureId": decision["disclosureId"],
-                    "requestSha256": decision["requestSha256"],
-                }
-            ]
-        ),
+        rfc8785.dumps(decisions),
     )
     return task, source, offer
 

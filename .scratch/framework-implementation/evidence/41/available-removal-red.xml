@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="26.693" timestamp="2026-11-20T13:21:07.454459+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_shortened_available_file_removal_retains_first_bounds_and_finishes_at_quota[False]" time="13.815"><failure message="AssertionError: assert '2026-11-20T13:21:15.492297Z' == '2026-11-20T13:31:13.598025Z'&#10;  &#10;  - 2026-11-20T13:31:13.598025Z&#10;  ?               ^   ^ ^ -- ^&#10;  + 2026-11-20T13:21:15.492297Z&#10;  ?               ^   ^ ^  ^^^">tests/integration/test_recovery_available_removal_postgres.py:102: in test_shortened_available_file_removal_retains_first_bounds_and_finishes_at_quota
+    assert obligation["originalDeleteBy"] == first["originalDeleteBy"]
+E   AssertionError: assert '2026-11-20T13:21:15.492297Z' == '2026-11-20T13:31:13.598025Z'
+E     
+E     - 2026-11-20T13:31:13.598025Z
+E     ?               ^   ^ ^ -- ^
+E     + 2026-11-20T13:21:15.492297Z
+E     ?               ^   ^ ^  ^^^</failure></testcase><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_shortened_available_file_removal_retains_first_bounds_and_finishes_at_quota[True]" time="12.275"><failure message="AssertionError: {'error': 'journal_capture_pending', 'status': 503}&#10;assert {'error': 'jo...'status': 503} == {'pending': False}&#10;  &#10;  Left contains 2 more items:&#10;  {'error': 'journal_capture_pending', 'status': 503}&#10;  Right contains 1 more item:&#10;  {'pending': False}&#10;  Use -v to get more diff">tests/integration/test_recovery_available_removal_postgres.py:98: in test_shortened_available_file_removal_retains_first_bounds_and_finishes_at_quota
+    assert published == {"pending": False}, published
+E   AssertionError: {'error': 'journal_capture_pending', 'status': 503}
+E   assert {'error': 'jo...'status': 503} == {'pending': False}
+E     
+E     Left contains 2 more items:
+E     {'error': 'journal_capture_pending', 'status': 503}
+E     Right contains 1 more item:
+E     {'pending': False}
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

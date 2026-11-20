@@ -1,6 +1,6 @@
 # Received-file first collection, D7 and received D8 parents
 
-Status: implementation and installed fault checks pass; final validation-order review remains pending.
+Status: implementation, installed fault checks, and both independent reviews pass.
 
 The first proposal pins the authenticated task/source identity, first local clock,
 source and task ceilings, local policy revisions, and maximum reservation.
@@ -93,3 +93,4 @@ MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_WORK_INTEGRATION=
 ```
 
 The isolated guest source contains the D7 corrections and excludes later uncommitted removal and generic first-bound implementation.
+Both original reviewers inspect `a68d207...8f7a6c1` and confirm zero remaining or new findings.

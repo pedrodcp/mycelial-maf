@@ -122,6 +122,13 @@ It also takes storage before the task share lock at every received task guard.
 The corrected six-case installed cohort remains in progress.
 Independent correction review remains pending.
 
+Both reviewers confirm that `e1818b7...a68d207` resolves the shorter-bound and lock-order findings.
+They identify one new P2: unprofiled sender retention is parsed before validation.
+The installed red reproduces raw `KeyError`; two installed worker checks pass after correction.
+Both reviewers inspect `a68d207...8f7a6c1` and confirm zero remaining or new findings.
+The two concurrent cancellation cases also pass after correcting the fixture's lock-visibility probe.
+Standards: zero remaining findings. Spec: zero remaining findings.
+
 # File staging review, 2026-11-20
 
 Fixed point `02651fb` against `b398a2d`.

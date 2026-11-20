@@ -55,10 +55,30 @@ CAPTURED_PROVIDER = {
 }
 
 
-def _request(e: WorkEnvironment) -> tuple[dict[str, Any], dict[str, Any]]:
+def _request(e: WorkEnvironment, *, derived: bool = False) -> tuple[dict[str, Any], dict[str, Any]]:
     """Obtain a real accepted task and its independently authorized artifact offer."""
     data = b"received-capture-private-value\n"
-    task, source, offer = artifact_task(e, data)
+    source = None
+    if derived:
+        owner = e.disclosure.case[2]
+        parent = e.disclosure.origins.register_original(
+            owner,
+            uuid4(),
+            data,
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=2),
+            allow_minimal_control=True,
+        )
+        source = e.disclosure.origins.register_derived(
+            owner,
+            uuid4(),
+            data,
+            sources=(parent.artifact_id,),
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(minutes=2),
+            allow_minimal_control=True,
+        )
+    task, source, offer = artifact_task(e, data, source=source)
     # Keep source publication under the named SDK process. The service's
     # maintenance publisher could otherwise complete an intentionally lost ACK.
     e.disclosure.case[0].fixture.docker("stop", "--time", "1", e.container)
