@@ -254,6 +254,8 @@ def allocation_case(authority_environment: AuthorityEnvironment) -> Iterator[All
             },
         )
     yield e, goals, owner, peer, provider, goal
+    if getattr(e.fixture, "_database_volume_destroyed", False):
+        return  # The owning drill verifies actual container and anonymous-volume destruction.
     current = goals.read(owner, UUID(goal["goalRef"]["goalId"]))
     if current["lifecycle"] not in {"cancelled", "expired", "failed", "achieved"}:
         goals.change(

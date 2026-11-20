@@ -42,7 +42,10 @@ from mycelial.services.store import ControlStore, charge
 
 if TYPE_CHECKING:
     from mycelial.services.artifacts import ArtifactStore
+    from mycelial.services.recovery_file_staging import FileStagingCapture
 
+# Includes two local removal proofs, their publication marker, one deletion
+# report, and shared deletion enrollment. Cleanup can finish at the source quota.
 FILE_RELAY_BYTES = 32768
 MAX_FILES = 4096
 
@@ -83,8 +86,11 @@ def require_file_collection_publication(
     store: ControlStore, connection: Connection, artifact: UUID
 ) -> None:
     """Gate all content consumers without contacting custody or gating cleanup."""
+    from mycelial.services.recovery_file_staging import require_staging_publication
+
     relay = _relay(connection, artifact)
     if relay is None:
+        require_staging_publication(store, connection, artifact)
         return
     profile = _file_profile(store, connection).value
     verify_append_receipt(profile, relay.intent)
@@ -107,6 +113,7 @@ def require_file_collection_publication(
         )
     except ValueError:
         raise ServiceFault("journal_capture_pending") from None
+    require_staging_publication(store, connection, artifact)
 
 
 def _relay(connection: Connection, artifact: UUID) -> _Relay | None:
@@ -172,6 +179,7 @@ class FileCollectionCapture:
         self.plan: FileCollectionPlan | None = None
         self.intent: AppendReceipt | None = None
         self.inputs: FileCollectionInputs | None = None
+        self.staging: FileStagingCapture | None = None
 
     def _values(
         self, collected: str, ends: str, policy: dict[str, Any]
@@ -373,6 +381,10 @@ class FileCollectionCapture:
                 raise ServiceFault("journal_identity_mismatch", 403)
             self.plan, self.intent = reserved.collectionPlan, reserved.intentReceipt
             self._verified_values(self.plan)
+            from mycelial.services.recovery_file_staging import FileStagingCapture
+
+            self.staging = FileStagingCapture(self.artifacts, self.identity, self.artifact)
+            self.staging.prepare(self.plan, self.intent)
             return None
         except SQLAlchemyError:
             raise ServiceFault("artifact_storage_unavailable") from None
@@ -507,3 +519,6 @@ class FileCollectionCapture:
             persisted = _relay(connection, self.artifact)
             if persisted is None or persisted.terminal != terminal:
                 raise ServiceFault("journal_capture_pending")
+        from mycelial.services.recovery_file_staging import publish_staging
+
+        publish_staging(self.store, content=self.artifact)

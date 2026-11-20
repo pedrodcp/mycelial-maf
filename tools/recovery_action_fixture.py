@@ -46,6 +46,8 @@ from mycelial.services.authority import AuthorityStore,LiveAuthority
 from mycelial.services.broker import BrokerContext,ProtectedBroker
 from mycelial.services.database import DatabasePools
 from mycelial.services.network_client import NetworkClient
+from mycelial.services.origins import OriginStore
+from mycelial.services.recovery_first_bound import record_id
 from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.settings import ServiceSettings,ServiceFault
 from mycelial.services.store import ControlStore
@@ -156,18 +158,22 @@ if (value.get('gateCommit') or value.get('interruptAfterTerminal')
     # or transaction outcome is fabricated.
     real_commit=JournalClient.commit_intent
     terminal_kind=value.get('terminalKind')
-    if terminal_kind not in {None,'action_claimed','approved_action_claimed','action_observed'}:
+    if terminal_kind not in {None,'action_claimed','approved_action_claimed','action_observed',
+                             'first_retention_bound'}:
         raise ValueError('invalid_fixture_terminal_kind')
     def controlled_commit(client,receipt,capsule):
         selected=terminal_kind is None or capsule.kind==terminal_kind
+        if value.get('captureKind') and capsule.kind=='first_retention_bound':
+            selected=selected and capsule.boundPlan.recordRef.recordKind==value['captureKind']
         if value.get('gateCommit') and selected:
             if gate is None:
                 raise ValueError('missing_commit_gate')
             Path('/gate/'+gate+'-commit').touch(mode=0o600)
             wait_flag(gate+'-commit-release')
         if value.get('interruptBeforeTerminal') and selected:
-            print(json.dumps({'interruptedBeforeTerminal':True,
-                              'actionId':capsule.actionId}),flush=True)
+            action=(capsule.boundPlan.recordRef.recordId if capsule.kind=='first_retention_bound'
+                    else capsule.actionId)
+            print(json.dumps({'interruptedBeforeTerminal':True,'actionId':action}),flush=True)
             os._exit(8)
         result=real_commit(client,receipt,capsule)
         if value.get('interruptAfterTerminal') and selected:
@@ -191,9 +197,19 @@ try:
                 {'id':value['actionId']})
         print(json.dumps({'corrupted':True}))
         raise SystemExit(0)
+    def retain_result(encoded,sources,until):
+        identifier=record_id('broker_result',settings.instance_id,
+                             [sources,hashlib.sha256(encoded).hexdigest()])
+        owner=AuthenticatedIdentity(UUID(int=301),UUID(settings.instance_id),'harness','fresh')
+        retained=OriginStore(store).register_derived(owner,identifier,encoded,
+            sources=tuple(UUID(ref['artifactId']) for ref in sources),classification='internal',
+            delete_by=until,allow_minimal_control=True,content_class='result')
+        return {'ownerAgentId':settings.instance_id,'artifactId':str(retained.artifact_id),
+                'sha256':retained.origin_ref['sha256']}
     broker=ProtectedBroker(store,OperationRegistry((manifest,)),http,authority=authority,
         context_authority=context,secret_resolver=lambda handle:
-            'synthetic-secret' if handle=='ledger' else None,compatibility_only=True)
+            'synthetic-secret' if handle=='ledger' else None,compatibility_only=True,
+        retain_result=retain_result if value.get('retainResult') else None)
     if gate:
         Path('/gate/'+gate+'-ready').touch(mode=0o600)
         wait_flag(gate+'-start',60)
@@ -202,8 +218,11 @@ try:
     else:
         result=broker.execute(value['session'],value['actionKey'],value['adapterRef'],
             '/effects/add',{'amount':1},parameters_ref=value['parametersRef'])
-    print(json.dumps({'actionId':result.intent['actionId'],'state':result.intent['state'],
-                      'receipt':result.receipt}))
+    response={'actionId':result.intent['actionId'],'state':result.intent['state'],
+              'receipt':result.receipt}
+    if value.get('retainResult'):
+        response['resultAvailable']=result.result_available
+    print(json.dumps(response))
 except ServiceFault as error:
     print(json.dumps({'error':error.code,'status':error.status}))
     raise SystemExit(7)

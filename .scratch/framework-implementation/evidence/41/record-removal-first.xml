@@ -1,0 +1,138 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="3" time="29.365" timestamp="2026-11-20T19:09:06.098571+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_actual_command_erasure_survives_full_quota_outage_and_source_loss[False]" time="10.352"><failure message="AssertionError: assert True is False&#10; +  where True = scalar_one()&#10; +    where scalar_one = &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4aa29450&gt;.scalar_one&#10; +      where &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4aa29450&gt; = execute(&lt;sqlalchemy.sql.elements.TextClause object at 0xfbbd4ab76ba0&gt;)&#10; +        where execute = &lt;sqlalchemy.engine.base.Connection object at 0xfbbd4aa28d50&gt;.execute&#10;[+1 more line; full report in element text]">safety = False
+
+    @pytest.mark.parametrize("safety", [False, True])
+    def test_actual_command_erasure_survives_full_quota_outage_and_source_loss(safety: bool) -&gt; None:
+        with _harness("record_removal_full", captured_policy=False) as h:
+            request = _command(safety=safety)
+            assert h.call(request) == {"value": request["privateValue"]}
+            before = h.records()
+            with h.operator.begin() as connection:
+                first = connection.execute(
+                    text(
+                        "SELECT bound_plan,completion,removal_intent_receipt "
+                        "FROM control.recovery_retention_records"
+                    )
+                ).one()
+                assert first.removal_intent_receipt is not None
+                connection.execute(text("UPDATE control.retention_policy SET history_seconds=1"))
+                connection.execute(text("UPDATE control.storage_usage SET control_bytes=134217728"))
+            time.sleep(1.1)
+            h.journal.pause_custodian()
+            try:
+                # Cleanup must finish while custody is unavailable and quota is full.
+                assert h.call({"operation": "poll_record_retention"}).get("status") == 503
+            finally:
+                h.journal.resume_custodian()
+            table = "payload.safety_command_results" if safety else "payload.command_results"
+            with h.operator.begin() as connection:
+                assert connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
+                progress = connection.execute(
+                    text(
+                        "SELECT removal_progress,removal_gap,removal_terminal_receipt "
+                        "FROM control.recovery_retention_records"
+                    )
+                ).one()
+                assert progress.removal_progress is not None
+                assert progress.removal_gap is False
+                assert progress.removal_terminal_receipt is None
+&gt;               assert (
+                    connection.execute(
+                        text("SELECT capture_gap FROM control.retention_health")
+                    ).scalar_one()
+                    is False
+                )
+E               AssertionError: assert True is False
+E                +  where True = scalar_one()
+E                +    where scalar_one = &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4aa29450&gt;.scalar_one
+E                +      where &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4aa29450&gt; = execute(&lt;sqlalchemy.sql.elements.TextClause object at 0xfbbd4ab76ba0&gt;)
+E                +        where execute = &lt;sqlalchemy.engine.base.Connection object at 0xfbbd4aa28d50&gt;.execute
+E                +        and   &lt;sqlalchemy.sql.elements.TextClause object at 0xfbbd4ab76ba0&gt; = text('SELECT capture_gap FROM control.retention_health')
+
+tests/integration/test_recovery_record_removal_postgres.py:70: AssertionError</failure></testcase><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_actual_command_erasure_survives_full_quota_outage_and_source_loss[True]" time="9.875"><failure message="AssertionError: assert True is False&#10; +  where True = scalar_one()&#10; +    where scalar_one = &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4aa2a850&gt;.scalar_one&#10; +      where &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4aa2a850&gt; = execute(&lt;sqlalchemy.sql.elements.TextClause object at 0xfbbd4a67a890&gt;)&#10; +        where execute = &lt;sqlalchemy.engine.base.Connection object at 0xfbbd4abda8a0&gt;.execute&#10;[+1 more line; full report in element text]">safety = True
+
+    @pytest.mark.parametrize("safety", [False, True])
+    def test_actual_command_erasure_survives_full_quota_outage_and_source_loss(safety: bool) -&gt; None:
+        with _harness("record_removal_full", captured_policy=False) as h:
+            request = _command(safety=safety)
+            assert h.call(request) == {"value": request["privateValue"]}
+            before = h.records()
+            with h.operator.begin() as connection:
+                first = connection.execute(
+                    text(
+                        "SELECT bound_plan,completion,removal_intent_receipt "
+                        "FROM control.recovery_retention_records"
+                    )
+                ).one()
+                assert first.removal_intent_receipt is not None
+                connection.execute(text("UPDATE control.retention_policy SET history_seconds=1"))
+                connection.execute(text("UPDATE control.storage_usage SET control_bytes=134217728"))
+            time.sleep(1.1)
+            h.journal.pause_custodian()
+            try:
+                # Cleanup must finish while custody is unavailable and quota is full.
+                assert h.call({"operation": "poll_record_retention"}).get("status") == 503
+            finally:
+                h.journal.resume_custodian()
+            table = "payload.safety_command_results" if safety else "payload.command_results"
+            with h.operator.begin() as connection:
+                assert connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one() == 0
+                progress = connection.execute(
+                    text(
+                        "SELECT removal_progress,removal_gap,removal_terminal_receipt "
+                        "FROM control.recovery_retention_records"
+                    )
+                ).one()
+                assert progress.removal_progress is not None
+                assert progress.removal_gap is False
+                assert progress.removal_terminal_receipt is None
+&gt;               assert (
+                    connection.execute(
+                        text("SELECT capture_gap FROM control.retention_health")
+                    ).scalar_one()
+                    is False
+                )
+E               AssertionError: assert True is False
+E                +  where True = scalar_one()
+E                +    where scalar_one = &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4aa2a850&gt;.scalar_one
+E                +      where &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4aa2a850&gt; = execute(&lt;sqlalchemy.sql.elements.TextClause object at 0xfbbd4a67a890&gt;)
+E                +        where execute = &lt;sqlalchemy.engine.base.Connection object at 0xfbbd4abda8a0&gt;.execute
+E                +        and   &lt;sqlalchemy.sql.elements.TextClause object at 0xfbbd4a67a890&gt; = text('SELECT capture_gap FROM control.retention_health')
+
+tests/integration/test_recovery_record_removal_postgres.py:70: AssertionError</failure></testcase><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_cleanup_sql_abort_rolls_back_body_progress_and_payload_accounting" time="8.610"><failure message="AssertionError: assert 3 == 1&#10; +  where 3 = scalar_one()&#10; +    where scalar_one = &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4dbeae50&gt;.scalar_one&#10; +      where &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4dbeae50&gt; = execute(&lt;sqlalchemy.sql.elements.TextClause object at 0xfbbd4a634a60&gt;)&#10; +        where execute = &lt;sqlalchemy.engine.base.Connection object at 0xfbbd49a25040&gt;.execute&#10;[+1 more line; full report in element text]">def test_cleanup_sql_abort_rolls_back_body_progress_and_payload_accounting() -&gt; None:
+        with _harness("record_removal_abort", captured_policy=False) as h:
+            request = _command()
+            assert h.call(request) == {"value": request["privateValue"]}
+            with h.operator.begin() as connection:
+                connection.execute(text("UPDATE control.retention_policy SET history_seconds=1"))
+                before = connection.execute(
+                    text("SELECT payload_bytes FROM control.storage_usage")
+                ).scalar_one()
+                connection.execute(
+                    text("""
+                    CREATE FUNCTION control.abort_removal_fixture() RETURNS trigger
+                    LANGUAGE plpgsql AS $$ BEGIN
+                        IF NEW.removal_progress IS NOT NULL THEN RAISE EXCEPTION 'fixture_abort'; END IF;
+                        RETURN NEW;
+                    END $$;
+                    CREATE TRIGGER abort_removal_fixture BEFORE UPDATE
+                        ON control.recovery_retention_records FOR EACH ROW
+                        EXECUTE FUNCTION control.abort_removal_fixture();
+                """)
+                )
+            time.sleep(1.1)
+            assert h.call({"operation": "poll_record_retention"}).get("status") == 503
+            with h.operator.begin() as connection:
+&gt;               assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM payload.command_results")
+                    ).scalar_one()
+                    == 1
+                )
+E               AssertionError: assert 3 == 1
+E                +  where 3 = scalar_one()
+E                +    where scalar_one = &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4dbeae50&gt;.scalar_one
+E                +      where &lt;sqlalchemy.engine.cursor.CursorResult object at 0xfbbd4dbeae50&gt; = execute(&lt;sqlalchemy.sql.elements.TextClause object at 0xfbbd4a634a60&gt;)
+E                +        where execute = &lt;sqlalchemy.engine.base.Connection object at 0xfbbd49a25040&gt;.execute
+E                +        and   &lt;sqlalchemy.sql.elements.TextClause object at 0xfbbd4a634a60&gt; = text('SELECT count(*) FROM payload.command_results')
+
+tests/integration/test_recovery_record_removal_postgres.py:133: AssertionError</failure></testcase></testsuite></testsuites>

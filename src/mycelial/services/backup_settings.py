@@ -27,6 +27,7 @@ class BackupSettings(BaseModel):
     configuration_database: DatabaseSettings | None = None
     configuration_retention_seconds: int | None = Field(default=None, gt=0)
     network_backup_profile: str | None = Field(default=None, max_length=4096)
+    recovery_journal_profile: str | None = Field(default=None, max_length=4096)
 
 
 class _SignerAuthority(BaseModel):
@@ -93,6 +94,14 @@ def validate_backup_settings(settings: BackupSettings) -> None:
             settings.configuration_retention_seconds is None
         ):
             raise ValueError
+        if settings.recovery_journal_profile is not None:
+            profile_path = Path(settings.recovery_journal_profile)
+            if (
+                not profile_path.is_absolute()
+                or profile_path.is_relative_to(directory)
+                or profile_path.resolve().is_relative_to(directory.resolve())
+            ):
+                raise ValueError
         if settings.network_backup_profile is not None:
             from mycelial.services.membership_publisher import load_publisher_profile
 

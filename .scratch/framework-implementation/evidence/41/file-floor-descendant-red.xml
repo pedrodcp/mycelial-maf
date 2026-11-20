@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="19.417" timestamp="2026-11-20T11:44:37.032520+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_file_floor_postgres" name="test_unpublished_file_floor_also_denies_a_still_live_inline_descendant" time="18.886"><failure message="AssertionError: {'readable': True}&#10;assert {'readable': True} == {'error': 'jo...'status': 503}&#10;  &#10;  Left contains 1 more item:&#10;  {'readable': True}&#10;  Right contains 2 more items:&#10;  {'error': 'journal_capture_pending', 'status': 503}&#10;  Use -v to get more diff">tests/integration/test_recovery_file_floor_postgres.py:135: in test_unpublished_file_floor_also_denies_a_still_live_inline_descendant
+    assert denied == {"error": "journal_capture_pending", "status": 503}, denied
+E   AssertionError: {'readable': True}
+E   assert {'readable': True} == {'error': 'jo...'status': 503}
+E     
+E     Left contains 1 more item:
+E     {'readable': True}
+E     Right contains 2 more items:
+E     {'error': 'journal_capture_pending', 'status': 503}
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

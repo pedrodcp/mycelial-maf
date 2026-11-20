@@ -308,6 +308,18 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_collection_outbox TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_derived_collection_outbox TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_derived_collection_outbox TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_task_derivation_outbox TO {role}",
+        f"GRANT UPDATE(terminal_receipt) ON control.recovery_task_derivation_outbox TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_consent_outbox TO {role}",
+        "GRANT UPDATE(profile_sha256,intent_receipt,terminal_receipt) "
+        f"ON control.recovery_consent_outbox TO {role}",
+        f"GRANT SELECT ON control.recovery_consent_health TO {role}",
+        f"GRANT UPDATE(capture_gap) ON control.recovery_consent_health TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_file_staging TO {role}",
+        "GRANT UPDATE(intent_receipt,admission_xid,end_outcome,ended_at,end_xid,completion,"
+        f"completion_xid,terminal_receipt) ON control.recovery_file_staging TO {role}",
+        f"GRANT SELECT ON control.recovery_file_staging_health TO {role}",
+        f"GRANT UPDATE(capture_gap) ON control.recovery_file_staging_health TO {role}",
         "GRANT SELECT,INSERT ON control.recovery_accounting_enrollment,"
         f"control.recovery_accounting_outbox TO {role}",
         f"GRANT UPDATE(terminal_receipt) ON control.recovery_accounting_outbox TO {role}",
@@ -340,8 +352,23 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"control.recovery_file_collection_outbox TO {role}",
         "GRANT UPDATE(completion,terminal_receipt) "
         f"ON control.recovery_file_collection_outbox TO {role}",
+        "GRANT SELECT,INSERT ON control.recovery_retention_enrollment,"
+        f"control.recovery_retention_records TO {role}",
+        f"GRANT UPDATE(capture_gap) ON control.recovery_retention_enrollment TO {role}",
+        f"GRANT EXECUTE ON FUNCTION control.retention_record_exists(text,text) TO {role}",
+        f"GRANT EXECUTE ON FUNCTION control.retention_candidates(), "
+        "control.record_retention_bound(text,text),"
+        f"control.record_retention_ref(text,text) TO {role}",
+        "GRANT UPDATE(intent_receipt,admission_xid,completion,completion_xid,terminal_receipt,"
+        "removal_intent_receipt,removal_terminal_receipt,removal_gap) "
+        f"ON control.recovery_retention_records TO {role}",
+        f"GRANT SELECT,INSERT ON control.recovery_received_collections TO {role}",
+        "GRANT UPDATE(intent_receipt,admission_xid,completion,completion_xid,terminal_receipt) "
+        f"ON control.recovery_received_collections TO {role}",
         "REVOKE ALL ON control.recovery_retention_floor_enrollment,"
+        "control.recovery_file_floor_health,"
         f"control.recovery_retention_floor_operations FROM {role}",
+        f"GRANT EXECUTE ON FUNCTION control.file_floor_capture_pending(uuid) TO {role}",
         f"GRANT SELECT,INSERT ON payload.deliveries TO {role}",
         f"GRANT SELECT,INSERT,DELETE ON control.proof_replay TO {role}",
         f"GRANT SELECT,INSERT ON control.commands,payload.command_results TO {role}",
@@ -484,6 +511,8 @@ def register_event_source(
     type_name: str,
     type_version: str,
     payload_schema: dict[str, Any] | bool,
+    *,
+    journal_profile: Path | None = None,
 ) -> None:
     """Install an immutable owner event source/type binding under operator authority.
 
@@ -508,24 +537,76 @@ def register_event_source(
         "version": type_version,
     }
     encoded = rfc8785.dumps(payload_schema)
+    from mycelial.services.recovery_first_bound import FirstBoundCapture, record_id
+
+    capture = FirstBoundCapture.for_operator(engine, journal_profile)
+    key = [str(principal_id), source_id, type_name, type_version]
+    try:
+        with engine.begin() as connection:
+            require_schema(connection, runtime=False)
+            authority = connection.execute(
+                text("SELECT instance_id::text FROM control.instance WHERE singleton")
+            ).scalar_one()
+            prior_id = connection.execute(
+                text(
+                    "SELECT body_id FROM control.event_source_retention "
+                    "WHERE principal_id=:principal "
+                    "AND source_id=:source AND type_name=:name AND type_version=:version"
+                ),
+                values,
+            ).scalar_one_or_none()
+    except SQLAlchemyError:
+        raise ServiceFault("operator_event_source_failed") from None
+    body_id = prior_id or record_id("event_configuration", authority, key)
+
+    def authorize(connection: Connection) -> bool:
+        if (
+            connection.execute(
+                text("SELECT has_table_privilege(current_user,'control.event_sources','INSERT')")
+            ).scalar_one()
+            is not True
+        ):
+            raise ServiceFault("forbidden", 403)
+
+        permitted = connection.execute(
+            text(
+                "SELECT 1 FROM control.principals p CROSS JOIN control.instance i "
+                "WHERE p.principal_id=:principal AND p.enabled AND i.kind='agent' AND ("
+                "(p.kind IN ('owner_human','owner_service') AND p.owner_id=i.owner_id "
+                "AND 'owner:event:publish'=ANY(p.scopes) "
+                "AND (p.agent_id IS NULL OR p.agent_id=i.instance_id)) OR "
+                "(p.kind='agent' AND p.network_id=i.network_id "
+                "AND 'peer:event:publish'=ANY(p.scopes)))"
+            ),
+            values,
+        ).scalar_one_or_none()
+        if permitted is None:
+            raise ServiceFault("forbidden", 403)
+        return (
+            connection.execute(
+                text(
+                    "SELECT 1 FROM control.event_sources WHERE principal_id=:principal "
+                    "AND source_id=:source "
+                    "AND type_name=:name AND type_version=:version"
+                ),
+                values,
+            ).scalar_one_or_none()
+            is not None
+        )
+
+    bound = capture.prepare(
+        "event_configuration",
+        body_id,
+        key,
+        event_source_digest(values, payload_schema),
+        len(encoded),
+        guard=authorize,
+    )
     try:
         with engine.begin() as connection:
             require_schema(connection, runtime=False)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
-            permitted = connection.execute(
-                text(
-                    "SELECT 1 FROM control.principals p CROSS JOIN control.instance i "
-                    "WHERE p.principal_id=:principal AND p.enabled AND i.kind='agent' AND ("
-                    "(p.kind IN ('owner_human','owner_service') AND p.owner_id=i.owner_id "
-                    "AND 'owner:event:publish'=ANY(p.scopes) "
-                    "AND (p.agent_id IS NULL OR p.agent_id=i.instance_id)) OR "
-                    "(p.kind='agent' AND p.network_id=i.network_id "
-                    "AND 'peer:event:publish'=ANY(p.scopes)))"
-                ),
-                values,
-            ).scalar_one_or_none()
-            if permitted is None:
-                raise ServiceFault("forbidden", 403)
+            authorize(connection)
             existing = (
                 connection.execute(
                     text(
@@ -543,21 +624,27 @@ def register_event_source(
             digest = event_source_digest(values, payload_schema)
             if existing is not None:
                 retained = retention.require(connection, values)
+                body_id = retained["body_id"]
                 if retained["sha256"] != digest:
                     raise ServiceFault("conflict", 409)
                 if not existing["body_present"]:
                     raise ServiceFault("configuration_unavailable", 503)
-                return
-            metadata = {**values, "principal": str(principal_id), "schema": payload_schema}
-            charge(connection, len(rfc8785.dumps(metadata)) + 4096, 0)
-            connection.execute(
-                text(
-                    "INSERT INTO control.event_sources VALUES "
-                    "(:principal,:source,:name,:version,CAST(:schema AS jsonb))"
-                ),
-                {**values, "schema": encoded.decode()},
-            )
-            retention.bind(connection, values, digest)
+            else:
+                metadata = {**values, "principal": str(principal_id), "schema": payload_schema}
+                charge(connection, len(rfc8785.dumps(metadata)) + 4096, 0)
+                connection.execute(
+                    text(
+                        "INSERT INTO control.event_sources VALUES "
+                        "(:principal,:source,:name,:version,CAST(:schema AS jsonb))"
+                    ),
+                    {**values, "schema": encoded.decode()},
+                )
+                retention.bind(connection, values, digest, capture=bound)
+                if bound is not None:
+                    capture.complete(connection, bound, encoded, metadata)
+        # Recheck actual progress even if this call planned in legacy mode.
+        # Another caller can enroll and commit this row before the owning lock.
+        capture.publish("event_configuration", body_id)
     except SQLAlchemyError:
         raise ServiceFault("operator_event_source_failed") from None
 
@@ -743,3 +830,14 @@ def register_membership_receiver(engine: Engine, agent: UUID, origin: str) -> No
         raise ServiceFault("invalid_membership_receiver") from None
     except SQLAlchemyError:
         raise ServiceFault("operator_receiver_registration_failed") from None
+
+
+def publish_event_source_removals(engine: Engine, *, journal_profile: Path) -> dict[str, bool]:
+    """Publish actual event-schema erasure only through its separate protected operator producer."""
+    from mycelial.services.recovery_first_bound import FirstBoundCapture
+    from mycelial.services.recovery_record_removal import RecordRemovalCapture
+
+    source = RecordRemovalCapture(FirstBoundCapture.for_operator(engine, journal_profile))
+    source.prepare_pending()
+    source.publish()
+    return {"pending": source.pending()}

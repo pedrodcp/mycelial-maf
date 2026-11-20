@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="3" skipped="0" tests="3" time="163.074" timestamp="2026-11-20T13:02:17.973104+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_retry_honours_the_current_sender_bound_without_replacing_first_metadata[work_environment0]" time="92.826"><failure message="AssertionError: assert '2026-11-20T13:05:24.834972Z' == '2026-11-20T13:04:04.715998Z'&#10;  &#10;  - 2026-11-20T13:04:04.715998Z&#10;  + 2026-11-20T13:05:24.834972Z">tests/integration/test_recovery_received_postgres.py:351: in test_received_retry_honours_the_current_sender_bound_without_replacing_first_metadata
+    assert received["retention"]["deleteBy"] == current_end
+E   AssertionError: assert '2026-11-20T13:05:24.834972Z' == '2026-11-20T13:04:04.715998Z'
+E     
+E     - 2026-11-20T13:04:04.715998Z
+E     + 2026-11-20T13:05:24.834972Z</failure></testcase><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_planning_locks_storage_before_task_and_allows_concurrent_owner_cancellation[work_environment0-planning]" time="34.100"><failure message="Failed: DID NOT RAISE DBAPIError">tests/integration/test_recovery_received_postgres.py:385: in test_received_planning_locks_storage_before_task_and_allows_concurrent_owner_cancellation
+    with pytest.raises(DBAPIError) as locked:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE DBAPIError</failure></testcase><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_planning_locks_storage_before_task_and_allows_concurrent_owner_cancellation[work_environment0-staging]" time="35.505"><failure message="Failed: DID NOT RAISE DBAPIError">tests/integration/test_recovery_received_postgres.py:385: in test_received_planning_locks_storage_before_task_and_allows_concurrent_owner_cancellation
+    with pytest.raises(DBAPIError) as locked:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^
+E   Failed: DID NOT RAISE DBAPIError</failure></testcase></testsuite></testsuites>

@@ -23,13 +23,20 @@ from mycelial.services.recovery_journal import (
     DerivedCollectionPlanIntent,
     FileCollectionCompletionCapsule,
     FileCollectionPlanIntent,
+    FirstRetentionBoundCapsule,
     OriginalCollectionPlan,
     OriginalRetentionFloorCapsule,
+    ReceivedCollectionIntent,
+    RecordLocalRemovedCapsule,
+    TaskDerivationPlanIntent,
 )
+from mycelial.services.restore_record_retention import RecordRetentionReplay
 from mycelial.services.restore_replay import RecoverySnapshot
 from mycelial.services.settings import ServiceFault
 
 RETENTION_CAPSULE_TYPES = (
+    FirstRetentionBoundCapsule,
+    RecordLocalRemovedCapsule,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     OriginalRetentionFloorCapsule,
@@ -116,10 +123,17 @@ class RetentionReplay:
         self._new_origins: dict[str, dict[str, Any]] = {}
         self._new_ledgers: dict[str, dict[str, Any]] = {}
         self._new_files: dict[str, dict[str, Any]] = {}
-        self.deferred_count = 0
+        self._record_retention = RecordRetentionReplay(snapshot)
+        self.deferred_count = self._record_retention.deferred_count
         records = snapshot.journal.records
         committed = {
             signed.record.transactionId for signed in records if signed.record.phase == "commit"
+        }
+        task_contents = {
+            signed.record.data.inputs.contentId
+            for signed in records
+            if isinstance(signed.record.data, (TaskDerivationPlanIntent, ReceivedCollectionIntent))
+            and signed.record.transactionId in committed
         }
         file_completions = {
             signed.record.transactionId: signed.record.data
@@ -145,6 +159,9 @@ class RetentionReplay:
         for signed in records:
             guard()
             record, data = signed.record, signed.record.data
+            # Task-derivation plans are deliberately absent: their task parent is
+            # an uncaptured observation, so restore never reconstructs those rows.
+            # Their committed obligations still shorten matching baseline rows.
             if (
                 record.phase == "intent"
                 and isinstance(
@@ -193,6 +210,10 @@ class RetentionReplay:
 
         for content, intent in creations.items():
             guard()
+            if any(source in task_contents for source in intent.collectionPlan.sourceIds):
+                # The task-input parent remains an uncaptured observation.
+                # Its descendants cannot manufacture recoverable source rows.
+                continue
             if (
                 content in origins
                 or content in ledgers
@@ -240,6 +261,9 @@ class RetentionReplay:
                 }
 
         floor_index = _floor_index(floors)
+        file_floor_index = _floor_index(
+            [floor for floor in floors if floor.family == "original_and_file_collection"]
+        )
         deferred_classes: set[str] = set()
         for content, row in ledgers.items():
             guard()
@@ -256,7 +280,9 @@ class RetentionReplay:
             plan = plans.get(content)
             if plan is not None:
                 self._match(row, origins.get(content), plan.obligation())
-            series = floor_index.get(row["content_class"])
+            series = (file_floor_index if content in file_contents else floor_index).get(
+                row["content_class"]
+            )
             if series is not None:
                 if plan is None:
                     # A legacy timestamp or absent local revision cannot
@@ -265,10 +291,9 @@ class RetentionReplay:
                 else:
                     seconds = series.minimum_seconds(plan.retentionPolicyRevision)
                     if seconds is not None:
-                        if content in derived_contents or content in file_contents:
+                        if content in derived_contents:
                             # This floor's frozen family is original_collection.
-                            # Descendants still inherit ancestor reductions;
-                            # other families' own floors need a typed contract.
+                            # Descendants still inherit ancestor reductions.
                             deferred_classes.add(row["content_class"])
                             self._bounds[content] = own
                             continue
@@ -312,7 +337,7 @@ class RetentionReplay:
         deferred_floors: set[str] = set()
         for content_class in deferred_classes:
             deferred_floors.update(floor_index[content_class].intent_hashes)
-        self.deferred_count = len(deferred_floors) + sum(
+        self.deferred_count += len(deferred_floors) + sum(
             signed.record.phase == "commit"
             and isinstance(signed.record.data, DeletionObligationCapsule)
             and signed.record.data.contentId not in ledgers
@@ -341,6 +366,7 @@ class RetentionReplay:
 
     def project(self, family: str, row: dict[str, Any]) -> dict[str, Any]:
         """Transform a caller-owned safe row; retain known unchanged source clock text."""
+        row = self._record_retention.project(family, row)
         if family == "retained_contents" and row["content_id"] in self._bounds:
             until = self._bounds[row["content_id"]]
             if until < _instant(row["delete_by"]):

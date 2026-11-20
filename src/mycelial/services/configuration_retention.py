@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
 from sqlalchemy import Connection, text
 
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
+
+if TYPE_CHECKING:
+    from mycelial.services.recovery_first_bound import BoundRecord
 
 
 class ConfigurationRetention:
@@ -34,21 +37,30 @@ class ConfigurationRetention:
             raise ServiceFault("configuration_policy_sync_required", 503)
         return int(operator)
 
-    def bind(self, connection: Connection, body: UUID) -> None:
+    def bind(
+        self, connection: Connection, body: UUID, *, capture: BoundRecord | None = None
+    ) -> None:
         """Record one server clock inside the registration transaction, never a retry."""
         seconds = self.seconds(connection)
         collected = connection.execute(text("SELECT clock_timestamp()")).scalar_one()
-        until = collected + timedelta(seconds=seconds)
+        original = collected + timedelta(seconds=seconds)
+        if capture is not None:
+            collected = datetime.fromisoformat(capture.plan.collectedAt)
+            original = datetime.fromisoformat(capture.plan.originalDeleteBy)
+        until = min(original, collected + timedelta(seconds=seconds))
         connection.execute(
             text(
                 "INSERT INTO control.configuration_retention(body_id,collected_at,"
-                "original_delete_by,effective_delete_by) VALUES(:body,:collected,:until,:until)"
+                "original_delete_by,effective_delete_by) VALUES(:body,:collected,:original,:until)"
             ),
-            {"body": body, "collected": collected, "until": until},
+            {"body": body, "collected": collected, "original": original, "until": until},
         )
 
     def require(self, connection: Connection, body: UUID) -> datetime:
         """Deny absent provenance and expired content before any private body is used."""
+        from mycelial.services.recovery_first_bound import require_first_bound
+
+        require_first_bound(self.store, connection, "configuration_body", body)
         seconds = self.seconds(connection)
         row = (
             connection.execute(

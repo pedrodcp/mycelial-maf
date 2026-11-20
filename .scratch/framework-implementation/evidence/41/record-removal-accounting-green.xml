@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="10" time="210.755" timestamp="2026-11-20T19:26:19.886222+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_actual_command_erasure_survives_full_quota_outage_and_source_loss[False]" time="16.576" /><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_actual_command_erasure_survives_full_quota_outage_and_source_loss[True]" time="15.958" /><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_cleanup_sql_abort_rolls_back_body_progress_and_payload_accounting" time="11.493" /><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_legacy_erasure_records_a_permanent_gap_without_late_intent" time="13.899" /><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_validation_erasure_does_not_refund_other_payloads" time="12.376" /><testcase classname="tests.integration.test_recovery_payload_bound_postgres" name="test_owner_payload_first_clock_concurrent_retry_and_source_loss[validation]" time="17.897" /><testcase classname="tests.integration.test_recovery_payload_bound_postgres" name="test_owner_payload_first_clock_concurrent_retry_and_source_loss[performance]" time="18.223" /><testcase classname="tests.integration.test_recovery_network_bound_postgres" name="test_network_copy_first_clock_and_bounds_survive_actual_source_storage_loss" time="67.140" /><testcase classname="tests.integration.test_recovery_membership_history_postgres" name="test_membership_reason_and_event_first_facts_survive_source_loss" time="18.834" /><testcase classname="tests.integration.test_recovery_payload_planning_postgres" name="test_interrupted_activation_retries_same_api_and_plan_without_new_attempt" time="17.674"><failure message="AssertionError: assert {'error': 'pl...'status': 409} == {'interrupted...rminal': True}&#10;  &#10;  Left contains 2 more items:&#10;  {'error': 'planning_unavailable', 'status': 409}&#10;  Right contains 1 more item:&#10;  {'interruptedBeforeTerminal': True}&#10;  Use -v to get more diff">def test_interrupted_activation_retries_same_api_and_plan_without_new_attempt() -&gt; None:
+        with _harness("payload_plan_retry") as h:
+            goal = _setup(h)
+            request = {"operation": "plan", "goalId": goal}
+&gt;           assert h.call(
+                request | {"interruptBeforeTerminal": True, "interruptKind": "plan_body"}
+            ) == {"interruptedBeforeTerminal": True}
+E           AssertionError: assert {'error': 'pl...'status': 409} == {'interrupted...rminal': True}
+E             
+E             Left contains 2 more items:
+E             {'error': 'planning_unavailable', 'status': 409}
+E             Right contains 1 more item:
+E             {'interruptedBeforeTerminal': True}
+E             Use -v to get more diff
+
+tests/integration/test_recovery_payload_planning_postgres.py:101: AssertionError</failure></testcase></testsuite></testsuites>

@@ -20,12 +20,12 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from types import TracebackType
 from typing import Annotated, Any, Literal, Self
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 import rfc8785
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from mycelial.services.contracts import validate_record
 from mycelial.services.control_backup_v29 import LIMITS
@@ -114,15 +114,18 @@ class BaselineHeader(JournalModel):
     headSequence: SafeInt
     headHash: Digest
     checkpointRevision: PositiveInt
-    schemaRevision: Literal["0058_recovery_checkpoint_removal"]
-    tableSetVersion: Literal["agent-control-v58", "network-control-v58"]
+    schemaRevision: str = Field(min_length=5, max_length=64)
+    tableSetVersion: str = Field(min_length=1, max_length=64)
     fence: BaselineFence
     coverageScopes: list[Scope] = Field(default_factory=list, max_length=0)
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Reject a catalogue belonging to a different authority kind."""
-        if self.tableSetVersion != self.authorityRef.kind + "-control-v58":
+        from mycelial.services.restore_records import SUPPORTED_CATALOGS
+
+        catalogue = SUPPORTED_CATALOGS.get(self.schemaRevision)
+        if catalogue is None or self.tableSetVersion != self.authorityRef.kind + "-" + catalogue:
             raise ValueError("baseline_authority_mismatch")
         return self
 
@@ -393,6 +396,7 @@ class EntityRef(JournalModel):
         "worker_jobs",
         "worker_checkpoints",
         "storage_usage",
+        "retention_records",
     ]
     id: Uuid
 
@@ -891,6 +895,305 @@ class DeletionRemovalCapsule(JournalModel):
     def transition_binding(self) -> str:
         """Bind the exact observed proof and the independently recorded obligation."""
         return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+RetentionRecordKind = Literal[
+    "configuration_body",
+    "event_configuration",
+    "network_configuration",
+    "work_request",
+    "task_input",
+    "worker_result",
+    "plan_body",
+    "broker_action",
+    "broker_result",
+    "work_attempt",
+    "validation",
+    "disclosure_decision",
+    "disclosure_send",
+    "disclosure_offer",
+    "membership_event",
+    "membership_reason",
+    "command_result",
+    "safety_result",
+    "performance",
+    "observation",
+    "inbox",
+    "outbox",
+]
+RetentionRole = Literal["input", "result", "knowledge", "history", "configuration"]
+RETENTION_RECORD_ROLES: dict[RetentionRecordKind, RetentionRole] = {
+    "configuration_body": "configuration",
+    "event_configuration": "configuration",
+    "network_configuration": "configuration",
+    "work_request": "input",
+    "task_input": "input",
+    "worker_result": "result",
+    "plan_body": "input",
+    "broker_action": "input",
+    "broker_result": "result",
+    "work_attempt": "history",
+    "validation": "result",
+    "disclosure_decision": "history",
+    "disclosure_send": "history",
+    "disclosure_offer": "history",
+    "membership_event": "history",
+    "membership_reason": "history",
+    "command_result": "history",
+    "safety_result": "history",
+    "performance": "history",
+    "observation": "knowledge",
+    "inbox": "history",
+    "outbox": "history",
+}
+
+
+# These fixed SQL records contain more than one independently bounded private value.
+# Their wire inputs keep the existing one-MiB limit; the retained aggregate is bounded too.
+RETENTION_AGGREGATE_LIMITS: dict[RetentionRecordKind, int] = {
+    "task_input": 2097152,
+    "work_attempt": 2097152,
+    "broker_action": 2097152,
+    "broker_result": 2097152,
+}
+
+
+class RetentionRecordRef(JournalModel):
+    """Name one fixed catalogue record without exposing private composite keys."""
+
+    recordKind: RetentionRecordKind
+    recordId: Uuid
+    recordKeySha256: Digest
+
+
+class FirstRetentionBoundPlan(JournalModel):
+    """Pin a first clock and a finite future body before its owning SQL mutation."""
+
+    recordRef: RetentionRecordRef
+    contentRole: RetentionRole
+    requestBindingSha256: Digest
+    collectedAt: str = Field(min_length=20, max_length=40)
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+    maximumBytes: int = Field(ge=0, le=2097152)
+    retentionPolicyRevision: PositiveInt
+    sourceBindingsSha256: Digest
+    sourceDeleteBy: list[Annotated[str, Field(min_length=20, max_length=40)]] = Field(max_length=64)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject invented clocks, extended source ceilings, and mismatched catalogue roles."""
+        collected = _utc_instant(self.collectedAt)
+        original = _utc_instant(self.originalDeleteBy)
+        effective = _utc_instant(self.effectiveDeleteBy)
+        expected = RETENTION_RECORD_ROLES.get(self.recordRef.recordKind)
+        if (
+            self.contentRole != expected
+            or self.maximumBytes
+            > RETENTION_AGGREGATE_LIMITS.get(self.recordRef.recordKind, 1048576)
+            or not collected < effective <= original
+            or any(original > _utc_instant(value) for value in self.sourceDeleteBy)
+        ):
+            raise ValueError("journal_invalid_first_retention_bound")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind one complete first plan without claiming that its body exists."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+class FirstRetentionBoundCapsule(JournalModel):
+    """Observe the exact body bound in owning SQL without retaining private body values."""
+
+    kind: Literal["first_retention_bound"]
+    intentHash: Digest
+    boundPlan: FirstRetentionBoundPlan
+    contentSha256: Digest
+    metadataSha256: Digest
+    sizeBytes: SafeInt
+    boundAt: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Permit only actual bounded collection beneath the independently planned ceiling."""
+        if (
+            self.sizeBytes > self.boundPlan.maximumBytes
+            or not _utc_instant(self.boundPlan.collectedAt)
+            <= _utc_instant(self.boundAt)
+            < _utc_instant(self.effectiveDeleteBy)
+            or _utc_instant(self.effectiveDeleteBy) > _utc_instant(self.boundPlan.effectiveDeleteBy)
+        ):
+            raise ValueError("journal_invalid_first_retention_completion")
+        return self
+
+    def transition_binding(self) -> str:
+        """Join actual body facts to their independently prior first plan."""
+        return self.boundPlan.transition_binding()
+
+
+def first_retention_transaction_id(authority: AuthorityRef, record: RetentionRecordRef) -> str:
+    """Keep one first transaction for each fixed catalogue key within an authority."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-first-retention-bound-v1",
+                    authority.model_dump(),
+                    record.recordKind,
+                    record.recordId,
+                    record.recordKeySha256,
+                ]
+            ).decode(),
+        )
+    )
+
+
+class FirstRetentionBoundIntent(JournalModel):
+    """Retain one complete first-bound plan independently before source mutation."""
+
+    kind: Literal["first_retention_bound_planned"] = "first_retention_bound_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    boundPlan: FirstRetentionBoundPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the exact closed record and first plan without granting content authority."""
+        if (
+            self.scopes != ["deletion"]
+            or self.bindingSha256 != self.boundPlan.transition_binding()
+            or self.entities
+            != [
+                EntityRef(
+                    family="retention_records",
+                    id=self.boundPlan.recordRef.recordId,
+                )
+            ]
+        ):
+            raise ValueError("journal_invalid_first_retention_intent")
+        return self
+
+
+# Broker results and the second task-input part are removed with their fixed owner.
+SQL_REMOVAL_KINDS = frozenset(RETENTION_RECORD_ROLES) - {"observation", "broker_result"}
+
+
+class RecordRemovalPlan(JournalModel):
+    """Prepay an independent local SQL removal obligation for one closed owning record."""
+
+    firstBoundPlan: FirstRetentionBoundPlan
+    firstIntentHash: Digest
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject separate observations/results and the folded task input part as primary owners."""
+        ref = self.firstBoundPlan.recordRef
+        if ref.recordKind not in SQL_REMOVAL_KINDS or (
+            ref.recordKind == "task_input"
+            and ref.recordKeySha256 != hashlib.sha256(rfc8785.dumps(ref.recordId)).hexdigest()
+        ):
+            raise ValueError("journal_invalid_record_removal")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind only immutable first facts; actual removal facts arrive after owning SQL."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+def record_removal_transaction_id(authority: AuthorityRef, record: RetentionRecordRef) -> str:
+    """Separate removal custody from the already committed first-bound transaction."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                ["mycelial-record-removal-v1", authority.model_dump(), record.model_dump()]
+            ).decode(),
+        )
+    )
+
+
+class RecordRemovalIntent(JournalModel):
+    """Reserve finite removal evidence before body admission or an existing body's cleanup."""
+
+    kind: Literal["record_removal_planned"] = "record_removal_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    removalPlan: RecordRemovalPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the same fixed primary owner and immutable independent obligation."""
+        ref = self.removalPlan.firstBoundPlan.recordRef
+        if self.bindingSha256 != self.removalPlan.transition_binding() or self.entities != [
+            EntityRef(family="retention_records", id=ref.recordId)
+        ]:
+            raise ValueError("journal_invalid_record_removal")
+        return self
+
+
+class RemovedRecordPart(JournalModel):
+    """Join one actually committed first part without publishing private body values."""
+
+    firstBound: FirstRetentionBoundCapsule
+    firstCommitHash: Digest
+
+
+class RecordLocalRemovedCapsule(JournalModel):
+    """Attest local owning SQL removal; this proves no remote erasure or scope completeness."""
+
+    kind: Literal["record_local_removed"] = "record_local_removed"
+    intentHash: Digest
+    removalPlan: RecordRemovalPlan
+    parts: list[RemovedRecordPart] = Field(min_length=1, max_length=2)
+    deleteBy: str = Field(min_length=20, max_length=40)
+    removedAt: str = Field(min_length=20, max_length=40)
+    bytesRemoved: SafeInt
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Allow only each primary record and its fixed, optional result or input part."""
+        first = self.parts[0].firstBound
+        primary = self.removalPlan.firstBoundPlan.recordRef
+        if first.boundPlan != self.removalPlan.firstBoundPlan or (
+            first.intentHash != self.removalPlan.firstIntentHash
+            or _utc_instant(self.deleteBy) > _utc_instant(self.removedAt)
+            or any(
+                _utc_instant(self.deleteBy) > _utc_instant(part.firstBound.effectiveDeleteBy)
+                or _utc_instant(part.firstBound.boundAt) > _utc_instant(self.removedAt)
+                for part in self.parts
+            )
+        ):
+            raise ValueError("journal_invalid_record_removal")
+        if len(self.parts) == 2:
+            secondary = self.parts[1].firstBound.boundPlan.recordRef
+            expected_kind = {"broker_action": "broker_result", "task_input": "task_input"}.get(
+                primary.recordKind
+            )
+            key = (
+                f"{primary.recordId}/input"
+                if primary.recordKind == "task_input"
+                else primary.recordId
+            )
+            if (
+                secondary.recordKind != expected_kind
+                or secondary.recordKeySha256 != hashlib.sha256(rfc8785.dumps(key)).hexdigest()
+                or secondary == primary
+                or (
+                    primary.recordKind == "broker_action" and secondary.recordId != primary.recordId
+                )
+            ):
+                raise ValueError("journal_invalid_record_removal")
+        return self
+
+    def transition_binding(self) -> str:
+        """Retain the independently prior obligation binding across actual expiry floors."""
+        return self.removalPlan.transition_binding()
 
 
 class AllocationIssueInputs(JournalModel):
@@ -2155,6 +2458,394 @@ class AllocationObservationIntentRequest(JournalModel):
         return self
 
 
+class ContentConsentCapsule(JournalModel):
+    """Bind an owner consent revision without retaining private content or explanations.
+
+    An observed denial records a local restriction after unavailable custody.
+    It never claims independently prior intent and cannot grant consent.
+    """
+
+    kind: Literal["content_consent_changed"]
+    intentHash: Digest
+    contentId: Uuid
+    contentSha256: Digest
+    metadataSha256: Digest
+    beforeRevision: PositiveInt
+    afterRevision: PositiveInt
+    beforeAllowed: bool
+    allowed: bool
+    captureMode: Literal["prior_intent", "observed_denial"]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject revision resets and retrospective consent grants."""
+        if self.afterRevision != self.beforeRevision + 1 or (
+            self.captureMode == "observed_denial" and self.allowed
+        ):
+            raise ValueError("journal_invalid_content_consent")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact owner decision and its capture ordering."""
+        return hashlib.sha256(rfc8785.dumps(self.model_dump(exclude={"intentHash"}))).hexdigest()
+
+
+def consent_transaction_id(authority: AuthorityRef, capsule: ContentConsentCapsule) -> str:
+    """Keep one CAS identity across retries and distinguish later denial observations."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    capsule = ContentConsentCapsule.model_validate(capsule.model_dump())
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-content-consent-v1",
+                    authority.model_dump(),
+                    capsule.contentId,
+                    capsule.beforeRevision,
+                    capsule.captureMode,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+class ReceivedSourceRef(JournalModel):
+    """Name the task's exact remote artifact without accepting a locator or URL."""
+
+    ownerAgentId: Uuid
+    artifactId: Uuid
+    sha256: Digest
+
+
+class ReceivedCollectionInputs(JournalModel):
+    """Keep task/source identity stable across transfer attempts and policy decreases."""
+
+    originalOwnerId: Uuid
+    contentId: Uuid
+    taskId: Uuid
+    senderAgentId: Uuid
+    sourceRef: ReceivedSourceRef
+    contentSha256: Digest
+    classificationSha256: Digest
+    mediaTypeSha256: Digest
+    originRefsSha256: Digest
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the accepted requester and exact task input digest."""
+        if self.senderAgentId != self.sourceRef.ownerAgentId or (
+            self.contentSha256 != self.sourceRef.sha256
+        ):
+            raise ValueError("journal_received_source_mismatch")
+        return self
+
+    def stable_binding(self) -> str:
+        """Exclude transfer identifiers, temporary claims, and newly proposed clocks."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+class ReceivedCollectionPlan(JournalModel):
+    """Pin first local receipt bounds while actual size and final metadata remain unknown."""
+
+    inputs: ReceivedCollectionInputs
+    collectedAt: str = Field(min_length=20, max_length=40)
+    originalDeleteBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+    maximumBytes: SafeInt
+    taskCompleteBy: str = Field(min_length=20, max_length=40)
+    sourceRetentionSha256: Digest
+    sourceOriginRefs: list[CollectionOriginRef] = Field(min_length=1, max_length=63)
+    sourceIds: list[Uuid] = Field(max_length=63)
+    localPolicyRef: CollectionPolicyRef
+    localPolicyRevision: PositiveInt
+    retentionPolicyRevision: PositiveInt
+    taskParent: TaskInputParent | CapturedTaskInputParent
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Retain the first clock, original authorities, and every observed task ceiling."""
+        collected, original, effective, task_end = (
+            _utc_instant(value)
+            for value in (
+                self.collectedAt,
+                self.originalDeleteBy,
+                self.effectiveDeleteBy,
+                self.taskCompleteBy,
+            )
+        )
+        refs = [canonical(value) for value in self.sourceOriginRefs]
+        source = self.inputs.sourceRef
+        if (
+            not _utc_instant(self.taskParent.inputCollectedAt) <= collected < effective
+            or effective > original
+            or original > task_end
+            or original > _utc_instant(self.taskParent.inputDeleteBy)
+            or any(original > _utc_instant(value) for value in self.taskParent.provenanceDeleteBy)
+            or self.taskParent.taskId != self.inputs.taskId
+            or self.sourceIds != sorted(set(self.sourceIds))
+            or self.inputs.contentId in self.sourceIds
+            or refs != sorted(set(refs))
+            or hashlib.sha256(
+                rfc8785.dumps([ref.model_dump() for ref in self.sourceOriginRefs])
+            ).hexdigest()
+            != self.inputs.originRefsSha256
+            or not any(
+                (ref.authorityAgentId, ref.artifactId, ref.sha256)
+                == (source.ownerAgentId, source.artifactId, source.sha256)
+                for ref in self.sourceOriginRefs
+            )
+        ):
+            raise ValueError("journal_invalid_received_collection_plan")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the complete first receipt plan without claiming available bytes."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+def received_collection_transaction_id(authority: AuthorityRef, content: str) -> str:
+    """Prevent a source retry or transfer change from creating another first clock."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=content)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-received-collection-v1",
+                    authority.model_dump(),
+                    content,
+                ]
+            ).decode(),
+        )
+    )
+
+
+class ReceivedCollectionIntent(JournalModel):
+    """Retain the first received plan independently before reservation or any copied byte."""
+
+    kind: Literal["received_collection_planned"] = "received_collection_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    collectionPlan: ReceivedCollectionPlan
+
+    @property
+    def inputs(self) -> ReceivedCollectionInputs:
+        """Expose the common collection target without adding redundant wire fields."""
+        return self.collectionPlan.inputs
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind the exact first plan and its one local content identity."""
+        if (
+            self.scopes != ["deletion"]
+            or self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)]
+            or self.bindingSha256 != self.collectionPlan.transition_binding()
+        ):
+            raise ValueError("journal_invalid_received_collection_intent")
+        return self
+
+
+class ReceivedCollectionCompletionCapsule(JournalModel):
+    """Observe verified available bytes and actual metadata without replacing first bounds."""
+
+    kind: Literal["received_collection_available"]
+    intentHash: Digest
+    collectionPlan: ReceivedCollectionPlan
+    stagingId: Uuid
+    stagingIntentHash: Digest
+    sizeBytes: SafeInt
+    metadataSha256: Digest
+    artifactBindingSha256: Digest
+    manifestSha256: Digest
+    availableAt: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+
+    @property
+    def contentId(self) -> str:
+        """Name the owning local content entity without duplicating its wire value."""
+        return self.collectionPlan.inputs.contentId
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject invented availability, size growth, and first-bound extension."""
+        plan = self.collectionPlan
+        if (
+            not _utc_instant(plan.collectedAt)
+            <= _utc_instant(self.availableAt)
+            < (_utc_instant(self.effectiveDeleteBy))
+            or _utc_instant(self.effectiveDeleteBy) > _utc_instant(plan.effectiveDeleteBy)
+            or (self.sizeBytes > plan.maximumBytes)
+        ):
+            raise ValueError("journal_invalid_received_collection_completion")
+        return self
+
+    def transition_binding(self) -> str:
+        """Join actual completion to the full independently prior receipt plan."""
+        return self.collectionPlan.transition_binding()
+
+    def available_plan(self) -> OriginalCollectionPlan:
+        """Expose only committed first facts for local derivation and retention joins."""
+        plan, inputs = self.collectionPlan, self.collectionPlan.inputs
+        return ReceivedAvailablePlan.model_validate(
+            {
+                "contentId": inputs.contentId,
+                "contentSha256": inputs.contentSha256,
+                "classificationSha256": inputs.classificationSha256,
+                "contentClass": "input",
+                "collectedAt": plan.collectedAt,
+                "originalDeleteBy": plan.originalDeleteBy,
+                "effectiveDeleteBy": self.effectiveDeleteBy,
+                "metadataSha256": self.metadataSha256,
+                "policyRef": plan.localPolicyRef.model_dump(),
+                "policyRevision": plan.localPolicyRevision,
+                "retentionPolicyRevision": plan.retentionPolicyRevision,
+                "sourceIds": plan.sourceIds,
+            }
+        )
+
+
+class FileStagingPlan(JournalModel):
+    """Pin one bounded staging attempt while preserving its original collection identity."""
+
+    contentId: Uuid
+    stagingId: Uuid
+    collectionIntentHash: Digest
+    contentSha256: Digest
+    metadataSha256: Digest
+    artifactBindingSha256: Digest
+    sizeBytes: SafeInt
+    collectedAt: str = Field(min_length=20, max_length=40)
+    startedAt: str = Field(min_length=20, max_length=40)
+    dueBy: str = Field(min_length=20, max_length=40)
+    deleteBy: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject invented retry clocks, expired admission, and unbounded staging."""
+        collected, started, due, deletion = (
+            _utc_instant(value)
+            for value in (self.collectedAt, self.startedAt, self.dueBy, self.deleteBy)
+        )
+        if not collected <= started < due <= deletion:
+            raise ValueError("journal_invalid_file_staging_bound")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the exact attempt and its pre-existing first clock."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+class ReceivedStagingPlan(FileStagingPlan):
+    """Distinguish a bounded received stream whose final length is not known before copy."""
+
+    received: Literal[True]
+
+
+StagingPlan = ReceivedStagingPlan | FileStagingPlan
+STAGING_PLAN = TypeAdapter(StagingPlan)
+
+
+def file_staging_transaction_id(authority: AuthorityRef, staging: str) -> str:
+    """Use one immutable transaction for each generated staging token."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=staging)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-file-staging-v1",
+                    authority.model_dump(),
+                    staging,
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+class FileStagingIntent(JournalModel):
+    """Retain staging bounds before receiving SQL or any service-owned copy."""
+
+    kind: Literal["file_staging_planned"] = "file_staging_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    stagingPlan: StagingPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the exact typed attempt and one registered-content entity."""
+        if (
+            self.scopes != ["deletion"]
+            or self.entities
+            != [EntityRef(family="registered_content", id=self.stagingPlan.contentId)]
+            or self.bindingSha256 != self.stagingPlan.transition_binding()
+        ):
+            raise ValueError("journal_invalid_file_staging_intent")
+        return self
+
+
+class FileStagingCompletionCapsule(JournalModel):
+    """Observe one completed attempt without claiming physical or remote erasure."""
+
+    kind: Literal["file_staging_finished"]
+    intentHash: Digest
+    stagingPlan: StagingPlan
+    outcome: Literal["available", "failed", "abandoned"]
+    outcomeObservedAt: str = Field(min_length=20, max_length=40)
+    finishedAt: str = Field(min_length=20, max_length=40)
+    effectiveDueBy: str = Field(min_length=20, max_length=40)
+    effectiveDeleteBy: str = Field(min_length=20, max_length=40)
+    namespaceRemoved: bool
+    releasedBytes: SafeInt
+
+    @property
+    def contentId(self) -> str:
+        """Expose the exact content entity bound by the staging intent."""
+        return self.stagingPlan.contentId
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject extended deadlines and false completion or namespace-removal claims."""
+        plan = self.stagingPlan
+        finished, due, deletion = (
+            _utc_instant(value)
+            for value in (self.finishedAt, self.effectiveDueBy, self.effectiveDeleteBy)
+        )
+        observed = _utc_instant(self.outcomeObservedAt)
+        if (
+            not _utc_instant(plan.startedAt) <= observed <= finished
+            or due > _utc_instant(plan.dueBy)
+            or deletion > _utc_instant(plan.deleteBy)
+        ):
+            raise ValueError("journal_invalid_file_staging_clock")
+        if self.outcome == "available":
+            if (
+                self.namespaceRemoved
+                or finished >= min(due, deletion)
+                or (
+                    self.releasedBytes > plan.sizeBytes
+                    if isinstance(plan, ReceivedStagingPlan)
+                    else self.releasedBytes != 0
+                )
+            ):
+                raise ValueError("journal_invalid_file_staging_availability")
+        elif not self.namespaceRemoved or self.releasedBytes != plan.sizeBytes:
+            raise ValueError("journal_invalid_file_staging_removal")
+        elif self.outcome == "abandoned" and observed < min(due, deletion):
+            raise ValueError("journal_invalid_file_staging_abandonment")
+        return self
+
+    def transition_binding(self) -> str:
+        """Join the prior plan; the signed terminal also binds actual observations."""
+        return self.stagingPlan.transition_binding()
+
+
 class OriginalRetentionFloor(JournalModel):
     """Bound one covered original-content class without arbitrary configuration JSON."""
 
@@ -2173,7 +2864,7 @@ class OriginalRetentionFloorCapsule(JournalModel):
     afterRetentionRevision: PositiveInt
     coveredThroughRetentionRevision: PositiveInt
     floors: list[OriginalRetentionFloor] = Field(max_length=3)
-    family: Literal["original_collection"]
+    family: Literal["original_collection", "original_and_file_collection"]
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -2820,6 +3511,11 @@ TransitionCapsule = (
     | ActionObservedCapsule
     | DeletionObligationCapsule
     | DeletionRemovalCapsule
+    | ContentConsentCapsule
+    | FileStagingCompletionCapsule
+    | ReceivedCollectionCompletionCapsule
+    | FirstRetentionBoundCapsule
+    | RecordLocalRemovedCapsule
     | RecoverableAllocationIssuedCapsule
     | AllocationIssuedCapsule
     | AllocationClaimClosedCapsule
@@ -2839,6 +3535,8 @@ TransitionCapsule = (
     | OriginalRetentionFloorCapsule
 )
 CAPSULE_SCOPES = {
+    "first_retention_bound": ("deletion", "retention_records"),
+    "record_local_removed": ("deletion", "retention_records"),
     "worker_checkpoint_created": ("session", "worker_checkpoints"),
     "worker_checkpoint_state_removed": ("deletion", "worker_checkpoints"),
     "worker_stop_reconciled": ("session", "worker_jobs"),
@@ -2856,6 +3554,9 @@ CAPSULE_SCOPES = {
     "action_observed": ("action", "broker_actions"),
     "content_expiry_obligated": ("deletion", "registered_content"),
     "content_local_removed": ("deletion", "registered_content"),
+    "content_consent_changed": ("deletion", "registered_content"),
+    "file_staging_finished": ("deletion", "registered_content"),
+    "received_collection_available": ("deletion", "registered_content"),
     "allocation_issued": ("accounting", "request_allocations"),
     "allocation_claim_closed": ("accounting", "request_allocations"),
     "allocation_claimed": ("accounting", "request_allocations"),
@@ -2964,6 +3665,12 @@ def collection_capsule(
     ) or _utc_instant(plan.originalDeleteBy) > _utc_instant(inputs.requiredDeleteBy):
         raise ValueError("journal_collection_inputs_mismatch")
     return plan.obligation(intent_hash)
+
+
+class ReceivedAvailablePlan(OriginalCollectionPlan):
+    """Expose verified receipt facts while keeping task-observed local ancestry explicit."""
+
+    sourceIds: list[Uuid] = Field(max_length=63)
 
 
 class FileCollectionInputs(OriginalCollectionInputs):
@@ -3168,6 +3875,38 @@ class DerivedCollectionPlan(OriginalCollectionPlan):
         return self
 
 
+class CollectionOriginRef(JournalModel):
+    """Retain a closed origin identity and digest without treating it as permission."""
+
+    authorityAgentId: Uuid
+    artifactId: Uuid
+    sha256: Digest
+    originalOwnerId: Uuid
+
+
+class TransitiveDerivedCollectionPlan(DerivedCollectionPlan):
+    """Separate direct sources from complete local ancestry and inherited origin references."""
+
+    directSourceIds: list[Uuid] = Field(min_length=1, max_length=63)
+    originRefs: list[CollectionOriginRef] = Field(min_length=1, max_length=63)
+
+    @model_validator(mode="after")
+    def valid_transitive(self) -> Self:
+        """Reject ambiguous direct sources and duplicate or unbounded inherited origins."""
+        refs = [canonical(value) for value in self.originRefs]
+        if (
+            len(set(self.directSourceIds)) != len(self.directSourceIds)
+            or not set(self.directSourceIds) <= set(self.sourceIds)
+            or refs != sorted(set(refs))
+        ):
+            raise ValueError("journal_invalid_transitive_sources")
+        return self
+
+
+DerivedPlan = TransitiveDerivedCollectionPlan | DerivedCollectionPlan
+DERIVED_PLAN = TypeAdapter(DerivedPlan)
+
+
 def derived_collection_transaction_id(authority: AuthorityRef, content_id: str) -> str:
     """Pin the target and derived phase without a new identity after source rollback."""
     authority = AuthorityRef.model_validate(authority.model_dump())
@@ -3188,7 +3927,7 @@ def derived_collection_transaction_id(authority: AuthorityRef, content_id: str) 
 
 
 def derived_collection_capsule(
-    inputs: DerivedCollectionInputs, plan: DerivedCollectionPlan, intent_hash: str = "0" * 64
+    inputs: DerivedCollectionInputs, plan: DerivedPlan, intent_hash: str = "0" * 64
 ) -> DeletionObligationCapsule:
     """Join exact stable child facts with its pinned ordered-parent first plan."""
     if (
@@ -3197,7 +3936,14 @@ def derived_collection_capsule(
             for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
         )
         or _utc_instant(plan.originalDeleteBy) > _utc_instant(inputs.requiredDeleteBy)
-        or ([source.contentId for source in plan.sourceBindings] != inputs.sourceIds)
+        or (
+            (
+                plan.directSourceIds
+                if isinstance(plan, TransitiveDerivedCollectionPlan)
+                else [source.contentId for source in plan.sourceBindings]
+            )
+            != inputs.sourceIds
+        )
     ):
         raise ValueError("journal_derived_inputs_mismatch")
     return plan.obligation(intent_hash)
@@ -3209,25 +3955,29 @@ def validate_derived_parent(
     floors: tuple[OriginalRetentionFloorCapsule, ...] = (),
 ) -> None:
     """Authenticate parent first facts and every captured monotonic original floor."""
-    if (
-        any(
-            getattr(binding, key) != getattr(parent, key)
-            for key in (
-                "contentId",
-                "contentSha256",
-                "metadataSha256",
-                "collectedAt",
-                "originalDeleteBy",
-            )
+    if any(
+        getattr(binding, key) != getattr(parent, key)
+        for key in (
+            "contentId",
+            "contentSha256",
+            "metadataSha256",
+            "collectedAt",
+            "originalDeleteBy",
         )
-        or parent.sourceIds
     ):
         raise ValueError("journal_derived_parent_mismatch")
     collected = _utc_instant(parent.collectedAt)
     deadline = _utc_instant(parent.effectiveDeleteBy)
-    # The current floor contract covers original inline collections. File
-    # parents still bind their original ceiling and the source's shorter bound.
-    applicable_floors = () if isinstance(parent, FileCollectionPlan) else floors
+    # Historical inline-only floors retain their original wire meaning.
+    applicable_floors = tuple(
+        floor
+        for floor in floors
+        if not isinstance(parent, (DerivedCollectionPlan, TaskDerivationPlan))
+        and (
+            not isinstance(parent, FileCollectionPlan)
+            or floor.family == "original_and_file_collection"
+        )
+    )
     for capsule in applicable_floors:
         if parent.retentionPolicyRevision <= capsule.coveredThroughRetentionRevision:
             for floor in capsule.floors:
@@ -3286,7 +4036,7 @@ class DerivedCollectionPlanRequest(JournalModel):
 
     transactionId: TransactionId
     inputs: DerivedCollectionInputs
-    proposal: DerivedCollectionPlan
+    proposal: DerivedPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -3310,12 +4060,171 @@ class DerivedCollectionPlanIntent(JournalModel):
     scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
     entities: list[EntityRef] = Field(min_length=1, max_length=1)
     inputs: DerivedCollectionInputs
-    collectionPlan: DerivedCollectionPlan
+    collectionPlan: DerivedPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
         """Bind stable input and full first-plan hashes without modifying generic intents."""
         capsule = derived_collection_capsule(self.inputs, self.collectionPlan)
+        if self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)] or (
+            self.requestBindingSha256 != self.inputs.stable_binding()
+            or self.bindingSha256 != capsule.transition_binding()
+        ):
+            raise ValueError("journal_invalid_collection_plan")
+        return self
+
+
+class TaskInputFacts(JournalModel):
+    """Pin accepted-task input clocks and a private-provenance digest."""
+
+    taskId: Uuid
+    inputCollectedAt: str = Field(min_length=20, max_length=40)
+    inputDeleteBy: str = Field(min_length=20, max_length=40)
+    provenanceSha256: Digest
+    provenanceDeleteBy: list[Annotated[str, Field(min_length=20, max_length=40)]] = Field(
+        min_length=1, max_length=2
+    )
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require explicit UTC clocks and a positive observed input lifetime."""
+        for value in self.provenanceDeleteBy:
+            _utc_instant(value)
+        if not _utc_instant(self.inputCollectedAt) < _utc_instant(self.inputDeleteBy):
+            raise ValueError("journal_invalid_task_parent")
+        return self
+
+
+class TaskInputParent(TaskInputFacts):
+    """Keep historical observed parents explicitly uncaptured, including omitted false flags."""
+
+    parentCaptured: Literal[False] = False
+
+
+class CapturedTaskInputParent(TaskInputFacts):
+    """Join the actual input part to exact independently committed first-bound records."""
+
+    parentCaptured: Literal[True]
+    firstBoundRef: RetentionRecordRef
+    firstIntentHash: Digest
+    firstCommitHash: Digest
+
+    @model_validator(mode="before")
+    @classmethod
+    def explicit_capture(cls, value: Any) -> Any:
+        """Require explicit boolean true; missing flags and integers grant no capture."""
+        if not isinstance(value, dict) or value.get("parentCaptured") is not True:
+            raise ValueError("journal_invalid_task_parent")
+        return value
+
+    @model_validator(mode="after")
+    def valid_capture(self) -> Self:
+        """Require a fixed task-input key; missing true flags cannot upgrade historical parents."""
+        if self.firstBoundRef.recordKind != "task_input" or (
+            self.firstBoundRef.recordKeySha256
+            != hashlib.sha256(rfc8785.dumps(f"{self.taskId}/input")).hexdigest()
+        ):
+            raise ValueError("journal_invalid_task_parent")
+        return self
+
+
+class TaskDerivationInputs(OriginalCollectionInputs):
+    """Bind the task and ordered unique explicit parents without retaining content."""
+
+    taskId: Uuid
+    sourceIds: list[Uuid] = Field(max_length=63)
+
+    @model_validator(mode="after")
+    def valid_sources(self) -> Self:
+        """Preserve explicit source order and reject duplicate or self ancestry."""
+        if len(set(self.sourceIds)) != len(self.sourceIds) or self.contentId in self.sourceIds:
+            raise ValueError("journal_invalid_task_derivation_sources")
+        return self
+
+
+class TaskDerivationPlan(OriginalCollectionPlan):
+    """Retain first task-derived metadata, captured explicit parents and the observed task."""
+
+    sourceIds: list[Uuid] = Field(max_length=63)
+    sourceBindings: list[DerivedSourceBinding] = Field(max_length=63)
+    taskParent: TaskInputParent | CapturedTaskInputParent
+
+    @model_validator(mode="after")
+    def valid_task_derivation(self) -> Self:
+        """Bound the child lifetime by every explicit parent and every observed task bound."""
+        identifiers = [value.contentId for value in self.sourceBindings]
+        if self.sourceIds != sorted(set(identifiers)) or len(identifiers) != len(set(identifiers)):
+            raise ValueError("journal_invalid_task_derivation_sources")
+        collected = _utc_instant(self.collectedAt)
+        original = _utc_instant(self.originalDeleteBy)
+        task = self.taskParent
+        if (
+            self.contentId in identifiers
+            or any(
+                collected < _utc_instant(parent.collectedAt)
+                or original > _utc_instant(parent.effectiveDeleteBy)
+                for parent in self.sourceBindings
+            )
+            or collected < _utc_instant(task.inputCollectedAt)
+            or original > _utc_instant(task.inputDeleteBy)
+            or any(original > _utc_instant(value) for value in task.provenanceDeleteBy)
+        ):
+            raise ValueError("journal_invalid_task_derivation_bound")
+        return self
+
+
+def task_derivation_transaction_id(authority: AuthorityRef, content_id: str) -> str:
+    """Pin the target and task-derivation phase without a new identity after source rollback."""
+    authority = AuthorityRef.model_validate(authority.model_dump())
+    EntityRef(family="registered_content", id=content_id)
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-task-derivation-v1",
+                    authority.model_dump(),
+                    content_id,
+                    "task_derivation",
+                ]
+            ).decode("utf-8"),
+        )
+    )
+
+
+def task_derivation_capsule(
+    inputs: TaskDerivationInputs, plan: TaskDerivationPlan, intent_hash: str = "0" * 64
+) -> DeletionObligationCapsule:
+    """Join exact stable child facts with its pinned task and ordered explicit parents."""
+    if (
+        any(
+            getattr(inputs, key) != getattr(plan, key)
+            for key in ("contentId", "contentSha256", "classificationSha256", "contentClass")
+        )
+        or _utc_instant(plan.originalDeleteBy) > _utc_instant(inputs.requiredDeleteBy)
+        or [source.contentId for source in plan.sourceBindings] != inputs.sourceIds
+        or plan.taskParent.taskId != inputs.taskId
+    ):
+        raise ValueError("journal_task_derivation_inputs_mismatch")
+    return plan.obligation(intent_hash)
+
+
+class TaskDerivationPlanIntent(JournalModel):
+    """Retain the first task-derivation plan inside its signed durable intent."""
+
+    kind: Literal["task_derivation_planned"] = "task_derivation_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    requestBindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    inputs: TaskDerivationInputs
+    collectionPlan: TaskDerivationPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Bind stable input and full first-plan hashes without modifying generic intents."""
+        capsule = task_derivation_capsule(self.inputs, self.collectionPlan)
         if self.entities != [EntityRef(family="registered_content", id=self.inputs.contentId)] or (
             self.requestBindingSha256 != self.inputs.stable_binding()
             or self.bindingSha256 != capsule.transition_binding()
@@ -3454,6 +4363,11 @@ CAPSULE_TYPES = (
     ActionObservedCapsule,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
+    ContentConsentCapsule,
+    FileStagingCompletionCapsule,
+    ReceivedCollectionCompletionCapsule,
+    FirstRetentionBoundCapsule,
+    RecordLocalRemovedCapsule,
     AllocationIssuedCapsule,
     AllocationClaimClosedCapsule,
     AllocationClaimedCapsule,
@@ -3716,6 +4630,11 @@ class JournalRecord(JournalModel):
         | TransitionCapsule
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
+        | TaskDerivationPlanIntent
+        | ReceivedCollectionIntent
+        | FirstRetentionBoundIntent
+        | RecordRemovalIntent
+        | FileStagingIntent
         | FileCollectionPlanIntent
         | FileCollectionCompletionCapsule
         | AllocationPlanIntent
@@ -3761,6 +4680,11 @@ class JournalRecord(JournalModel):
                     IntentRequest,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
+                    TaskDerivationPlanIntent,
+                    ReceivedCollectionIntent,
+                    FirstRetentionBoundIntent,
+                    RecordRemovalIntent,
+                    FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
@@ -3793,6 +4717,35 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.inputs.contentId
             ):
                 raise ValueError("journal_invalid_derived_transaction")
+        elif self.phase == "intent" and isinstance(self.data, TaskDerivationPlanIntent):
+            if self.transactionId != task_derivation_transaction_id(
+                self.authorityRef, self.data.inputs.contentId
+            ):
+                raise ValueError("journal_invalid_task_derivation_transaction")
+        elif self.phase == "intent" and isinstance(self.data, RecordRemovalIntent):
+            if self.transactionId != record_removal_transaction_id(
+                self.authorityRef, self.data.removalPlan.firstBoundPlan.recordRef
+            ):
+                raise ValueError("journal_invalid_record_removal")
+        elif self.phase == "intent" and isinstance(self.data, FirstRetentionBoundIntent):
+            if self.transactionId != first_retention_transaction_id(
+                self.authorityRef, self.data.boundPlan.recordRef
+            ):
+                raise ValueError("journal_invalid_first_retention_transaction")
+        elif self.phase == "intent" and isinstance(self.data, ReceivedCollectionIntent):
+            if (
+                self.transactionId
+                != received_collection_transaction_id(self.authorityRef, self.data.inputs.contentId)
+                or self.authorityRef.kind != "agent"
+            ):
+                raise ValueError("journal_invalid_received_transaction")
+        elif self.phase == "intent" and isinstance(self.data, FileStagingIntent):
+            if (
+                self.authorityRef.kind != "agent"
+                or self.transactionId
+                != file_staging_transaction_id(self.authorityRef, self.data.stagingPlan.stagingId)
+            ):
+                raise ValueError("journal_invalid_file_staging_transaction")
         elif self.phase == "intent" and isinstance(self.data, FileCollectionPlanIntent):
             if self.transactionId != file_collection_transaction_id(
                 self.authorityRef, self.data.inputs.contentId
@@ -3954,10 +4907,53 @@ class JournalRecord(JournalModel):
                 (
                     DeletionObligationCapsule,
                     DeletionRemovalCapsule,
+                    ContentConsentCapsule,
+                    FileStagingCompletionCapsule,
+                    ReceivedCollectionCompletionCapsule,
                     FileCollectionCompletionCapsule,
                 ),
             ) and (len(self.entities) != 1 or self.entities[0].id != self.data.contentId):
                 raise ValueError("journal_deletion_entity_mismatch")
+            if isinstance(self.data, RecordLocalRemovedCapsule) and (
+                self.entities
+                != [
+                    EntityRef(
+                        family="retention_records",
+                        id=self.data.removalPlan.firstBoundPlan.recordRef.recordId,
+                    )
+                ]
+                or self.transactionId
+                != record_removal_transaction_id(
+                    self.authorityRef, self.data.removalPlan.firstBoundPlan.recordRef
+                )
+            ):
+                raise ValueError("journal_invalid_record_removal")
+            if isinstance(self.data, FirstRetentionBoundCapsule) and (
+                self.entities
+                != [
+                    EntityRef(family="retention_records", id=self.data.boundPlan.recordRef.recordId)
+                ]
+                or self.transactionId
+                != first_retention_transaction_id(self.authorityRef, self.data.boundPlan.recordRef)
+            ):
+                raise ValueError("journal_invalid_first_retention_transaction")
+            if isinstance(self.data, ReceivedCollectionCompletionCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.transactionId
+                != received_collection_transaction_id(self.authorityRef, self.data.contentId)
+            ):
+                raise ValueError("journal_invalid_received_transaction")
+            if isinstance(self.data, ContentConsentCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.transactionId != consent_transaction_id(self.authorityRef, self.data)
+            ):
+                raise ValueError("journal_consent_transaction_mismatch")
+            if isinstance(self.data, FileStagingCompletionCapsule) and (
+                self.authorityRef.kind != "agent"
+                or self.transactionId
+                != file_staging_transaction_id(self.authorityRef, self.data.stagingPlan.stagingId)
+            ):
+                raise ValueError("journal_file_staging_transaction_mismatch")
             if isinstance(
                 self.data,
                 (
@@ -4043,6 +5039,96 @@ class JournalRecord(JournalModel):
         return self
 
 
+def validate_received_completion(
+    completion: ReceivedCollectionCompletionCapsule,
+    intent: SignedRecord,
+    staging: SignedRecord,
+    staging_terminal: SignedRecord,
+) -> None:
+    """Join actual received availability to its prior plan and completed bounded staging."""
+    planned, stage, terminal = intent.record.data, staging.record.data, staging_terminal.record.data
+    if not isinstance(planned, ReceivedCollectionIntent) or (
+        completion.collectionPlan != planned.collectionPlan
+        or completion.intentHash != intent.recordHash
+        or not isinstance(stage, FileStagingIntent)
+        or not isinstance(stage.stagingPlan, ReceivedStagingPlan)
+        or not isinstance(terminal, FileStagingCompletionCapsule)
+        or staging.recordHash != completion.stagingIntentHash
+        or stage.stagingPlan.stagingId != completion.stagingId
+        or terminal.stagingPlan != stage.stagingPlan
+        or terminal.outcome != "available"
+        or terminal.intentHash != staging.recordHash
+        or terminal.stagingPlan.sizeBytes - terminal.releasedBytes != completion.sizeBytes
+        or terminal.effectiveDeleteBy != completion.effectiveDeleteBy
+        or stage.stagingPlan.metadataSha256 != completion.metadataSha256
+        or (intent.record.producerServiceId, intent.record.producerKeyId)
+        != (staging.record.producerServiceId, staging.record.producerKeyId)
+        or (intent.record.producerServiceId, intent.record.producerKeyId)
+        != (staging_terminal.record.producerServiceId, staging_terminal.record.producerKeyId)
+    ):
+        raise ValueError("journal_received_completion_mismatch")
+    validate_file_staging_parent(stage.stagingPlan, intent)
+
+
+def validate_received_parent_record(
+    binding: DerivedSourceBinding,
+    parent: JournalRecord,
+    completion: ReceivedCollectionCompletionCapsule,
+    child: JournalRecord,
+) -> None:
+    """Use actual committed receipt hashes while retaining the observed task quarantine."""
+    data, derived = parent.data, child.data
+    if (
+        not isinstance(data, ReceivedCollectionIntent)
+        or not isinstance(derived, DerivedCollectionPlanIntent)
+        or not isinstance(derived.collectionPlan, TransitiveDerivedCollectionPlan)
+        or (
+            completion.collectionPlan != data.collectionPlan
+            or parent.producerServiceId != child.producerServiceId
+            or parent.producerKeyId != child.producerKeyId
+            or data.inputs.originalOwnerId != derived.inputs.originalOwnerId
+            or data.inputs.classificationSha256 != derived.inputs.classificationSha256
+            or not set(data.collectionPlan.sourceIds) <= set(derived.collectionPlan.sourceIds)
+        )
+    ):
+        raise ValueError("journal_received_parent_mismatch")
+    validate_derived_parent(binding, completion.available_plan())
+
+
+def validate_file_staging_parent(plan: StagingPlan, parent: SignedRecord) -> None:
+    """Join an attempt to the exact independent first-file plan without renewing its clock."""
+    data = parent.record.data
+    if isinstance(plan, ReceivedStagingPlan):
+        if not isinstance(data, ReceivedCollectionIntent) or parent.record.phase != "intent":
+            raise ValueError("journal_received_staging_parent_missing")
+        received = data.collectionPlan
+        if (
+            plan.collectionIntentHash != parent.recordHash
+            or plan.contentId != received.inputs.contentId
+            or plan.contentSha256 != received.inputs.contentSha256
+            or plan.collectedAt != received.collectedAt
+            or plan.sizeBytes > received.maximumBytes
+            or _utc_instant(plan.deleteBy) > _utc_instant(received.effectiveDeleteBy)
+            or plan.artifactBindingSha256 != "0" * 64
+        ):
+            raise ValueError("journal_received_staging_parent_mismatch")
+        return
+    if not isinstance(data, FileCollectionPlanIntent) or parent.record.phase != "intent":
+        raise ValueError("journal_file_staging_parent_missing")
+    first = data.collectionPlan
+    if (
+        parent.recordHash != plan.collectionIntentHash
+        or plan.contentId != first.contentId
+        or plan.contentSha256 != first.contentSha256
+        or plan.metadataSha256 != first.metadataSha256
+        or plan.artifactBindingSha256 != first.artifactBindingSha256
+        or plan.sizeBytes != first.sizeBytes
+        or plan.collectedAt != first.collectedAt
+        or _utc_instant(plan.deleteBy) > _utc_instant(first.effectiveDeleteBy)
+    ):
+        raise ValueError("journal_file_staging_parent_mismatch")
+
+
 def validate_derived_parent_record(
     binding: DerivedSourceBinding,
     parent: JournalRecord,
@@ -4057,15 +5143,92 @@ def validate_derived_parent_record(
     """
     original, derived = parent.data, child.data
     if (
-        not isinstance(original, (CollectionPlanIntent, FileCollectionPlanIntent))
-        or not isinstance(derived, DerivedCollectionPlanIntent)
+        not isinstance(
+            original,
+            (
+                CollectionPlanIntent,
+                FileCollectionPlanIntent,
+                DerivedCollectionPlanIntent,
+                TaskDerivationPlanIntent,
+            ),
+        )
+        or not isinstance(derived, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent))
         or parent.producerServiceId != child.producerServiceId
         or parent.producerKeyId != child.producerKeyId
         or original.inputs.originalOwnerId != derived.inputs.originalOwnerId
         or original.inputs.classificationSha256 != derived.inputs.classificationSha256
     ):
         raise ValueError("journal_derived_parent_provenance_mismatch")
-    validate_derived_parent(binding, original.collectionPlan, floors)
+    parent_plan, child_plan = original.collectionPlan, derived.collectionPlan
+    if isinstance(original, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent)) and not (
+        isinstance(child_plan, TransitiveDerivedCollectionPlan)
+    ):
+        raise ValueError("journal_derived_ancestry_missing")
+    if parent_plan.sourceIds and (
+        not isinstance(child_plan, TransitiveDerivedCollectionPlan)
+        or not set(parent_plan.sourceIds) <= set(child_plan.sourceIds)
+    ):
+        raise ValueError("journal_derived_ancestry_missing")
+    validate_derived_parent(binding, parent_plan, floors)
+
+
+def validate_transitive_ancestry(
+    planned: DerivedCollectionPlanIntent | TaskDerivationPlanIntent,
+    authority: AuthorityRef,
+    parents: list[JournalRecord],
+) -> None:
+    """Require the exact flat local ancestry and all independently known inherited origins."""
+    plan = planned.collectionPlan
+    if not isinstance(plan, TransitiveDerivedCollectionPlan):
+        return
+    indexed = {
+        parent.data.inputs.contentId: parent.data
+        for parent in parents
+        if isinstance(
+            parent.data,
+            (
+                CollectionPlanIntent,
+                FileCollectionPlanIntent,
+                DerivedCollectionPlanIntent,
+                TaskDerivationPlanIntent,
+                ReceivedCollectionIntent,
+            ),
+        )
+    }
+    expected = set(plan.directSourceIds)
+    for source in plan.directSourceIds:
+        if source not in indexed:
+            raise ValueError("journal_derived_ancestry_missing")
+        expected.update(indexed[source].collectionPlan.sourceIds)
+    observed_task = any(
+        isinstance(parent, (TaskDerivationPlanIntent, ReceivedCollectionIntent))
+        for parent in indexed.values()
+    )
+    if not expected <= set(plan.sourceIds) or (
+        not observed_task and expected != set(plan.sourceIds)
+    ):
+        raise ValueError("journal_derived_ancestry_mismatch")
+    origins = {canonical(value) for value in plan.originRefs}
+    for binding in plan.sourceBindings:
+        parent = indexed.get(binding.contentId)
+        if parent is None:
+            raise ValueError("journal_derived_ancestry_missing")
+        local = CollectionOriginRef(
+            authorityAgentId=authority.id,
+            artifactId=binding.contentId,
+            sha256=binding.contentSha256,
+            originalOwnerId=parent.inputs.originalOwnerId,
+        )
+        if canonical(local) not in origins:
+            raise ValueError("journal_derived_origin_missing")
+        if isinstance(parent, ReceivedCollectionIntent) and any(
+            canonical(origin) not in origins for origin in parent.collectionPlan.sourceOriginRefs
+        ):
+            raise ValueError("journal_derived_origin_missing")
+        if isinstance(parent.collectionPlan, TransitiveDerivedCollectionPlan) and any(
+            canonical(origin) not in origins for origin in parent.collectionPlan.originRefs
+        ):
+            raise ValueError("journal_derived_origin_missing")
 
 
 def validate_allocation_observation_records(
@@ -4432,7 +5595,7 @@ class ReservedDerivedCollectionPlan(JournalModel):
     kind: Literal["derived_collection_reserved"] = "derived_collection_reserved"
     intentReceipt: AppendReceipt
     requestBindingSha256: Digest
-    collectionPlan: DerivedCollectionPlan
+    collectionPlan: DerivedPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -4458,7 +5621,7 @@ class DerivedCollectionTransactionState(JournalModel):
     intentReceipt: AppendReceipt
     terminalReceipt: AppendReceipt | None
     requestBindingSha256: Digest
-    collectionPlan: DerivedCollectionPlan
+    collectionPlan: DerivedPlan
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -4467,6 +5630,54 @@ class DerivedCollectionTransactionState(JournalModel):
             self.model_dump(exclude={"kind", "requestBindingSha256", "collectionPlan"})
         )
         ReservedDerivedCollectionPlan(
+            intentReceipt=self.intentReceipt,
+            requestBindingSha256=self.requestBindingSha256,
+            collectionPlan=self.collectionPlan,
+        )
+        return self
+
+
+class ReservedTaskDerivationPlan(JournalModel):
+    """Return the first task-derivation plan and its durable receipt, never a fresh clock."""
+
+    kind: Literal["task_derivation_reserved"] = "task_derivation_reserved"
+    intentReceipt: AppendReceipt
+    requestBindingSha256: Digest
+    collectionPlan: TaskDerivationPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require the receipt to bind the exact returned first transition."""
+        if (
+            self.intentReceipt.phase != "intent"
+            or self.intentReceipt.bindingSha256
+            != self.collectionPlan.obligation().transition_binding()
+            or self.intentReceipt.transactionId
+            != task_derivation_transaction_id(
+                self.intentReceipt.authorityRef, self.collectionPlan.contentId
+            )
+        ):
+            raise ValueError("journal_invalid_collection_receipt")
+        return self
+
+
+class TaskDerivationTransactionState(JournalModel):
+    """Expose task-derivation state without changing historical generic serialization."""
+
+    kind: Literal["task_derivation_transaction"] = "task_derivation_transaction"
+    state: Literal["pending", "committed"]
+    intentReceipt: AppendReceipt
+    terminalReceipt: AppendReceipt | None
+    requestBindingSha256: Digest
+    collectionPlan: TaskDerivationPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Retain exact generic lifecycle checks and the full first-plan binding."""
+        TransactionState.model_validate(
+            self.model_dump(exclude={"kind", "requestBindingSha256", "collectionPlan"})
+        )
+        ReservedTaskDerivationPlan(
             intentReceipt=self.intentReceipt,
             requestBindingSha256=self.requestBindingSha256,
             collectionPlan=self.collectionPlan,
@@ -4769,6 +5980,11 @@ class RpcRequest(JournalModel):
     operation: Literal["reserve", "commit", "transaction", "checkpoint", "records"]
     intent: (
         IntentRequest
+        | FileStagingIntent
+        | TaskDerivationPlanIntent
+        | ReceivedCollectionIntent
+        | FirstRetentionBoundIntent
+        | RecordRemovalIntent
         | AllocationTaskIntent
         | TaskAcceptanceIntent
         | WorkerLaunchIntent
@@ -5049,9 +6265,11 @@ class RpcResponse(JournalModel):
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
+        | ReservedTaskDerivationPlan
         | ReservedFileCollectionPlan
         | FileCollectionTransactionState
         | DerivedCollectionTransactionState
+        | TaskDerivationTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
         | ReservedAllocationClaim
@@ -5298,6 +6516,7 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                         "work_capacity",
                         "worker_jobs",
                         "worker_checkpoints",
+                        "retention_records",
                     }
                     and entity.id != profile.authorityRef.id
                 ):
@@ -5371,9 +6590,11 @@ class JournalClient:
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
+        | ReservedTaskDerivationPlan
         | ReservedFileCollectionPlan
         | FileCollectionTransactionState
         | DerivedCollectionTransactionState
+        | TaskDerivationTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
         | ReservedAllocationClaim
@@ -5535,6 +6756,7 @@ class JournalClient:
                     TransactionState,
                     CollectionTransactionState,
                     DerivedCollectionTransactionState,
+                    TaskDerivationTransactionState,
                     FileCollectionTransactionState,
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
@@ -5553,6 +6775,7 @@ class JournalClient:
                 (
                     ReservedCollectionPlan,
                     ReservedDerivedCollectionPlan,
+                    ReservedTaskDerivationPlan,
                     ReservedFileCollectionPlan,
                     ReservedAllocationPlan,
                     ReservedAllocationClaim,
@@ -5608,6 +6831,82 @@ class JournalClient:
                 result.transactionId != request.transactionId
                 or result.bindingSha256 != request.bindingSha256
             )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_record_removal(self, request: RecordRemovalIntent) -> AppendReceipt:
+        """Retain independent removal intent before covered source deletion."""
+        request = RecordRemovalIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != record_removal_transaction_id(
+            profile.authorityRef, request.removalPlan.firstBoundPlan.recordRef
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or (
+                result.transactionId != request.transactionId
+                or result.bindingSha256 != request.bindingSha256
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_first_bound(self, request: FirstRetentionBoundIntent) -> AppendReceipt:
+        """Reserve one closed first-bound plan before its owning SQL mutation."""
+        request = FirstRetentionBoundIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != first_retention_transaction_id(
+            profile.authorityRef, request.boundPlan.recordRef
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_received_collection(self, request: ReceivedCollectionIntent) -> AppendReceipt:
+        """Reserve one immutable received plan before SQL or private-volume writes."""
+        request = ReceivedCollectionIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != received_collection_transaction_id(
+            profile.authorityRef, request.inputs.contentId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or (
+                result.transactionId != request.transactionId
+                or result.bindingSha256 != request.bindingSha256
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_file_staging(self, request: FileStagingIntent) -> AppendReceipt:
+        """Pin one exact staging attempt before SQL reservation or private-volume writes."""
+        request = FileStagingIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != file_staging_transaction_id(
+            profile.authorityRef, request.stagingPlan.stagingId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or result.transactionId != request.transactionId
+            or result.bindingSha256 != request.bindingSha256
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
@@ -5766,6 +7065,31 @@ class JournalClient:
         ):
             raise ServiceFault("journal_identity_mismatch", 403)
         capsule = derived_collection_capsule(request.inputs, result.collectionPlan)
+        if result.intentReceipt.bindingSha256 != capsule.transition_binding():
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
+    def reserve_task_derivation_plan(
+        self, intent: TaskDerivationPlanIntent
+    ) -> ReservedTaskDerivationPlan:
+        """Pin or recover the first task-derivation plan before any source SQL.
+
+        The source proposes the complete intent; custody accepts it only for an
+        exact deterministic transaction and returns any earlier first plan instead.
+        """
+        intent = TaskDerivationPlanIntent.model_validate(intent.model_dump())
+        profile = _profile(self.profile_file)
+        if intent.transactionId != task_derivation_transaction_id(
+            profile.authorityRef, intent.inputs.contentId
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=intent.model_dump())
+        if not isinstance(result, ReservedTaskDerivationPlan) or (
+            result.intentReceipt.transactionId != intent.transactionId
+            or result.requestBindingSha256 != intent.inputs.stable_binding()
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        capsule = task_derivation_capsule(intent.inputs, result.collectionPlan)
         if result.intentReceipt.bindingSha256 != capsule.transition_binding():
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
@@ -5930,6 +7254,7 @@ class JournalClient:
         TransactionState
         | CollectionTransactionState
         | DerivedCollectionTransactionState
+        | TaskDerivationTransactionState
         | FileCollectionTransactionState
         | AllocationTransactionState
         | AllocationClaimTransactionState
@@ -5948,6 +7273,7 @@ class JournalClient:
                     TransactionState,
                     CollectionTransactionState,
                     DerivedCollectionTransactionState,
+                    TaskDerivationTransactionState,
                     FileCollectionTransactionState,
                     AllocationTransactionState,
                     AllocationClaimTransactionState,
@@ -5990,3 +7316,102 @@ class JournalClient:
         if not isinstance(result, RecordPage):
             raise ServiceFault("journal_identity_mismatch", 403)
         yield from result.records
+
+
+def validate_captured_task_parent(
+    parent: CapturedTaskInputParent,
+    intent: SignedRecord,
+    terminal: SignedRecord,
+    child: JournalRecord,
+) -> None:
+    """Join exact immutable first input facts within one authority, stream, and epoch."""
+    first, completed = intent.record, terminal.record
+    planned, capsule = first.data, completed.data
+    expected_id = UUID(
+        bytes=hashlib.sha256(
+            rfc8785.dumps(["task_input", child.authorityRef.id, f"{parent.taskId}/input"])
+        ).digest()[:16],
+        version=4,
+    )
+    if not isinstance(planned, FirstRetentionBoundIntent) or not isinstance(
+        capsule, FirstRetentionBoundCapsule
+    ):
+        raise ValueError("journal_invalid_task_parent")
+    if (
+        parent.firstBoundRef != planned.boundPlan.recordRef
+        or parent.firstBoundRef.recordId != str(expected_id)
+        or intent.recordHash != parent.firstIntentHash
+        or terminal.recordHash != parent.firstCommitHash
+        or capsule.intentHash != intent.recordHash
+        or capsule.boundPlan != planned.boundPlan
+        or parent.inputCollectedAt != planned.boundPlan.collectedAt
+        or parent.inputDeleteBy != capsule.effectiveDeleteBy
+        or parent.provenanceSha256 != capsule.metadataSha256
+        or first.producerServiceId != child.producerServiceId
+        or first.producerKeyId != child.producerKeyId
+        or first.authorityRef != child.authorityRef
+        or completed.authorityRef != child.authorityRef
+        or first.streamId != child.streamId
+        or completed.streamId != child.streamId
+        or first.epoch != child.epoch
+        or completed.epoch != child.epoch
+        or not first.sequence < completed.sequence < child.sequence
+        or not isinstance(child.data, (TaskDerivationPlanIntent, ReceivedCollectionIntent))
+        or _utc_instant(capsule.boundAt) > _utc_instant(child.data.collectionPlan.collectedAt)
+    ):
+        raise ValueError("journal_invalid_task_parent")
+
+
+def validate_record_removal_parent(
+    removal: JournalRecord,
+    first: SignedRecord,
+    terminal: SignedRecord | None = None,
+    part: RemovedRecordPart | None = None,
+) -> None:
+    """Join removal to exact prior first facts under the same authenticated producer."""
+    parent = first.record
+    if not isinstance(parent.data, FirstRetentionBoundIntent) or (
+        parent.authorityRef != removal.authorityRef
+        or parent.streamId != removal.streamId
+        or parent.epoch != removal.epoch
+        or parent.producerServiceId != removal.producerServiceId
+        or parent.producerKeyId != removal.producerKeyId
+        or parent.sequence >= removal.sequence
+    ):
+        raise ValueError("journal_invalid_record_removal_parent")
+    if part is None:
+        if not isinstance(removal.data, RecordRemovalIntent) or (
+            removal.data.removalPlan.firstBoundPlan != parent.data.boundPlan
+            or removal.data.removalPlan.firstIntentHash != first.recordHash
+        ):
+            raise ValueError("journal_invalid_record_removal_parent")
+    elif (
+        terminal is None
+        or not isinstance(removal.data, RecordLocalRemovedCapsule)
+        or (
+            terminal.record.data != part.firstBound
+            or terminal.recordHash != part.firstCommitHash
+            or part.firstBound.boundPlan != parent.data.boundPlan
+            or part.firstBound.intentHash != first.recordHash
+            or not parent.sequence < terminal.record.sequence < removal.sequence
+            or terminal.record.authorityRef != removal.authorityRef
+            or terminal.record.streamId != removal.streamId
+            or terminal.record.epoch != removal.epoch
+            or terminal.record.producerServiceId != removal.producerServiceId
+            or terminal.record.producerKeyId != removal.producerKeyId
+        )
+    ):
+        raise ValueError("journal_invalid_record_removal_parent")
+    elif removal.data.removalPlan.firstBoundPlan.recordRef.recordKind == "task_input":
+        primary = removal.data.removalPlan.firstBoundPlan.recordRef
+        if part.firstBound.boundPlan.recordRef != primary:
+            expected = UUID(
+                bytes=hashlib.sha256(
+                    rfc8785.dumps(
+                        ["task_input", removal.authorityRef.id, f"{primary.recordId}/input"]
+                    )
+                ).digest()[:16],
+                version=4,
+            )
+            if part.firstBound.boundPlan.recordRef.recordId != str(expected):
+                raise ValueError("journal_invalid_record_removal_parent")

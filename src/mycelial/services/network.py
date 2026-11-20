@@ -7,7 +7,7 @@ import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -28,6 +28,16 @@ from mycelial.services.network_configuration import (
 )
 from mycelial.services.pagination import PageQuery
 from mycelial.services.records import PrincipalRegistration
+from mycelial.services.recovery_first_bound import digest as retention_digest
+from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    capture_unavailable,
+    complete_record,
+    mark_record_gap,
+    require_record,
+    verify_record_transaction,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body, encode_component
@@ -159,6 +169,14 @@ class NetworkStore:
                 len(reason_bytes),
             )
             charge(connection, len(record_bytes) + len(entry_bytes), len(reason_bytes))
+            first_until = complete_record(
+                self.store,
+                connection,
+                "membership_reason",
+                f"{agent}/1",
+                reason_bytes,
+                {"agentId": str(agent), "revision": 1},
+            )
             connection.execute(
                 text(
                     "INSERT INTO payload.membership_reasons(agent_id,revision,reason,"
@@ -170,10 +188,13 @@ class NetworkStore:
                     "reason": reason_bytes.decode(),
                     "size": len(reason_bytes),
                     "recorded": datetime.fromisoformat(observed),
-                    "deadline": pin_history(
-                        connection,
-                        datetime.fromisoformat(observed),
-                        self.store.settings.history_retention_seconds,
+                    "deadline": min(
+                        first_until or datetime.max.replace(tzinfo=UTC),
+                        pin_history(
+                            connection,
+                            datetime.fromisoformat(observed),
+                            self.store.settings.history_retention_seconds,
+                        ),
                     ),
                 },
             )
@@ -201,7 +222,20 @@ class NetworkStore:
             return record
 
         return self.ordinary_ledger.execute(
-            identity, target, content, lock_revision=revision, mutate=mutate, creation=True
+            identity,
+            target,
+            content,
+            lock_revision=revision,
+            mutate=mutate,
+            creation=True,
+            retention_records=(
+                RecordAdmission(
+                    "membership_reason",
+                    f"{agent}/1",
+                    retention_digest(["enroll", str(agent), body["commandId"]]),
+                    65536,
+                ),
+            ),
         )
 
     def manage(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
@@ -210,6 +244,62 @@ class NetworkStore:
             return self._manage(identity, content)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    def _membership_denial_gap(
+        self,
+        connection: Connection,
+        identity: AuthenticatedIdentity,
+        body: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Commit an authenticated restrictive CAS without private history or acknowledgement."""
+        self._authorize(connection, identity, "network:membership:admin")
+        agent = UUID(body["agentId"])
+        row = (
+            connection.execute(
+                text(
+                    "SELECT state,revision,record FROM control.memberships "
+                    "WHERE agent_id=:agent FOR UPDATE"
+                ),
+                {"agent": agent},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ServiceFault("not_found", 404)
+        if row["revision"] != body["expectedRevision"]:
+            raise ServiceFault("conflict", 409)
+        allowed = {
+            "requested": {"removed"},
+            "approved": {"suspended", "removed"},
+            "suspended": {"removed"},
+            "removed": set(),
+        }
+        if body["state"] not in allowed[row["state"]]:
+            raise ServiceFault("conflict", 409)
+        record = dict(row["record"])
+        record.update(
+            state=body["state"],
+            revision=row["revision"] + 1,
+            changedAt=_now(),
+            changedByPrincipalId=str(identity.principal_id),
+        )
+        # Only bounded existing control fields change. No new row or private reason is admitted.
+        connection.execute(
+            text(
+                "UPDATE control.memberships SET state=:state,revision=:revision,"
+                "record=CAST(:record "
+                "AS jsonb) WHERE agent_id=:agent"
+            ),
+            {
+                "agent": agent,
+                "state": body["state"],
+                "revision": record["revision"],
+                "record": rfc8785.dumps(record).decode(),
+            },
+        )
+        mark_record_gap(connection)
+        return record
 
     def _manage(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Coordinate source command capture while preserving the existing public result."""
@@ -226,7 +316,14 @@ class NetworkStore:
         from mycelial.services.recovery_membership import MembershipCapture
 
         capture = MembershipCapture(self.store)
-        prepared = capture.prepare(identity, body)
+        try:
+            prepared = capture.prepare(identity, body)
+        except ServiceFault as error:
+            if body["state"] not in {"suspended", "removed"} or not capture_unavailable(error):
+                raise
+            with self.store.pools.control.begin() as connection:
+                self._membership_denial_gap(connection, identity, body)
+            raise ServiceFault("journal_capture_pending") from None
 
         def current(connection: Connection) -> Any:
             row = (
@@ -247,7 +344,7 @@ class NetworkStore:
         def revision(connection: Connection) -> int:
             return int(current(connection)["revision"])
 
-        def mutate(connection: Connection) -> dict[str, Any]:
+        def captured_mutation(connection: Connection) -> dict[str, Any]:
             row = current(connection)
             capture.validate(connection, prepared, identity, body)
             transitions = {
@@ -275,6 +372,14 @@ class NetworkStore:
                 len(reason_bytes),
                 safety=body["state"] in {"suspended", "removed"},
             )
+            first_until = complete_record(
+                self.store,
+                connection,
+                "membership_reason",
+                f"{agent}/{record['revision']}",
+                reason_bytes,
+                {"agentId": str(agent), "revision": record["revision"]},
+            )
             connection.execute(
                 text(
                     "INSERT INTO payload.membership_reasons(agent_id,revision,reason,"
@@ -287,10 +392,13 @@ class NetworkStore:
                     "reason": reason_bytes.decode(),
                     "size": len(reason_bytes),
                     "recorded": datetime.fromisoformat(record["changedAt"]),
-                    "deadline": pin_history(
-                        connection,
-                        datetime.fromisoformat(record["changedAt"]),
-                        self.store.settings.history_retention_seconds,
+                    "deadline": min(
+                        first_until or datetime.max.replace(tzinfo=UTC),
+                        pin_history(
+                            connection,
+                            datetime.fromisoformat(record["changedAt"]),
+                            self.store.settings.history_retention_seconds,
+                        ),
                     ),
                 },
             )
@@ -312,14 +420,47 @@ class NetworkStore:
                 record,
                 safety=body["state"] in {"suspended", "removed"},
                 history_seconds=self.store.settings.history_retention_seconds,
+                store=self.store,
             )
             if prepared is not None:
                 capture.record(connection, prepared)
             return record
 
+        def mutate(connection: Connection) -> dict[str, Any]:
+            if connection.info.get("retention_safety_gap"):
+                return self._membership_denial_gap(connection, identity, body)
+            if body["state"] not in {"suspended", "removed"}:
+                return captured_mutation(connection)
+            try:
+                with connection.begin_nested():
+                    result = captured_mutation(connection)
+                    verify_record_transaction(connection)
+                    return result
+            except (ServiceFault, SQLAlchemyError) as error:
+                if isinstance(error, ServiceFault) and not capture_unavailable(error):
+                    raise
+                connection.info["retention_safety_gap"] = True
+                return self._membership_denial_gap(connection, identity, body)
+
         # Existing suspension/removal must retain access to the safety reserve.
         ledger = self.safety_ledger if body["state"] in {"suspended", "removed"} else self.ledger
-        result = ledger.execute(identity, target, content, lock_revision=revision, mutate=mutate)
+        next_revision = body["expectedRevision"] + 1
+        event_id = record_id(
+            "membership_event", self.store.settings.instance_id, [str(agent), next_revision]
+        )
+        result = ledger.execute(
+            identity,
+            target,
+            content,
+            lock_revision=revision,
+            mutate=mutate,
+            retention_records=(
+                RecordAdmission(
+                    "membership_reason", f"{agent}/{next_revision}", retention_digest(body), 65536
+                ),
+                RecordAdmission("membership_event", str(event_id), retention_digest(body), 65536),
+            ),
+        )
         if prepared is None:
             return result
         capture.publish_existing(identity, body)
@@ -356,7 +497,20 @@ class NetworkStore:
                     .mappings()
                     .all()
                 )
-                return self._page(rows, query, identity, "membership", "items")
+                safe_rows = []
+                for row in rows:
+                    record = dict(row["record"])
+                    try:
+                        require_record(
+                            self.store,
+                            connection,
+                            "membership_reason",
+                            f"{row['agent_id']}/{record['revision']}",
+                        )
+                    except ServiceFault:
+                        record.update(reasonCode="reason_unavailable", reasonAvailable=False)
+                    safe_rows.append({"agent_id": row["agent_id"], "record": record})
+                return self._page(safe_rows, query, identity, "membership", "items")
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -750,6 +904,11 @@ class NetworkStore:
                 # Only authenticated source metadata can tighten a known copy;
                 # an HTTP expiry status alone carries no trustworthy clock.
                 proof = self.source_factory.retention(provider, dict(reference), deadline=deadline)
+            from mycelial.services.recovery_network_configuration import NetworkConfigurationCapture
+
+            capture = NetworkConfigurationCapture(self)
+            prepared = capture.prepare(identity, parameters, proof, len(body))
+            body_id = prepared.body_id
             failure: ServiceFault | None = None
             with self.store.pools.ordinary.begin() as connection:
                 require_schema(connection, runtime=True)
@@ -772,6 +931,8 @@ class NetworkStore:
                     if existing != definition.sha256:
                         raise ServiceFault("conflict", 409)
                     retained = self._configuration_row(connection, parameters)
+                    if retained is not None:
+                        body_id = retained["body_id"]
                     until = self._configuration_bound(connection, retained, proof)
                     available = connection.execute(
                         text(
@@ -808,11 +969,21 @@ class NetworkStore:
                             "collected_at,original_delete_by,effective_delete_by) VALUES "
                             "(:id,:agent,:name,:version,:sha,:owner,:principal,:publisher,"
                             ":source_collected,"
-                            ":source_original,clock_timestamp(),:until,:until)"
+                            ":source_original,:collected,:original,:until)"
                         ),
                         {
                             **parameters,
-                            "id": uuid4(),
+                            "id": body_id,
+                            "collected": (
+                                datetime.fromisoformat(prepared.record.plan.collectedAt)
+                                if prepared.record is not None
+                                else datetime.now(UTC)
+                            ),
+                            "original": (
+                                datetime.fromisoformat(prepared.record.plan.originalDeleteBy)
+                                if prepared.record is not None
+                                else source_until
+                            ),
                             "owner": member["owner_id"],
                             "principal": UUID(proof.record["recipientPrincipalId"]),
                             "publisher": identity.principal_id,
@@ -828,10 +999,15 @@ class NetworkStore:
                         ),
                         {**parameters, "body": body.decode(), "size": len(body)},
                     )
+                    retained = self._configuration_row(connection, parameters)
+                    if retained is None:
+                        raise ServiceFault("configuration_quarantined", 409)
+                    capture.complete(connection, prepared, body, retained)
                 if proof.record["state"] != "claimed" and failure is None:
                     failure = ServiceFault("configuration_claim_unavailable", 403)
             if failure is not None:
                 raise failure
+            capture.publish_and_require(identity, parameters, proof, body_id)
             return publication
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -883,14 +1059,34 @@ class NetworkStore:
                     failure = ServiceFault("configuration_expired", 410)
                 elif proof.record["state"] != "active":
                     failure = ServiceFault("configuration_authority_unavailable")
-                body = connection.execute(
-                    text(
-                        "SELECT c.body FROM payload.capability_bodies c JOIN control.memberships m "
-                        "USING(agent_id) WHERE m.state='approved' AND c.agent_id=:agent "
-                        "AND c.name=:name AND c.version=:version AND c.sha256=:sha"
-                    ),
-                    parameters,
-                ).scalar_one_or_none()
+                if failure is None:
+                    from mycelial.services.recovery_first_bound import require_first_bound
+
+                    try:
+                        captured = require_first_bound(
+                            self.store,
+                            connection,
+                            "network_configuration",
+                            retained["body_id"],
+                        )
+                        if captured is not None and (
+                            captured.completion is None
+                            or captured.completion.contentSha256 != sha256
+                        ):
+                            raise ServiceFault("journal_capture_pending")
+                    except ServiceFault as error:
+                        failure = error
+                body = None
+                if failure is None:
+                    body = connection.execute(
+                        text(
+                            "SELECT c.body FROM payload.capability_bodies c "
+                            "JOIN control.memberships m "
+                            "USING(agent_id) WHERE m.state='approved' AND c.agent_id=:agent "
+                            "AND c.name=:name AND c.version=:version AND c.sha256=:sha"
+                        ),
+                        parameters,
+                    ).scalar_one_or_none()
                 if body is None and failure is None:
                     failure = ServiceFault("configuration_expired", 410)
                 if body is not None and (

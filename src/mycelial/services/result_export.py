@@ -16,6 +16,8 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.received_results import MAX_RESULT_BYTES
 from mycelial.services.recovery_collection import require_collection_profile
+from mycelial.services.recovery_first_bound import require_first_bound, runtime_enrolled
+from mycelial.services.recovery_records import require_record
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
 from mycelial.services.wire import decode_value
@@ -34,8 +36,6 @@ def export_task_result(
     """Register the exact completed output, with consent explicit and false by default."""
     if str(client.agent) != store.settings.instance_id:
         raise ServiceFault("result_export_unbound", 403)
-    if store.settings.recovery_journal_profile is not None:
-        raise ServiceFault("received_capture_unavailable", 409)
     origins = OriginStore(store)
     with store.pools.ordinary.begin() as connection:
         origins._owner(connection, owner)
@@ -56,6 +56,13 @@ def export_task_result(
         raise ServiceFault("result_export_unbound", 403)
     with store.pools.ordinary.begin() as connection:
         origins._owner(connection, owner)
+        require_record(store, connection, "worker_result", str(task))
+        first = require_first_bound(store, connection, "worker_result", task, content=data)
+        if first is None and (
+            store.settings.recovery_journal_profile is not None
+            or runtime_enrolled(connection, network=False)
+        ):
+            raise ServiceFault("received_capture_unavailable", 409)
         row = (
             connection.execute(
                 text(

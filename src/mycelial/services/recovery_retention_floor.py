@@ -33,7 +33,7 @@ from mycelial.services.recovery_journal import (
     retention_floor_transaction_id,
 )
 from mycelial.services.settings import ServiceFault, ServiceSettings
-from mycelial.services.store import charge
+from mycelial.services.store import ControlStore, charge
 
 MAX_OPERATIONS = 4096
 OPERATION_BYTES = 16384
@@ -83,6 +83,27 @@ class _Operation:
     local_gap: bool
 
 
+def _restrictive_periods(current: _Periods, desired: _Periods) -> _Periods:
+    """Select only shorter configured ceilings, preserving an existing finite ceiling."""
+    values = current.model_dump()
+    for name in _Periods.model_fields:
+        proposed, existing = getattr(desired, name), getattr(current, name)
+        if proposed is not None and (existing is None or proposed < existing):
+            values[name] = proposed
+    return _Periods.model_validate(values)
+
+
+def floor_capture_pending(store: ControlStore) -> bool:
+    """Report owning operator uncertainty locally without contacting independent custody."""
+    if store.settings.kind != "agent":
+        return False
+    with store.pools.ordinary.begin() as connection:
+        require_schema(connection, runtime=True)
+        return bool(
+            connection.execute(text("SELECT control.file_floor_capture_pending(NULL)")).scalar_one()
+        )
+
+
 def _profile(path: Path) -> _Profile:
     try:
         value = ClientProfile.model_validate(protected_json(path, 65536))
@@ -111,10 +132,19 @@ def _source(connection: Connection, settings: ServiceSettings, profile: _Profile
         raise ServiceFault("journal_identity_mismatch", 403)
     # The operation tables have no runtime grants. Also reject reusing an enrolled
     # original-collection producer even if an operator copied its credential.
-    collection_service = connection.execute(
-        text("SELECT service_id::text FROM control.recovery_collection_enrollment WHERE singleton")
-    ).scalar_one_or_none()
-    if collection_service == profile.value.serviceId:
+    collection_services = (
+        connection.execute(
+            text(
+                "SELECT service_id::text FROM control.recovery_collection_enrollment "
+                "WHERE singleton "
+                "UNION SELECT service_id::text FROM control.recovery_file_collection_enrollment "
+                "WHERE singleton"
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if profile.value.serviceId in collection_services:
         raise ServiceFault("journal_identity_mismatch", 403)
     recorded = connection.execute(
         text(
@@ -262,7 +292,7 @@ def _propose(
                 "afterRetentionRevision": after,
                 "coveredThroughRetentionRevision": revision,
                 "floors": floors,
-                "family": "original_collection",
+                "family": "original_and_file_collection",
             }
         )
         if floors
@@ -342,12 +372,7 @@ def _apply(
         if gap:
             # Custody unavailability cannot turn a mixed request into an
             # unjournaled increase. Only restrictive changes apply locally.
-            values = current.model_dump()
-            for name in _Periods.model_fields:
-                proposed, existing = getattr(target, name), getattr(current, name)
-                if proposed is not None and (existing is None or proposed < existing):
-                    values[name] = proposed
-            target = _Periods.model_validate(values)
+            target = _restrictive_periods(current, target)
         applied = revision + int(current != target)
         connection.execute(
             text(
@@ -423,6 +448,27 @@ def require_retention_operation(connection: Connection, settings: ServiceSetting
             raise ServiceFault("journal_profile_required")
 
 
+def _capacity_denial(engine: Engine, settings: ServiceSettings, profile: _Profile) -> None:
+    """Apply only restrictions through a preallocated gap when no new relay can fit."""
+    with engine.begin() as connection:
+        _source(connection, settings, profile)
+        _, current = _current(connection)
+        desired = _Periods.desired(settings)
+        target = _restrictive_periods(current, desired)
+        connection.execute(
+            text("UPDATE control.recovery_file_floor_health SET capture_gap=true WHERE singleton")
+        )
+        connection.execute(
+            text(
+                "UPDATE control.retention_policy SET input_seconds=:input_seconds,"
+                "result_seconds=:result_seconds,knowledge_seconds=:knowledge_seconds,"
+                "history_seconds=:history_seconds,configuration_seconds=:configuration_seconds "
+                "WHERE singleton"
+            ),
+            target.model_dump(),
+        )
+
+
 def reconfigure_retention(
     engine: Engine,
     settings: ServiceSettings,
@@ -445,6 +491,10 @@ def reconfigure_retention(
         binding = _binding(settings, operation_id, desired)
         with engine.begin() as connection:
             _source(connection, settings, profile)
+            if connection.execute(
+                text("SELECT capture_gap FROM control.recovery_file_floor_health WHERE singleton")
+            ).scalar_one():
+                raise ServiceFault("journal_capture_gap")
             operation = _propose(connection, settings, profile, operation_id, binding, desired)
         if operation.local_gap:
             raise ServiceFault("journal_capture_gap")
@@ -475,6 +525,11 @@ def reconfigure_retention(
                     )
                 _publish(engine, settings, profile, client, operation)
         return {"operationId": str(operation_id), "publicationState": "published"}
+    except ServiceFault as error:
+        if error.code in {"rate_limited", "journal_capacity_exceeded", "journal_capture_gap"}:
+            _capacity_denial(engine, settings, _profile(journal_profile))
+            raise ServiceFault("journal_capture_gap") from None
+        raise
     except SQLAlchemyError:
         raise ServiceFault("operator_retention_failed") from None
     except ValueError, TypeError, ValidationError:

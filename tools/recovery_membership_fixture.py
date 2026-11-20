@@ -61,6 +61,14 @@ try:
         result=network.enroll(identity,body)
     elif operation=='manage':
         result=network.manage(identity,body)
+    elif operation=='publishMembershipOnly':
+        from mycelial.services.recovery_membership import MembershipCapture
+        result={'published':MembershipCapture(network.store).publish_one_pending()}
+    elif operation=='verifyMembership':
+        from mycelial.services.recovery_membership import require_membership_publication
+        with pools.ordinary.begin() as connection:
+            require_membership_publication(network.store,connection,UUID(value['body']['agentId']))
+        result={'verified':True}
     elif operation=='corruptPendingMarker':
         from sqlalchemy import text
         # Corrupt only disposable source-local progress. Independent custody and

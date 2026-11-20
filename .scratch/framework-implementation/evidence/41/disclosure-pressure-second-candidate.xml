@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="78.738" timestamp="2026-11-20T09:55:52.097437+00:00" hostname="lima-mycelial-qualification"><testcase classname="" name="test_disclosure_deadline_pressure[60]" time="78.129"><failure message="AssertionError: assert 'forbidden' == 'temporarily_unavailable'&#10;  &#10;  - temporarily_unavailable&#10;  + forbidden">/tmp/ticket41_disclosure_deadline_probe.py:68: in offer
+    assert measured(value, "constrained") == first
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+/tmp/ticket41_disclosure_deadline_probe.py:51: in measured
+    return original_offer(value)
+           ^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/disclosure_client.py:134: in offer
+    record = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden
+
+During handling of the above exception, another exception occurred:
+/tmp/ticket41_disclosure_deadline_probe.py:84: in test_disclosure_deadline_pressure
+    request_with_disclosure(environment, accept_seconds=60, complete_seconds=180)
+tests/integration/test_work_postgres.py:973: in request_with_disclosure
+    receipt = e.preflight.offer(
+/tmp/ticket41_disclosure_deadline_probe.py:70: in offer
+    assert fault.code == "temporarily_unavailable"
+E   AssertionError: assert 'forbidden' == 'temporarily_unavailable'
+E     
+E     - temporarily_unavailable
+E     + forbidden</failure></testcase></testsuite></testsuites>

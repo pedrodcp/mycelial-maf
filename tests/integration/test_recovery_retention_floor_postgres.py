@@ -131,7 +131,7 @@ def test_original_floor_survives_later_policy_increase() -> None:
             assert floor["producerServiceId"] == service
             assert floor["scopes"] == ["deletion"]
             assert capsule["operationId"] == operation
-            assert capsule["family"] == "original_collection"
+            assert capsule["family"] == "original_and_file_collection"
             assert capsule["beforeRetentionRevision"] == before_revision
             assert capsule["afterRetentionRevision"] > before_revision
             assert capsule["coveredThroughRetentionRevision"] == before_revision

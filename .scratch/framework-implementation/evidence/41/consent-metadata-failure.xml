@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="4.275" timestamp="2026-11-20T10:12:59.336921+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_consent_transition_survives_source_volume_loss_without_private_content" time="3.779"><failure message="SyntaxError: source code string cannot contain null bytes">tests/integration/test_recovery_consent_postgres.py:128: in test_consent_transition_survives_source_volume_loss_without_private_content
+    with _harness("consent_source_loss") as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:100: in _harness
+    settings, migrator = source.provision(
+tools/service_fixture.py:238: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:99: in migrate
+    command.upgrade(config, "head")
+.venv/lib/python3.14/site-packages/alembic/command.py:487: in upgrade
+    script.run_env()
+.venv/lib/python3.14/site-packages/alembic/script/base.py:550: in run_env
+    util.load_python_file(self.dir, "env.py")
+.venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
+    module = load_module_py(module_id, path)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
+    spec.loader.exec_module(module)  # type: ignore
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen importlib._bootstrap_external&gt;:759: in exec_module
+    ???
+&lt;frozen importlib._bootstrap&gt;:491: in _call_with_frames_removed
+    ???
+.venv/lib/python3.14/site-packages/mycelial/services/migrations/env.py:11: in &lt;module&gt;
+    context.run_migrations()
+&lt;string&gt;:8: in run_migrations
+    ???
+.venv/lib/python3.14/site-packages/alembic/runtime/environment.py:970: in run_migrations
+    self.get_context().run_migrations(**kw)
+.venv/lib/python3.14/site-packages/alembic/runtime/migration.py:604: in run_migrations
+    for step in self._migrations_fn(heads, self):
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/command.py:476: in upgrade
+    return script._upgrade_revs(revision, rev)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/script/base.py:426: in _upgrade_revs
+    for script in reversed(list(revs))
+                           ^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/script/revision.py:807: in iterate_revisions
+    revisions, heads = fn(
+.venv/lib/python3.14/site-packages/alembic/script/revision.py:1440: in _collect_upgrade_revisions
+    for rev in self._parse_upgrade_target(
+.venv/lib/python3.14/site-packages/alembic/script/revision.py:1227: in _parse_upgrade_target
+    return self.get_revisions(target)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/script/revision.py:537: in get_revisions
+    resolved_id, branch_label = self._resolve_revision_number(id_)
+                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/script/revision.py:761: in _resolve_revision_number
+    self._revision_map
+.venv/lib/python3.14/site-packages/sqlalchemy/util/langhelpers.py:1343: in __get__
+    obj.__dict__[self.__name__] = result = self.fget(obj)
+                                           ^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/script/revision.py:204: in _revision_map
+    for revision in self._generator():
+                    ^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/script/base.py:149: in _load_revisions
+    script = Script._from_path(self, real_path)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/script/base.py:1039: in _from_path
+    module = util.load_python_file(dir_, filename)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:114: in load_python_file
+    module = load_module_py(module_id, path)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/alembic/util/pyfiles.py:132: in load_module_py
+    spec.loader.exec_module(module)  # type: ignore
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+&lt;frozen importlib._bootstrap_external&gt;:755: in exec_module
+    ???
+&lt;frozen importlib._bootstrap_external&gt;:893: in get_code
+    ???
+&lt;frozen importlib._bootstrap_external&gt;:823: in source_to_code
+    ???
+&lt;frozen importlib._bootstrap&gt;:491: in _call_with_frames_removed
+    ???
+E   SyntaxError: source code string cannot contain null bytes</failure></testcase></testsuite></testsuites>

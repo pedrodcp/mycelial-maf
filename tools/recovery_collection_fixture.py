@@ -32,13 +32,21 @@ settings=settings.model_copy(update={'recovery_journal_profile':
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),'harness','fresh')
-if value.get('interruptBeforeTerminal'):
+if value.get('interruptBeforeTerminal') or value.get('interruptAfterRemovalTerminal'):
     from mycelial.services.recovery_journal import JournalClient
+    actual_commit=JournalClient.commit_intent
     def interrupted_commit(client,receipt,capsule):
-        # The owning SQL transaction has returned; kill the actual source before
-        # a custody commit request. No receipt or transaction result is invented.
-        print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
-        os._exit(8)
+        selected=value.get('interruptKind')
+        kind=(capsule.boundPlan.recordRef.recordKind if capsule.kind=='first_retention_bound'
+              else capsule.kind)
+        if value.get('interruptBeforeTerminal') and (selected is None or selected==kind):
+            print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
+            os._exit(8)
+        terminal=actual_commit(client,receipt,capsule)
+        if value.get('interruptAfterRemovalTerminal') and capsule.kind=='record_local_removed':
+            print(json.dumps({'interruptedAfterRemovalTerminal':True}),flush=True)
+            os._exit(8)
+        return terminal
     JournalClient.commit_intent=interrupted_commit
 try:
     if value['operation']=='setup':
@@ -48,16 +56,190 @@ try:
         policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
             'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
         result={'policyRef':definition_reference(body)}
+    elif value['operation']=='command_result':
+        from sqlalchemy import text
+        from mycelial.services.commands import CommandLedger,CommandTarget
+        target=CommandTarget('POST','/record-capture-fixture','owner:policy:manage',
+                             identity.receiver_id,{})
+        def mutate(connection):
+            connection.execute(text('UPDATE control.retention_health SET cleaned=cleaned+1 '
+                                    'WHERE singleton'))
+            return {'value':value['privateValue']}
+        result=CommandLedger(store,safety=value.get('safety',False)).execute(
+            identity,target,rfc8785.dumps(value['command']),
+            lock_revision=lambda connection:int(connection.execute(text(
+                'SELECT cleaned FROM control.retention_health WHERE singleton')).scalar_one()),
+            mutate=mutate)
+    elif value['operation']=='receive_event':
+        from mycelial.services.delivery import DeliveryStore
+        result=DeliveryStore(store).receive_event(identity,rfc8785.dumps(value['event']))
+    elif value['operation']=='ingest_event':
+        from mycelial.services.goals import GoalStore
+        from mycelial.services.planning import PlanningStore
+        from mycelial.services.reassessment import GoalController
+        result={'processed':GoalController(PlanningStore(GoalStore(store)),identity).ingest()}
+    elif value['operation'] in {'record_observation','read_observation'}:
+        from mycelial.services.knowledge import FactType,KnowledgeStore
+        facts=KnowledgeStore(store)
+        if value['operation']=='read_observation':
+            result=facts.read(identity,UUID(value['recordId']))
+        else:
+            fact=FactType('payload-fact','1',rfc8785.dumps({'type':'integer'}),('fixture-check',))
+            result=facts.record(identity,UUID(value['recordId']),UUID(value['contentId']),fact,
+                subject=value['privateLabel'],context='finite-context',source='fixture-check',
+                checked=True,observed_at=datetime.fromisoformat(value['observedAt']))
+    elif value['operation'] in {'pin_validation','read_validation'}:
+        from mycelial.services.validation import ValidationStore
+        checks=ValidationStore(store)
+        if value['operation']=='read_validation':
+            result=checks.read(identity,UUID(value['recordId']))
+        else:
+            result=checks.pin(identity,UUID(value['recordId']),context=value['context'],
+                task_ref=value['taskRef'],contract_ref=value['contractRef'],
+                output_schema={'type':'integer'},
+                criteria={'name':value['privateLabel'],'version':'1','expected':42},
+                validator_ref=None,result=UUID(value['contentId']),
+                authority_ends_at=datetime.fromisoformat(value['deleteBy']),
+                execution_completed=True,settled=True)
+    elif value['operation']=='record_performance':
+        from mycelial.services.performance import PerformanceStore
+        from mycelial.services.recovery_records import publish_records,require_record
+        performance=PerformanceStore(store)
+        def authorize(connection):
+            store.authorize(connection,identity.principal_id,'owner:policy:manage',identity.receiver_id)
+            store.assert_identity_current(connection,identity)
+        args=dict(contract=value['contractRef'],request=UUID(value['recordId']),
+            provider_state='declined',attribution=value.get('attribution','unknown'),
+            requested_at=datetime.fromisoformat(value['observedAt']),
+            delete_by=datetime.fromisoformat(value['deleteBy']))
+        admission=performance.prepare(guard=authorize,**args)
+        with pools.ordinary.begin() as connection:
+            authorize(connection)
+            result=performance.observe(connection,**args)
+        publish_records(store,(admission,))
+        with pools.ordinary.begin() as connection:
+            authorize(connection)
+            require_record(store,connection,'performance',result['sampleId'])
+    elif value['operation'] in {'process_event','dispatch_outbox'}:
+        import hashlib
+        from datetime import UTC,datetime
+        from sqlalchemy import text
+        from mycelial.services.coordinator import DeliveryCoordinator,OutgoingDelivery
+        from mycelial.services.delivery import DeliveryStore
+        coordinator=DeliveryCoordinator(DeliveryStore(store),compatibility_only=True)
+        if not coordinator.acquire():
+            raise ServiceFault('fixture_lease_busy')
+        if value['operation']=='process_event':
+            intent=OutgoingDelivery(UUID(value['intentId']),identity.principal_id,value['message'])
+            def process(body,connection):
+                connection.execute(text('UPDATE control.retention_health SET cleaned=cleaned+1 '
+                                        'WHERE singleton'))
+                return [intent]
+            result={'processed':coordinator.process_one(process,
+                outgoing=() if value.get('unplanned') else (intent,))}
+        else:
+            def transport(body):
+                return {'receiptId':str(uuid4()),'commandId':body['messageId'],
+                    'bodySha256':hashlib.sha256(rfc8785.dumps(body)).hexdigest(),
+                    'recordedAt':datetime.now(UTC).isoformat().replace('+00:00','Z'),'state':'recorded',
+                    'statusPath':f"/v1/agents/{body['recipientAgentId']}/receipts/{body['messageId']}"}
+            result={'dispatched':coordinator.dispatch_one(transport)}
+    elif value['operation']=='export_configuration':
+        from mycelial.services.control_exports import StreamingSnapshot
+        with StreamingSnapshot(settings.database,
+            configuration_seconds=settings.configuration_retention_seconds,
+            lock_file=Path('/source/uv.lock'),
+            recovery_journal_profile=(None if value.get('omitProfile')
+                                      else Path('/producer/profile.json'))) as snapshot:
+            exported=b''.join(snapshot.iter_chunks())
+            records=[json.loads(line) for line in exported.splitlines()]
+            result={'names':[record['row']['name'] for record in records
+                             if record['table']=='configuration_bodies']}
+            snapshot.assert_publishable_now()
+    elif value['operation']=='corruptFirstBoundPublicationMarker':
+        from sqlalchemy import text
+        with pools.ordinary.begin() as connection:
+            connection.execute(text(
+                "UPDATE control.recovery_retention_records SET terminal_receipt="
+                "intent_receipt || jsonb_build_object('phase','commit',"
+                "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+                "WHERE record_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
+                {'id':value['recordId']})
+        result={'corrupted':True}
+    elif value['operation']=='register_configuration':
+        result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
+    elif value['operation']=='activate_definition':
+        result=PolicyStore(store).change(identity,rfc8785.dumps(value['command']))
+    elif value['operation']=='goal_submit':
+        from mycelial.services.goals import GoalStore
+        result=GoalStore(store).submit(identity,rfc8785.dumps(value['body']))
+    elif value['operation'] in {'plan','activate_plan'}:
+        from mycelial.services.goals import GoalStore
+        from mycelial.services.planning import PlanningStore
+        planner=PlanningStore(GoalStore(store))
+        if value['operation']=='plan':
+            result=planner.plan(identity,UUID(value['goalId']))
+        else:
+            from mycelial.planning import ExpandedPlan
+            graph=value['graph']
+            result=planner.activate(identity,UUID(value['attemptId']),
+                ExpandedPlan(graph['steps'],graph['parents'],graph['methodRefs']))
+    elif value['operation']=='register_event_configuration':
+        from mycelial.services.operator import register_event_source
+        register_event_source(pools.ordinary,UUID(value['principalId']),value['sourceId'],
+            value['typeName'],value['typeVersion'],value['payloadSchema'],
+            journal_profile=None if value.get('omitProfile') else Path('/producer/profile.json'))
+        result={'registered':True}
+    elif value['operation']=='read_event_configuration':
+        from sqlalchemy import text
+        from mycelial.services.event_configuration_retention import EventSourceRetention
+        with pools.ordinary.begin() as connection:
+            store.authorize(connection,identity.principal_id,'owner:event:publish',identity.receiver_id)
+            store.assert_identity_current(connection,identity)
+            schema=EventSourceRetention(store).schema(connection,{
+                'principal':identity.principal_id,'source':value['sourceId'],
+                'name':value['typeName'],'version':value['typeVersion']})
+        result={'usable':True}
+    elif value['operation']=='commit_first_bound':
+        from mycelial.services.recovery_journal import (
+            JournalClient,AppendReceipt,FirstRetentionBoundCapsule)
+        with JournalClient(Path('/producer/profile.json')) as client:
+            result=client.commit_intent(AppendReceipt.model_validate(value['receipt']),
+                FirstRetentionBoundCapsule.model_validate(value['completion'])).model_dump()
+    elif value['operation']=='read_configuration':
+        result=PolicyStore(store).read(identity,value['definitionRef'])
+    elif value['operation']=='publish_first_bounds':
+        from mycelial.services.recovery_first_bound import publish_first_bounds,first_bounds_pending
+        publish_first_bounds(store)
+        result={'pending':first_bounds_pending(store)}
+    elif value['operation'] in {'poll_record_retention','publish_record_removals'}:
+        from mycelial.services.retention import RetentionStore
+        retention=RetentionStore(store)
+        result=(retention.poll() if value['operation']=='poll_record_retention'
+                else retention.publish_recovery())
+    elif value['operation']=='record_removal_privileges':
+        from sqlalchemy import text
+        with pools.ordinary.begin() as connection:
+            result=dict(connection.execute(text(
+                "SELECT has_column_privilege(current_user,'control.recovery_retention_records',"
+                "'removal_progress','UPDATE') AS progress,"
+                "has_column_privilege(current_user,'control.recovery_retention_records',"
+                "'removal_admission_xid','UPDATE') AS admission,"
+                "has_function_privilege(current_user,'control.prove_retention_removal"
+                "(text,text,timestamp with time zone,bigint)','EXECUTE') AS proof,"
+                "has_table_privilege(current_user,'payload.command_results','DELETE') AS body"
+            )).mappings().one())
     elif value['operation']=='read':
         data=OriginStore(store).read(identity,UUID(value['contentId'])).data
         result={'readable':data==value['privateValue'].encode()}
-    elif value['operation'] in {'corruptPublicationMarker','corruptDerivedPublicationMarker'}:
+    elif value['operation'] in {'corruptPublicationMarker','corruptDerivedPublicationMarker',
+                                'corruptTaskDerivationPublicationMarker'}:
         from sqlalchemy import text
         # Corrupt disposable source-local progress through its actual runtime
         # role. Independently signed custody and its keys remain untouched.
-        table=('recovery_derived_collection_outbox'
-               if value['operation']=='corruptDerivedPublicationMarker'
-               else 'recovery_collection_outbox')
+        table={'corruptDerivedPublicationMarker':'recovery_derived_collection_outbox',
+               'corruptTaskDerivationPublicationMarker':'recovery_task_derivation_outbox'}.get(
+               value['operation'],'recovery_collection_outbox')
         with pools.ordinary.begin() as connection:
             connection.execute(text(
                 "UPDATE control."+table+" SET terminal_receipt="
@@ -66,6 +248,56 @@ try:
                 "WHERE content_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
                 {'id':value['contentId']})
         result={'corrupted':True}
+    elif value['operation']=='set_consent':
+        result=OriginStore(store).set_consent(identity,UUID(value['contentId']),
+            expected_revision=value['expectedRevision'],allowed=value['allowed'])
+    elif value['operation']=='publish_consent':
+        from mycelial.services.recovery_consent import ConsentCapture
+        capture=ConsentCapture(OriginStore(store))
+        capture.publish()
+        result={'pending':capture.pending()}
+    elif value['operation']=='read_consent':
+        stored=OriginStore(store).read(identity,UUID(value['contentId']))
+        result={'revision':stored.revision,'allowed':stored.control_retention_allowed}
+    elif value['operation']=='corruptConsentPublicationMarker':
+        from sqlalchemy import text
+        with pools.control.begin() as connection:
+            connection.execute(text(
+                "UPDATE control.recovery_consent_outbox SET terminal_receipt="
+                "intent_receipt || jsonb_build_object('phase','commit',"
+                "'sequence',(intent_receipt->>'sequence')::bigint+1,'signature','') "
+                "WHERE content_id=CAST(:id AS uuid) AND terminal_receipt IS NULL"),
+                {'id':value['contentId']})
+        result={'corrupted':True}
+    elif value['operation']=='uncaptured_consent':
+        from sqlalchemy import text
+        from sqlalchemy.exc import SQLAlchemyError
+        try:
+            with pools.control.begin() as connection:
+                OriginStore(store)._owner(connection,identity)
+                connection.execute(text(
+                    "UPDATE control.origin_contents SET control_retention_allowed=:allowed,"
+                    "revision=revision+1 WHERE artifact_id=CAST(:id AS uuid)"),
+                    {'id':value['contentId'],'allowed':value['allowed']})
+        except SQLAlchemyError:
+            result={'refused':True}
+        else:
+            result={'refused':False}
+    elif value['operation']=='register_task_derivation':
+        if value.get('gated'):
+            with pools.ordinary.connect() as connection:
+                connection.exec_driver_sql("SET SESSION lock_timeout='15s'")
+                connection.exec_driver_sql("SET SESSION statement_timeout='20s'")
+                connection.commit()
+        origins=OriginStore(store)
+        stored=origins.register_task_derivation(identity,UUID(value['taskId']),
+            UUID(value['contentId']),value['privateValue'].encode(),
+            sources=tuple(UUID(item) for item in value['sources']),
+            classification=value['classification'],content_class=value['contentClass'],
+            delete_by=datetime.fromisoformat(value['deleteBy']),
+            allow_minimal_control=value['allowControl'])
+        readable=origins.read(identity,UUID(value['contentId'])).data==value['privateValue'].encode()
+        result={'retention':stored.retention,'originRef':stored.origin_ref,'readable':readable}
     elif value['operation'] in {'register','register_derived'}:
         if value.get('gated'):
             # Fixture-only real SQL fault gate; no transport or SDK substitution.
@@ -147,7 +379,10 @@ def collection_call(
 ) -> dict[str, Any]:
     """Call public policy/collection APIs as the genuinely registered source identity."""
     result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
-    allowed = {0, 7, 8} if request.get("interruptBeforeTerminal") else {0, 7}
+    interrupted = request.get("interruptBeforeTerminal") or request.get(
+        "interruptAfterRemovalTerminal"
+    )
+    allowed = {0, 7, 8} if interrupted else {0, 7}
     if result.returncode not in allowed:
         raise AssertionError(result.stderr)
     if len(result.stdout.encode()) > 1048576:

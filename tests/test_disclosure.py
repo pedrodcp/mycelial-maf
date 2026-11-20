@@ -169,7 +169,10 @@ def test_preflight_receipt_is_bound_to_the_exact_offer_and_recipient() -> None:
         session.close()
 
 
-def test_recipient_checks_multiple_originals_within_one_freshness_window() -> None:
+@pytest.mark.parametrize("authority_seconds", [0.8, 2.6])
+def test_recipient_checks_multiple_originals_within_one_freshness_window(
+    authority_seconds: float,
+) -> None:
     import asyncio
     import json
     import time
@@ -234,7 +237,7 @@ def test_recipient_checks_multiple_originals_within_one_freshness_window() -> No
             )
         # Independent original authorities each incur ordinary network latency.
         # All four must fit the SAME five-second observation window.
-        await asyncio.sleep(0.8)
+        await asyncio.sleep(authority_seconds)
         identifier = (
             json.loads(call.content)["disclosureId"]
             if call.method == "POST"

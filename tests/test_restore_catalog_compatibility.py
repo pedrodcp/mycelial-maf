@@ -185,6 +185,20 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0056_recovery_worker_reconcile", "agent-control-v56"),
         ("0057_recovery_worker_checkpoint", "agent-control-v57"),
         ("0058_recovery_checkpoint_removal", "agent-control-v58"),
+        ("0059_recovery_task_derivation", "agent-control-v59"),
+        ("0060_recovery_consent", "agent-control-v60"),
+        ("0061_recovery_file_staging", "agent-control-v61"),
+        ("0062_recovery_file_floor", "agent-control-v62"),
+        ("0063_recovery_received", "agent-control-v63"),
+        ("0064_recovery_first_bound", "agent-control-v64"),
+        ("0065_recovery_config_export", "agent-control-v65"),
+        ("0066_recovery_event_bound", "agent-control-v66"),
+        ("0067_recovery_network_bound", "agent-control-v67"),
+        ("0068_recovery_record_bound", "agent-control-v68"),
+        ("0069_recovery_history_bound", "agent-control-v69"),
+        ("0070_recovery_payload_bound", "agent-control-v70"),
+        ("0071_recovery_task_input_parent", "agent-control-v71"),
+        ("0072_recovery_record_removal", "agent-control-v72"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="109.165" timestamp="2026-11-20T12:48:06.628986+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_collection_has_prior_intent_and_available_proof_before_acknowledgement[work_environment0]" time="108.373"><failure message="AssertionError: {'error': 'forbidden', 'status': 403}&#10;assert None is True&#10; +  where None = &lt;built-in method get of dict object at 0xf5968c908a00&gt;('readable')&#10; +    where &lt;built-in method get of dict object at 0xf5968c908a00&gt; = {'error': 'forbidden', 'status': 403}.get">tests/integration/test_recovery_received_postgres.py:142: in test_received_collection_has_prior_intent_and_available_proof_before_acknowledgement
+    assert derived.get("readable") is True, derived
+E   AssertionError: {'error': 'forbidden', 'status': 403}
+E   assert None is True
+E    +  where None = &lt;built-in method get of dict object at 0xf5968c908a00&gt;('readable')
+E    +    where &lt;built-in method get of dict object at 0xf5968c908a00&gt; = {'error': 'forbidden', 'status': 403}.get</failure></testcase></testsuite></testsuites>

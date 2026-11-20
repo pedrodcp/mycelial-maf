@@ -18,19 +18,20 @@ from tools.recovery_collection_fixture import CollectionActor
 from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
 
 _SOURCE = """
-import hashlib,io,json,os,sys
+import hashlib,io,json,os,signal,sys,threading
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 from mycelial.identity.models import AuthenticatedIdentity
-from mycelial.services.artifacts import ArtifactStore
+from mycelial.services.artifacts import ArtifactLimits,ArtifactStore,PrivateVolume
 from mycelial.services.database import DatabasePools
 from mycelial.services.retention import RetentionStore
 from mycelial.services.settings import ServiceSettings,ServiceFault
 from mycelial.services.store import ControlStore
 value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
-settings=settings.model_copy(update={'recovery_journal_profile':'/producer/profile.json',
+settings=settings.model_copy(update={'recovery_journal_profile':
+                                     None if value.get('omitProfile') else '/producer/profile.json',
                                      'artifact_volume':'/files'})
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
@@ -68,13 +69,35 @@ try:
     elif operation=='status':
         result=RetentionStore(store).status(identity)
     else:
-        artifacts=ArtifactStore(store,Path('/files'))
+        artifacts=ArtifactStore(store,Path('/files'),
+            limits=ArtifactLimits(total_seconds=value.get('stagingSeconds',120)))
+        if value.get('skipReconcile'):
+            artifacts.reconcile=lambda _identity:0
+        if value.get('failRemoval'):
+            def failed_removal(volume,token):
+                raise OSError('fixture_staging_removal')
+            PrivateVolume.remove=failed_removal
+        if value.get('pauseAfterCreate'):
+            original_create=PrivateVolume.create
+            def paused_create(volume,token):
+                descriptor=original_create(volume,token)
+                continued=threading.Event()
+                signal.signal(signal.SIGCONT,lambda _signal,_frame:continued.set())
+                print(json.dumps({'stagingPaused':True}),flush=True)
+                continued.wait(30)
+                return descriptor
+            PrivateVolume.create=paused_create
         if operation=='manifest':
             result={'manifest':artifacts.manifest(identity,UUID(value['contentId']))}
+        elif operation=='reconcile':
+            result={'cleaned':artifacts.reconcile(identity)}
         elif operation in {'put','read'}:
             data=value['privateValue'].encode('utf-8')*value['repeat']
             if operation=='put':
-                manifest=artifacts.put(identity,UUID(value['contentId']),io.BytesIO(data),
+                copied=data
+                if value.get('corruptStream') and data:
+                    copied=bytes([data[0]^1])+data[1:]
+                manifest=artifacts.put(identity,UUID(value['contentId']),io.BytesIO(copied),
                     size=len(data),sha256=hashlib.sha256(data).hexdigest(),
                     media_type=value['mediaType'],classification=value['classification'],
                     context=value['context'],delete_by=datetime.fromisoformat(value['deleteBy']),

@@ -99,8 +99,9 @@ Content remains unavailable until its committed plan has a matching independent
 terminal receipt. Enrollment survives rollback of the content transaction, so
 omitting the producer profile after a crash cannot silently bypass capture.
 The expiry publisher reuses an exact verified completed obligation and separately
-records observed removal. Legacy, task, file and other derivation variants still
-need their own evidence; this slice grants no completeness.
+records observed removal. Legacy, file and other derivation variants still need
+their own evidence. Task derivations bind an uncaptured task parent (below). This
+slice grants no completeness.
 
 ## Derived inline content
 
@@ -112,6 +113,49 @@ again after custody I/O; expired or changed evidence cannot refresh a lifetime.
 Payload, lineage and relay commit together, and terminal custody precedes a
 readable result. New-recipient permission still requires its original-owner flow.
 Task, file and transitive-source variants remain uncovered.
+
+## Task-derived inline content
+
+`OriginStore.register_task_derivation` under an enrolled producer profile pins a
+separate first plan (`task_derivation_planned`) before payload SQL. It binds the
+accepted task's observed input collection clock, input delete-by, each provenance
+binding's delete-by and a SHA-256 digest of the provenance. It never stores origin
+values. The task parent is marked `parentCaptured: false`: no task-input capture
+exists yet, so custody records it as an observation and does not verify it.
+Explicit sources follow the derived rule. Each must be a committed captured local
+original or completed file collection, otherwise `source_evidence_missing` (409).
+
+The child's lifetime never exceeds any task or explicit-parent bound. Retry keeps
+the first clock and metadata. A changed task observation, parent, policy or bound
+after custody I/O refuses instead of refreshing the plan. Payload, lineage and
+relay commit together, and terminal custody precedes a readable result. A target
+holds only one first-collection phase, so switching between original, derived,
+file and task phases for the same content is a custody conflict. Result export
+still refuses under capture, because worker results themselves are uncaptured.
+
+## Owner consent changes
+
+`OriginStore.set_consent` captures enrolled owner consent changes as
+`content_consent_changed` records. The record binds the content digests, both
+revisions, and the owner decision. It contains no content or explanation.
+The source reserves independent intent before the owning CAS transaction.
+The CAS and immutable relay commit together. A grant requires verified terminal
+publication before acknowledgement or dependent fresh use.
+
+An exact captured retry returns its original transition. A later owner decision
+remains effective. The earlier acknowledgement never grants current permission.
+An unpublished or forged grant cannot pass the content read guard.
+Inline enrollment and file-only enrollment both require capture after profile removal.
+
+Custody failure cannot delay an authenticated local withdrawal. The source applies
+the denial and retains an irreversible capture gap. Later publication uses
+`captureMode: observed_denial`. It does not claim independently prior intent.
+A preallocated gap marker preserves denial when relay quota is exhausted.
+The separate bounded publisher retries proof. Cleanup performs no custody RPC.
+The owner sees pending capture while the gap remains unresolved.
+
+Consent terminals remain deferred in passive restore projection. Complete latest-state
+reconciliation remains required. These records grant no source coverage or restored work.
 
 ## First owner-original files
 
@@ -651,10 +695,17 @@ recreate a missing row: its SQL might already have preceded the baseline.
 Reconstruction checks the baseline owner, rejects duplicate/colliding first
 creations, preserves the first effective deadline and applies known restrictive
 history and flat ancestry. Initial revision and consent describe historical
-creation only; later consent changes and latest storage accounting still require
-capture and reconciliation. Neither payloads nor fresh authority are restored.
+creation only. Later captured consent changes remain deferred pending latest-state
+reconciliation. Current storage accounting also requires reconciliation.
+Neither payloads nor fresh authority are restored.
 Unterminated plans remain pending and create no control rows. A derived item's
 own eligible original-family floor remains deferred.
+
+Restore validates task-derivation intents and terminals, joins their explicit
+parents and checks phase exclusivity, but never reconstructs those rows. Their
+task parent is uncaptured. A committed task-derivation obligation for content
+absent from the baseline is counted in `deferredTransitions`. It still shortens a
+matching baseline row.
 
 Confirmed first file plans also reconstruct origin and retention controls.
 Post-baseline completions add historical artifact availability, size, content

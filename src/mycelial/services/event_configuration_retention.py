@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import hashlib
 from datetime import UTC, datetime, timedelta
-from typing import Any
-from uuid import uuid4
+from typing import TYPE_CHECKING, Any
+from uuid import UUID, uuid4
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -13,6 +13,9 @@ from sqlalchemy import Connection, text
 from mycelial.services.configuration_retention import ConfigurationRetention
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore
+
+if TYPE_CHECKING:
+    from mycelial.services.recovery_first_bound import BoundRecord
 
 
 def event_source_digest(values: dict[str, Any], schema: dict[str, Any] | bool) -> str:
@@ -43,23 +46,35 @@ class EventSourceRetention:
             raise ServiceFault("configuration_retention_unconfigured", 503)
         return int(seconds)
 
-    def bind(self, connection: Connection, values: dict[str, Any], digest: str) -> None:
+    def bind(
+        self,
+        connection: Connection,
+        values: dict[str, Any],
+        digest: str,
+        *,
+        capture: BoundRecord | None = None,
+    ) -> None:
         """Record one server receipt after the operator has authorized a new source."""
         seconds = self._seconds(connection)
         collected = connection.execute(text("SELECT clock_timestamp()")).scalar_one()
+        original = collected + timedelta(seconds=seconds)
+        if capture is not None:
+            collected = datetime.fromisoformat(capture.plan.collectedAt)
+            original = datetime.fromisoformat(capture.plan.originalDeleteBy)
         connection.execute(
             text(
                 "INSERT INTO control.event_source_retention(body_id,principal_id,source_id,"
                 "type_name,type_version,sha256,collected_at,original_delete_by,"
                 "effective_delete_by) "
-                "VALUES(:body,:principal,:source,:name,:version,:digest,:collected,:until,:until)"
+                "VALUES(:body,:principal,:source,:name,:version,:digest,:collected,:original,:until)"
             ),
             {
                 **values,
-                "body": uuid4(),
+                "body": UUID(capture.plan.recordRef.recordId) if capture is not None else uuid4(),
                 "digest": digest,
                 "collected": collected,
-                "until": collected + timedelta(seconds=seconds),
+                "original": original,
+                "until": min(original, collected + timedelta(seconds=seconds)),
             },
         )
 
@@ -96,6 +111,10 @@ class EventSourceRetention:
             )
         ):
             raise ServiceFault("configuration_quarantined", 409)
+        if self.store is not None:
+            from mycelial.services.recovery_first_bound import require_first_bound
+
+            require_first_bound(self.store, connection, "event_configuration", retained["body_id"])
         until = min(
             retained["original_delete_by"],
             retained["effective_delete_by"],

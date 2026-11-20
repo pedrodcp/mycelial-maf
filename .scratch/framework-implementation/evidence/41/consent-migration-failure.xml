@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="8" skipped="0" tests="8" time="31.975" timestamp="2026-11-20T10:15:56.052432+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_consent_transition_survives_source_volume_loss_without_private_content" time="4.247"><failure message="mycelial.services.settings.ServiceFault: operator_migration_failed">tests/integration/test_recovery_consent_postgres.py:143: in test_consent_transition_survives_source_volume_loss_without_private_content
+    with _harness("consent_source_loss") as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:115: in _harness
+    settings, migrator = source.provision(
+tools/service_fixture.py:238: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</failure></testcase><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_unpublished_grant_is_denied_and_retry_preserves_a_later_owner_revocation" time="4.214"><failure message="mycelial.services.settings.ServiceFault: operator_migration_failed">tests/integration/test_recovery_consent_postgres.py:172: in test_unpublished_grant_is_denied_and_retry_preserves_a_later_owner_revocation
+    with _harness("consent_publication") as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:115: in _harness
+    settings, migrator = source.provision(
+tools/service_fixture.py:238: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</failure></testcase><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_forged_local_terminal_cannot_make_an_unpublished_grant_usable" time="3.569"><failure message="mycelial.services.settings.ServiceFault: operator_migration_failed">tests/integration/test_recovery_consent_postgres.py:195: in test_forged_local_terminal_cannot_make_an_unpublished_grant_usable
+    with _harness("consent_forgery") as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:115: in _harness
+    settings, migrator = source.provision(
+tools/service_fixture.py:238: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</failure></testcase><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_custody_outage_denies_grants_and_preserves_an_explicit_local_denial_gap" time="3.971"><failure message="mycelial.services.settings.ServiceFault: operator_migration_failed">tests/integration/test_recovery_consent_postgres.py:213: in test_custody_outage_denies_grants_and_preserves_an_explicit_local_denial_gap
+    with _harness("consent_custody_outage") as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:115: in _harness
+    settings, migrator = source.provision(
+tools/service_fixture.py:238: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</failure></testcase><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_removed_profile_cannot_grant_consent_or_bypass_the_owning_sql_guard" time="3.811"><failure message="mycelial.services.settings.ServiceFault: operator_migration_failed">tests/integration/test_recovery_consent_postgres.py:248: in test_removed_profile_cannot_grant_consent_or_bypass_the_owning_sql_guard
+    with _harness("consent_profile_removed") as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:115: in _harness
+    settings, migrator = source.provision(
+tools/service_fixture.py:238: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</failure></testcase><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_concurrent_consent_calls_never_apply_the_same_revision_twice[False]" time="3.855"><failure message="mycelial.services.settings.ServiceFault: operator_migration_failed">tests/integration/test_recovery_consent_postgres.py:276: in test_concurrent_consent_calls_never_apply_the_same_revision_twice
+    with _harness("consent_concurrent") as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:115: in _harness
+    settings, migrator = source.provision(
+tools/service_fixture.py:238: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</failure></testcase><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_concurrent_consent_calls_never_apply_the_same_revision_twice[True]" time="4.046"><failure message="mycelial.services.settings.ServiceFault: operator_migration_failed">tests/integration/test_recovery_consent_postgres.py:276: in test_concurrent_consent_calls_never_apply_the_same_revision_twice
+    with _harness("consent_concurrent") as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:115: in _harness
+    settings, migrator = source.provision(
+tools/service_fixture.py:238: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</failure></testcase><testcase classname="tests.integration.test_recovery_consent_postgres" name="test_precommit_source_loss_preserves_the_first_intent_and_exact_cas_retry" time="3.686"><failure message="mycelial.services.settings.ServiceFault: operator_migration_failed">tests/integration/test_recovery_consent_postgres.py:307: in test_precommit_source_loss_preserves_the_first_intent_and_exact_cas_retry
+    with _harness("consent_precommit") as h:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+../../toolchains/python/cpython-3.14.7-linux-aarch64-gnu/lib/python3.14/contextlib.py:141: in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+tests/integration/test_recovery_consent_postgres.py:115: in _harness
+    settings, migrator = source.provision(
+tools/service_fixture.py:238: in provision
+    migrate(migrator)
+.venv/lib/python3.14/site-packages/mycelial/services/database.py:102: in migrate
+    raise ServiceFault("operator_migration_failed") from None
+E   mycelial.services.settings.ServiceFault: operator_migration_failed</failure></testcase></testsuite></testsuites>

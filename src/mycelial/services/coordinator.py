@@ -27,6 +27,13 @@ from mycelial.services.delivery import DeliveryStore, reserve_queue
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.policy import PolicyStore
 from mycelial.services.recovery_capture import acquire_captured, require_capture_barrier
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    complete_record,
+    prepare_records,
+    publish_records,
+    require_record,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 
@@ -148,10 +155,57 @@ class DeliveryCoordinator:
             raise ServiceFault("coordinator_fenced")
         return int(accepted)
 
+    @staticmethod
+    def _outbox_record(intent: OutgoingDelivery) -> RecordAdmission:
+        """Bind the exact installed principal, stable intent ID, and immutable message."""
+        encoded = rfc8785.dumps([str(intent.principal_id), intent.message])
+        return RecordAdmission("outbox", str(intent.intent_id), hashlib.sha256(encoded).hexdigest())
+
+    def prepare_outgoing(self, intents: tuple[OutgoingDelivery, ...]) -> None:
+        """Reserve bounded known outbox identities before any handler or owning SQL runs."""
+        if len(intents) > 25:
+            raise ServiceFault("rate_limited", 429)
+        for intent in intents:
+            validate_record("ProtocolMessage", intent.message)
+            if (
+                intent.message["kind"] not in {"work.withdraw", "task.cancel"}
+                or intent.message["senderAgentId"] != self.delivery.store.settings.instance_id
+                or intent.message["networkId"] != self.delivery.store.settings.network_id
+            ):
+                raise ServiceFault("forbidden", 403)
+            if len(rfc8785.dumps(intent.message)) > 1048576:
+                raise ServiceFault("payload_too_large", 413)
+
+        def authorize(connection: Connection) -> None:
+            self.fence(connection)
+            for intent in intents:
+                if (
+                    connection.execute(
+                        text("SELECT 1 FROM control.principals WHERE principal_id=:id AND enabled"),
+                        {"id": intent.principal_id},
+                    ).scalar_one_or_none()
+                    is None
+                ):
+                    raise ServiceFault("forbidden", 403)
+
+        prepare_records(
+            self.delivery.store, tuple(self._outbox_record(intent) for intent in intents), authorize
+        )
+
+    def publish_outgoing(self, intents: tuple[OutgoingDelivery, ...]) -> None:
+        """Publish actual outbox completion after its owning transaction commits."""
+        publish_records(
+            self.delivery.store, tuple(self._outbox_record(intent) for intent in intents)
+        )
+
     def process_one(
-        self, handler: Callable[[dict[str, Any], Connection], list[OutgoingDelivery]]
+        self,
+        handler: Callable[[dict[str, Any], Connection], list[OutgoingDelivery]],
+        *,
+        outgoing: tuple[OutgoingDelivery, ...] = (),
     ) -> bool:
         """Commit inbox processing, domain SQL and immutable outbox intents together."""
+        self.prepare_outgoing(outgoing)
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
                 self.fence(connection)
@@ -190,6 +244,7 @@ class DeliveryCoordinator:
                 )
                 if row is None:
                     return False
+                require_record(self.delivery.store, connection, "inbox", str(row["receipt_id"]))
                 connection.execute(
                     text(
                         "UPDATE control.inbox SET claim_generation=:generation,"
@@ -200,6 +255,10 @@ class DeliveryCoordinator:
                 intents = handler(dict(row["body"]), connection)
                 if len(intents) > 25:
                     raise ServiceFault("rate_limited", 429)
+                if outgoing and tuple(self._outbox_record(intent) for intent in intents) != tuple(
+                    self._outbox_record(intent) for intent in outgoing
+                ):
+                    raise ServiceFault("conflict", 409)
                 for intent in intents:
                     self.enqueue(connection, intent)
                 # Check again after trusted handler SQL, including lease expiry.
@@ -209,7 +268,8 @@ class DeliveryCoordinator:
                     {"id": row["receipt_id"]},
                 )
                 self._release(connection, row["principal_id"], "inbox")
-                return True
+            self.publish_outgoing(tuple(intents))
+            return True
         except SQLAlchemyError:
             self._valid_until = 0
             raise ServiceFault("storage_unavailable") from None
@@ -248,6 +308,15 @@ class DeliveryCoordinator:
         reserve_queue(connection, intent.principal_id, "outbox")
         # Includes bounded future claim/effect/receipt metadata, independent of payload bytes.
         charge(connection, 2048, len(encoded))
+        first_until = complete_record(
+            self.delivery.store,
+            connection,
+            "outbox",
+            str(intent.intent_id),
+            encoded,
+            {"principalId": str(intent.principal_id)},
+            binding=self._outbox_record(intent).binding,
+        )
         connection.execute(
             text("INSERT INTO payload.deliveries VALUES (:id,CAST(:body AS jsonb))"),
             {"id": intent.intent_id, "body": encoded.decode()},
@@ -263,8 +332,13 @@ class DeliveryCoordinator:
                 "principal": intent.principal_id,
                 "digest": digest,
                 "collected": collected,
-                "history_until": pin_history(
-                    connection, collected, self.delivery.store.settings.history_retention_seconds
+                "history_until": min(
+                    first_until or datetime.max.replace(tzinfo=UTC),
+                    pin_history(
+                        connection,
+                        collected,
+                        self.delivery.store.settings.history_retention_seconds,
+                    ),
                 ),
             },
         )
@@ -404,6 +478,7 @@ class DeliveryCoordinator:
             if time.monotonic() >= self._valid_until:
                 raise ServiceFault("coordinator_fenced")
             with self.delivery.store.pools.ordinary.begin() as connection:
+                require_record(self.delivery.store, connection, "outbox", str(row["intent_id"]))
                 require_history(
                     connection,
                     row["collected_at"],

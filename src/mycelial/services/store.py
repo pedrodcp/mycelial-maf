@@ -201,6 +201,11 @@ class ControlStore:
                         ('control.recovery_collection_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_collection_outbox',ARRAY['SELECT','INSERT']),
                         ('control.recovery_derived_collection_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_task_derivation_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_consent_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_consent_health',ARRAY['SELECT']),
+                        ('control.recovery_file_staging',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_file_staging_health',ARRAY['SELECT']),
                         ('control.recovery_accounting_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_accounting_outbox',ARRAY['SELECT','INSERT']),
                         ('control.recovery_allocation_closures',ARRAY['SELECT','INSERT']),
@@ -218,6 +223,9 @@ class ControlStore:
                         ('control.recovery_action_claims',ARRAY['SELECT','INSERT']),
                         ('control.recovery_file_collection_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_file_collection_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_retention_enrollment',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_retention_records',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_received_collections',ARRAY['SELECT','INSERT']),
                         ('payload.origin_contents',ARRAY['SELECT','INSERT']),
                         ('control.disclosure_decisions',ARRAY['SELECT','INSERT','UPDATE']),
                         ('payload.disclosure_decisions',ARRAY['SELECT','INSERT']),
@@ -320,6 +328,37 @@ class ControlStore:
                     or connection.execute(
                         text(
                             "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_consent_health','capture_gap','UPDATE') AND "
+                            "has_column_privilege(current_user,'control.recovery_consent_outbox',"
+                            "'profile_sha256','UPDATE') AND has_column_privilege(current_user,"
+                            "'control.recovery_consent_outbox','intent_receipt','UPDATE') AND "
+                            "has_column_privilege(current_user,'control.recovery_consent_outbox',"
+                            "'terminal_receipt','UPDATE') AND "
+                            "has_column_privilege(current_user,'control.recovery_file_staging_health',"
+                            "'capture_gap','UPDATE') AND (SELECT bool_and(has_column_privilege("
+                            "current_user,'control.recovery_file_staging',column_name,'UPDATE')) "
+                            "FROM unnest(ARRAY['intent_receipt','admission_xid','end_outcome',"
+                            "'ended_at','end_xid','completion','completion_xid',"
+                            "'terminal_receipt']) "
+                            "AS columns(column_name)) AND (SELECT bool_and(has_column_privilege("
+                            "current_user,'control.recovery_received_collections',column_name,"
+                            "'UPDATE')) FROM unnest(ARRAY['intent_receipt','admission_xid',"
+                            "'completion','completion_xid','terminal_receipt']) "
+                            "AS columns(column_name))"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
+                            "'control.recovery_task_derivation_outbox',"
+                            "'terminal_receipt','UPDATE')"
+                        )
+                    ).scalar_one()
+                    is not True
+                    or connection.execute(
+                        text(
+                            "SELECT has_column_privilege(current_user,"
                             "'control.recovery_accounting_outbox','terminal_receipt','UPDATE')"
                         )
                     ).scalar_one()
@@ -412,6 +451,7 @@ class ControlStore:
                                 ('control.identity_revocations'),('control.membership_publishers'),
                                 ('control.configuration_recipients'),
                                 ('control.recovery_retention_floor_enrollment'),
+                                ('control.recovery_file_floor_health'),
                                 ('control.recovery_retention_floor_operations'))
                                 AS t(name)
                             CROSS JOIN (VALUES ('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE'))

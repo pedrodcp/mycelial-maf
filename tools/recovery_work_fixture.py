@@ -19,6 +19,7 @@ WorkAcceptanceFault = Literal[
     "after_terminal",
     "pause_after_intent",
     "pause_before_terminal",
+    "without_worker_poll",
 ]
 
 _SERVICE = """
@@ -56,6 +57,13 @@ def observed_commit(client,receipt,capsule):
     return result
 JournalClient.reserve_task_acceptance=observed_reserve
 JournalClient.commit_intent=observed_commit
+if mode=='without_worker_poll':
+    # Qualify WorkStore.poll independently of the optional worker scheduler.
+    # This fixture installs no worker handlers and changes no authority guard.
+    from mycelial.services.workers import WorkerStore
+    def omit_unconfigured_worker_poll(self):
+        return None
+    WorkerStore.poll=omit_unconfigured_worker_poll
 from mycelial.cli import main
 raise SystemExit(main())
 """
@@ -69,6 +77,7 @@ def acceptance_fault_command(point: WorkAcceptanceFault) -> tuple[list[str], lis
         "after_terminal",
         "pause_after_intent",
         "pause_before_terminal",
+        "without_worker_poll",
     }:
         raise ValueError("invalid_work_acceptance_fixture_point")
     return ["--entrypoint", "python"], [

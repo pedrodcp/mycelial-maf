@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="24.308" timestamp="2026-11-20T19:24:37.475115+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_validation_erasure_does_not_refund_other_payloads" time="10.890"><failure message="AssertionError: assert 1231 == 2520&#10; +  where 1231 = scalar_one()&#10; +    where scalar_one = &lt;sqlalchemy.engine.cursor.CursorResult object at 0xe833d6a42b50&gt;.scalar_one&#10; +      where &lt;sqlalchemy.engine.cursor.CursorResult object at 0xe833d6a42b50&gt; = execute(&lt;sqlalchemy.sql.elements.TextClause object at 0xe833d6cc4210&gt;)&#10; +        where execute = &lt;sqlalchemy.engine.base.Connection object at 0xe833d6a8f4d0&gt;.execute&#10;[+1 more line; full report in element text]">def test_validation_erasure_does_not_refund_other_payloads() -&gt; None:
+        from tests.integration.test_recovery_payload_bound_postgres import _request
+    
+        with _harness("record_removal_validation") as h:
+            request = _request(h, "validation")
+            assert "error" not in h.call(request)
+            with h.operator.begin() as connection:
+                before = connection.execute(
+                    text("SELECT payload_bytes FROM control.storage_usage")
+                ).scalar_one()
+                connection.execute(text("UPDATE control.retention_policy SET result_seconds=1"))
+            time.sleep(1.1)
+            assert h.call({"operation": "poll_record_retention"}).get("status") == 503
+            with h.operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM payload.result_validations")
+                    ).scalar_one()
+                    == 0
+                )
+&gt;               assert (
+                    connection.execute(
+                        text("SELECT payload_bytes FROM control.storage_usage")
+                    ).scalar_one()
+                    == before
+                )
+E               AssertionError: assert 1231 == 2520
+E                +  where 1231 = scalar_one()
+E                +    where scalar_one = &lt;sqlalchemy.engine.cursor.CursorResult object at 0xe833d6a42b50&gt;.scalar_one
+E                +      where &lt;sqlalchemy.engine.cursor.CursorResult object at 0xe833d6a42b50&gt; = execute(&lt;sqlalchemy.sql.elements.TextClause object at 0xe833d6cc4210&gt;)
+E                +        where execute = &lt;sqlalchemy.engine.base.Connection object at 0xe833d6a8f4d0&gt;.execute
+E                +        and   &lt;sqlalchemy.sql.elements.TextClause object at 0xe833d6cc4210&gt; = text('SELECT payload_bytes FROM control.storage_usage')
+
+tests/integration/test_recovery_record_removal_postgres.py:258: AssertionError</failure></testcase><testcase classname="tests.integration.test_recovery_record_removal_postgres" name="test_legacy_erasure_records_a_permanent_gap_without_late_intent" time="12.995"><failure message="AssertionError: assert 409 == 503&#10; +  where 409 = &lt;built-in method get of dict object at 0xe833d5dc1ac0&gt;('status')&#10; +    where &lt;built-in method get of dict object at 0xe833d5dc1ac0&gt; = {'error': 'conflict', 'status': 409}.get&#10; +      where {'error': 'conflict', 'status': 409} = call({'operation': 'command_result', 'command': {'commandId': 'c26c33f4-d580-49a7-b63b-7fc734a75aea', 'expectedRevision': 0}, 'privateValue': 'private-result-b39495c358c64ac48a50beb2259c8705', 'safety': False})&#10;[+2 more lines; full report in element text]">def test_legacy_erasure_records_a_permanent_gap_without_late_intent() -&gt; None:
+        with _harness("record_removal_legacy", captured_policy=False) as h:
+            request = _command()
+            assert h.call(request) == {"value": request["privateValue"]}
+            before = h.records()
+            with h.operator.begin() as connection:
+                # The fixture policy setup has two actual legacy command results.
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM payload.command_results")
+                    ).scalar_one()
+                    == 3
+                )
+                connection.execute(text("UPDATE control.retention_policy SET history_seconds=1"))
+                connection.execute(text("UPDATE control.storage_usage SET control_bytes=134217728"))
+            time.sleep(1.1)
+            assert (
+                h.call({"operation": "poll_record_retention", "omitProfile": True}).get("status") == 503
+            )
+            with h.operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM payload.command_results")
+                    ).scalar_one()
+                    == 0
+                )
+                assert (
+                    connection.execute(
+                        text("SELECT capture_gap FROM control.retention_health")
+                    ).scalar_one()
+                    is True
+                )
+                # No missing legacy first clock, intent, or control proof is invented.
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.recovery_retention_records")
+                    ).scalar_one()
+                    == 1
+                )
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.retention_removals")
+                    ).scalar_one()
+                    == 1
+                )
+            assert h.records() == before
+            assert h.call({"operation": "publish_record_removals"}) == {"pending": True}
+            after = h.records()
+            assert len(_removals(after)) == 1
+            assert len(after) == len(before) + 1  # Actual captured owner only; no late intents.
+&gt;           assert h.call(_command()).get("status") == 503
+E           AssertionError: assert 409 == 503
+E            +  where 409 = &lt;built-in method get of dict object at 0xe833d5dc1ac0&gt;('status')
+E            +    where &lt;built-in method get of dict object at 0xe833d5dc1ac0&gt; = {'error': 'conflict', 'status': 409}.get
+E            +      where {'error': 'conflict', 'status': 409} = call({'operation': 'command_result', 'command': {'commandId': 'c26c33f4-d580-49a7-b63b-7fc734a75aea', 'expectedRevision': 0}, 'privateValue': 'private-result-b39495c358c64ac48a50beb2259c8705', 'safety': False})
+E            +        where call = _Harness(journal=RecoveryJournalFixture(engine='/usr/bin/docker', image='mycelial-ticket41-compat:local', container='m...ycelial-identity-u3f51j3w/record_removal_legacy.migrator.password', ca_file='/tmp/mycelial-identity-u3f51j3w/tls.crt')).call
+E            +        and   {'operation': 'command_result', 'command': {'commandId': 'c26c33f4-d580-49a7-b63b-7fc734a75aea', 'expectedRevision': 0}, 'privateValue': 'private-result-b39495c358c64ac48a50beb2259c8705', 'safety': False} = _command()
+
+tests/integration/test_recovery_record_removal_postgres.py:234: AssertionError</failure></testcase></testsuite></testsuites>

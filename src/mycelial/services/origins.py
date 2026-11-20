@@ -98,10 +98,14 @@ class OriginStore:
         from mycelial.services.recovery_collection import require_collection_publication
         from mycelial.services.recovery_derived_collection import require_derived_publication
         from mycelial.services.recovery_file_collection import require_file_collection_publication
+        from mycelial.services.recovery_received_collection import require_received_publication
+        from mycelial.services.recovery_task_derivation import require_task_derivation_publication
 
         require_collection_publication(self.store, connection, artifact)
         require_derived_publication(self.store, connection, artifact)
         require_file_collection_publication(self.store, connection, artifact)
+        require_task_derivation_publication(self.store, connection, artifact)
+        require_received_publication(self.store, connection, artifact)
         row = (
             connection.execute(
                 text(
@@ -115,6 +119,11 @@ class OriginStore:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
+        from mycelial.services.recovery_consent import require_consent_publication
+
+        require_consent_publication(
+            self.store, connection, artifact, row["revision"], row["control_retention_allowed"]
+        )
         if row["metadata"] is None:
             raise ServiceFault("content_expired", 410)
         metadata = rfc8785.dumps(row["metadata"])
@@ -274,10 +283,11 @@ class OriginStore:
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._owner(connection, identity)
-                if task_source is None:
-                    from mycelial.services.recovery_collection import require_collection_profile
+                from mycelial.services.recovery_collection import require_collection_profile
 
-                    require_collection_profile(self.store, connection)
+                # Every legacy write, task-derived included, honours an enrolled
+                # producer: omitting its profile must never bypass capture.
+                require_collection_profile(self.store, connection)
                 policy, _ = self.policy.current(connection, "policy")
                 # Derivation needs current provenance and lifetime, including
                 # file-backed received inputs; it never reads their bytes here.
@@ -455,6 +465,11 @@ class OriginStore:
         This installed ingestion seam reads authenticated retained provenance;
         received origin assertions cannot replace it. It grants no additional
         recipient permission. Every original authority is still checked online.
+
+        While a recovery journal profile is configured, the first plan is pinned
+        in independent custody before SQL. It binds the observed task-input clocks
+        and provenance digest as an explicitly uncaptured parent; explicit sources
+        must be captured local originals or completed file collections.
         """
         if (
             len(sources) > 64
@@ -462,6 +477,20 @@ class OriginStore:
             or any(type(source) is not UUID or source.version != 4 for source in sources)
         ):
             raise ServiceFault("invalid_request", 400)
+        if self.store.settings.recovery_journal_profile is not None:
+            from mycelial.services.recovery_task_derivation import TaskDerivationCapture
+
+            return TaskDerivationCapture(self).register(
+                identity,
+                task,
+                artifact,
+                data,
+                sources=sources,
+                classification=classification,
+                delete_by=delete_by,
+                allow_minimal_control=allow_minimal_control,
+                content_class=content_class,
+            )
         return self._register_content(
             identity,
             artifact,
@@ -491,22 +520,36 @@ class OriginStore:
         expected_revision: int,
         allowed: bool,
     ) -> dict[str, Any]:
-        """Require an explicit owner CAS action; revocation survives loss of raw content."""
-        if type(expected_revision) is not int or expected_revision < 1 or type(allowed) is not bool:
+        """Require an owner CAS and independently publish captured grants before fresh use.
+
+        Captured retries report the original transition, not a new permission.
+        A custody outage cannot delay an authenticated restrictive local denial.
+        """
+        if (
+            type(artifact) is not UUID
+            or type(expected_revision) is not int
+            or not 1 <= expected_revision < 2**53 - 1
+            or type(allowed) is not bool
+        ):
             raise ServiceFault("invalid_request", 400)
+        from mycelial.services.recovery_consent import ConsentCapture
+
+        capture = ConsentCapture(self)
         try:
             with self.store.pools.control.begin() as connection:
                 self._owner(connection, identity)
-                updated = connection.execute(
-                    text(
-                        "UPDATE control.origin_contents SET control_retention_allowed=:allowed,"
-                        "revision=revision+1 WHERE artifact_id=:id AND revision=:revision "
-                        "RETURNING revision"
-                    ),
-                    {"id": artifact, "allowed": allowed, "revision": expected_revision},
-                ).scalar_one_or_none()
-                if updated is None:
-                    raise ServiceFault("conflict", 409)
-                return {"artifactId": str(artifact), "revision": updated, "allowed": allowed}
+                if not capture.required(connection):
+                    updated = connection.execute(
+                        text(
+                            "UPDATE control.origin_contents SET control_retention_allowed=:allowed,"
+                            "revision=revision+1 WHERE artifact_id=:id AND revision=:revision "
+                            "RETURNING revision"
+                        ),
+                        {"id": artifact, "allowed": allowed, "revision": expected_revision},
+                    ).scalar_one_or_none()
+                    if updated is None:
+                        raise ServiceFault("conflict", 409)
+                    return {"artifactId": str(artifact), "revision": updated, "allowed": allowed}
+            return capture.change(identity, artifact, expected_revision, allowed)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None

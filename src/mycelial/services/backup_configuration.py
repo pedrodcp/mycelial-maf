@@ -267,7 +267,13 @@ def current_configuration_deadline(
         from mycelial.services.network_backup_source import NetworkBackupSource
 
         with NetworkBackupSource(
-            settings.configuration_database, profile_file=Path(settings.network_backup_profile)
+            settings.configuration_database,
+            profile_file=Path(settings.network_backup_profile),
+            recovery_journal_profile=(
+                Path(settings.recovery_journal_profile)
+                if settings.recovery_journal_profile is not None
+                else None
+            ),
         ) as source:
             return source.retention_deadline(
                 network_bindings,
@@ -342,6 +348,21 @@ def current_configuration_deadline(
                         if identifier not in wanted:
                             continue
                         binding = wanted[identifier]
+                        from mycelial.services.backup_retention_capture import (
+                            require_export_capture,
+                        )
+
+                        if not allow_expired:
+                            require_export_capture(
+                                connection,
+                                Path(settings.recovery_journal_profile)
+                                if settings.recovery_journal_profile
+                                else None,
+                                "event_configuration"
+                                if binding["kind"] == "event_source"
+                                else "configuration_body",
+                                UUID(identifier),
+                            )
                         current_seconds = _current_period(
                             row["configuration_seconds"],
                             settings.configuration_retention_seconds,

@@ -42,6 +42,17 @@ from mycelial.services.pagination import DirectoryFilters
 from mycelial.services.peer_access import require_peer
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicySnapshot, PolicyStore
+from mycelial.services.recovery_first_bound import publish_first_bounds, record_id
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    capture_unavailable,
+    complete_record,
+    mark_record_gap,
+    prepare_records,
+    publish_records,
+    require_record,
+    verify_record_transaction,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
 from mycelial.services.wire import decode_body
@@ -343,6 +354,7 @@ class WorkRequester:
         )
         if row is None:
             raise ServiceFault("context_unavailable", 403)
+        require_record(self.store, connection, "work_attempt", str(action))
         require_history(
             connection,
             row["created_at"],
@@ -380,7 +392,8 @@ class WorkRequester:
         return {
             key: value
             for key, value in row["record"].items()
-            if key not in {"principalId", "actionId", "startedAt", "triedProviders"}
+            if key
+            not in {"principalId", "actionId", "startedAt", "triedProviders", "retryStartedAt"}
         }
 
     def _guard(
@@ -635,7 +648,18 @@ class WorkRequester:
                     return self._view(current)
             entry, ref = selected
             definition: dict[str, Any] = dict(self.network.capability(ref).publication()["body"])
-            provider, action, request = UUID(entry["agentId"]), uuid4(), uuid4()
+            provider = UUID(entry["agentId"])
+            action = record_id(
+                "work_attempt",
+                self.store.settings.instance_id,
+                [
+                    str(scope.goal_id),
+                    str(scope.operation_id),
+                    str(provider),
+                    prior["record"]["actionId"] if prior else None,
+                ],
+            )
+            request = record_id("work_request", self.store.settings.instance_id, str(action))
             if ref["providerAgentId"] != str(provider):
                 raise ServiceFault("invalid_service_response")
             with self.store.pools.ordinary.begin() as connection:
@@ -682,7 +706,14 @@ class WorkRequester:
                     }
                 if prior is not None and "retryOf" in prior["record"]:
                     limits = self._limits(connection, scope)
-                    created = datetime.now(UTC)
+                    retry_started = prior["record"].get("retryStartedAt")
+                    if retry_started is None and self.store.settings.recovery_journal_profile:
+                        raise ServiceFault("retry_capture_unavailable", 409)
+                    created = (
+                        datetime.fromisoformat(retry_started)
+                        if retry_started is not None
+                        else datetime.now(UTC)
+                    )
                     payload["acceptBy"] = timestamp(
                         min(
                             created + timedelta(seconds=limits["acceptanceSeconds"]),
@@ -774,7 +805,7 @@ class WorkRequester:
                     },
                 }
                 if prior is not None:
-                    for key in ("retryContract", "retryCheck", "retryOf"):
+                    for key in ("retryContract", "retryCheck", "retryOf", "retryStartedAt"):
                         if key in prior["record"]:
                             search["record"][key] = prior["record"][key]
                 if scope.parent_task_id is not None:
@@ -783,6 +814,24 @@ class WorkRequester:
             # Do not hold a local mutation lock across original-authority I/O.
             # No local intent/proposal/unit may precede ALL original consents.
             self._original_control(scope, message, source)
+            records = (
+                RecordAdmission(
+                    "work_attempt",
+                    str(action),
+                    digest(
+                        {"scopeId": str(scope.scope_id), "message": message, "contract": definition}
+                    ),
+                    2097152,
+                    (scope.complete_by, datetime.fromisoformat(source.retention["deleteBy"])),
+                    source.retention,
+                ),
+            )
+
+            def authorize(connection: Connection) -> None:
+                fresh_scope = self._scope(connection, session, dispatch=True)
+                self._guard(connection, fresh_scope, search, attempt)
+
+            prepare_records(self.store, records, authorize)
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session, dispatch=True)
                 current = self._load(connection, scope)
@@ -827,6 +876,17 @@ class WorkRequester:
                 history_delete_by = pin_history(
                     connection, created_at, self.store.settings.history_retention_seconds
                 )
+                first_until = complete_record(
+                    self.store,
+                    connection,
+                    "work_attempt",
+                    str(action),
+                    rfc8785.dumps({"message": message, "contract": definition}),
+                    {"scopeId": str(scope.scope_id), "sourceId": str(artifact)},
+                    until=history_delete_by,
+                )
+                if first_until is not None:
+                    history_delete_by = min(history_delete_by, first_until)
                 connection.execute(
                     text(
                         "INSERT INTO control.work_attempts(action_id,goal_id,operation_id,"
@@ -860,6 +920,7 @@ class WorkRequester:
                     self.parent_work.cancellation.children_state(connection, parent)
                     parent["record"]["revision"] += 1
                     self.parent_work._save_task(connection, parent)
+            publish_records(self.store, records)
             return self.advance(session)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -931,6 +992,7 @@ class WorkRequester:
                 search["record"].update(
                     state="seeking",
                     retryOf=str(expected_request),
+                    retryStartedAt=timestamp(datetime.now(UTC)),
                     retryContract=attempt["message"]["payload"]["capabilityRef"],
                 )
                 search["record"].pop("taskRef", None)
@@ -945,6 +1007,7 @@ class WorkRequester:
 
     def advance(self, session: object) -> dict[str, Any]:
         """Reconcile the same durable request; an uncertain send never creates a fresh unit."""
+        publish_first_bounds(self.store)
         try:
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
@@ -1016,6 +1079,32 @@ class WorkRequester:
                 decision = peer.work.request(attempt["request_id"])
             except ServiceFault:
                 decision = None
+            performance_args: dict[str, Any] | None = None
+            performance_gap = False
+            if decision is not None and decision["decision"] == "declined":
+                requested = datetime.fromisoformat(attempt["message"]["sentAt"])
+                if datetime.now(UTC) < requested + timedelta(days=30):
+                    performance_args = dict(
+                        contract=attempt["message"]["payload"]["capabilityRef"],
+                        request=attempt["request_id"],
+                        provider_state="declined",
+                        attribution="unknown",
+                        reason_code=decision["decline"]["code"],
+                        requested_at=requested,
+                        delete_by=requested + timedelta(days=30),
+                    )
+
+                    def authorize_sample(connection: Connection) -> None:
+                        scope = self._scope(connection, session)
+                        current = self._attempt(connection, action)
+                        self._guard(connection, scope, search, current)
+
+                    try:
+                        self.performance.prepare(guard=authorize_sample, **performance_args)
+                    except ServiceFault as error:
+                        if not capture_unavailable(error):
+                            raise
+                        performance_gap = True
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
                 current_search = self._load(connection, scope)
@@ -1054,27 +1143,24 @@ class WorkRequester:
                     if current["record"].pop("attemptCharged", False):
                         current_search["record"]["attemptsUsed"] -= 1
                     current["record"]["state"] = "declined"
-                    if decision["decision"] == "declined" and datetime.now(UTC) < (
-                        datetime.fromisoformat(current["message"]["sentAt"]) + timedelta(days=30)
-                    ):
-                        # The authenticated peer establishes a decline, not fault
-                        # attribution. Never import a peer-selected score/reason.
-                        requested = datetime.fromisoformat(current["message"]["sentAt"])
-                        self.performance.observe(
-                            connection,
-                            contract=current["message"]["payload"]["capabilityRef"],
-                            request=current["request_id"],
-                            provider_state="declined",
-                            attribution="unknown",
-                            reason_code=decision["decline"]["code"],
-                            requested_at=requested,
-                            delete_by=requested + timedelta(days=30),
-                        )
+                    if performance_gap:
+                        mark_record_gap(connection)
+                    elif performance_args is not None:
+                        try:
+                            with connection.begin_nested():
+                                self.performance.observe(connection, **performance_args)
+                                verify_record_transaction(connection)
+                        except ServiceFault, SQLAlchemyError:
+                            performance_gap = True
+                            mark_record_gap(connection)
                 else:
                     current_search["record"].update(state="uncertain")
                 self._save(connection, current, attempt=True)
                 self._save(connection, current_search)
-                return self._view(current_search)
+                response = self._view(current_search)
+            if performance_args is not None and not performance_gap:
+                publish_first_bounds(self.store)
+            return response
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 

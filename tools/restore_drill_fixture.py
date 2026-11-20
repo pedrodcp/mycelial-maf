@@ -57,3 +57,4 @@ class RestoreDrillDatabase(ServiceFixture):
         volumes = self.docker("volume", "ls", "--format", "{{.Name}}")
         if container in containers.splitlines() or volume in volumes.splitlines():
             raise RuntimeError("restore_drill_storage_survived_loss")
+        self._database_volume_destroyed = True

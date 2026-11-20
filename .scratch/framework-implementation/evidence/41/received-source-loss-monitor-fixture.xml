@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="0" skipped="0" tests="2" time="143.983" timestamp="2026-11-20T12:50:37.483539+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_collection_has_prior_intent_and_available_proof_before_acknowledgement[work_environment0]" time="134.490" /><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_failures_keep_first_bounds_and_publication_gates_concurrent_retry[work_environment0]" time="8.606"><error message="failed on setup with &quot;mycelial.services.settings.ServiceFault: disk_monitor_unavailable&quot;">tests/integration/test_work_postgres.py:438: in work_environment
+    settings, migrator = fixture.provision(
+tools/service_fixture.py:337: in provision
+    self._start_disk_monitor(migrator)
+tools/service_fixture.py:349: in _start_disk_monitor
+    self._sample_disks()
+tools/service_fixture.py:392: in _sample_disks
+    report_disk_usage(engine, used)
+.venv/lib/python3.14/site-packages/mycelial/services/operator.py:494: in report_disk_usage
+    raise ServiceFault("disk_monitor_unavailable") from None
+E   mycelial.services.settings.ServiceFault: disk_monitor_unavailable</error></testcase></testsuite></testsuites>

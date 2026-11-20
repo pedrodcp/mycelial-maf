@@ -24,6 +24,14 @@ from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    complete_record,
+    prepare_records,
+    publish_records,
+    require_record,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
@@ -76,6 +84,7 @@ class DisclosureStore:
         )
         if row is None:
             raise ServiceFault("not_found", 404)
+        require_record(self.store, connection, "disclosure_decision", str(identifier))
         require_history(
             connection,
             row["created_at"],
@@ -241,6 +250,79 @@ class DisclosureStore:
             self._save(connection, row)
 
     def request(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
+        """Reserve the original authority's decision history before its owning SQL."""
+        request = decode_body(content)
+        validate_record("DisclosureRequest", request)
+        if len(rfc8785.dumps(request)) > DISCLOSURE_REQUEST_BYTES:
+            raise ServiceFault("payload_too_large", 413)
+        origin = request["originRef"]
+        if (
+            origin["authorityAgentId"] != self.store.settings.instance_id
+            or origin["originalOwnerId"] != self.store.settings.owner_id
+        ):
+            raise ServiceFault("forbidden", 403)
+        permits = self._members(request["senderAgentId"], request["recipientAgentId"])
+        identifier = record_id(
+            "disclosure_decision",
+            self.store.settings.instance_id,
+            [request["senderAgentId"], request["actionId"], origin["artifactId"]],
+        )
+
+        def authorize(connection: Connection) -> None:
+            require_peer(
+                self.store,
+                connection,
+                identity,
+                "peer:disclosure:request",
+                agent=request["senderAgentId"],
+            )
+            self._current(connection, permits)
+            self.policy.require_inline_input(connection, request["purpose"])
+            source = self.origins.describe(connection, UUID(origin["artifactId"]))
+            if source.origin_ref != origin or not source.control_retention_allowed:
+                raise ServiceFault("retention_not_authorised", 403)
+
+        with self.store.pools.ordinary.begin() as connection:
+            authorize(connection)
+            prior = connection.execute(
+                text(
+                    "SELECT disclosure_id FROM control.disclosure_decisions "
+                    "WHERE sender_id=:sender "
+                    "AND action_id=:action AND origin_artifact_id=:origin"
+                ),
+                {
+                    "sender": UUID(request["senderAgentId"]),
+                    "action": UUID(request["actionId"]),
+                    "origin": UUID(origin["artifactId"]),
+                },
+            ).scalar_one_or_none()
+            if prior is not None:
+                identifier = prior
+        records = (
+            RecordAdmission(
+                "disclosure_decision",
+                str(identifier),
+                disclosure_digest(request),
+                DISCLOSURE_REQUEST_BYTES,
+                tuple(
+                    datetime.fromisoformat(request[field]) for field in ("deleteBy", "completeBy")
+                ),
+            ),
+        )
+        prepare_records(self.store, records, authorize)
+        result = self._request(identity, content, identifier)
+        actual = UUID(result["disclosureId"])
+        publish_records(
+            self.store,
+            (RecordAdmission("disclosure_decision", str(actual), disclosure_digest(request)),),
+        )
+        with self.store.pools.ordinary.begin() as connection:
+            authorize(connection)
+            return self._record(self._load(connection, actual))
+
+    def _request(
+        self, identity: AuthenticatedIdentity, content: bytes, identifier: UUID
+    ) -> dict[str, Any]:
         """Bind the authenticated sender, exact original identity and one broker action."""
         request = decode_body(content)
         validate_record("DisclosureRequest", request)
@@ -316,7 +398,7 @@ class DisclosureStore:
                 snapshot = self.policy.decide(connection, "share.input", facts)
                 current, _ = self.policy.current(connection, "policy")
                 row: dict[str, Any] = {
-                    "disclosure_id": uuid4(),
+                    "disclosure_id": identifier,
                     "sender_id": UUID(request["senderAgentId"]),
                     "recipient_id": UUID(request["recipientAgentId"]),
                     "action_id": UUID(request["actionId"]),
@@ -344,6 +426,17 @@ class DisclosureStore:
                         connection, now, self.store.settings.history_retention_seconds
                     ),
                 }
+                first_until = complete_record(
+                    self.store,
+                    connection,
+                    "disclosure_decision",
+                    str(identifier),
+                    rfc8785.dumps(request),
+                    {"originRevision": source.revision, "policyRevision": snapshot.revision},
+                    until=min(ends, row["history_delete_by"]),
+                )
+                if first_until is not None:
+                    row["history_delete_by"] = min(row["history_delete_by"], first_until)
                 self._record(row)
                 if row["approval_id"] is not None:
                     self.approvals.propose(

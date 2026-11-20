@@ -26,6 +26,14 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.decisions import DecisionStore
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.origins import OriginStore
+from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    complete_record,
+    prepare_records,
+    publish_records,
+    require_record,
+)
 from mycelial.services.registered_bindings import (
     bind_journal,
     registered_content,
@@ -192,6 +200,7 @@ class PlanningStore:
         references: tuple[dict[str, Any], ...],
         until: datetime,
         classification: str,
+        identifier: UUID,
     ) -> dict[str, Any]:
         # This owner-authorised ingestion is outside the planning lock. It cannot
         # borrow the goal role to bypass owner:artifact:manage, and activation
@@ -207,7 +216,7 @@ class PlanningStore:
         if references:
             content = origins.register_derived(
                 identity,
-                uuid4(),
+                identifier,
                 encoded,
                 sources=tuple(UUID(ref["artifactId"]) for ref in references),
                 classification=classification,
@@ -217,7 +226,7 @@ class PlanningStore:
         else:
             content = origins.register_original(
                 identity,
-                uuid4(),
+                identifier,
                 encoded,
                 classification=classification,
                 delete_by=until,
@@ -302,6 +311,7 @@ class PlanningStore:
     def _body(
         self, connection: Connection, run: dict[str, Any]
     ) -> tuple[dict[str, Any], ExpandedPlan]:
+        require_record(self.store, connection, "plan_body", str(run["attempt_id"]))
         identifiers = require_journal(self.store, connection, "plan_body", run["attempt_id"])
         stored = connection.execute(
             text("SELECT body FROM payload.plan_bodies WHERE attempt_id=:id"),
@@ -352,6 +362,7 @@ class PlanningStore:
         """
         if not self.enabled:
             raise ServiceFault("planner_disabled", 403)
+        self._publish_active(identity, goal)
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             row = self._goal(connection, goal)
@@ -443,6 +454,14 @@ class PlanningStore:
                     identity, run["attempt_id"], graph, condition_inputs=condition_inputs
                 )
             except ServiceFault as error:
+                with self.store.pools.ordinary.begin() as connection:
+                    self._manage(connection, identity)
+                    state = connection.execute(
+                        text("SELECT state FROM control.plan_runs WHERE attempt_id=:id"),
+                        {"id": run["attempt_id"]},
+                    ).scalar_one()
+                if state == "active":
+                    raise  # SQL already committed; an exact retry recovers publication.
                 reason = (
                     error.code
                     if error.code
@@ -590,6 +609,50 @@ class PlanningStore:
         _, graph = self._body(connection, active)
         self._approved(connection, active, graph)
 
+    def _publish_active(self, identity: AuthenticatedIdentity, goal: UUID) -> None:
+        """Recover committed activation publication without creating another planning attempt."""
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            self._goal(connection, goal)
+            active = self._run(connection, goal, "active")
+        if active is not None:
+            publish_records(
+                self.store, (RecordAdmission("plan_body", str(active["attempt_id"]), "0" * 64),)
+            )
+
+    def _activated(
+        self,
+        identity: AuthenticatedIdentity,
+        attempt: UUID,
+        graph: ExpandedPlan,
+        conditions: dict[str, str],
+    ) -> dict[str, Any] | None:
+        """Recover only an exact retained activation after checking current owner authority."""
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            active = (
+                connection.execute(
+                    text("SELECT * FROM control.plan_runs WHERE attempt_id=:id AND state='active'"),
+                    {"id": attempt},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if active is None:
+                return None
+            self._goal(connection, active["goal_id"])
+        publish_records(self.store, (RecordAdmission("plan_body", str(attempt), "0" * 64),))
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            current = self._run(connection, active["goal_id"], "active")
+            if current is None or current["attempt_id"] != attempt:
+                raise ServiceFault("planning_authority_unavailable", 403)
+            record, retained = self._body(connection, current)
+            if retained != graph or dict(current["condition_inputs"] or {}) != conditions:
+                raise ServiceFault("conflict", 409)
+            self._approved(connection, current, retained)
+            return record
+
     def activate(
         self,
         identity: AuthenticatedIdentity,
@@ -602,6 +665,9 @@ class PlanningStore:
         # Retention runs outside the transaction. Keep the originally observed
         # pins independent of both the caller's mapping and the reloaded run.
         observed_conditions = dict(condition_inputs or {})
+        recovered = self._activated(identity, attempt, graph, observed_conditions)
+        if recovered is not None:
+            return recovered
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             run = self._attempt(connection, attempt)
@@ -630,7 +696,7 @@ class PlanningStore:
                 planId=str(run["plan_id"]),
                 revision=run["revision"],
                 goalRef=row["record"]["goalRef"],
-                createdAt=timestamp(datetime.now(UTC)),
+                createdAt=timestamp(run["created_at"]),
                 methodRefs=graph.method_refs,
                 selectionReason="approved_method_preference",
                 steps=graph.steps,
@@ -667,8 +733,32 @@ class PlanningStore:
             record = dict(snapshot["plan"])
             graph = ExpandedPlan(record["steps"], snapshot["parents"], record["methodRefs"])
         reference = self._retain_plan_content(
-            identity, encoded, tuple(references), until, classification
+            identity,
+            encoded,
+            tuple(references),
+            until,
+            classification,
+            record_id("plan_body", self.store.settings.instance_id, f"{attempt}/content"),
         )
+
+        def authorize_plan(connection: Connection) -> None:
+            self._manage(connection, identity)
+            current = self._attempt(connection, attempt)
+            current["condition_inputs"] = observed_conditions
+            self._approved(connection, current, graph)
+            registered_content(
+                self.store, connection, reference, expected=snapshot, check_value=True
+            )
+
+        admission = RecordAdmission(
+            "plan_body",
+            str(attempt),
+            digest(snapshot),
+            source_bounds=(until,),
+            source_bindings=reference,
+            collected_at=run["created_at"],
+        )
+        prepare_records(self.store, (admission,), authorize_plan)
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             run = self._attempt(connection, attempt)
@@ -696,6 +786,16 @@ class PlanningStore:
                 attempt,
                 (content,),
                 first_collected_at=run["created_at"],
+            )
+            complete_record(
+                self.store,
+                connection,
+                "plan_body",
+                str(attempt),
+                encoded,
+                reference,
+                until=until,
+                binding=admission.binding,
             )
             charge(connection, 4096, len(encoded))
             connection.execute(
@@ -758,7 +858,11 @@ class PlanningStore:
                     ),
                     {"id": run["evaluation_id"]},
                 )
-            return record
+        publish_records(self.store, (admission,))
+        with self.store.pools.ordinary.begin() as connection:
+            self._manage(connection, identity)
+            require_record(self.store, connection, "plan_body", str(attempt))
+        return record
 
     def _retain_steps(
         self,

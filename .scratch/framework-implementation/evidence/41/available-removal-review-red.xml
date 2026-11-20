@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="5" skipped="0" tests="5" time="103.814" timestamp="2026-11-20T13:50:48.583650+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files[original]" time="23.231"><failure message="AssertionError: {'error': 'journal_capture_pending', 'status': 503}&#10;assert {'error': 'jo...'status': 503} == {'pending': False}&#10;  &#10;  Left contains 2 more items:&#10;  {'error': 'journal_capture_pending', 'status': 503}&#10;  Right contains 1 more item:&#10;  {'pending': False}&#10;  Use -v to get more diff">tests/integration/test_recovery_available_removal_postgres.py:234: in test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files
+    assert published == {"pending": False}, published
+E   AssertionError: {'error': 'journal_capture_pending', 'status': 503}
+E   assert {'error': 'jo...'status': 503} == {'pending': False}
+E     
+E     Left contains 2 more items:
+E     {'error': 'journal_capture_pending', 'status': 503}
+E     Right contains 1 more item:
+E     {'pending': False}
+E     Use -v to get more diff</failure></testcase><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files[derived]" time="21.505"><failure message="AssertionError: {'error': 'journal_capture_pending', 'status': 503}&#10;assert {'error': 'jo...'status': 503} == {'pending': False}&#10;  &#10;  Left contains 2 more items:&#10;  {'error': 'journal_capture_pending', 'status': 503}&#10;  Right contains 1 more item:&#10;  {'pending': False}&#10;  Use -v to get more diff">tests/integration/test_recovery_available_removal_postgres.py:234: in test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files
+    assert published == {"pending": False}, published
+E   AssertionError: {'error': 'journal_capture_pending', 'status': 503}
+E   assert {'error': 'jo...'status': 503} == {'pending': False}
+E     
+E     Left contains 2 more items:
+E     {'error': 'journal_capture_pending', 'status': 503}
+E     Right contains 1 more item:
+E     {'pending': False}
+E     Use -v to get more diff</failure></testcase><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files[task]" time="21.002"><failure message="AssertionError: {'error': 'journal_capture_pending', 'status': 503}&#10;assert {'error': 'jo...'status': 503} == {'pending': False}&#10;  &#10;  Left contains 2 more items:&#10;  {'error': 'journal_capture_pending', 'status': 503}&#10;  Right contains 1 more item:&#10;  {'pending': False}&#10;  Use -v to get more diff">tests/integration/test_recovery_available_removal_postgres.py:234: in test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files
+    assert published == {"pending": False}, published
+E   AssertionError: {'error': 'journal_capture_pending', 'status': 503}
+E   assert {'error': 'jo...'status': 503} == {'pending': False}
+E     
+E     Left contains 2 more items:
+E     {'error': 'journal_capture_pending', 'status': 503}
+E     Right contains 1 more item:
+E     {'pending': False}
+E     Use -v to get more diff</failure></testcase><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files[file]" time="21.475"><failure message="AssertionError: {'error': 'journal_capture_pending', 'status': 503}&#10;assert {'error': 'jo...'status': 503} == {'pending': False}&#10;  &#10;  Left contains 2 more items:&#10;  {'error': 'journal_capture_pending', 'status': 503}&#10;  Right contains 1 more item:&#10;  {'pending': False}&#10;  Use -v to get more diff">tests/integration/test_recovery_available_removal_postgres.py:234: in test_expired_unpublished_collection_recovers_historical_proof_without_starving_later_files
+    assert published == {"pending": False}, published
+E   AssertionError: {'error': 'journal_capture_pending', 'status': 503}
+E   assert {'error': 'jo...'status': 503} == {'pending': False}
+E     
+E     Left contains 2 more items:
+E     {'error': 'journal_capture_pending', 'status': 503}
+E     Right contains 1 more item:
+E     {'pending': False}
+E     Use -v to get more diff</failure></testcase><testcase classname="tests.integration.test_recovery_available_removal_postgres" name="test_file_only_profile_omission_preserves_cleanup_and_explicit_pending_removal_proof" time="15.734"><failure message="AssertionError: {'generatedAt': '2026-11-20T13:52:31.514198Z', 'state': 'ready', 'truncated': False, 'items': [{'kind': 'artifact', 'r...y': '239c12ab-3e9c-4fae-b1db-7a92c6b4ec95', 'deleteBy': '2026-11-20T13:52:30.330265Z', 'sourceKnown': True, ...}], ...}&#10;assert {'generatedAt...e, ...}], ...} == {'error': 'jo...'status': 503}&#10;  &#10;  Left contains 5 more items:&#10;  {'agentId': 'c7209ede-f6d9-4b09-a45c-0c2c6df88c6f',&#10;   'generatedAt': '2026-11-20T13:52:31.514198Z',&#10;[+5 more lines; full report in element text]">tests/integration/test_recovery_available_removal_postgres.py:289: in test_file_only_profile_omission_preserves_cleanup_and_explicit_pending_removal_proof
+    assert refused == {"error": "journal_capture_pending", "status": 503}, refused
+E   AssertionError: {'generatedAt': '2026-11-20T13:52:31.514198Z', 'state': 'ready', 'truncated': False, 'items': [{'kind': 'artifact', 'r...y': '239c12ab-3e9c-4fae-b1db-7a92c6b4ec95', 'deleteBy': '2026-11-20T13:52:30.330265Z', 'sourceKnown': True, ...}], ...}
+E   assert {'generatedAt...e, ...}], ...} == {'error': 'jo...'status': 503}
+E     
+E     Left contains 5 more items:
+E     {'agentId': 'c7209ede-f6d9-4b09-a45c-0c2c6df88c6f',
+E      'generatedAt': '2026-11-20T13:52:31.514198Z',
+E      'items': [{'deleteBy': '2026-11-20T13:52:30.330265Z',
+E                 'kind': 'artifact',
+E                 'recordKey': '239c12ab-3e9c-4fae-b1db-7a92c6b4ec95',...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase></testsuite></testsuites>

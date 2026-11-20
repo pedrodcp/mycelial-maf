@@ -443,6 +443,25 @@ def require_acceptance_publication(
     store: ControlStore, connection: Connection, sender: UUID, request: UUID
 ) -> None:
     """Authenticate exact provider acceptance before acknowledgement or dependent use."""
+    from mycelial.services.recovery_first_bound import require_first_bound
+    from mycelial.services.recovery_records import RecordAdmission
+
+    task = connection.execute(
+        text(
+            "SELECT task_id FROM control.work_requests "
+            "WHERE requester_id=:sender AND request_id=:request"
+        ),
+        {"sender": sender, "request": request},
+    ).scalar_one_or_none()
+    if task is not None:
+        require_first_bound(store, connection, "task_input", task)
+        received = connection.execute(
+            text("SELECT input_received FROM control.work_tasks WHERE task_id=:task"),
+            {"task": task},
+        ).scalar_one()
+        if received:
+            part = RecordAdmission("task_input", f"{task}/input", "0" * 64)
+            require_first_bound(store, connection, "task_input", part.identifier(store))
     if not require_work_profile(store, connection):
         return
     relay = _relay(connection, sender, request)

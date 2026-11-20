@@ -401,7 +401,9 @@ def retain_stop(
         if returned_pending is not None:
             raise ServiceFault("worker_return_evidence_conflict", 409)
         cap = WorkerStoppedCapsule.model_validate(dict(**facts, kind="worker_stopped"))
-    charge(connection, RELAY_BYTES, 0)
+    # Actual stopping must retain its relay after optional result capture uses
+    # ordinary headroom. Use the existing finite safety reserve for this control.
+    charge(connection, RELAY_BYTES, 0, safety=True, admission=False)
     connection.execute(
         text(
             "INSERT INTO control.recovery_worker_stops "

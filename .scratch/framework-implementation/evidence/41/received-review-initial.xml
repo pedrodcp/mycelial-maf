@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="2" skipped="0" tests="3" time="138.345" timestamp="2026-11-20T12:58:26.583335+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_retry_honours_the_current_sender_bound_without_replacing_first_metadata[work_environment0]" time="64.766"><error message="failed on setup with &quot;mycelial.services.settings.ServiceFault: forbidden&quot;">tests/integration/test_work_postgres.py:739: in work_environment
+    network.publish_capability(contract, command_id=uuid4())
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:282: in publish_capability
+    result = self._request(
+.venv/lib/python3.14/site-packages/mycelial/services/network_client.py:126: in _request
+    return authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: forbidden</error></testcase><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_planning_locks_storage_before_task_and_allows_concurrent_owner_cancellation[work_environment0-planning]" time="36.462"><failure message="assert (not True)&#10; +  where True = done()&#10; +    where done = &lt;Future at 0xe8b4d53b6d50 state=finished returned dict&gt;.done">tests/integration/test_recovery_received_postgres.py:432: in test_received_planning_locks_storage_before_task_and_allows_concurrent_owner_cancellation
+    assert not cancelled.done() and time.monotonic() &lt; deadline
+E   assert (not True)
+E    +  where True = done()
+E    +    where done = &lt;Future at 0xe8b4d53b6d50 state=finished returned dict&gt;.done</failure></testcase><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_planning_locks_storage_before_task_and_allows_concurrent_owner_cancellation[work_environment0-staging]" time="36.388"><failure message="assert (not True)&#10; +  where True = done()&#10; +    where done = &lt;Future at 0xe8b4e63369d0 state=finished returned dict&gt;.done">tests/integration/test_recovery_received_postgres.py:432: in test_received_planning_locks_storage_before_task_and_allows_concurrent_owner_cancellation
+    assert not cancelled.done() and time.monotonic() &lt; deadline
+E   assert (not True)
+E    +  where True = done()
+E    +    where done = &lt;Future at 0xe8b4e63369d0 state=finished returned dict&gt;.done</failure></testcase></testsuite></testsuites>

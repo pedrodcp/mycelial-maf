@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="10.393" timestamp="2026-11-20T11:12:17.574692+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_file_staging_postgres" name="test_checksum_failure_has_an_independent_terminal_and_retry_keeps_first_clock" time="9.821"><failure message="assert 0 == 1&#10; +  where 0 = len([])">tests/integration/test_recovery_file_staging_postgres.py:83: in test_checksum_failure_has_an_independent_terminal_and_retry_keeps_first_clock
+    assert len(failed) == 1
+E   assert 0 == 1
+E    +  where 0 = len([])</failure></testcase></testsuite></testsuites>

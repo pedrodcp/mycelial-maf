@@ -27,6 +27,7 @@ from mycelial.services.history_retention import require_history
 from mycelial.services.origins import ORIGIN_METADATA_BYTES, OriginStore
 from mycelial.services.received_artifacts import OriginalClaims, ReceivedArtifacts
 from mycelial.services.recovery_collection import require_collection_profile
+from mycelial.services.recovery_records import require_record
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
@@ -85,7 +86,8 @@ class ReceivedResults:
         row = (
             connection.execute(
                 text(
-                    "SELECT a.provider_id,a.record AS attempt,a.created_at,a.history_delete_by,"
+                    "SELECT a.action_id,a.provider_id,a.record AS attempt,"
+                    "a.created_at,a.history_delete_by,"
                     "p.message,s.record AS search,s.artifact_id AS source_id "
                     "FROM control.work_attempts a JOIN payload.work_attempts p USING(action_id) "
                     "JOIN control.work_searches s USING(goal_id,operation_id) "
@@ -108,6 +110,7 @@ class ReceivedResults:
             or row["message"] is None
         ):
             raise ServiceFault("received_result_unbound", 403)
+        require_record(self.store, connection, "work_attempt", str(row["action_id"]))
         require_history(
             connection,
             row["created_at"],

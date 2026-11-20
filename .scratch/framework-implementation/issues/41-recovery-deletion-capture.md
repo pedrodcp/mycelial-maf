@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: D1–D16 implemented, component-verified, and independently reviewed on PR #43. Pending integration; qualification remains separate.
+Updated: 2026-11-20
 
 **What to build:** Complete the finite missing `deletion` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -29,12 +29,12 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 ## Finite exit criteria
 
-- [ ] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
-- [ ] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
-- [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
-- [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
-- [ ] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
-- [ ] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
+- [x] Complete the user-approved frozen matrix D1–D16. The enumerated transition and owning-method set is frozen; later behavior requires a separate issue.
+- [x] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
+- [x] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
+- [x] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
+- [x] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
+- [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
 
 ## Verification scope
 
@@ -54,4 +54,28 @@ passed. Existing source specification requirements remain authoritative.
 
 ## Comments
 
+- 2026-11-20: D1–D4, D6, D14/D15, and local D8 pass their installed checks and independent reviews. Received D7/D8 passes six capture/fault cases across corrected cohorts and two worker compatibility checks. Final D7 validation-order review remains pending. D5 passes four installed cases and awaits review. D9–D13 and D16 remain pending.
+
+- 2026-11-20: Claimed for the user's requested regression diagnosis and remaining implementation. The user requests incremental commits. See [execution record](../41-execution.md).
+- 2026-11-20: The [diagnosis](../evidence/41/disclosure-diagnosis.md) reproduces deadline exhaustion on both revisions. The correction uses one exact current claim. The original installed integration case passes. Extreme source pressure still causes safe refusal.
+- 2026-11-20: D14/D15 capture owner consent revisions. Grants require independent publication. Custody failure preserves local denial and an irreversible gap. [Evidence](../evidence/41/consent.md) records nine passing installed Linux cases and native validation. Review is pending.
+- 2026-11-19: Claimed after ticket 33 merged (PR #42, `829cf69`). User approved the [frozen matrix](../41-deletion-matrix.md) D1–D16, an immediate fail-closed guard on task derivation under capture, and one closed capsule per phase for SQL history/payload kinds.
+- 2026-11-19: Slice 1 committed on `codex/41-recovery-deletion-capture`; [draft PR #43](https://github.com/pedrodcp/mycelial-maf/pull/43) into `develop`. Starting D6 capture.
+- 2026-11-19: D6 capture implemented and reviewed (fail-open after profile removal fixed). Open: the unprofiled work-retention case fails in its disclosure setup (`temporarily_unavailable`); undiagnosed. Not merge-ready.
+
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+
+- 2026-11-20: D1–D12 and D14/D15 complete their component validation and independent reviews. [D12 evidence](../evidence/41/history-bound.md) records first-bound history and restrictive membership gaps. D13 and D16 remain unfinished.
+
+- 2026-11-20: D13 payload owners pass eleven installed cases across corrected cohorts. Both independent reviews confirm `85a77d9`. [Evidence](../evidence/41/payload-bound.md). D16 remains active.
+
+## Answer
+
+The finite approved D1–D16 matrix is complete.
+The disclosure setup failure comes from two serial RPCs sharing one five-second deadline.
+The correction performs one exact current claim and passes the original installed regression.
+First bounds, denial, staging, provenance, configuration/history/payload capture, and all 20 SQL removal kinds are implemented.
+Every implementation step has a separate commit.
+Both independent review axes report zero remaining findings.
+[Final evidence](../evidence/41/record-removal.md) records local commands, results, configuration, failures, and skipped checks.
+No complete recovery scope or acceptance gate is claimed. Restored work stays quarantined.

@@ -274,9 +274,26 @@ def require_membership_publication(
     store: ControlStore, connection: Connection, agent: UUID
 ) -> None:
     """Require an approved live membership's exact current captured terminal."""
+    from mycelial.services.recovery_first_bound import require_first_bound
+    from mycelial.services.recovery_records import RecordAdmission
+
+    member = _member(store, connection, agent)
+    if member.state == "approved":
+        # Membership authority survives private reason/event expiry. Only its
+        # original first-bound publication fences the retained control state.
+        reason = RecordAdmission("membership_reason", f"{agent}/{member.revision}", "0" * 64)
+        require_first_bound(store, connection, "membership_reason", reason.identifier(store))
+        event = connection.execute(
+            text(
+                "SELECT event_id FROM control.membership_change_events "
+                "WHERE agent_id=:agent AND revision=:revision"
+            ),
+            {"agent": agent, "revision": member.revision},
+        ).scalar_one_or_none()
+        if event is not None:
+            require_first_bound(store, connection, "membership_event", event)
     if not require_membership_profile(store, connection):
         return
-    member = _member(store, connection, agent)
     history = _published_history(connection, _profile(store, connection), agent)
     saved = next((s for s in history if s.capsule.afterRevision == member.revision), None)
     if saved is None:

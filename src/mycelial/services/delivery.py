@@ -12,7 +12,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -25,6 +25,14 @@ from mycelial.services.database import require_schema
 from mycelial.services.event_configuration_retention import EventSourceRetention
 from mycelial.services.history_retention import pin_history
 from mycelial.services.peer_access import require_peer
+from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    complete_record,
+    prepare_records,
+    publish_records,
+    require_record,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
@@ -62,6 +70,39 @@ class DeliveryStore:
     def __init__(self, store: ControlStore) -> None:
         """Use ordinary pools for publishers and reserve control reads for owners."""
         self.store = store
+
+    def admission(
+        self,
+        connection: Connection,
+        identity: AuthenticatedIdentity,
+        channel: Literal["event", "message"],
+        source: str,
+        external: str,
+        body_sha256: str,
+    ) -> RecordAdmission:
+        """Choose the actual stable inbox identity after the owner authenticates its sender."""
+        identifier = connection.execute(
+            text(
+                "SELECT receipt_id FROM control.inbox WHERE principal_id=:principal "
+                "AND channel=:channel AND source_id=:source AND external_id=:external"
+            ),
+            {
+                "principal": identity.principal_id,
+                "channel": channel,
+                "source": source,
+                "external": external,
+            },
+        ).scalar_one_or_none()
+        if identifier is None:
+            identifier = record_id(
+                "inbox",
+                self.store.settings.instance_id,
+                [str(identity.principal_id), channel, source, external],
+            )
+        binding = hashlib.sha256(
+            rfc8785.dumps([str(identity.principal_id), channel, source, external, body_sha256])
+        ).hexdigest()
+        return RecordAdmission("inbox", str(identifier), binding)
 
     def receive_event(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Record one registered owner event before returning its original receipt."""
@@ -110,6 +151,27 @@ class DeliveryStore:
 
             validate_signal_source(grant)
             validate_instance(grant, event.body["payload"])
+
+            permit = (
+                authority.verify(sender, UUID(self.store.settings.instance_id))
+                if authority and sender
+                else None
+            )
+
+            def authorize(connection: Connection) -> None:
+                self._event_authorize(connection, identity, peer)
+                if authority and permit:
+                    authority.assert_current(connection, permit)
+                self.store.assert_identity_current(connection, identity)
+                if EventSourceRetention(self.store).schema(connection, source) != grant:
+                    raise ServiceFault("forbidden", 403)
+
+            with self.store.pools.ordinary.begin() as connection:
+                authorize(connection)
+                admission = self.admission(
+                    connection, identity, "event", event.source_id, event.event_id, event.sha256
+                )
+            prepare_records(self.store, (admission,), authorize)
             permit = (
                 authority.verify(sender, UUID(self.store.settings.instance_id))
                 if authority and sender
@@ -125,7 +187,7 @@ class DeliveryStore:
                 current = EventSourceRetention(self.store).schema(connection, source)
                 if current != grant:
                     raise ServiceFault("forbidden", 403)
-                return self._receive(
+                result = self._receive(
                     connection,
                     identity,
                     "event",
@@ -134,6 +196,12 @@ class DeliveryStore:
                     event.body,
                     event.sha256,
                 )
+            actual = RecordAdmission("inbox", result["receiptId"], admission.binding)
+            publish_records(self.store, (actual,))
+            with self.store.pools.ordinary.begin() as connection:
+                authorize(connection)
+                require_record(self.store, connection, "inbox", result["receiptId"])
+            return result
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -290,7 +358,9 @@ class DeliveryStore:
             if existing["body_sha256"] != digest:
                 raise ServiceFault("conflict", 409)
             return dict(existing["receipt"])
-        receipt_id = uuid4()
+        receipt_id = UUID(
+            self.admission(connection, identity, channel, source, external_id, digest).key
+        )
         collected = datetime.now(UTC)
         now = collected.isoformat().replace("+00:00", "Z")
         sequence = connection.execute(
@@ -328,10 +398,6 @@ class DeliveryStore:
         charge(connection, len(rfc8785.dumps(metadata)) + 512, len(encoded), safety=safety)
         if not safety:
             reserve_queue(connection, identity.principal_id, "inbox")
-        connection.execute(
-            text("INSERT INTO payload.deliveries VALUES (:id,CAST(:body AS jsonb))"),
-            {"id": receipt_id, "body": encoded.decode()},
-        )
         history_until = pin_history(
             connection, collected, self.store.settings.history_retention_seconds
         )
@@ -355,6 +421,15 @@ class DeliveryStore:
                 {"task": UUID(body["payload"]["taskRef"]["taskId"])},
             ).scalar_one()
             history_until = min(history_until, source_until)
+        first_until = complete_record(
+            self.store, connection, "inbox", str(receipt_id), encoded, metadata, until=history_until
+        )
+        if first_until is not None:
+            history_until = min(history_until, first_until)
+        connection.execute(
+            text("INSERT INTO payload.deliveries VALUES (:id,CAST(:body AS jsonb))"),
+            {"id": receipt_id, "body": encoded.decode()},
+        )
         connection.execute(
             text(
                 "INSERT INTO control.inbox(receipt_id,principal_id,channel,source_id,external_id,"

@@ -28,6 +28,7 @@ from tools.recovery_floor_fixture import reconfigure_as_operator, retention_oper
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.recovery_journal_records_fixture import read_record_page
 from tools.recovery_revocation_fixture import revocation_producers
+from tools.recovery_task_fixture import seed_accepted_task
 from tools.restore_drill_fixture import RestoreDrillDatabase
 from tools.restore_overlay_fixture import overlay_client
 from tools.restore_snapshot_fixture import (
@@ -308,6 +309,38 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
                     },
                 )
                 assert created[identifier].get("readable") is True, created[identifier]
+            # A committed task derivation after the baseline binds only an
+            # observed, uncaptured task parent. Restore must not rebuild it.
+            task_pool = create_pool(migrator, 1, control=False)
+            try:
+                task, _ = seed_accepted_task(
+                    task_pool,
+                    settings.instance_id,
+                    collected_at=datetime.now(UTC) - timedelta(minutes=1),
+                    input_delete_by=datetime.now(UTC) + timedelta(hours=1),
+                    provenance_delete_by=datetime.now(UTC) + timedelta(hours=1),
+                )
+            finally:
+                task_pool.dispose()
+            task_derived = uuid4()
+            new_values[task_derived] = "task-derived-private-" + uuid4().hex
+            task_created = collection_call(
+                journal,
+                volume,
+                {
+                    "operation": "register_task_derivation",
+                    "principalId": AUTOMATION_SUBJECT,
+                    "taskId": str(task),
+                    "contentId": str(task_derived),
+                    "privateValue": new_values[task_derived],
+                    "classification": "internal",
+                    "contentClass": "result",
+                    "allowControl": False,
+                    "deleteBy": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
+                    "sources": [],
+                },
+            )
+            assert task_created.get("readable") is True, task_created
             interrupted_collection = collection_call(
                 journal,
                 volume,
@@ -408,6 +441,16 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             and item["record"]["data"].get("kind")
             in {"original_collection_planned", "derived_collection_planned"}
         }
+        task_plans = [
+            item["record"]
+            for item in suffix
+            if item["record"]["phase"] == "intent"
+            and item["record"]["data"].get("kind") == "task_derivation_planned"
+        ]
+        assert [plan["data"]["collectionPlan"]["contentId"] for plan in task_plans] == [
+            str(task_derived)
+        ]
+        assert task_plans[0]["transactionId"] not in pending
         pending_plan = collection_plans[str(uncertain)]
         assert pending_plan["transactionId"] in pending
         assert pending_plan["transactionId"] not in at_baseline
@@ -475,11 +518,14 @@ def test_fenced_baseline_preserves_control_and_excludes_existing_and_new_source_
             assert report["unresolvedCount"] == 2
             assert report["ready"] is report["dispatchAllowed"] is report["egressAllowed"] is False
             assert report["missingEvidenceScopes"]
-            assert report["deferredTransitions"] == 0
+            # Exactly the uncaptured task derivation's obligation: restore did not
+            # rebuild that row, so it reports the transition as deferred.
+            assert report["deferredTransitions"] == 1
             assert report["projectedRecords"] == captured.manifest.rows + 6
             ledgers = {row["content_id"]: row for row in projected["projectedRetention"]["items"]}
             origins = {row["artifact_id"]: row for row in projected["projectedOrigins"]["items"]}
             assert set(ledgers) == set(origins) == {str(content), str(newer), str(derived)}
+            assert str(task_derived) not in ledgers, "uncaptured task parent was reconstructed"
             assert ledgers[str(content)] == before_revocation["projectedRetention"]["items"][0]
             for identifier in (newer, derived):
                 row, origin = ledgers[str(identifier)], origins[str(identifier)]

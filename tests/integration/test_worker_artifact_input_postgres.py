@@ -98,16 +98,20 @@ def artifact_task(
     *,
     retention_seconds: int = 120,
     max_input_bytes: int | None = None,
+    source: RegisteredContent | None = None,
 ) -> tuple[dict[str, Any], RegisteredContent, DisclosureOffer]:
     """Accept work and disclose its reference before separately offering artifact bytes."""
-    source = e.disclosure.origins.register_original(
-        e.disclosure.case[2],
-        uuid4(),
-        data,
-        classification="internal",
-        delete_by=datetime.now(UTC) + timedelta(seconds=retention_seconds),
-        allow_minimal_control=True,
-    )
+    if source is None:
+        source = e.disclosure.origins.register_original(
+            e.disclosure.case[2],
+            uuid4(),
+            data,
+            classification="internal",
+            delete_by=datetime.now(UTC) + timedelta(seconds=retention_seconds),
+            allow_minimal_control=True,
+        )
+    if source.data != data:
+        raise ValueError("fixture_source_bytes_mismatch")
     reference = {
         "ownerAgentId": e.disclosure.case[0].fixture.agent_id,
         "artifactId": str(source.artifact_id),
@@ -121,7 +125,12 @@ def artifact_task(
         constraints=None if max_input_bytes is None else {"maxInputBytes": max_input_bytes},
     )
     e.client.deliver(message, disclosure_receipt=permission)
-    decision = decided(e, UUID(message["payload"]["requestId"]))
+    if e.provider_journal is not None:
+        from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
+
+        decision = published_decision(e, UUID(message["payload"]["requestId"]))
+    else:
+        decision = decided(e, UUID(message["payload"]["requestId"]))
     assert decision["decision"] == "accepted", decision
     task_id = UUID(decision["taskRef"]["taskId"])
     task = e.client.task(task_id)
@@ -147,20 +156,21 @@ def artifact_task(
         "deleteBy": source.retention["deleteBy"],
         "completeBy": terms["completeBy"],
     }
-    decision = e.source.request(request)
     binding = {key: value for key, value in request.items() if key != "originRef"}
-    binding["originRefs"] = [source.origin_ref]
+    binding["originRefs"] = source.retention["originRefs"]
+    decisions = []
+    for origin in binding["originRefs"]:
+        decision = e.source.request(request | {"originRef": origin})
+        decisions.append(
+            {
+                "originRef": origin,
+                "disclosureId": decision["disclosureId"],
+                "requestSha256": decision["requestSha256"],
+            }
+        )
     offer = DisclosureOffer(
         rfc8785.dumps(binding),
-        rfc8785.dumps(
-            [
-                {
-                    "originRef": source.origin_ref,
-                    "disclosureId": decision["disclosureId"],
-                    "requestSha256": decision["requestSha256"],
-                }
-            ]
-        ),
+        rfc8785.dumps(decisions),
     )
     return task, source, offer
 
@@ -185,6 +195,27 @@ def test_received_artifact_dispatch_is_bound_guarded_and_cleans_up(
     with worker_harness(e, settings, artifact_root=volume, staging_root=staging) as workers:
         with pytest.raises(ServiceFault, match="received_input_missing"):
             workers.prepare(identifier)
+        assert workers.received is not None
+
+        def current_original() -> None:
+            workers.work.disclosures.recipient.verify(offer)
+
+        without_deadline = {
+            key: value for key, value in source.retention.items() if key != "deleteBy"
+        }
+        for invalid in (
+            without_deadline,
+            source.retention | {"deleteBy": "invalid"},
+            source.retention | {"deleteBy": 1},
+        ):
+            with pytest.raises(ServiceFault) as refused:
+                workers.received.receive(
+                    offer,
+                    InlineDisclosureStream(data, invalid, current_original),
+                    max_bytes=65536,
+                )
+            assert (refused.value.code, refused.value.status) == ("invalid_request", 400)
+        assert list(volume.iterdir()) == []
         receipt = receive_input(workers, source, offer, max_bytes=65536)
         session, handler, job, value = workers.prepare(identifier)
         assert job["inputRefs"] == [receipt["artifactRef"]]

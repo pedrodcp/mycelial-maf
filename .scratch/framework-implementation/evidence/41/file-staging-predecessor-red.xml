@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="15.991" timestamp="2026-11-20T11:24:24.951254+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_file_staging_postgres" name="test_retry_publishes_its_previous_terminal_before_a_new_attempt_intent" time="15.413"><failure message="AssertionError: assert ['file_stagin...ing_finished'] == ['file_stagin...ing_finished']&#10;  &#10;  At index 1 diff: 'file_staging_planned' != 'file_staging_finished'&#10;  Use -v to get more diff">tests/integration/test_recovery_file_staging_postgres.py:339: in test_retry_publishes_its_previous_terminal_before_a_new_attempt_intent
+    assert [item["data"]["kind"] for item in attempts] == [
+E   AssertionError: assert ['file_stagin...ing_finished'] == ['file_stagin...ing_finished']
+E     
+E     At index 1 diff: 'file_staging_planned' != 'file_staging_finished'
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

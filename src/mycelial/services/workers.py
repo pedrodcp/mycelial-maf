@@ -36,6 +36,17 @@ from mycelial.services.origins import OriginStore
 from mycelial.services.peer_access import require_peer
 from mycelial.services.received_artifacts import ReceivedArtifacts, ReceivedInput
 from mycelial.services.recovery_journal import WorkerCapacity
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    capture_unavailable,
+    complete_record,
+    mark_record_gap,
+    prepare_records,
+    publish_records,
+    record_clock,
+    require_record,
+    verify_record_transaction,
+)
 from mycelial.services.recovery_work import require_work_profile
 from mycelial.services.recovery_worker_checkpoint import publish_pending_checkpoint
 from mycelial.services.recovery_worker_launch import (
@@ -985,8 +996,92 @@ class WorkerStore:
         proposal = self._finish(session, outcome, schema, None)
         if proposal is not None:
             prepared = reserve_stop(proposal)
-            self._finish(session, outcome, schema, prepared)
+            retain_result = True
+            try:
+                self._prepare_result(session, outcome)
+            except ServiceFault as error:
+                if not capture_unavailable(error):
+                    raise
+                retain_result = False
+            self._finish(session, outcome, schema, prepared, retain_result=retain_result)
             publish_stop(self.store, session.job_id)
+            publish_records(
+                self.store,
+                (
+                    RecordAdmission(
+                        "worker_result", prepared.proposal.plan.taskRef.taskId, "0" * 64
+                    ),
+                ),
+            )
+
+    def _prepare_result(self, session: WorkerSession, outcome: ProcessOutcome) -> None:
+        """Plan optional result retention after actual stop intent."""
+        if outcome.execution != "completed":
+            return
+        encoded = rfc8785.dumps(outcome.output)
+        if len(encoded) > OUTPUT_BYTES:
+            raise ServiceFault("payload_too_large", 413)
+
+        def authorize(connection: Connection) -> None:
+            self.work.fence(connection, session.coordinator_generation)
+            current = connection.execute(
+                text(
+                    "SELECT holder,session_active,session_sha256,job "
+                    "FROM control.worker_jobs WHERE job_id=:id"
+                ),
+                {"id": session.job_id},
+            ).one()
+            if (
+                current.holder != self.holder
+                or not current.session_active
+                or current.job["generation"] != session.generation
+                or not secrets.compare_digest(
+                    current.session_sha256, hashlib.sha256(session.token.encode()).hexdigest()
+                )
+            ):
+                raise ServiceFault("job_authority_unavailable", 403)
+
+        with self.store.pools.ordinary.begin() as connection:
+            authorize(connection)
+            row = (
+                connection.execute(
+                    text("SELECT * FROM control.worker_jobs WHERE job_id=:id"),
+                    {"id": session.job_id},
+                )
+                .mappings()
+                .one()
+            )
+            task, _ = self._task(connection, row["task_id"])
+            sources = self.output_sources(connection, row["job"])
+            if sources is None:
+                return
+            identifiers, bound = sources
+            try:
+                until = self.output_expiry(
+                    connection,
+                    task,
+                    "result",
+                    datetime.now(UTC),
+                    min(row["delete_by"], bound) if bound else row["delete_by"],
+                    identifiers,
+                )
+            except ServiceFault:
+                return  # No fresh source permission permits retaining this optional output.
+            if until <= datetime.now(UTC):
+                return
+        prepare_records(
+            self.store,
+            (
+                RecordAdmission(
+                    "worker_result",
+                    str(row["task_id"]),
+                    hashlib.sha256(encoded).hexdigest(),
+                    source_bounds=(until,),
+                    source_bindings=[str(item) for item in identifiers],
+                ),
+            ),
+            authorize,
+        )
 
     def _finish(
         self,
@@ -994,6 +1089,8 @@ class WorkerStore:
         outcome: ProcessOutcome,
         schema: str,
         prepared: PreparedStop | None,
+        *,
+        retain_result: bool = True,
     ) -> StopProposal | None:
         """Persist content and provider/schema outcomes atomically, only after observed exit."""
         encoded = rfc8785.dumps(outcome.output) if outcome.execution == "completed" else None
@@ -1032,7 +1129,11 @@ class WorkerStore:
             )
             self.work._advance_task(connection, task)
             now = timestamp(datetime.now(UTC))
-            created = datetime.now(UTC)
+            created = record_clock(
+                self.store, connection, "worker_result", str(row["task_id"]), datetime.now(UTC)
+            )
+            if not retain_result:
+                mark_record_gap(connection)
             sources = self.output_sources(connection, row["job"])
             result_expiry = None
             source_ids: tuple[UUID, ...] = ()
@@ -1051,32 +1152,60 @@ class WorkerStore:
                     # Execution/stopping is still recorded. Missing or expired
                     # content evidence cannot preserve output bytes or rerun work.
                     pass
-            if encoded is not None and result_expiry is not None and created < result_expiry:
-                # A terminal/expired task may return late content while its input
-                # authority permits retention. Saving bytes never reopens pursuit.
-                connection.execute(
-                    text(
-                        "INSERT INTO control.worker_result_retention"
-                        "(task_id,created_at,delete_by,source_ids) VALUES "
-                        "(:task,:created,:delete_by,:sources)"
-                    ),
-                    {
-                        "task": row["task_id"],
-                        "created": created,
-                        "delete_by": result_expiry,
-                        "sources": list(source_ids),
-                    },
-                )
-                connection.execute(
-                    text("INSERT INTO payload.worker_results VALUES (:task,:content)"),
-                    {"task": row["task_id"], "content": encoded},
-                )
-                task["record"]["resultRef"] = {
-                    "ownerAgentId": self.store.settings.instance_id,
-                    "artifactId": str(row["result_id"]),
-                    "sha256": hashlib.sha256(encoded).hexdigest(),
-                    "mediaType": "application/json",
-                }
+            if (
+                retain_result
+                and encoded is not None
+                and result_expiry is not None
+                and created < result_expiry
+            ):
+                try:
+                    with connection.begin_nested():
+                        # A terminal/expired task may return late content while its input
+                        # authority permits retention. Saving bytes never reopens pursuit.
+                        result_expiry = (
+                            complete_record(
+                                self.store,
+                                connection,
+                                "worker_result",
+                                str(row["task_id"]),
+                                encoded,
+                                {
+                                    "jobId": str(session.job_id),
+                                    "generation": session.generation,
+                                    "sourceIds": [str(item) for item in source_ids],
+                                },
+                                until=result_expiry,
+                                binding=hashlib.sha256(encoded).hexdigest(),
+                            )
+                            or result_expiry
+                        )
+                        connection.execute(
+                            text(
+                                "INSERT INTO control.worker_result_retention"
+                                "(task_id,created_at,delete_by,source_ids) VALUES "
+                                "(:task,:created,:delete_by,:sources)"
+                            ),
+                            {
+                                "task": row["task_id"],
+                                "created": created,
+                                "delete_by": result_expiry,
+                                "sources": list(source_ids),
+                            },
+                        )
+                        connection.execute(
+                            text("INSERT INTO payload.worker_results VALUES (:task,:content)"),
+                            {"task": row["task_id"], "content": encoded},
+                        )
+                        verify_record_transaction(connection)
+                        task["record"]["resultRef"] = {
+                            "ownerAgentId": self.store.settings.instance_id,
+                            "artifactId": str(row["result_id"]),
+                            "sha256": hashlib.sha256(encoded).hexdigest(),
+                            "mediaType": "application/json",
+                        }
+                except ServiceFault, SQLAlchemyError:
+                    task["record"].pop("resultRef", None)
+                    mark_record_gap(connection)
             view = task["record"]
             stopping = view["cancellation"]["state"] != "none"
             view["executionObservation"].update(
@@ -1390,6 +1519,7 @@ class WorkerStore:
             )
             if datetime.now(UTC) >= until:
                 raise ServiceFault("content_expired", 410)
+            require_record(self.store, connection, "worker_result", str(task_id))
             content = connection.execute(
                 text("SELECT content FROM payload.worker_results WHERE task_id=:id"),
                 {"id": task_id},

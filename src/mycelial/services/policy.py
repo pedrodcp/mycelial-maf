@@ -120,6 +120,65 @@ class PolicyStore:
         registration = decode_body(content)
         reference = self._validate(registration)
         encoded = rfc8785.dumps(registration)
+        from mycelial.services.recovery_first_bound import FirstBoundCapture, digest, record_id
+
+        capture = FirstBoundCapture(self.store)
+        key = [reference["name"], reference["version"]]
+        body_id = record_id("configuration_body", str(self.agent), key)
+        try:
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock_authority(connection)
+                self.store.authorize(
+                    connection, identity.principal_id, "owner:policy:manage", self.agent
+                )
+                self.store.assert_identity_current(connection, identity)
+                prior_id = connection.execute(
+                    text(
+                        "SELECT body_id FROM control.definitions "
+                        "WHERE name=:name AND version=:version"
+                    ),
+                    reference,
+                ).scalar_one_or_none()
+                if prior_id is not None:
+                    body_id = prior_id
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+        def preflight(connection: Connection) -> bool:
+            self.store.authorize(
+                connection, identity.principal_id, "owner:policy:manage", self.agent
+            )
+            self.store.assert_identity_current(connection, identity)
+            self.store.check_clock(connection)
+            retention = ConfigurationRetention(self.store)
+            retention.seconds(connection)
+            row = (
+                connection.execute(
+                    text(
+                        "SELECT body_id,sha256,kind FROM control.definitions WHERE "
+                        "name=:name AND version=:version"
+                    ),
+                    reference,
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is not None and (
+                row["body_id"] != body_id
+                or row["sha256"] != reference["sha256"]
+                or row["kind"] != registration["kind"]
+            ):
+                raise ServiceFault("conflict", 409)
+            return row is not None
+
+        bound = capture.prepare(
+            "configuration_body",
+            body_id,
+            key,
+            digest([registration["kind"], reference]),
+            len(encoded),
+            guard=preflight,
+        )
 
         def mutate(connection: Connection) -> dict[str, Any]:
             row = (
@@ -134,13 +193,13 @@ class PolicyStore:
                 row["sha256"] != reference["sha256"] or row["kind"] != registration["kind"]
             ):
                 raise ServiceFault("conflict", 409)
-            body_id = row["body_id"] if row is not None else uuid4()
+            actual_id = row["body_id"] if row is not None else body_id
             retention = ConfigurationRetention(self.store)
             if row is not None:
-                retention.require(connection, body_id)
+                retention.require(connection, actual_id)
                 present = connection.execute(
                     text("SELECT 1 FROM payload.definition_bodies WHERE body_id=:id"),
-                    {"id": body_id},
+                    {"id": actual_id},
                 ).scalar_one_or_none()
                 if present is None:
                     raise ServiceFault("definition_unavailable", 404)
@@ -152,13 +211,15 @@ class PolicyStore:
                         "INSERT INTO control.definitions(name,version,sha256,kind,body_id) "
                         "VALUES (:name,:version,:sha256,:kind,:body)"
                     ),
-                    {**reference, "kind": registration["kind"], "body": body_id},
+                    {**reference, "kind": registration["kind"], "body": actual_id},
                 )
-                retention.bind(connection, body_id)
+                retention.bind(connection, actual_id, capture=bound)
                 connection.execute(
                     text("INSERT INTO payload.definition_bodies VALUES (:id,CAST(:body AS jsonb))"),
-                    {"id": body_id, "body": encoded.decode()},
+                    {"id": actual_id, "body": encoded.decode()},
                 )
+                if bound is not None:
+                    capture.complete(connection, bound, encoded, [registration["kind"], reference])
             return {
                 "receiptId": str(uuid4()),
                 "commandId": registration["commandId"],
@@ -168,7 +229,7 @@ class PolicyStore:
                 "statusPath": self.base + definition_path(reference),
             }
 
-        return CommandLedger(self.store).execute(
+        result = CommandLedger(self.store).execute(
             identity,
             self._target("definitions"),
             content,
@@ -176,6 +237,10 @@ class PolicyStore:
             mutate=mutate,
             creation=True,
         )
+
+        if bound is not None:
+            capture.publish("configuration_body", body_id)
+        return result
 
     def read(self, identity: AuthenticatedIdentity, reference: dict[str, str]) -> dict[str, Any]:
         """Review exact private content; a retained reference alone is insufficient."""

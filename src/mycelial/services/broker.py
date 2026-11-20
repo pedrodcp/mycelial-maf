@@ -29,6 +29,18 @@ from mycelial.services.authority import LiveAuthority, MembershipPermit
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.policy import PolicySnapshot, PolicyStore
+from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    capture_unavailable,
+    complete_record,
+    mark_record_gap,
+    prepare_records,
+    publish_records,
+    record_clock,
+    require_record,
+    verify_record_transaction,
+)
 from mycelial.services.registered_bindings import (
     bind_journal,
     registered_content,
@@ -314,6 +326,7 @@ class ProtectedBroker:
         ).scalar_one_or_none()
         if exists is None:
             raise ServiceFault("not_found", 404)
+        require_record(self.store, connection, "broker_action", str(action_id))
         require_journal(self.store, connection, "broker_action", action_id)
         has_result_binding = connection.execute(
             text(
@@ -323,6 +336,7 @@ class ProtectedBroker:
             {"key": str(action_id)},
         ).scalar_one_or_none()
         if has_result_binding is not None:
+            require_record(self.store, connection, "broker_result", str(action_id))
             require_journal(self.store, connection, "broker_result", action_id)
         row = (
             connection.execute(
@@ -436,6 +450,79 @@ class ProtectedBroker:
         purpose: str = "work",
         parameters_ref: dict[str, Any] | None = None,
     ) -> BrokerRecord:
+        """Publish actual private action retention before any claim or external effect."""
+        if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:
+            raise ServiceFault("execution_boundary_unavailable", 403)
+        if type(action_key) is not str or not 1 <= len(action_key) <= 256:
+            raise ServiceFault("invalid_request", 400)
+        with self.store.pools.ordinary.begin() as connection:
+            self._lock(connection)
+            context = self._context(connection, session)
+            existing = connection.execute(
+                text(
+                    "SELECT action_id FROM control.broker_actions "
+                    "WHERE task_id=:task AND operation_id=:operation AND action_key_sha256=:key"
+                ),
+                {
+                    "task": UUID(context.job["context"]["taskRef"]["taskId"]),
+                    "operation": UUID(context.job["context"]["operationId"]),
+                    "key": hashlib.sha256(action_key.encode()).hexdigest(),
+                },
+            ).scalar_one_or_none()
+        if existing is not None:
+            publish_records(
+                self.store,
+                (
+                    RecordAdmission("broker_action", str(existing), "0" * 64),
+                    RecordAdmission("broker_result", str(existing), "0" * 64),
+                ),
+            )
+        args: dict[str, Any] = dict(purpose=purpose, parameters_ref=parameters_ref)
+        proposed = self._execute(
+            session, action_key, adapter_ref, path, parameters, _preparing=True, **args
+        )
+        if isinstance(proposed, BrokerRecord):
+            return proposed
+        if not isinstance(proposed, RecordAdmission):
+            raise ServiceFault("journal_capture_pending")
+
+        def authorize(connection: Connection) -> None:
+            self._lock(connection)
+            current = self._context(connection, session)
+            if (
+                current.job["jobId"] != context.job["jobId"]
+                or current.job["generation"] != context.job["generation"]
+            ):
+                raise ServiceFault("job_authority_unavailable", 403)
+            self._guard(connection, current, proposed.source_bindings, phase="propose")
+
+        prepare_records(self.store, (proposed,), authorize)
+        actual = self._execute(session, action_key, adapter_ref, path, parameters, **args)
+        if isinstance(actual, BrokerRecord):
+            return actual
+        if not isinstance(actual, UUID):
+            raise ServiceFault("journal_capture_pending")
+        publish_records(self.store, (proposed,))
+        with self.store.pools.ordinary.begin() as connection:
+            self._lock(connection)
+            context = self._context(connection, session)
+            result, body, _ = self._owned(connection, context, actual)
+        if "approvalRef" in result.intent:
+            return result
+        return self._dispatch(session, actual, body, self.registry.resolve(adapter_ref))
+
+    def _execute(
+        self,
+        session: object,
+        action_key: str,
+        adapter_ref: dict[str, str],
+        path: str,
+        parameters: Any,
+        *,
+        purpose: str = "work",
+        parameters_ref: dict[str, Any] | None = None,
+        _preparing: bool = False,
+    ) -> BrokerRecord | RecordAdmission | UUID:
         """Record once, claim once and return ledger state on every duplicate submission."""
         if not (self.compatibility_only or self.worker_sessions) or self.context_authority is None:
             raise ServiceFault("execution_boundary_unavailable", 403)
@@ -505,8 +592,22 @@ class ProtectedBroker:
                 source = registered_content(
                     self.store, connection, parameters_ref, expected=normal, check_value=True
                 )
-                identifier = uuid4()
-                now = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+                identifier = record_id(
+                    "broker_action",
+                    self.store.settings.instance_id,
+                    [
+                        context.job["context"]["taskRef"],
+                        context.job["context"]["operationId"],
+                        key_sha,
+                    ],
+                )
+                now = (
+                    record_clock(
+                        self.store, connection, "broker_action", str(identifier), datetime.now(UTC)
+                    )
+                    .isoformat()
+                    .replace("+00:00", "Z")
+                )
                 intent = {
                     "actionId": str(identifier),
                     "actionKey": action_key,
@@ -532,11 +633,37 @@ class ProtectedBroker:
                 }
                 deadline, snapshot, _ = self._guard(connection, context, body, phase="propose")
                 intent["completeBy"] = deadline.isoformat().replace("+00:00", "Z")
-                approval = uuid4() if snapshot.decision.effect == "require_approval" else None
+                approval = (
+                    record_id(
+                        "broker_action", self.store.settings.instance_id, f"{identifier}/approval"
+                    )
+                    if snapshot.decision.effect == "require_approval"
+                    else None
+                )
                 if approval is not None:
                     intent["approvalRef"] = str(approval)
                 validate_record("ActionIntent", intent)
                 encoded = rfc8785.dumps(body)
+                admission = RecordAdmission(
+                    "broker_action",
+                    str(identifier),
+                    request_sha,
+                    maximum_bytes=2097152,
+                    source_bounds=(deadline,),
+                    source_bindings=body,
+                )
+                if _preparing:
+                    return admission
+                complete_record(
+                    self.store,
+                    connection,
+                    "broker_action",
+                    str(identifier),
+                    encoded,
+                    parameters_ref,
+                    until=deadline,
+                    binding=request_sha,
+                )
                 # Reserve future result/receipt capacity before any dispatch. Later
                 # failures can record uncertainty without growing unreserved storage.
                 charge(connection, 2048, len(encoded) + 1048576 + 4096)
@@ -570,7 +697,7 @@ class ProtectedBroker:
                     "broker_action",
                     identifier,
                     (source,),
-                    first_collected_at=datetime.now(UTC),
+                    first_collected_at=datetime.fromisoformat(now),
                 )
                 if approval is not None:
                     self.approvals.propose(
@@ -579,8 +706,7 @@ class ProtectedBroker:
                         self._approval_binding(connection, context, body),
                         snapshot,
                     )
-                    return self._read(connection, identifier)[0]
-            return self._dispatch(session, identifier, body, manifest)
+            return identifier
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
@@ -940,6 +1066,51 @@ class ProtectedBroker:
             response_status = None
         observation = ActionObservationCapture(self)
         prepared = observation.prepare(identifier, claim, outcome, effect, response_status)
+        result_admission = None
+        capture_gap = False
+        if result_ref is not None:
+            try:
+                result_ref = snapshot_reference(result_ref)
+                actual_result_ref = result_ref
+
+                def authorize_result(connection: Connection) -> None:
+                    self._lock(connection)
+                    current = self._control_row(connection, identifier)
+                    if current["claim_id"] != claim or current["receipt"] is not None:
+                        raise ServiceFault("action_result_unavailable")
+                    _, body, _ = self._read_private(connection, identifier)
+                    source = registered_content(
+                        self.store, connection, body["intent"]["parametersRef"]
+                    )
+                    registered_content(
+                        self.store,
+                        connection,
+                        actual_result_ref,
+                        expected=value,
+                        check_value=True,
+                        sources=(source,),
+                    )
+
+                with self.store.pools.ordinary.begin() as connection:
+                    authorize_result(connection)
+                    if response_received_at is None:
+                        raise ServiceFault("content_quarantined", 409)
+                    retained = registered_content(self.store, connection, result_ref)
+                    until = RetentionLedger(self.store).bound(connection, retained.artifact_id)
+                result_admission = RecordAdmission(
+                    "broker_result",
+                    str(identifier),
+                    _digest([value, result_ref]),
+                    maximum_bytes=2097152,
+                    source_bounds=(until,),
+                    source_bindings=result_ref,
+                    collected_at=response_received_at,
+                )
+                prepare_records(self.store, (result_admission,), authorize_result)
+            except ServiceFault as error:
+                capture_gap = capture_unavailable(error)
+                result_ref = None
+                result_admission = None
         with self.store.pools.ordinary.begin() as connection:
             self._lock(connection)
             row = self._control_row(connection, identifier)
@@ -968,49 +1139,67 @@ class ProtectedBroker:
             )
             validate_record("ActionReceipt", receipt)
             result_sha = None
+            if capture_gap:
+                mark_record_gap(connection)
             if result_ref is not None:
                 try:
-                    # This optional path may read fresh private data. Its failure
-                    # never prevents the independent control receipt below.
-                    _, body, _ = self._read_private(connection, identifier)
-                    source = registered_content(
-                        self.store, connection, body["intent"]["parametersRef"]
-                    )
-                    retained = registered_content(
-                        self.store,
-                        connection,
-                        result_ref,
-                        expected=value,
-                        check_value=True,
-                        sources=(source,),
-                    )
-                    result = {"receipt": receipt, "value": value, "contentRef": result_ref}
-                    encoded = rfc8785.dumps(result)
-                    if len(encoded) > 1048576 + 4096:
-                        raise ServiceFault("action_result_unavailable")
-                    if response_received_at is None:
-                        raise ServiceFault("content_quarantined", 409)
-                    bind_journal(
-                        self.store,
-                        connection,
-                        "broker_result",
-                        identifier,
-                        (retained,),
-                        first_collected_at=response_received_at,
-                    )
-                    written = connection.execute(
-                        text(
-                            "UPDATE payload.broker_actions SET result=CAST(:result AS jsonb) "
-                            "WHERE action_id=:id AND EXISTS (SELECT 1 "
-                            "FROM control.retention_bindings "
-                            "WHERE kind='broker_result' AND record_key=CAST(:id AS text) "
-                            "AND delete_by>clock_timestamp())"
-                        ),
-                        {"id": identifier, "result": encoded.decode()},
-                    )
-                    if written.rowcount == 1:
-                        result_sha = hashlib.sha256(encoded).hexdigest()
-                except ServiceFault, ValueError, TypeError:
+                    with connection.begin_nested():
+                        # This optional path may read fresh private data. Its failure
+                        # never prevents the independent control receipt below.
+                        _, body, _ = self._read_private(connection, identifier)
+                        source = registered_content(
+                            self.store, connection, body["intent"]["parametersRef"]
+                        )
+                        retained = registered_content(
+                            self.store,
+                            connection,
+                            result_ref,
+                            expected=value,
+                            check_value=True,
+                            sources=(source,),
+                        )
+                        result = {"receipt": receipt, "value": value, "contentRef": result_ref}
+                        encoded = rfc8785.dumps(result)
+                        if len(encoded) > 1048576 + 4096:
+                            raise ServiceFault("action_result_unavailable")
+                        if response_received_at is None:
+                            raise ServiceFault("content_quarantined", 409)
+                        complete_record(
+                            self.store,
+                            connection,
+                            "broker_result",
+                            str(identifier),
+                            encoded,
+                            result_ref,
+                            until=RetentionLedger(self.store).bound(
+                                connection, retained.artifact_id
+                            ),
+                            binding=_digest([value, result_ref]),
+                        )
+                        bind_journal(
+                            self.store,
+                            connection,
+                            "broker_result",
+                            identifier,
+                            (retained,),
+                            first_collected_at=response_received_at,
+                        )
+                        written = connection.execute(
+                            text(
+                                "UPDATE payload.broker_actions SET result=CAST(:result AS jsonb) "
+                                "WHERE action_id=:id AND EXISTS (SELECT 1 "
+                                "FROM control.retention_bindings "
+                                "WHERE kind='broker_result' AND record_key=CAST(:id AS text) "
+                                "AND delete_by>clock_timestamp())"
+                            ),
+                            {"id": identifier, "result": encoded.decode()},
+                        )
+                        verify_record_transaction(connection)
+                        if written.rowcount == 1:
+                            result_sha = hashlib.sha256(encoded).hexdigest()
+                except ServiceFault, ValueError, TypeError, SQLAlchemyError:
+                    result_sha = None
+                    mark_record_gap(connection)
                     # Drop unusable response bytes, preserving actual observed
                     # outcome/effect metadata and the original dispatch fence.
                     pass
@@ -1036,4 +1225,9 @@ class ProtectedBroker:
                 recorded = self._control_record(current, "unavailable")
         if prepared is not None:
             observation.publish(prepared)
+        if result_admission is not None and result_sha is not None:
+            publish_records(self.store, (result_admission,))
+            with self.store.pools.ordinary.begin() as connection:
+                self._lock(connection)
+                return self._read(connection, identifier)[0]
         return recorded

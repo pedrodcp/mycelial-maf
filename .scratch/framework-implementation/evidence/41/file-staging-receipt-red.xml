@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="12.301" timestamp="2026-11-20T11:23:32.353235+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_file_staging_postgres" name="test_lost_intent_receipt_stays_pending_and_exact_retry_reuses_the_first_proposal" time="11.737"><failure message="AssertionError: {'pending': False}&#10;assert {'pending': False} == {'pending': True}&#10;  &#10;  Differing items:&#10;  {'pending': False} != {'pending': True}&#10;  Use -v to get more diff">tests/integration/test_recovery_file_staging_postgres.py:250: in test_lost_intent_receipt_stays_pending_and_exact_retry_reuses_the_first_proposal
+    assert pending == {"pending": True}, pending
+E   AssertionError: {'pending': False}
+E   assert {'pending': False} == {'pending': True}
+E     
+E     Differing items:
+E     {'pending': False} != {'pending': True}
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

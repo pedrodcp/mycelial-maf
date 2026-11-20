@@ -8,7 +8,9 @@ from typing import Any, Literal
 
 from tools.service_fixture import ServiceFixture
 
-WorkerStopFault = Literal["pause_before_terminal", "before_terminal", "after_terminal"]
+WorkerStopFault = Literal[
+    "pause_before_terminal", "before_terminal", "after_terminal", "pause_before_result_intent"
+]
 
 _SERVICE = """
 import json,os,sys,time
@@ -40,6 +42,19 @@ def observed_commit(client,receipt,capsule):
         boundary(receipt,capsule)
     return result
 JournalClient.commit_intent=observed_commit
+reserve_result=JournalClient.reserve_first_bound
+def observed_result(client,request):
+    if (mode=='pause_before_result_intent'
+            and request.boundPlan.recordRef.recordKind=='worker_result'):
+        print('WORKER_STOP_BOUNDARY '+json.dumps({'point':mode,
+              'taskId':request.boundPlan.recordRef.recordId}),flush=True)
+        deadline=time.monotonic()+45
+        while not Path('/tmp/worker-stop-release').exists():
+            if time.monotonic()>=deadline:
+                raise RuntimeError('worker_stop_fixture_gate_timeout')
+            time.sleep(.01)
+    return reserve_result(client,request)
+JournalClient.reserve_first_bound=observed_result
 from mycelial.cli import main
 raise SystemExit(main())
 """
@@ -51,6 +66,7 @@ def stop_fault_command(point: WorkerStopFault) -> tuple[list[str], list[str]]:
         "pause_before_terminal",
         "before_terminal",
         "after_terminal",
+        "pause_before_result_intent",
     }:
         raise ValueError("invalid_worker_stop_fixture_point")
     return ["--entrypoint", "python"], [

@@ -1,6 +1,6 @@
 # Mycelial v0.1 implementation tickets
 
-Updated: 2026-11-19. Original approved breakdown: 40 implementation tickets;
+Updated: 2026-11-20. Original approved breakdown: 40 implementation tickets;
 recovery follow-ups 41–50 and later follow-ups 51–59 are recorded below.
 Status: 01–30 are integrated. Conservative 31 (PR #33), the upgrade slice of 32
 (PR #34), reference logic for 33 (PR #35), received ingress 54 (PR #36), initial
@@ -612,3 +612,14 @@ the merge does not establish that every broader regression passed.
 The full130distinct-case initial Linux run records118passed/10failed/3errors/0skipped; separate unchanged-image serial diagnostics record6passed/6failed/0errors/0skipped. Failures and pytest call/teardown phase overlaps are retained; no cause, whole-suite green or merge-readiness is inferred. [Qualification](evidence/31/qualification.json), [index](evidence/31/INDEX.md) and [review](reviews/31-conservative-closeout.md) record commands/configuration/durations/skips and sampling limits. No evidence deleted.
 
 All eight scopes remain uncovered with fresh work denied. Complete producers41–48, qualified baseline/epochs/latest/live closure49 and positive fresh work50 remain deferred. No whole A55/A77/A82 or later gate passed. Stop at this draft; do not merge or implement another ticket.
+
+## Ticket 41 finite component result
+
+[Ticket 41](issues/41-recovery-deletion-capture.md) completes the user-approved D1–D16 matrix on PR #43.
+The original disclosure regression passes after exact-claim preflight correction.
+All 20 remaining SQL cleanup kinds have captured removal and installed owner/source-loss evidence.
+Native quality passes 524 tests with 787 explicit opt-in skips.
+Linux quality passes its full default suite. Exact counts remain in the evidence.
+Both independent reviews report zero remaining findings.
+[Final evidence](evidence/41/record-removal.md), [execution record](41-execution.md), and [review](reviews/41-code-review.md) retain exact commands and limitations.
+Integration remains pending. Other recovery producers, qualified reconciliation, and restored work retain their own tickets.

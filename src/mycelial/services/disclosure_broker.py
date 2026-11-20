@@ -34,6 +34,13 @@ from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.origins import OriginStore, RegisteredContent
 from mycelial.services.peer_access import require_peer
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    complete_record,
+    prepare_records,
+    publish_records,
+    require_record,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, check_disk
 
@@ -208,13 +215,17 @@ class DisclosureRecipient:
             if time.monotonic() >= deadline or datetime.now(UTC) >= ends:
                 raise ServiceFault("authority_expired", 403)
             client = self.authorities.client(decision["originRef"]["authorityAgentId"])
-            record = client.read(UUID(decision["disclosureId"]), deadline=deadline)
-            _check_decision(offer, decision, record, claimed=not claim)
+            request = _request(binding, decision["originRef"])
+            if disclosure_digest(request) != decision["requestSha256"]:
+                raise ServiceFault("disclosure_binding_changed", 403)
             if claim:
-                record = client.claim(
-                    UUID(decision["disclosureId"]), record["request"], deadline=deadline
-                )
-                _check_decision(offer, decision, record, claimed=True)
+                # The owning claim checks current authority and returns the exact
+                # retained decision atomically. A preceding read adds a second
+                # network round trip without preserving authority across it.
+                record = client.claim(UUID(decision["disclosureId"]), request, deadline=deadline)
+            else:
+                record = client.read(UUID(decision["disclosureId"]), deadline=deadline)
+            _check_decision(offer, decision, record, claimed=True)
             return datetime.fromisoformat(record["expiresAt"])
 
         # Independent authorities may be slow without being unavailable. Bound
@@ -381,6 +392,7 @@ class DisclosureBroker:
         ):
             raise ServiceFault("not_found", 404)
         result = dict(row)
+        require_record(self.store, connection, "disclosure_send", str(action))
         require_history(
             connection,
             row["created_at"],
@@ -517,6 +529,7 @@ class DisclosureBroker:
         origin. No protected byte is dispatched until a separate durable local
         claim, so a crash during these lookups needs no speculative local tombstone.
         """
+        publish_records(self.store, (RecordAdmission("disclosure_send", str(action), "0" * 64),))
         try:
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
@@ -612,6 +625,17 @@ class DisclosureBroker:
             encoded = rfc8785.dumps(decisions)
             if len(encoded) > DECISION_RESERVE_BYTES:
                 raise ServiceFault("payload_too_large", 413)
+            records = (
+                RecordAdmission(
+                    "disclosure_send", str(action), row["body_sha256"], 1048576, (ends,), decisions
+                ),
+            )
+
+            def authorize(connection: Connection) -> None:
+                fresh_scope = self._scope(connection, session)
+                self._guard(connection, row, fresh_scope, phase="prepare")
+
+            prepare_records(self.store, records, authorize)
             with self.store.pools.ordinary.begin() as connection:
                 scope = self._scope(connection, session)
                 self._guard(connection, row, scope, phase="prepare")
@@ -637,6 +661,17 @@ class DisclosureBroker:
                 row["history_delete_by"] = pin_history(
                     connection, row["created_at"], self.store.settings.history_retention_seconds
                 )
+                first_until = complete_record(
+                    self.store,
+                    connection,
+                    "disclosure_send",
+                    str(action),
+                    rfc8785.dumps({"body": body, "decisions": decisions}),
+                    decisions,
+                    until=min(ends, row["history_delete_by"]),
+                )
+                if first_until is not None:
+                    row["history_delete_by"] = min(row["history_delete_by"], first_until)
                 connection.execute(
                     text(
                         "INSERT INTO control.disclosure_sends(action_id,scope_id,principal_id,"
@@ -657,7 +692,12 @@ class DisclosureBroker:
                     {"id": action, "body": rfc8785.dumps(body).decode(), "refs": encoded.decode()},
                 )
                 row["decisions"] = decisions
-                return self._offer(row)
+            publish_records(self.store, records)
+            with self.store.pools.ordinary.begin() as connection:
+                scope = self._scope(connection, session)
+                current = self._load(connection, action, scope)
+                self._guard(connection, current, scope, phase="prepare")
+                return self._offer(current)
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 

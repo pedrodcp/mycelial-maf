@@ -19,6 +19,8 @@ from mycelial.services.agent_configuration import load_token_client
 from mycelial.services.database import require_schema
 from mycelial.services.delivery_client import DeliveryClient
 from mycelial.services.history_retention import pin_history
+from mycelial.services.recovery_first_bound import publish_first_bounds, record_id
+from mycelial.services.recovery_records import complete_record, require_record
 from mycelial.services.settings import ServiceFault, _read_file
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.transport import issued_token_trust
@@ -69,14 +71,21 @@ def load_publisher_profile(path: Path) -> PublisherProfile:
 
 
 def record_membership_change(
-    connection: Connection, record: dict[str, Any], *, safety: bool, history_seconds: int
+    connection: Connection,
+    record: dict[str, Any],
+    *,
+    safety: bool,
+    history_seconds: int,
+    store: ControlStore,
 ) -> None:
     """Commit the immutable event with the administrator's exact membership revision.
 
     Missing publisher credentials or receiver configuration never loses the event
     or prevents this state change; delivery waits for explicit operator provisioning.
     """
-    event_id = uuid4()
+    event_id = record_id(
+        "membership_event", store.settings.instance_id, [record["agentId"], record["revision"]]
+    )
     recorded_at = datetime.now(UTC)
     body = {
         "sourceId": record["networkId"],
@@ -86,6 +95,18 @@ def record_membership_change(
         "payload": record,
     }
     encoded = rfc8785.dumps(body)
+    history_until = pin_history(connection, recorded_at, history_seconds)
+    first_until = complete_record(
+        store,
+        connection,
+        "membership_event",
+        str(event_id),
+        encoded,
+        {"agentId": record["agentId"], "revision": record["revision"]},
+        until=history_until,
+    )
+    if first_until is not None:
+        history_until = min(history_until, first_until)
     charge(connection, 2048, len(encoded), safety=safety)
     connection.execute(
         text("INSERT INTO payload.membership_change_events VALUES (:id,CAST(:body AS jsonb))"),
@@ -103,7 +124,7 @@ def record_membership_change(
             "revision": record["revision"],
             "digest": hashlib.sha256(encoded).hexdigest(),
             "recorded": recorded_at,
-            "deadline": pin_history(connection, recorded_at, history_seconds),
+            "deadline": history_until,
         },
     )
 
@@ -143,6 +164,7 @@ class MembershipPublisher:
         claim = uuid4()
         try:
             MembershipCapture(self.store).publish_one_pending()
+            publish_first_bounds(self.store)
             with self.store.pools.control.begin() as connection:
                 require_schema(connection, runtime=True)
                 row = (
@@ -210,6 +232,7 @@ class MembershipPublisher:
                         trust.proof_thumbprint,
                         assertion=self.session.assertion_key.thumbprint(),
                     )
+                    require_record(self.store, connection, "membership_event", str(row["event_id"]))
                     require_membership_event_publication(
                         self.store,
                         connection,

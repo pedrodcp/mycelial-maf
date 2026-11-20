@@ -52,6 +52,7 @@ from mycelial.services.recovery_journal import (
     ApprovedTaskAcceptancePlan,
     AuthorityRegistration,
     BaselineChunk,
+    CapturedTaskInputParent,
     CollectionPlanIntent,
     CollectionTransactionState,
     CommitFileCollectionRpcRequest,
@@ -65,6 +66,10 @@ from mycelial.services.recovery_journal import (
     FileCollectionCompletionCapsule,
     FileCollectionPlanIntent,
     FileCollectionTransactionState,
+    FileStagingCompletionCapsule,
+    FileStagingIntent,
+    FirstRetentionBoundCapsule,
+    FirstRetentionBoundIntent,
     IntentRequest,
     JournalCheckpoint,
     JournalRecord,
@@ -72,7 +77,12 @@ from mycelial.services.recovery_journal import (
     OriginalRetentionFloorCapsule,
     OriginalRetentionFloorIntent,
     ReadBaselineRpcRequest,
+    ReceivedCollectionCompletionCapsule,
+    ReceivedCollectionIntent,
+    RecordLocalRemovedCapsule,
     RecordPage,
+    RecordRemovalIntent,
+    RemovedRecordPart,
     ReserveAllocationClaimRpcRequest,
     ReserveAllocationCloseRpcRequest,
     ReserveAllocationObservationRpcRequest,
@@ -87,12 +97,14 @@ from mycelial.services.recovery_journal import (
     ReserveDerivedCollectionPlanRpcRequest,
     ReservedFileCollectionPlan,
     ReservedTaskAcceptance,
+    ReservedTaskDerivationPlan,
     ReservedWorkerCheckpoint,
     ReservedWorkerLaunch,
     ReservedWorkerReconciledStop,
     ReservedWorkerSessionReplacement,
     ReserveFileCollectionPlanRpcRequest,
     ReserveRetentionFloorRpcRequest,
+    RetentionRecordRef,
     RpcRequest,
     RpcResponse,
     Scope,
@@ -109,9 +121,12 @@ from mycelial.services.recovery_journal import (
     SignedRequest,
     SignedRetentionFloorRequest,
     SourceRegistration,
+    StagingPlan,
     TaskAcceptanceIntent,
     TaskAcceptanceTransactionState,
     TaskAcceptedCapsules,
+    TaskDerivationPlanIntent,
+    TaskDerivationTransactionState,
     TransactionState,
     TransitionCapsule,
     WorkerCheckpointCreatedCapsule,
@@ -145,21 +160,32 @@ from mycelial.services.recovery_journal import (
     digest,
     file_collection_binding,
     file_collection_transaction_id,
+    file_staging_transaction_id,
+    first_retention_transaction_id,
     peer_credentials,
     protected_json,
     read_private_key,
+    received_collection_transaction_id,
     recv_frame,
     retention_floor_transaction_id,
     secure_directory,
     send_frame,
     sign,
     task_acceptance_transaction_id,
+    task_derivation_capsule,
+    task_derivation_transaction_id,
     validate_allocation_claim_issue,
     validate_allocation_close_issue,
     validate_allocation_observation_records,
     validate_allocation_task_parent,
+    validate_captured_task_parent,
     validate_derived_parent_record,
     validate_file_completion,
+    validate_file_staging_parent,
+    validate_received_completion,
+    validate_received_parent_record,
+    validate_record_removal_parent,
+    validate_transitive_ancestry,
     validate_worker_checkpoint_parent,
     validate_worker_session_parent,
     validate_worker_stop_parent,
@@ -173,6 +199,15 @@ from mycelial.services.recovery_journal import (
 from mycelial.services.settings import ServiceFault
 
 ZERO_HASH = "0" * 64
+# Every first-collection phase for one content target. A target may hold at most
+# one of these, so switching phase can never mint a fresh first clock.
+COLLECTION_INTENTS = (
+    CollectionPlanIntent,
+    DerivedCollectionPlanIntent,
+    FileCollectionPlanIntent,
+    TaskDerivationPlanIntent,
+    ReceivedCollectionIntent,
+)
 MAX_RECORDS = 100000
 MAX_FILES = 100000
 _REQUESTS = TypeAdapter(
@@ -616,6 +651,7 @@ class JournalCustodian:
             or receipt.transactionId != record.transactionId
         ):
             raise ServiceFault("journal_unavailable")
+        self._record_removal_parents(ledger, record)
         if record.phase == "intent":
             if (
                 not isinstance(
@@ -624,6 +660,11 @@ class JournalCustodian:
                         IntentRequest,
                         CollectionPlanIntent,
                         DerivedCollectionPlanIntent,
+                        TaskDerivationPlanIntent,
+                        ReceivedCollectionIntent,
+                        FirstRetentionBoundIntent,
+                        RecordRemovalIntent,
+                        FileStagingIntent,
                         FileCollectionPlanIntent,
                         AllocationPlanIntent,
                         OriginalRetentionFloorIntent,
@@ -687,15 +728,23 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_unavailable")
                 self._derived_parents(ledger, record.data, record)
+            if isinstance(record.data, TaskDerivationPlanIntent):
+                if record.transactionId != task_derivation_transaction_id(
+                    record.authorityRef, record.data.inputs.contentId
+                ):
+                    raise ServiceFault("journal_unavailable")
+                self._derived_parents(ledger, record.data, record)
             if isinstance(record.data, FileCollectionPlanIntent):
                 if record.transactionId != file_collection_transaction_id(
                     record.authorityRef, record.data.inputs.contentId
                 ):
                     raise ServiceFault("journal_unavailable")
-            if isinstance(
-                record.data,
-                (CollectionPlanIntent, DerivedCollectionPlanIntent, FileCollectionPlanIntent),
-            ):
+            if isinstance(record.data, FileStagingIntent):
+                self._file_staging_parent(
+                    ledger, record.data.stagingPlan, record.producerServiceId, record.producerKeyId
+                )
+            if isinstance(record.data, COLLECTION_INTENTS):
+                self._captured_task_parent(ledger, record)
                 self._collection_target(ledger, record)
             if isinstance(record.data, AllocationObservationIntent):
                 if record.transactionId != allocation_observation_transaction_id(
@@ -813,6 +862,36 @@ class JournalCustodian:
                 planned.inputs, planned.collectionPlan, intent.recordHash
             ):
                 raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, FirstRetentionBoundIntent):
+            if not isinstance(record.data, FirstRetentionBoundCapsule) or (
+                record.data.boundPlan != intent.record.data.boundPlan
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, FirstRetentionBoundCapsule):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, RecordRemovalIntent):
+            if not isinstance(record.data, RecordLocalRemovedCapsule) or (
+                record.data.removalPlan != intent.record.data.removalPlan
+            ):
+                raise ServiceFault("journal_conflict", 409)
+        elif isinstance(record.data, RecordLocalRemovedCapsule):
+            raise ServiceFault("journal_conflict", 409)
+        if isinstance(intent.record.data, ReceivedCollectionIntent):
+            if not isinstance(record.data, ReceivedCollectionCompletionCapsule) or (
+                record.data.collectionPlan != intent.record.data.collectionPlan
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._received_completion(ledger, record.data, intent)
+        elif isinstance(record.data, ReceivedCollectionCompletionCapsule):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, FileStagingIntent):
+            if (
+                not isinstance(record.data, FileStagingCompletionCapsule)
+                or record.data.stagingPlan != intent.record.data.stagingPlan
+            ):
+                raise ServiceFault("journal_unavailable")
+        elif isinstance(record.data, FileStagingCompletionCapsule):
+            raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, AllocationPlanIntent):
             allocation = intent.record.data
             if record.data != allocation_capsule(
@@ -844,6 +923,12 @@ class JournalCustodian:
             planned_derived = intent.record.data
             if record.data != derived_collection_capsule(
                 planned_derived.inputs, planned_derived.collectionPlan, intent.recordHash
+            ):
+                raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, TaskDerivationPlanIntent):
+            planned_task = intent.record.data
+            if record.data != task_derivation_capsule(
+                planned_task.inputs, planned_task.collectionPlan, intent.recordHash
             ):
                 raise ServiceFault("journal_unavailable")
 
@@ -937,25 +1022,79 @@ class JournalCustodian:
     @staticmethod
     def _collection_target(ledger: _Ledger, record: JournalRecord) -> None:
         """Deny switching phase to manufacture a fresh first clock for the same target."""
-        if not isinstance(
-            record.data,
-            (CollectionPlanIntent, DerivedCollectionPlanIntent, FileCollectionPlanIntent),
-        ):
+        if not isinstance(record.data, COLLECTION_INTENTS):
             raise ServiceFault("journal_unavailable")
         target = record.data.inputs.contentId
         identifiers = (
             collection_transaction_id(record.authorityRef, target),
             derived_collection_transaction_id(record.authorityRef, target),
             file_collection_transaction_id(record.authorityRef, target),
+            task_derivation_transaction_id(record.authorityRef, target),
+            received_collection_transaction_id(record.authorityRef, target),
         )
         if any(identifier in ledger.transactions for identifier in identifiers):
             raise ServiceFault("journal_conflict", 409)
 
     @staticmethod
+    def _record_removal_parents(ledger: _Ledger, record: JournalRecord) -> None:
+        """Require prior first intent and exact first terminals for removal."""
+        data = record.data
+        if not isinstance(data, (RecordRemovalIntent, RecordLocalRemovedCapsule)):
+            return
+        if isinstance(data, RecordRemovalIntent):
+            refs: list[tuple[RetentionRecordRef, RemovedRecordPart | None]] = [
+                (data.removalPlan.firstBoundPlan.recordRef, None)
+            ]
+        else:
+            refs = [(part.firstBound.boundPlan.recordRef, part) for part in data.parts]
+        for ref, part in refs:
+            first = ledger.transactions.get(
+                first_retention_transaction_id(record.authorityRef, ref)
+            )
+            if first is None:
+                raise ServiceFault("journal_conflict", 409)
+            try:
+                validate_record_removal_parent(
+                    record,
+                    first.intent.signed,
+                    first.terminal.signed if first.terminal is not None else None,
+                    part,
+                )
+            except ValueError:
+                raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _captured_task_parent(ledger: _Ledger, record: JournalRecord) -> None:
+        """Require exact prior signed input capture for the explicit captured-parent subtype."""
+        if not isinstance(record.data, (TaskDerivationPlanIntent, ReceivedCollectionIntent)):
+            return
+        parent = record.data.collectionPlan.taskParent
+        if not isinstance(parent, CapturedTaskInputParent):
+            return
+        prior = ledger.transactions.get(
+            first_retention_transaction_id(record.authorityRef, parent.firstBoundRef)
+        )
+        if prior is None or prior.terminal is None:
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_captured_task_parent(
+                parent, prior.intent.signed, prior.terminal.signed, record
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
     def _derived_parents(
-        ledger: _Ledger, planned: DerivedCollectionPlanIntent, record: JournalRecord
+        ledger: _Ledger,
+        planned: DerivedCollectionPlanIntent | TaskDerivationPlanIntent,
+        record: JournalRecord,
     ) -> None:
-        """Require committed captured local originals and every earlier signed policy floor."""
+        """Require committed captured local originals and every earlier signed policy floor.
+
+        A task derivation's explicit sources follow the same rule. Its observed
+        task parent has no ledger record and is deliberately not joined here.
+        """
+        JournalCustodian._captured_task_parent(ledger, record)
         floors = tuple(
             value.terminal.signed.record.data
             for value in ledger.transactions.values()
@@ -968,18 +1107,46 @@ class JournalCustodian:
             if value.terminal is not None
             and isinstance(value.terminal.signed.record.data, DeletionRemovalCapsule)
         }
+        parents: list[JournalRecord] = []
         for binding in planned.collectionPlan.sourceBindings:
-            parent = ledger.transactions.get(
-                collection_transaction_id(record.authorityRef, binding.contentId)
-            ) or ledger.transactions.get(
-                file_collection_transaction_id(record.authorityRef, binding.contentId)
+            parent = (
+                ledger.transactions.get(
+                    collection_transaction_id(record.authorityRef, binding.contentId)
+                )
+                or ledger.transactions.get(
+                    file_collection_transaction_id(record.authorityRef, binding.contentId)
+                )
+                or ledger.transactions.get(
+                    derived_collection_transaction_id(record.authorityRef, binding.contentId)
+                )
+                or ledger.transactions.get(
+                    task_derivation_transaction_id(record.authorityRef, binding.contentId)
+                )
+                or ledger.transactions.get(
+                    received_collection_transaction_id(record.authorityRef, binding.contentId)
+                )
             )
             if parent is None or parent.terminal is None or binding.contentId in removed:
                 raise ServiceFault("journal_conflict", 409)
             try:
-                validate_derived_parent_record(binding, parent.intent.signed.record, record, floors)
+                if isinstance(parent.intent.signed.record.data, ReceivedCollectionIntent):
+                    completion = parent.terminal.signed.record.data
+                    if not isinstance(completion, ReceivedCollectionCompletionCapsule):
+                        raise ServiceFault("journal_conflict", 409)
+                    validate_received_parent_record(
+                        binding, parent.intent.signed.record, completion, record
+                    )
+                else:
+                    validate_derived_parent_record(
+                        binding, parent.intent.signed.record, record, floors
+                    )
+                parents.append(parent.intent.signed.record)
             except ValueError:
                 raise ServiceFault("journal_conflict", 409) from None
+        try:
+            validate_transitive_ancestry(planned, record.authorityRef, parents)
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
 
     @staticmethod
     def _claim_issue(
@@ -1333,6 +1500,11 @@ class JournalCustodian:
         data: IntentRequest
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
+        | TaskDerivationPlanIntent
+        | ReceivedCollectionIntent
+        | FirstRetentionBoundIntent
+        | RecordRemovalIntent
+        | FileStagingIntent
         | FileCollectionPlanIntent
         | AllocationPlanIntent
         | OriginalRetentionFloorIntent
@@ -1360,6 +1532,11 @@ class JournalCustodian:
                     IntentRequest,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
+                    TaskDerivationPlanIntent,
+                    ReceivedCollectionIntent,
+                    FirstRetentionBoundIntent,
+                    RecordRemovalIntent,
+                    FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
@@ -1392,6 +1569,11 @@ class JournalCustodian:
                     IntentRequest,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
+                    TaskDerivationPlanIntent,
+                    ReceivedCollectionIntent,
+                    FirstRetentionBoundIntent,
+                    RecordRemovalIntent,
+                    FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
@@ -1429,6 +1611,11 @@ class JournalCustodian:
                     IntentRequest,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
+                    TaskDerivationPlanIntent,
+                    ReceivedCollectionIntent,
+                    FirstRetentionBoundIntent,
+                    RecordRemovalIntent,
+                    FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
                     OriginalRetentionFloorIntent,
@@ -1486,9 +1673,11 @@ class JournalCustodian:
         | ReservedCollectionPlan
         | CollectionTransactionState
         | ReservedDerivedCollectionPlan
+        | ReservedTaskDerivationPlan
         | ReservedFileCollectionPlan
         | FileCollectionTransactionState
         | DerivedCollectionTransactionState
+        | TaskDerivationTransactionState
         | ReservedAllocationPlan
         | AllocationTransactionState
         | ReservedAllocationClaim
@@ -1562,6 +1751,15 @@ class JournalCustodian:
                     terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
                     requestBindingSha256=derived.requestBindingSha256,
                     collectionPlan=derived.collectionPlan,
+                )
+            if isinstance(transaction.intent.signed.record.data, TaskDerivationPlanIntent):
+                task_derived = transaction.intent.signed.record.data
+                return TaskDerivationTransactionState(
+                    state="committed" if transaction.terminal else "pending",
+                    intentReceipt=receipt,
+                    terminalReceipt=transaction.terminal.receipt if transaction.terminal else None,
+                    requestBindingSha256=task_derived.requestBindingSha256,
+                    collectionPlan=task_derived.collectionPlan,
                 )
             if isinstance(transaction.intent.signed.record.data, FileCollectionPlanIntent):
                 file_plan = transaction.intent.signed.record.data
@@ -1681,14 +1879,32 @@ class JournalCustodian:
                 return self._reserve_launch(request, intent, source, ledger)
             if isinstance(intent, TaskAcceptanceIntent):
                 return self._reserve_acceptance(request, intent, source, ledger)
+            if isinstance(intent, TaskDerivationPlanIntent):
+                return self._reserve_task_derivation(request, intent, source, ledger)
             if isinstance(intent, AllocationTaskIntent):
                 return self._reserve_task(request, intent, source, ledger)
+            if isinstance(intent, FileStagingIntent):
+                self._file_staging_parent(
+                    ledger, intent.stagingPlan, source.serviceId, source.keyId
+                )
+            if (
+                isinstance(intent, ReceivedCollectionIntent)
+                and intent.transactionId not in ledger.transactions
+            ):
+                received_record = self._record(ledger, request, intent)
+                self._captured_task_parent(ledger, received_record)
+                self._collection_target(ledger, received_record)
             for entity in intent.entities:
                 if entity.family == "memberships":
                     if request.authorityRef.kind != "network":
                         raise ServiceFault("journal_identity_mismatch", 403)
                 elif entity.family == "worker_checkpoints":
+                    if not isinstance(intent, IntentRequest):
+                        raise ServiceFault("journal_invalid_request", 400)
                     self._require_checkpoint_removal_intent(request, intent)
+                elif entity.family == "retention_records":
+                    if not isinstance(intent, (FirstRetentionBoundIntent, RecordRemovalIntent)):
+                        raise ServiceFault("journal_invalid_request", 400)
                 elif entity.family not in {"registered_content", "broker_actions"} and (
                     entity.id != request.authorityRef.id
                 ):
@@ -1703,7 +1919,9 @@ class JournalCustodian:
                 if existing.intent.receipt is None:
                     raise ServiceFault("journal_unavailable")
                 return existing.intent.receipt
-            entry = self._entry(self._record(ledger, request, intent))
+            removal_record = self._record(ledger, request, intent)
+            self._record_removal_parents(ledger, removal_record)
+            entry = self._entry(removal_record)
             self._append(ledger, entry, pending_delta=1)
         elif request.operation == "commit":
             receipt, capsule = request.receipt, request.capsule
@@ -1730,6 +1948,36 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, FirstRetentionBoundIntent):
+                if not isinstance(capsule, FirstRetentionBoundCapsule) or (
+                    capsule.boundPlan != planned_commit.boundPlan
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, FirstRetentionBoundCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, RecordRemovalIntent):
+                if not isinstance(capsule, RecordLocalRemovedCapsule) or (
+                    capsule.removalPlan != planned_commit.removalPlan
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, RecordLocalRemovedCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, ReceivedCollectionIntent):
+                if not isinstance(capsule, ReceivedCollectionCompletionCapsule) or (
+                    capsule.collectionPlan != planned_commit.collectionPlan
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._received_completion(ledger, capsule, transaction.intent.signed)
+            elif isinstance(capsule, ReceivedCollectionCompletionCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, FileStagingIntent):
+                if (
+                    not isinstance(capsule, FileStagingCompletionCapsule)
+                    or capsule.stagingPlan != planned_commit.stagingPlan
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, FileStagingCompletionCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, WorkerCheckpointIntent):
                 if not isinstance(capsule, WorkerCheckpointCreatedCapsule) or (
                     capsule.plan() != planned_commit.checkpoint
@@ -1829,6 +2077,14 @@ class JournalCustodian:
                 )
             ):
                 raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, TaskDerivationPlanIntent) and capsule != (
+                task_derivation_capsule(
+                    planned_commit.inputs,
+                    planned_commit.collectionPlan,
+                    transaction.intent.signed.recordHash,
+                )
+            ):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, AllocationObservationIntent):
                 if capsule != planned_commit.observation.model_copy(
                     update={"intentHash": transaction.intent.signed.recordHash}
@@ -1836,13 +2092,54 @@ class JournalCustodian:
                     raise ServiceFault("journal_conflict", 409)
             elif capsule.kind == "allocation_observed":
                 raise ServiceFault("journal_conflict", 409)
-            entry = self._entry(self._record(ledger, request, capsule))
+            removal_record = self._record(ledger, request, capsule)
+            self._record_removal_parents(ledger, removal_record)
+            entry = self._entry(removal_record)
             self._append(ledger, entry, pending_delta=-1)
         else:
             raise ServiceFault("journal_invalid_request", 400)
         if entry.receipt is None:
             raise ServiceFault("journal_unavailable")
         return entry.receipt
+
+    @staticmethod
+    def _received_completion(
+        ledger: _Ledger,
+        completion: ReceivedCollectionCompletionCapsule,
+        intent: SignedRecord,
+    ) -> None:
+        """Require actual completed staging before receiving collection publication."""
+        staging = ledger.transactions.get(
+            file_staging_transaction_id(ledger.registration.authorityRef, completion.stagingId)
+        )
+        if staging is None or staging.terminal is None:
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_received_completion(
+                completion, intent, staging.intent.signed, staging.terminal.signed
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
+    def _file_staging_parent(
+        ledger: _Ledger, plan: StagingPlan, service: str | None, key: str | None
+    ) -> None:
+        """Require this producer's exact independent first-file plan before staging."""
+        parent = ledger.transactions.get(
+            file_collection_transaction_id(ledger.registration.authorityRef, plan.contentId)
+        ) or ledger.transactions.get(
+            received_collection_transaction_id(ledger.registration.authorityRef, plan.contentId)
+        )
+        if parent is None or (
+            parent.intent.signed.record.producerServiceId,
+            parent.intent.signed.record.producerKeyId,
+        ) != (service, key):
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_file_staging_parent(plan, parent.intent.signed)
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
 
     @staticmethod
     def _launch_target(ledger: _Ledger, intent: WorkerLaunchIntent) -> None:
@@ -2502,6 +2799,71 @@ class JournalCustodian:
             collectionPlan=proposal,
         )
 
+    def _reserve_task_derivation(
+        self,
+        request: RpcRequest,
+        intent: TaskDerivationPlanIntent,
+        source: SourceRegistration,
+        ledger: _Ledger,
+    ) -> ReservedTaskDerivationPlan:
+        """Pin the first task-derivation plan and its intent before any covered source write.
+
+        Exact stable inputs recover an earlier first plan, even after it expires;
+        a later proposal never refreshes its clock. Explicit sources must be
+        committed captured parents. The task parent is an observation that custody
+        cannot verify, so it is retained as uncaptured rather than joined.
+        """
+        if source.role != "producer" or "deletion" not in source.scopes:
+            raise ServiceFault("journal_forbidden", 403)
+        if request.authorityRef.kind != "agent" or (
+            intent.transactionId
+            != task_derivation_transaction_id(request.authorityRef, intent.inputs.contentId)
+        ):
+            raise ServiceFault("journal_conflict", 409)
+        existing = ledger.transactions.get(intent.transactionId)
+        if existing is not None:
+            self._owner(existing, source)
+            prior = existing.intent.signed.record.data
+            if (
+                not isinstance(prior, TaskDerivationPlanIntent)
+                or prior.inputs != intent.inputs
+                or prior.requestBindingSha256 != intent.requestBindingSha256
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            receipt = existing.intent.receipt
+            if receipt is None:
+                raise ServiceFault("journal_unavailable")
+            return ReservedTaskDerivationPlan(
+                intentReceipt=receipt,
+                requestBindingSha256=prior.requestBindingSha256,
+                collectionPlan=prior.collectionPlan,
+            )
+        # Temporal admission follows the first-plan lookup, as for other phases.
+        now = datetime.now(UTC)
+        proposal = intent.collectionPlan
+        if (
+            datetime.fromisoformat(proposal.collectedAt) > now
+            or min(
+                datetime.fromisoformat(proposal.originalDeleteBy),
+                datetime.fromisoformat(proposal.effectiveDeleteBy),
+                datetime.fromisoformat(intent.inputs.requiredDeleteBy),
+            )
+            <= now
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        record = self._record(ledger, request, intent)
+        self._collection_target(ledger, record)
+        self._derived_parents(ledger, intent, record)
+        entry = self._entry(record)
+        self._append(ledger, entry, pending_delta=1)
+        if entry.receipt is None:
+            raise ServiceFault("journal_unavailable")
+        return ReservedTaskDerivationPlan(
+            intentReceipt=entry.receipt,
+            requestBindingSha256=intent.requestBindingSha256,
+            collectionPlan=proposal,
+        )
+
     def _reserve_derived_collection_plan(
         self,
         request: ReserveDerivedCollectionPlanRpcRequest,
@@ -3006,9 +3368,11 @@ class JournalCustodian:
             | ReservedCollectionPlan
             | CollectionTransactionState
             | ReservedDerivedCollectionPlan
+            | ReservedTaskDerivationPlan
             | ReservedFileCollectionPlan
             | FileCollectionTransactionState
             | DerivedCollectionTransactionState
+            | TaskDerivationTransactionState
             | ReservedAllocationPlan
             | AllocationTransactionState
             | ReservedAllocationClaim

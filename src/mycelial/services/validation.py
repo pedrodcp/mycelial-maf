@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import rfc8785
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import bounded_model, definition_reference
@@ -24,6 +25,13 @@ from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.origins import OriginStore
 from mycelial.services.pagination import PageQuery
 from mycelial.services.planning import StepEvidence
+from mycelial.services.recovery_records import (
+    RecordAdmission,
+    complete_record,
+    prepare_records,
+    publish_records,
+    require_record,
+)
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -69,6 +77,7 @@ class ValidationStore:
         ):
             raise ServiceFault("validation_unavailable")
         if not finishing:
+            require_record(self.store, connection, "validation", str(identifier))
             binding = row["binding"]
             effective = min(
                 datetime.fromisoformat(binding["evidenceDeleteBy"]),
@@ -131,6 +140,73 @@ class ValidationStore:
         execution_completed: bool,
         settled: bool,
     ) -> dict[str, Any]:
+        """Reserve exact validation metadata after source checks and before owning SQL."""
+        try:
+            args: dict[str, Any] = dict(
+                context=context,
+                task_ref=task_ref,
+                contract_ref=contract_ref,
+                output_schema=output_schema,
+                criteria=criteria,
+                validator_ref=validator_ref,
+                result=result,
+                evidence=evidence,
+                authority_ends_at=authority_ends_at,
+                execution_completed=execution_completed,
+                settled=settled,
+            )
+            with self.store.pools.ordinary.begin() as connection:
+                self.goals._owner(connection, identity)
+                self.store.authorize(
+                    connection, identity.principal_id, "owner:policy:manage", identity.receiver_id
+                )
+                self.store.authorize(
+                    connection, identity.principal_id, "owner:artifact:manage", identity.receiver_id
+                )
+            publish_records(self.store, (RecordAdmission("validation", str(identifier), "0" * 64),))
+            proposed = self._pin(identity, identifier, _preparing=True, **args)
+            if not isinstance(proposed, RecordAdmission):
+                return proposed
+
+            def authorize(connection: Connection) -> None:
+                self.goals._owner(connection, identity)
+                self.store.authorize(
+                    connection, identity.principal_id, "owner:policy:manage", identity.receiver_id
+                )
+                self.store.authorize(
+                    connection, identity.principal_id, "owner:artifact:manage", identity.receiver_id
+                )
+                self._evidence(connection, proposed.source_bindings)
+
+            prepare_records(self.store, (proposed,), authorize)
+            actual = self._pin(identity, identifier, **args)
+            if isinstance(actual, RecordAdmission):
+                raise ServiceFault("journal_capture_pending")
+            publish_records(self.store, (proposed,))
+            with self.store.pools.ordinary.begin() as connection:
+                self.goals._owner(connection, identity)
+                return self._load(connection, identifier)
+        except SQLAlchemyError:
+            raise ServiceFault("storage_unavailable") from None
+
+    def _pin(
+        self,
+        identity: AuthenticatedIdentity,
+        identifier: UUID,
+        *,
+        context: dict[str, Any],
+        task_ref: dict[str, str],
+        contract_ref: dict[str, str],
+        output_schema: dict[str, Any],
+        criteria: dict[str, Any],
+        validator_ref: dict[str, str] | None,
+        result: UUID,
+        evidence: tuple[UUID, ...] = (),
+        authority_ends_at: datetime,
+        execution_completed: bool,
+        settled: bool,
+        _preparing: bool = False,
+    ) -> dict[str, Any] | RecordAdmission:
         """Pin an owner-approved installed check before wiring dependent work.
 
         The adapter must obtain the exact output schema from its approved contract
@@ -176,7 +252,7 @@ class ValidationStore:
                 )
                 for item in contents
             ]
-            binding = dict(
+            binding: dict[str, Any] = dict(
                 context=context,
                 taskRef=task_ref,
                 contractRef=contract_ref,
@@ -217,6 +293,26 @@ class ValidationStore:
             validate_record("RequesterValidationRecord", record)
             if len(rfc8785.dumps(record)) > METADATA_BYTES - 4096:
                 raise ServiceFault("payload_too_large", 413)
+            admission = RecordAdmission(
+                "validation",
+                str(identifier),
+                digest,
+                maximum_bytes=METADATA_BYTES,
+                source_bounds=(datetime.fromisoformat(binding["evidenceDeleteBy"]),),
+                source_bindings=binding,
+            )
+            if _preparing:
+                return admission
+            complete_record(
+                self.store,
+                connection,
+                "validation",
+                str(identifier),
+                rfc8785.dumps(record),
+                binding,
+                until=datetime.fromisoformat(binding["evidenceDeleteBy"]),
+                binding=digest,
+            )
             charge(connection, METADATA_BYTES + 1024, 0)
             connection.execute(
                 text("INSERT INTO control.result_validations VALUES (:id,:sha)"),

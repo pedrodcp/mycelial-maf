@@ -40,7 +40,7 @@ import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID, uuid4
 
 import rfc8785
@@ -54,6 +54,9 @@ from mycelial.services.origins import ORIGIN_METADATA_BYTES
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
+
+if TYPE_CHECKING:
+    from mycelial.services.recovery_received_collection import ReceivedCollectionCapture
 
 _IDENTITY_PREFIX = b"mycelial.received-artifact.v1\x00"
 _INPUT_NODES = 4096
@@ -165,6 +168,9 @@ class ReceivedArtifacts:
             or context["taskRef"]["agentId"] != instance
         ):
             raise ServiceFault("task_context_required", 403)
+        # Installed continuation checks also need the shared storage lock.
+        # Acquire it before the task share lock, as owner cancellation does.
+        self.artifacts.origins.lock(connection)
         found = (
             connection.execute(
                 text(
@@ -284,38 +290,60 @@ class ReceivedArtifacts:
         limit = limits.object_bytes if max_bytes is None else max_bytes
         if type(limit) is not int or not 0 <= limit <= limits.object_bytes:
             raise ServiceFault("invalid_request", 400)
-        if self.store.settings.recovery_journal_profile is not None:
-            # Recovery capture of received files is not designed yet; refuse
-            # rather than create content the restore journal cannot account for.
-            raise ServiceFault("received_capture_unavailable", 409)
         binding = offer.binding
         row: dict[str, Any] | None = None
         slot: UUID | None = None
         receipt: dict[str, Any] | None = None
         descriptor = -1
+        capture = None
         try:
             with self.store.pools.ordinary.begin() as connection:
+                from mycelial.services.recovery_file_collection import (
+                    require_file_collection_profile,
+                )
+
+                require_file_collection_profile(self.store, connection)
                 task, source = self._task(connection, binding, source_artifact)
                 instance = self.store.settings.instance_id
                 prior = self._prior(
                     connection, received_artifact_id(instance, task["task_id"], source), source
                 )
                 if prior is not None and prior["state"] == "available":
-                    return self._receipt(
-                        self.artifacts._available(connection, prior["artifact_id"])
-                    )
+                    if self.store.settings.recovery_journal_profile is not None:
+                        from mycelial.services.recovery_received_collection import _relay
+
+                        if _relay(connection, prior["artifact_id"]) is None:
+                            raise ServiceFault("received_collection_evidence_unavailable", 409)
+                    existing = prior["artifact_id"]
+                else:
+                    existing = None
+            if existing is not None:
+                from mycelial.services.recovery_received_collection import publish_received
+
+                publish_received(self.store, content=existing)
+                with self.store.pools.ordinary.begin() as connection:
+                    self._task(connection, binding, source_artifact)
+                    return self._receipt(self.artifacts._available(connection, existing))
             # Online claims run outside any transaction; no byte is read before.
             claim_ends = self.claims.claim(offer)
             # The sender's guard performs online checks. Read it before taking
             # the shared storage lock so no remote I/O happens under that lock.
             sender_retention = stream.retention
+            if self.store.settings.recovery_journal_profile is not None:
+                from mycelial.services.recovery_received_collection import ReceivedCollectionCapture
+
+                capture = ReceivedCollectionCapture(self, binding, source_artifact)
+                try:
+                    capture.prepare(sender_retention, limit)
+                except ValueError, TypeError, KeyError, UnicodeError:
+                    raise ServiceFault("invalid_request", 400) from None
             row, slot, ends = self._reserve(
-                binding, sender_retention, limit, claim_ends, source_artifact
+                binding, sender_retention, limit, claim_ends, source_artifact, capture
             )
             if slot is None:
                 return self._receipt(row)
             descriptor = self.artifacts.volume.create(row["token"])
-            size = self._copy(stream, descriptor, row, limit, ends)
+            size = self._copy(stream, descriptor, row, int(row["reserved_bytes"]), ends)
             os.fsync(descriptor)
             # fsync may block; recheck the fixed deadline and the reservation.
             self._still_receiving(row, ends)
@@ -326,7 +354,16 @@ class ReceivedArtifacts:
             ends = min(ends, self.claims.claim(offer))
             self._still_receiving(row, ends)
             self.artifacts.volume.publish(row["token"])
-            receipt = self._commit(binding, row, size, checked_at=checked_at, ends=ends)
+            receipt = self._commit(
+                binding, row, size, checked_at=checked_at, ends=ends, capture=capture
+            )
+            if capture is not None:
+                capture.publish()
+                with self.store.pools.ordinary.begin() as connection:
+                    self._task(connection, binding, source_artifact)
+                    receipt = self._receipt(
+                        self.artifacts._available(connection, row["artifact_id"])
+                    )
             return receipt
         except OSError, SQLAlchemyError:
             raise ServiceFault("artifact_storage_unavailable") from None
@@ -351,6 +388,7 @@ class ReceivedArtifacts:
         limit: int,
         claim_ends: datetime,
         source_artifact: UUID | None = None,
+        capture: ReceivedCollectionCapture | None = None,
     ) -> tuple[dict[str, Any], UUID | None, datetime]:
         """Reserve the full bound and one transfer slot under the shared storage lock."""
         now = datetime.now(UTC)
@@ -369,7 +407,34 @@ class ReceivedArtifacts:
                     return self.artifacts._available(connection, artifact), None, now
                 if prior["reserved_bytes"] or prior["state"] == "receiving":
                     raise ServiceFault("artifact_busy", 409)
-            delete_by, collected_at = self._lifetime(task, binding, prior, now)
+            first = capture.plan if capture is not None else None
+            if capture is not None and first is None:
+                raise ServiceFault("journal_capture_pending")
+            if first is not None:
+                limit = min(limit, first.maximumBytes)
+            delete_by, collected_at = self._lifetime(
+                task, binding, prior, now, first=first.collectedAt if first is not None else None
+            )
+            if first is not None:
+                seconds = int(
+                    connection.execute(
+                        text("SELECT input_seconds FROM control.retention_policy WHERE singleton")
+                    ).scalar_one()
+                )
+                delete_by = min(
+                    delete_by,
+                    datetime.fromisoformat(first.effectiveDeleteBy),
+                    datetime.fromisoformat(collected_at) + timedelta(seconds=seconds),
+                )
+            retention = self._retention(
+                sender_retention,
+                binding,
+                collected_at,
+                datetime.fromisoformat(first.effectiveDeleteBy) if first is not None else delete_by,
+            )
+            delete_by = min(delete_by, datetime.fromisoformat(sender_retention["deleteBy"]))
+            if first is None:
+                retention["deleteBy"] = stamp(delete_by)
             ends = min(
                 delete_by,
                 claim_ends,
@@ -378,18 +443,37 @@ class ReceivedArtifacts:
             )
             if now >= ends:
                 raise ServiceFault("authority_expired", 403)
-            retention = self._retention(sender_retention, binding, collected_at, delete_by)
             manifest, metadata = self._records(
-                artifact, task, source, binding, retention, limit, prior, now
+                artifact,
+                task,
+                source,
+                binding,
+                retention,
+                limit,
+                prior,
+                datetime.fromisoformat(first.collectedAt) if first is not None else now,
             )
             used = connection.execute(
                 text("SELECT coalesce(sum(reserved_bytes),0) FROM control.artifacts")
             ).scalar_one()
             if used + limit > self.artifacts.limits.agent_bytes:
                 raise ServiceFault("artifact_quota", 429)
+            token = None
+            if capture is not None:
+                token, staging_due = capture.admit(connection, prior, metadata, limit, delete_by)
+                ends = min(ends, staging_due)
             slot = self.artifacts._slot(connection, ends)
             self._write_reservation(
-                connection, artifact, limit, binding, ends, delete_by, manifest, metadata, prior
+                connection,
+                artifact,
+                limit,
+                binding,
+                ends,
+                delete_by,
+                manifest,
+                metadata,
+                prior,
+                token,
             )
             return self.artifacts._row(connection, artifact), slot, ends
 
@@ -399,6 +483,8 @@ class ReceivedArtifacts:
         binding: dict[str, Any],
         prior: dict[str, Any] | None,
         now: datetime,
+        *,
+        first: str | None = None,
     ) -> tuple[datetime, str]:
         """Bound the object by the task deadline, original retention and input class.
 
@@ -406,8 +492,12 @@ class ReceivedArtifacts:
         only shorten the earlier deadline; retries never restart retention.
         """
         collected_at = (
-            prior["manifest"]["retention"]["collectedAt"] if prior is not None else stamp(now)
+            prior["manifest"]["retention"]["collectedAt"]
+            if prior is not None
+            else first or stamp(now)
         )
+        if first is not None and collected_at != first:
+            raise ServiceFault("source_evidence_missing", 409)
         delete_by = content_expiry(
             self.store.settings,
             "input",
@@ -491,13 +581,14 @@ class ReceivedArtifacts:
         manifest: dict[str, Any],
         metadata: dict[str, Any],
         prior: dict[str, Any] | None,
+        token: UUID | None = None,
     ) -> None:
         """Insert, or reuse a failed attempt's row, charging every retained payload byte."""
         encoded_manifest = rfc8785.dumps(manifest).decode()
         encoded_metadata = rfc8785.dumps(metadata).decode()
         parameters = {
             "id": artifact,
-            "token": uuid4(),
+            "token": token or uuid4(),
             "size": limit,
             "digest": binding["dataSha256"],
             # Placeholder until commit computes the final manifest binding.
@@ -610,6 +701,7 @@ class ReceivedArtifacts:
         *,
         checked_at: float,
         ends: datetime,
+        capture: ReceivedCollectionCapture | None = None,
     ) -> dict[str, Any]:
         """Publish the manifest, origin registration and actual quota in one transaction."""
         with self.store.pools.ordinary.begin() as connection:
@@ -627,6 +719,9 @@ class ReceivedArtifacts:
             validate_record("ArtifactManifest", manifest)
             metadata = current["origin_metadata"]
             encoded = rfc8785.dumps(metadata)
+            final_binding = hashlib.sha256(rfc8785.dumps([immutable, False])).hexdigest()
+            if capture is not None:
+                capture.complete(connection, current, size, manifest, final_binding)
             connection.execute(
                 text(
                     "UPDATE control.artifacts SET size_bytes=:size,reserved_bytes=:size,"
@@ -635,7 +730,7 @@ class ReceivedArtifacts:
                 {
                     "id": row["artifact_id"],
                     "size": size,
-                    "binding": hashlib.sha256(rfc8785.dumps([immutable, False])).hexdigest(),
+                    "binding": final_binding,
                 },
             )
             connection.execute(
@@ -665,7 +760,12 @@ class ReceivedArtifacts:
                 {"id": row["artifact_id"], "metadata": encoded.decode()},
             )
             charge(connection, _ORIGIN_CONTROL_BYTES, len(encoded))
-            return self._receipt(self.artifacts._available(connection, row["artifact_id"]))
+            final = (
+                self.artifacts._row(connection, row["artifact_id"])
+                if capture is not None
+                else self.artifacts._available(connection, row["artifact_id"])
+            )
+            return self._receipt(final)
 
     @staticmethod
     def _receipt(row: dict[str, Any]) -> dict[str, Any]:
