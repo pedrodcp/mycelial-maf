@@ -195,3 +195,15 @@ Independent correction review remains pending.
 
 Both original reviewers inspect `4bd4b23...a669de9` and confirm zero remaining or new findings.
 Standards: zero remaining findings. Spec: zero remaining findings.
+
+## D9 configuration first bounds
+
+Fixed implementation: `b84c682..8dda5c6`.
+Standards identifies storage-fault translation. Spec identifies registered-baseline compatibility and unpublished backup export.
+Correction: `8dda5c6..0c698ed`. Standards confirms resolution.
+Spec confirms both original corrections and finds a metadata-only backup expiry dependency on a live capture profile.
+Final correction: `0c698ed..0e0da0b`.
+Both independent reviewers confirm zero remaining or new findings.
+The final correction also closes cross-family profile omission during first configuration admission.
+Eight installed D9 cases cover the final corrected cohorts.
+See [D9 evidence](../evidence/41/configuration-bound.md).

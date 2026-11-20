@@ -514,3 +514,8 @@ frozen catalogue checks pass. Both reviews0 actionable. No unfinished capture
 slice is being carried into the conservative-closeout scope; unqualified legacy,
 delayed-launch, multi-launch and denial variants are explicit follow-up coverage.
 No scope coverage or fresh authority is granted.
+
+Ticket 41 D9 now captures configuration-body first bounds, signed publication, and private backup export guards.
+Both independent reviewers confirm the final correction through `0e0da0b`.
+Eight installed component cases cover corrected D9 cohorts.
+D10–D13 and D16 remain unfinished. This progress grants no complete scope, epoch, restored-work, or release qualification.

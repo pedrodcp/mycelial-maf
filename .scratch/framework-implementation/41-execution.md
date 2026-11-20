@@ -239,3 +239,5 @@ D9 now has eight installed cases across corrected cohorts.
 The affected native cohort passes 27 cases in 1.47 seconds.
 An earlier project quality run passes 493 tests, with 733 explicit opt-in skips, in 176.02 seconds.
 The final D9 review confirmation remains pending.
+
+Both independent D9 reviewers confirm `0e0da0b`, with zero remaining or new findings.

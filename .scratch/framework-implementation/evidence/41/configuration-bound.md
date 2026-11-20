@@ -87,3 +87,5 @@ The earlier whole-project native check passes 493 tests with 733 explicit opt-in
 That check precedes these two final boundary changes.
 Its [full log](configuration-bound-quality.log.gz) remains available.
 The installed D9 results cover eight cases across the final corrected cohorts.
+
+Both independent reviewers verify `0c698ed..0e0da0b` and report zero remaining or new findings.
