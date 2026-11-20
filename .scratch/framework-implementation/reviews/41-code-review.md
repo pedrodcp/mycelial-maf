@@ -69,3 +69,31 @@ The diagnosis supports pre-existing latency sensitivity and leaves the historica
 It records both failed diagnostic assertions and the unrun final probe.
 
 Standards: zero findings; no worst issue. Spec: zero findings; no worst issue.
+
+# Consent capture review, 2026-11-20
+
+Fixed point `50c20e7` against `5614e1a`.
+Independent Standards and Spec agents inspect source and retained evidence.
+They run no VM tests. This review covers D14/D15 only.
+
+## Standards
+
+P1: restrictive decisions rethrow `rate_limited` when the source relay or control quota is full.
+The transaction leaves consent active. The preallocated denial gap remains unused.
+The documented security rules require preserved restrictions at execution boundaries.
+Route restrictive quota failures through `_deny` and test both limits with healthy custody.
+No other documented-standard breaches or actionable baseline smells appear.
+
+## Spec
+
+P1: healthy custody plus source quota exhaustion prevents owner withdrawal.
+`31-design.md` requires preserved safety paths at capacity.
+The fallback currently accepts only journal faults, so it bypasses that safety path.
+Route restrictive quota failures through `_deny` and verify both source limits.
+No additional D14/D15 defects or scope creep appear.
+Exact retry, grant publication, conflicting CAS, private fields, and unknown outcomes retain their boundaries.
+
+Standards: one finding; worst P1. Spec: one finding; worst P1.
+
+The correction has two observed installed reds and an 11-case passing installed cohort.
+Independent correction verification is pending.

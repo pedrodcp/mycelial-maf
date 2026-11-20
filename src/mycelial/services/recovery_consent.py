@@ -431,7 +431,9 @@ class ConsentCapture:
                 try:
                     existing = self._apply(identity, capsule, profile, intent)
                 except ServiceFault as fault:
-                    if allowed or not fault.code.startswith("journal_"):
+                    if allowed or (
+                        not fault.code.startswith("journal_") and fault.code != "rate_limited"
+                    ):
                         raise
                     self._deny(identity, capsule, None)
             if profile is None or existing is None:

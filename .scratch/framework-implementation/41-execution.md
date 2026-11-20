@@ -64,3 +64,11 @@ That run precedes the final file-only enrollment guard and its additional integr
 Final affected native checks pass 19 cases in 8.38 seconds.
 The final guard also passes format, lint, and strict type checks.
 See [consent evidence](evidence/41/consent.md).
+
+Commit: `5614e1a`.
+Both independent reviews identify the same P1 quota-boundary defect.
+With healthy custody, full relay or control quota can block owner withdrawal.
+Two installed cases reproduce the defect.
+The correction routes restrictive quota failures through the preallocated denial gap.
+The installed cohort then passes 11 cases in 130.29 seconds.
+Correction verification is pending.

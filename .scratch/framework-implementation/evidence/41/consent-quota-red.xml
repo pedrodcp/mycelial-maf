@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="2" time="15.379" timestamp="2026-11-20T10:34:05.904416+00:00" hostname="lima-mycelial-qualification"><testcase classname="" name="test_healthy_custody_cannot_make_storage_exhaustion_block_owner_withdrawal[relays]" time="7.881"><failure message="AssertionError: assert {'error': 'ra...'status': 429} == {'error': 'jo...'status': 503}&#10;  &#10;  Differing items:&#10;  {'error': 'rate_limited'} != {'error': 'journal_capture_gap'}&#10;  {'status': 429} != {'status': 503}&#10;  Use -v to get more diff">/tmp/ticket41_consent_quota_test.py:279: in test_healthy_custody_cannot_make_storage_exhaustion_block_owner_withdrawal
+    assert denied == {"error": "journal_capture_gap", "status": 503}
+E   AssertionError: assert {'error': 'ra...'status': 429} == {'error': 'jo...'status': 503}
+E     
+E     Differing items:
+E     {'error': 'rate_limited'} != {'error': 'journal_capture_gap'}
+E     {'status': 429} != {'status': 503}
+E     Use -v to get more diff</failure></testcase><testcase classname="" name="test_healthy_custody_cannot_make_storage_exhaustion_block_owner_withdrawal[control]" time="7.010"><failure message="AssertionError: assert {'error': 'ra...'status': 429} == {'error': 'jo...'status': 503}&#10;  &#10;  Differing items:&#10;  {'error': 'rate_limited'} != {'error': 'journal_capture_gap'}&#10;  {'status': 429} != {'status': 503}&#10;  Use -v to get more diff">/tmp/ticket41_consent_quota_test.py:279: in test_healthy_custody_cannot_make_storage_exhaustion_block_owner_withdrawal
+    assert denied == {"error": "journal_capture_gap", "status": 503}
+E   AssertionError: assert {'error': 'ra...'status': 429} == {'error': 'jo...'status': 503}
+E     
+E     Differing items:
+E     {'error': 'rate_limited'} != {'error': 'journal_capture_gap'}
+E     {'status': 429} != {'status': 503}
+E     Use -v to get more diff</failure></testcase></testsuite></testsuites>

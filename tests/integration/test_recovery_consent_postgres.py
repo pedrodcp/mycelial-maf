@@ -248,6 +248,43 @@ def test_custody_outage_denies_grants_and_preserves_an_explicit_local_denial_gap
         assert h.state(content) == (2, False)
 
 
+@pytest.mark.parametrize("exhausted", ["relays", "control"])
+def test_healthy_custody_cannot_make_storage_exhaustion_block_owner_withdrawal(
+    exhausted: str,
+) -> None:
+    with _harness("consent_storage_full") as h:
+        content, _ = h.original(allowed=True)
+        with h.operator.begin() as connection:
+            if exhausted == "control":
+                connection.execute(
+                    text("UPDATE control.storage_usage SET control_bytes=134217728 WHERE singleton")
+                )
+            else:
+                # Populate only disposable source progress through the operator
+                # role. Independent custody remains genuine and available.
+                connection.execute(
+                    text(
+                        "INSERT INTO control.recovery_consent_outbox(content_id,before_revision,"
+                        "after_revision,transaction_id,binding_sha256,capsule,mutation_xid,"
+                        "local_gap) "
+                        "SELECT CAST(:id AS uuid),n,n+1,gen_random_uuid(),repeat('a',64),"
+                        "jsonb_build_object('kind','content_consent_changed','intentHash',repeat('0',64),"
+                        "'contentId',:id,'contentSha256',repeat('a',64),'metadataSha256',repeat('b',64),"
+                        "'beforeRevision',n,'afterRevision',n+1,'beforeAllowed',true,'allowed',false,"
+                        "'captureMode','observed_denial'),pg_current_xact_id()::text,true "
+                        "FROM generate_series(2,4097) n"
+                    ),
+                    {"id": str(content)},
+                )
+        denied = h.call(h.consent(content, 1, False))
+        assert denied == {"error": "journal_capture_gap", "status": 503}
+        assert h.state(content) == (2, False)
+        with h.operator.begin() as connection:
+            assert connection.execute(
+                text("SELECT capture_gap FROM control.recovery_consent_health WHERE singleton")
+            ).scalar_one()
+
+
 def test_removed_profile_cannot_grant_consent_or_bypass_the_owning_sql_guard() -> None:
     with _harness("consent_profile_removed") as h:
         content, _ = h.original(allowed=True)

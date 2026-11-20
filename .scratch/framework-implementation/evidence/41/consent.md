@@ -117,4 +117,26 @@ git diff --check
 
 Hosted Actions, production OIDC, restricted sandbox, topology, workload, soak, and release gates are not run.
 The broader affected Linux cohort remains scheduled with the remaining ticket 41 implementation.
-Independent Standards and Spec reviews are next.
+## Review correction: withdrawal at capacity
+
+Both independent reviews identify one P1 defect in commit `5614e1a`.
+Healthy custody plus source quota exhaustion bypasses the preallocated denial path.
+The owner receives `rate_limited`, and the source transaction leaves consent active.
+The correction routes restrictive quota failures through the existing denial path.
+Grants still refuse at capacity.
+
+Two installed cases reproduce the defect before correction: 2 failed, 15.38 seconds.
+One case populates 4096 disposable source relays through the operator role.
+The other sets the disposable source's logical control usage to its 128 MiB limit.
+Independent custody remains available in both cases.
+The tests assert local withdrawal and the retained gap.
+These synthetic source progress rows provide no recovery qualification evidence.
+
+After correction, the full installed consent cohort passes 11 cases in 130.29 seconds.
+See [quota red](consent-quota-red.xml) and [quota green](consent-quota-green.xml).
+
+```sh
+MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_RECOVERY_CONSENT_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_recovery_consent_postgres.py -q --tb=short --no-showlocals -p no:cacheprovider --junitxml=/tmp/ticket41-consent-quota-green.xml
+```
+
+Correction review verification is next.
