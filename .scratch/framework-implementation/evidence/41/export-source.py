@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 import tarfile
 
 ROOTS = (
-    "src", "tests", "tools", "docs", "deploy", "integrations", "pyproject.toml",
+    "src", "tests", "tools", "docs", "deploy", "integrations", "examples", "pyproject.toml",
     "uv.lock", "README.md", "CONTRIBUTING.md", "GLOSSARY.md", "AGENTS.md",
 )
 
