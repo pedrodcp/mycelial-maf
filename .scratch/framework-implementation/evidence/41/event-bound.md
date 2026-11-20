@@ -72,3 +72,5 @@ Its command matches the full D10 module above and writes `/tmp/ticket41-event-bo
 It includes distinct valid operator publication, actual runtime-credential rejection with privileged SQL,
 first-enrollment publication fencing, and simultaneous conflicting schemas.
 Format, lint, and strict types pass. Independent correction confirmation remains pending.
+
+Both independent reviewers verify `a435fa0` and report zero remaining or new findings.

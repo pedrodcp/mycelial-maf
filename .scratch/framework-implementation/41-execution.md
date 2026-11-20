@@ -259,3 +259,5 @@ The corrections reject runtime source reuse, exclude event publication from runt
 and always check actual publication after owning SQL.
 The complete corrected cohort passes eight cases in 124.01 seconds.
 See [D10 evidence](evidence/41/event-bound.md). Independent correction confirmation remains pending.
+
+Both independent D10 reviewers confirm `a435fa0`, with zero remaining or new findings.

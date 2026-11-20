@@ -207,3 +207,12 @@ Both independent reviewers confirm zero remaining or new findings.
 The final correction also closes cross-family profile omission during first configuration admission.
 Eight installed D9 cases cover the final corrected cohorts.
 See [D9 evidence](../evidence/41/configuration-bound.md).
+
+## D10 event configuration first bounds
+
+Fixed implementation: `f24c4ef..0499ab0`.
+Standards identifies runtime producer reuse. Spec identifies the first-enrollment publication race.
+Correction: `0499ab0..a435fa0`.
+Both independent reviewers confirm zero remaining or new findings.
+Eight installed Linux cases pass in 124.01 seconds after both reds reproduce.
+See [D10 evidence](../evidence/41/event-bound.md).

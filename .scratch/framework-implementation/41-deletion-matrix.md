@@ -111,3 +111,9 @@ and requires signed publication for reads and private backup export.
 [D9 evidence](evidence/41/configuration-bound.md) covers eight installed cases across corrected cohorts.
 Registered baseline compatibility, backup expiry, and cross-family profile omission receive explicit corrections.
 D10–D13 and D16 remain unfinished.
+
+D10 now captures event configuration through the separate privileged operator producer.
+Runtime reads and operator acknowledgements require actual signed publication.
+[D10 evidence](evidence/41/event-bound.md) covers eight installed cases, including both reproduced review defects.
+Both independent reviewers confirm the producer and first-enrollment corrections through `a435fa0`.
+D11–D13 and D16 remain unfinished.
