@@ -168,3 +168,13 @@ Three installed red cases reproduce both defects.
 The correction preserves first metadata and enforces current sender deadlines and storage-before-task locking.
 The corrected cohort passes its three original cases and the shorter-sender-bound case.
 Both lock probes pass. The concurrent cancellation fixture needs a timing correction before final verification.
+
+The corrected lock probe uses `pg_locks` without another role's private query text.
+Both concurrent owner cancellation cases pass in 123.85 seconds.
+The six capture/fault cases now pass across preserved corrected runs.
+Review also identifies a validation-order regression on unprofiled sender retention.
+The installed red raises raw `KeyError`; the correction validates before parsing.
+Two installed worker compatibility checks then pass in 177.82 seconds.
+They include three malformed retention cases, real artifact dispatch, and the original differing-bytes regression.
+The affected native cohort passes 84 cases in 38.09 seconds.
+Final independent validation-order review remains pending.

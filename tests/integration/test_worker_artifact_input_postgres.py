@@ -190,6 +190,27 @@ def test_received_artifact_dispatch_is_bound_guarded_and_cleans_up(
     with worker_harness(e, settings, artifact_root=volume, staging_root=staging) as workers:
         with pytest.raises(ServiceFault, match="received_input_missing"):
             workers.prepare(identifier)
+        assert workers.received is not None
+
+        def current_original() -> None:
+            workers.work.disclosures.recipient.verify(offer)
+
+        without_deadline = {
+            key: value for key, value in source.retention.items() if key != "deleteBy"
+        }
+        for invalid in (
+            without_deadline,
+            source.retention | {"deleteBy": "invalid"},
+            source.retention | {"deleteBy": 1},
+        ):
+            with pytest.raises(ServiceFault) as refused:
+                workers.received.receive(
+                    offer,
+                    InlineDisclosureStream(data, invalid, current_original),
+                    max_bytes=65536,
+                )
+            assert (refused.value.code, refused.value.status) == ("invalid_request", 400)
+        assert list(volume.iterdir()) == []
         receipt = receive_input(workers, source, offer, max_bytes=65536)
         session, handler, job, value = workers.prepare(identifier)
         assert job["inputRefs"] == [receipt["artifactRef"]]

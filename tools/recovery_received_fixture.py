@@ -109,6 +109,8 @@ try:
                     global paused
                     if not paused and phase==value['pauseAfterTaskGuard']:
                         paused=True
+                        connection.exec_driver_sql(
+                            "SET LOCAL idle_in_transaction_session_timeout='25s'")
                         pause_guard()
                     return work.continuation(connection,task)
                 receiver.task_authority=checked_task_authority

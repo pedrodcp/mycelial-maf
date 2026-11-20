@@ -81,14 +81,19 @@ The matrix above records the frozen baseline. This section records later progres
   Both independent reviewers confirm the correction, with no remaining findings.
 - D8 now captures local derived, file, and task-derived ancestry.
   [Evidence](evidence/41/transitive.md): five installed Linux checks pass.
-  Independent review remains pending. Received parents remain pending with D7.
-- D5, D7, D9–D13, and D16 remain pending.
+  Both independent reviews report zero findings for that local slice.
+- D7 and the received D8 parent path now capture task-bound received files.
+  [Evidence](evidence/41/received.md): six installed capture/fault cases pass across corrected cohorts.
+  Two installed worker compatibility checks also pass, including the original regression.
+  Both original review findings are corrected. Final validation-order correction review remains pending.
+- D5 implementation passes four installed cases. Its independent review remains pending.
+- D9–D13 and D16 remain pending.
 
 ## Verification seam
 
 Same as ticket 31: installed SDK/CLI on the real-PostgreSQL/custody compatibility
 harness (`tools/recovery_*_fixture.py`), opt-in `MYCELIAL_*_INTEGRATION=1`
-Linux cases. This host is Linux x86-64 with Docker 29 and cgroup v2. Each entry
+Linux cases. Current component checks use the existing Ubuntu ARM64 compatibility VM. Each entry
 covers: normal, unavailable custody, interrupted SQL/publication, exact
 retry/restart, concurrent conflicting use, and source-loss.
 

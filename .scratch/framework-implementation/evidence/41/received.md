@@ -1,6 +1,6 @@
 # Received-file first collection, D7 and received D8 parents
 
-Status: implementation committed for independent review; expanded installed verification remains in progress.
+Status: implementation and installed fault checks pass; final validation-order review remains pending.
 
 The first proposal pins the authenticated task/source identity, first local clock,
 source and task ceilings, local policy revisions, and maximum reservation.
@@ -59,7 +59,20 @@ The correction locks storage before task rows in the common received guard, plan
 It retains first metadata while clamping the actual current sender bound at planning and reservation.
 The [first corrected cohort](received-review-green-initial.xml) passes four cases, including the shorter sender bound.
 The cancellation fixture returns before the test observes its expected lock wait.
-The source correction passes both direct lock probes. The cancellation fixture diagnosis remains in progress.
+The source correction passes both direct lock probes.
+The [cancellation diagnostic](received-cancel-query-visibility.xml) reports the control lane's bounded lock timeout.
+The fixture cannot filter another role's private query text.
+Its corrected probe uses visible `pg_locks` metadata and keeps a bounded fixture-only idle timeout.
+[Both concurrent cancellation cases pass](received-cancel-green.xml) in 123.85 seconds.
+The six received cases therefore pass across the four-case and two-case corrected cohorts.
+
+Both reviewers confirm the original source corrections and identify one new P2 validation-order regression.
+The unprofiled receiver parses a sender deadline before validating its retention binding.
+[The installed red](received-validation-red.xml) raises raw `KeyError` on a missing deadline.
+The correction validates the complete binding before parsing and preserves the captured first metadata ceiling.
+[The installed green](received-validation-green.xml) passes both worker tests in 177.82 seconds.
+It checks missing, invalid, and coerced deadlines through the real unprofiled receiving SDK.
+It then performs real worker input dispatch and reruns the original differing-bytes regression.
 
 The [source-loss fixture result](received-source-loss-monitor-fixture.xml) passes received-parent derivation and actual source database/file loss.
 Its next setup fails because the disk monitor still tracks the deliberately destroyed database.
@@ -70,4 +83,13 @@ The test now accepts its typed 429 while requiring a successful exact retry and 
 The [native quality log](received-native-quality.log.raw.gz) passes all project checks before these review corrections.
 It reports 484 tests passing and 715 explicit opt-in skips in 189.41 seconds.
 Command: `UV_CACHE_DIR="$PWD/.runtime/uv-cache" .venv/bin/python tools/check.py`.
-The current affected native cohort, including the separate removal-bound test, passes 27 cases in 3.59 seconds.
+The final [affected native cohort](received-final-native.xml) passes 84 cases in 38.09 seconds.
+It includes the separate removal-bound test and runs before generic first-bound integration.
+
+Final installed compatibility command:
+
+```sh
+MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_WORK_INTEGRATION=1 MYCELIAL_WORKER_INTEGRATION=1 MYCELIAL_RETENTION_INTEGRATION=1 .venv/bin/python -m pytest tests/integration/test_worker_artifact_input_postgres.py::test_received_artifact_dispatch_is_bound_guarded_and_cleans_up tests/integration/test_work_retention_postgres.py::test_registered_worker_input_reference_cannot_substitute_different_bytes -q -x --tb=short --no-showlocals -p no:cacheprovider --junitxml=/tmp/ticket41-received-validation-green.xml
+```
+
+The isolated guest source contains the D7 corrections and excludes later uncommitted removal and generic first-bound implementation.

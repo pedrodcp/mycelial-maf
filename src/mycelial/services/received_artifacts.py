@@ -415,7 +415,6 @@ class ReceivedArtifacts:
             delete_by, collected_at = self._lifetime(
                 task, binding, prior, now, first=first.collectedAt if first is not None else None
             )
-            delete_by = min(delete_by, datetime.fromisoformat(sender_retention["deleteBy"]))
             if first is not None:
                 seconds = int(
                     connection.execute(
@@ -427,6 +426,15 @@ class ReceivedArtifacts:
                     datetime.fromisoformat(first.effectiveDeleteBy),
                     datetime.fromisoformat(collected_at) + timedelta(seconds=seconds),
                 )
+            retention = self._retention(
+                sender_retention,
+                binding,
+                collected_at,
+                datetime.fromisoformat(first.effectiveDeleteBy) if first is not None else delete_by,
+            )
+            delete_by = min(delete_by, datetime.fromisoformat(sender_retention["deleteBy"]))
+            if first is None:
+                retention["deleteBy"] = stamp(delete_by)
             ends = min(
                 delete_by,
                 claim_ends,
@@ -435,12 +443,6 @@ class ReceivedArtifacts:
             )
             if now >= ends:
                 raise ServiceFault("authority_expired", 403)
-            retention = self._retention(
-                sender_retention,
-                binding,
-                collected_at,
-                datetime.fromisoformat(first.effectiveDeleteBy) if first is not None else delete_by,
-            )
             manifest, metadata = self._records(
                 artifact,
                 task,

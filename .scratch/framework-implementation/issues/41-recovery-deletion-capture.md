@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: D6 and D14/D15 are implemented. The disclosure deadline correction is committed. D14/D15 pass nine installed Linux checks; review is pending. D1–D5, D7–D13, and D16 remain pending.
+Execution: D1–D8 and D14/D15 are implemented. D5 and the final D7 correction await review. D9–D13 and D16 remain pending. The original disclosure regression passes its installed Linux check.
 Updated: 2026-11-20
 
 **What to build:** Complete the finite missing `deletion` producer/guard matrix
@@ -29,7 +29,7 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 ## Finite exit criteria
 
-- [ ] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
+- [ ] Complete the user-approved frozen matrix D1–D16. The enumerated transition and owning-method set is frozen; later behavior requires a separate issue.
 - [ ] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
 - [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
 - [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
@@ -53,6 +53,8 @@ passed. Existing source specification requirements remain authoritative.
 - [Independent recovery evidence ADR](../../../docs/adr/0002-independent-recovery-evidence.md).
 
 ## Comments
+
+- 2026-11-20: D1–D4, D6, D14/D15, and local D8 pass their installed checks and independent reviews. Received D7/D8 passes six capture/fault cases across corrected cohorts and two worker compatibility checks. Final D7 validation-order review remains pending. D5 passes four installed cases and awaits review. D9–D13 and D16 remain pending.
 
 - 2026-11-20: Claimed for the user's requested regression diagnosis and remaining implementation. The user requests incremental commits. See [execution record](../41-execution.md).
 - 2026-11-20: The [diagnosis](../evidence/41/disclosure-diagnosis.md) reproduces deadline exhaustion on both revisions. The correction uses one exact current claim. The original installed integration case passes. Extreme source pressure still causes safe refusal.

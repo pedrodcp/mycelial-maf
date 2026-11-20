@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="84.570" timestamp="2026-11-20T13:18:33.332796+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_worker_artifact_input_postgres" name="test_received_artifact_dispatch_is_bound_guarded_and_cleans_up[work_environment0]" time="83.957"><failure message="KeyError: 'deleteBy'">tests/integration/test_worker_artifact_input_postgres.py:207: in test_received_artifact_dispatch_is_bound_guarded_and_cleans_up
+    workers.received.receive(
+.venv/lib/python3.14/site-packages/mycelial/services/received_artifacts.py:340: in receive
+    row, slot, ends = self._reserve(
+.venv/lib/python3.14/site-packages/mycelial/services/received_artifacts.py:418: in _reserve
+    delete_by = min(delete_by, datetime.fromisoformat(sender_retention["deleteBy"]))
+                                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   KeyError: 'deleteBy'</failure></testcase></testsuite></testsuites>

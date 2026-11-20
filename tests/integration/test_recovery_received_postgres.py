@@ -421,9 +421,9 @@ def test_received_planning_locks_storage_before_task_and_allows_concurrent_owner
                         with e.operator.begin() as connection:
                             waiting = connection.execute(
                                 text(
-                                    "SELECT EXISTS(SELECT 1 FROM pg_stat_activity "
-                                    "WHERE usename=:role AND wait_event_type='Lock' "
-                                    "AND query LIKE 'SELECT singleton FROM control.storage_usage%')"
+                                    "SELECT EXISTS(SELECT 1 FROM pg_locks l "
+                                    "JOIN pg_stat_activity a USING(pid) "
+                                    "WHERE a.usename=:role AND NOT l.granted)"
                                 ),
                                 {"role": e.settings.database.role},
                             ).scalar_one()
