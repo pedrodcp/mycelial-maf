@@ -258,6 +258,38 @@ class FirstBoundCapture:
         kind: RetentionRecordKind,
         profile: ClientProfile,
     ) -> None:
+        profile_hash = digest(profile.model_dump())
+        if self.operator:
+            # As with retention floors, privileged SQL does not turn an
+            # enrolled runtime credential into a separate operator producer.
+            runtime_sources = connection.execute(
+                text(
+                    "SELECT profile_sha256,service_id::text AS service_id,NULL::text AS key_id "
+                    "FROM control.recovery_collection_enrollment UNION ALL "
+                    "SELECT profile_sha256,service_id::text,NULL::text "
+                    "FROM control.recovery_file_collection_enrollment UNION ALL "
+                    "SELECT profile_sha256,service_id::text,NULL::text "
+                    "FROM control.recovery_capture_enrollment UNION ALL "
+                    "SELECT profile_sha256,service_id::text,NULL::text "
+                    "FROM control.recovery_revocation_enrollment UNION ALL "
+                    "SELECT profile_sha256,service_id::text,NULL::text "
+                    "FROM control.recovery_accounting_enrollment UNION ALL "
+                    "SELECT profile_sha256,NULL::text,NULL::text "
+                    "FROM control.recovery_work_enrollment UNION ALL "
+                    "SELECT profile_sha256,NULL::text,NULL::text "
+                    "FROM control.recovery_action_enrollment UNION ALL "
+                    "SELECT profile_sha256,NULL::text,NULL::text "
+                    "FROM control.recovery_deletion_enrollment UNION ALL "
+                    "SELECT profile_sha256,producer_service_id::text,producer_key_id "
+                    "FROM control.recovery_retention_enrollment "
+                    "WHERE record_kind<>'event_configuration'"
+                )
+            ).all()
+            if any(
+                row[0] == profile_hash or row[1] == profile.serviceId or row[2] == profile.keyId
+                for row in runtime_sources
+            ):
+                raise ServiceFault("journal_identity_mismatch", 403)
         row = (
             connection.execute(
                 text("SELECT * FROM control.recovery_retention_enrollment WHERE record_kind=:kind"),
@@ -266,7 +298,6 @@ class FirstBoundCapture:
             .mappings()
             .one_or_none()
         )
-        profile_hash = digest(profile.model_dump())
         if row is None:
             charge(connection, FAMILY_BYTES, 0)
             connection.execute(
@@ -580,7 +611,8 @@ def publish_first_bounds(store: ControlStore) -> None:
                 "SELECT r.record_kind,r.record_id FROM control.recovery_retention_records r JOIN "
                 "control.recovery_retention_enrollment e USING(record_kind) WHERE "
                 "r.completion IS NOT NULL "
-                "AND r.terminal_receipt IS NULL AND e.producer_service_id=:service AND "
+                "AND r.terminal_receipt IS NULL AND r.record_kind<>'event_configuration' "
+                "AND e.producer_service_id=:service AND "
                 "e.producer_key_id=:key "
                 "ORDER BY r.record_kind,r.record_id LIMIT 64"
             ),

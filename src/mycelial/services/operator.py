@@ -619,6 +619,7 @@ def register_event_source(
             digest = event_source_digest(values, payload_schema)
             if existing is not None:
                 retained = retention.require(connection, values)
+                body_id = retained["body_id"]
                 if retained["sha256"] != digest:
                     raise ServiceFault("conflict", 409)
                 if not existing["body_present"]:
@@ -636,8 +637,9 @@ def register_event_source(
                 retention.bind(connection, values, digest, capture=bound)
                 if bound is not None:
                     capture.complete(connection, bound, encoded, metadata)
-        if bound is not None:
-            capture.publish("event_configuration", body_id)
+        # Recheck actual progress even if this call planned in legacy mode.
+        # Another caller can enroll and commit this row before the owning lock.
+        capture.publish("event_configuration", body_id)
     except SQLAlchemyError:
         raise ServiceFault("operator_event_source_failed") from None
 

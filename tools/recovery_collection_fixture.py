@@ -72,6 +72,12 @@ try:
         result={'corrupted':True}
     elif value['operation']=='register_configuration':
         result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
+    elif value['operation']=='register_event_configuration':
+        from mycelial.services.operator import register_event_source
+        register_event_source(pools.ordinary,UUID(value['principalId']),value['sourceId'],
+            value['typeName'],value['typeVersion'],value['payloadSchema'],
+            journal_profile=None if value.get('omitProfile') else Path('/producer/profile.json'))
+        result={'registered':True}
     elif value['operation']=='read_event_configuration':
         from sqlalchemy import text
         from mycelial.services.event_configuration_retention import EventSourceRetention

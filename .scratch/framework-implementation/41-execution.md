@@ -251,3 +251,11 @@ The native first-bound/catalogue cohort passes nine cases in 1.15 seconds.
 Both initial fixture permission failures remain in [D10 evidence](evidence/41/event-bound.md).
 Format, lint, and strict types pass. Independent review remains pending.
 D11–D13 and D16 remain unfinished.
+
+### D10 independent review corrections
+
+The installed red reproduces runtime producer reuse and first-enrollment acknowledgement races.
+The corrections reject runtime source reuse, exclude event publication from runtime maintenance,
+and always check actual publication after owning SQL.
+The complete corrected cohort passes eight cases in 124.01 seconds.
+See [D10 evidence](evidence/41/event-bound.md). Independent correction confirmation remains pending.

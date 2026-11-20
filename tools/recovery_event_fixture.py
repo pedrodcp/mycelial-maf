@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
+from uuid import uuid4
 
+from tools.recovery_collection_fixture import CollectionActor
 from tools.recovery_floor_fixture import OPERATOR_UID
 from tools.recovery_journal_fixture import PRODUCER_UID, RecoveryJournalFixture
 
 _CALL = """
-import json,os,sys
+import json,os,sys,signal,threading
 from pathlib import Path
 from uuid import UUID,uuid4
 import rfc8785
@@ -22,6 +27,19 @@ value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/operator/settings.json').read_text()))
 engine=create_pool(settings.database,2,control=False)
 profile=None if value.get('omitProfile') else Path('/operator/profile.json')
+if value.get('pauseAfterLegacyPrepare'):
+    from mycelial.services.recovery_first_bound import FirstBoundCapture
+    actual_prepare=FirstBoundCapture.prepare
+    def paused_prepare(capture,*args,**kwargs):
+        result=actual_prepare(capture,*args,**kwargs)
+        assert result is None
+        continued=threading.Event()
+        signal.signal(signal.SIGCONT,lambda _signal,_frame:continued.set())
+        print(json.dumps({'preparedLegacy':True}),flush=True)
+        if not continued.wait(30):
+            raise RuntimeError('event_legacy_prepare_fixture_timeout')
+        return result
+    FirstBoundCapture.prepare=paused_prepare
 if value.get('interruptBeforeTerminal'):
     from mycelial.services.recovery_journal import JournalClient
     def interrupted_commit(client,receipt,capsule):
@@ -69,13 +87,9 @@ finally:
 """
 
 
-def event_configuration_call(
-    journal: RecoveryJournalFixture,
-    volume: str,
-    request: dict[str, Any],
-) -> dict[str, Any]:
-    """Use only the operator's protected volume, TLS SQL account, and registered kernel UID."""
-    result = journal._run(
+def _arguments(journal: RecoveryJournalFixture, volume: str) -> list[str]:
+    """Select only the operator profile, source database, and shared custody socket."""
+    return [
         "run",
         "--rm",
         "--interactive",
@@ -106,9 +120,16 @@ def event_configuration_call(
         "-I",
         "-c",
         _CALL,
-        content=json.dumps(request),
-        check=False,
-    )
+    ]
+
+
+def event_configuration_call(
+    journal: RecoveryJournalFixture,
+    volume: str,
+    request: dict[str, Any],
+) -> dict[str, Any]:
+    """Use only the operator's protected volume, SQL account, and registered kernel UID."""
+    result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
     if result.returncode not in ({0, 7, 8} if request.get("interruptBeforeTerminal") else {0, 7}):
         raise AssertionError(result.stderr)
     if len(result.stdout.encode()) > 65536:
@@ -117,3 +138,31 @@ def event_configuration_call(
     if not isinstance(value, dict):
         raise RuntimeError("event_configuration_fixture_invalid_response")
     return value
+
+
+@contextmanager
+def event_configuration_actor(
+    journal: RecoveryJournalFixture,
+    volume: str,
+    request: dict[str, Any],
+) -> Iterator[CollectionActor]:
+    """Pause one actual operator process between closed planning and its owning SQL."""
+    name = "mycelial-event-actor-" + uuid4().hex
+    arguments = _arguments(journal, volume)
+    process = subprocess.Popen(
+        [journal.engine, arguments[0], "--name", name, *arguments[1:]],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    actor = CollectionActor(journal, name, process)
+    try:
+        if process.stdin is None:
+            raise RuntimeError("event_actor_input_unavailable")
+        process.stdin.write(json.dumps(request))
+        process.stdin.close()
+        process.stdin = None
+        yield actor
+    finally:
+        actor.kill()

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="2" skipped="0" tests="3" time="29.952" timestamp="2026-11-20T15:16:58.830897+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_event_bound_postgres" name="test_event_operator_rejects_enrolled_runtime_producer_even_with_migrator_sql" time="9.870"><failure message="AssertionError: assert {'registered': True} == {'error': 'jo...'status': 403}&#10;  &#10;  Left contains 1 more item:&#10;  {'registered': True}&#10;  Right contains 2 more items:&#10;  {'error': 'journal_identity_mismatch', 'status': 403}&#10;  Use -v to get more diff">tests/integration/test_recovery_event_bound_postgres.py:293: in test_event_operator_rejects_enrolled_runtime_producer_even_with_migrator_sql
+    assert result == {"error": "journal_identity_mismatch", "status": 403}
+E   AssertionError: assert {'registered': True} == {'error': 'jo...'status': 403}
+E     
+E     Left contains 1 more item:
+E     {'registered': True}
+E     Right contains 2 more items:
+E     {'error': 'journal_identity_mismatch', 'status': 403}
+E     Use -v to get more diff</failure></testcase><testcase classname="tests.integration.test_recovery_event_bound_postgres" name="test_unprofiled_event_first_enrollment_race_cannot_acknowledge_pending_capture" time="11.189"><failure message="AssertionError: assert {'registered'...cde59b0b1082'} == {'error': 'jo...'status': 503}&#10;  &#10;  Left contains 2 more items:&#10;  {'bodyId': 'd5ebe548-8303-4852-a06a-cde59b0b1082', 'registered': True}&#10;  Right contains 2 more items:&#10;  {'error': 'journal_profile_required', 'status': 503}&#10;  Use -v to get more diff">tests/integration/test_recovery_event_bound_postgres.py:337: in test_unprofiled_event_first_enrollment_race_cannot_acknowledge_pending_capture
+    assert result == {"error": "journal_profile_required", "status": 503}
+E   AssertionError: assert {'registered'...cde59b0b1082'} == {'error': 'jo...'status': 503}
+E     
+E     Left contains 2 more items:
+E     {'bodyId': 'd5ebe548-8303-4852-a06a-cde59b0b1082', 'registered': True}
+E     Right contains 2 more items:
+E     {'error': 'journal_profile_required', 'status': 503}
+E     Use -v to get more diff</failure></testcase><testcase classname="tests.integration.test_recovery_event_bound_postgres" name="test_concurrent_different_event_schemas_have_one_first_proposal_and_winner" time="8.359" /></testsuite></testsuites>

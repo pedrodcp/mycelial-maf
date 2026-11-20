@@ -17,7 +17,7 @@ import pytest
 from sqlalchemy import text
 
 from tests.integration.test_recovery_consent_postgres import _Harness, _harness
-from tools.recovery_event_fixture import event_configuration_call
+from tools.recovery_event_fixture import event_configuration_actor, event_configuration_call
 from tools.recovery_floor_fixture import retention_operator_profile
 from tools.recovery_journal_records_fixture import read_restore_prefix
 
@@ -32,9 +32,9 @@ pytestmark = [
 
 
 @contextmanager
-def _event_harness(name: str) -> Iterator[_Harness]:
+def _event_harness(name: str, *, captured_policy: bool = True) -> Iterator[_Harness]:
     """Provision the event permission explicitly; default capture fixtures lack it."""
-    with _harness(name) as harness:
+    with _harness(name, captured_policy=captured_policy) as harness:
         with harness.operator.begin() as connection:
             connection.execute(
                 text(
@@ -275,3 +275,102 @@ def test_event_policy_decrease_denies_use_without_restarting_first_clock() -> No
             assert connection.execute(
                 text("SELECT collected_at,original_delete_by FROM control.event_source_retention")
             ).one() == (collected, original)
+
+
+def test_event_operator_rejects_enrolled_runtime_producer_even_with_migrator_sql() -> None:
+    from tools.recovery_capture_fixture import source_profile
+    from tools.recovery_collection_fixture import collection_call
+
+    with _event_harness("event_bound_runtime_profile") as h:
+        before = h.records()
+        request = _request(str(h.principal)) | {"operation": "register_event_configuration"}
+        # This fault actor deliberately combines privileged SQL with the actual
+        # runtime UID/profile. Ordinary runtime actors never receive that SQL credential.
+        with source_profile(
+            h.journal, h.settings.model_copy(update={"database": h.migrator})
+        ) as volume:
+            result = collection_call(h.journal, volume, request)
+        assert result == {"error": "journal_identity_mismatch", "status": 403}
+        assert h.records() == before
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(text("SELECT count(*) FROM control.event_sources")).scalar_one()
+                == 0
+            )
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM control.recovery_retention_enrollment "
+                        "WHERE record_kind='event_configuration'"
+                    )
+                ).scalar_one()
+                == 0
+            )
+        with retention_operator_profile(h.journal, h.settings, h.migrator) as (volume, _service):
+            assert event_configuration_call(h.journal, volume, request).get("registered") is True
+
+
+def test_unprofiled_event_first_enrollment_race_cannot_acknowledge_pending_capture() -> None:
+    with (
+        _event_harness("event_bound_enrollment_race", captured_policy=False) as h,
+        retention_operator_profile(h.journal, h.settings, h.migrator) as (volume, _service),
+    ):
+        request = _request(str(h.principal))
+        with event_configuration_actor(
+            h.journal,
+            volume,
+            request
+            | {
+                "omitProfile": True,
+                "pauseAfterLegacyPrepare": True,
+            },
+        ) as actor:
+            assert actor.process.stdout is not None
+            assert json.loads(actor.process.stdout.readline()) == {"preparedLegacy": True}
+            assert event_configuration_call(
+                h.journal, volume, request | {"interruptBeforeTerminal": True}
+            ) == {"interruptedBeforeTerminal": True}
+            before = h.records()
+            h.journal._run("kill", "--signal", "CONT", actor.name)
+            output, errors = actor.process.communicate(timeout=20)
+            assert actor.process.returncode in {0, 7}, errors
+            result = json.loads(output)
+            assert result == {"error": "journal_profile_required", "status": 503}
+            assert h.records() == before
+        assert event_configuration_call(h.journal, volume, request).get("registered") is True
+        assert h.call(_read(request)) == {"usable": True}
+
+
+def test_concurrent_different_event_schemas_have_one_first_proposal_and_winner() -> None:
+    with (
+        _event_harness("event_bound_conflicting_race") as h,
+        retention_operator_profile(h.journal, h.settings, h.migrator) as (volume, _service),
+    ):
+        request = _request(str(h.principal))
+        changed = request | {"payloadSchema": {"enum": ["conflicting-private-schema"]}}
+        requests = [request, changed]
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(
+                executor.map(
+                    lambda value: event_configuration_call(h.journal, volume, value), requests
+                )
+            )
+        winners = [index for index, result in enumerate(results) if result.get("registered")]
+        assert len(winners) == 1, results
+        assert results[1 - winners[0]].get("status") == 409, results
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(
+                    text("SELECT payload_schema FROM control.event_sources")
+                ).scalar_one()
+                == requests[winners[0]]["payloadSchema"]
+            )
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT count(*) FROM control.recovery_retention_records "
+                        "WHERE record_kind='event_configuration'"
+                    )
+                ).scalar_one()
+                == 1
+            )

@@ -51,3 +51,24 @@ MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_RECOVERY_EVENT_BO
 Migration 0066 retains the frozen safe backup catalogue and changes only owning event constraints.
 These component results grant no scope, epoch, restored-work, workload, or release qualification.
 D11–D13 and D16 remain unfinished.
+
+## Independent review corrections
+
+Standards identifies runtime producer reuse at the operator boundary.
+Spec identifies an acknowledgement race during first enrollment.
+The installed red reproduces both defects in 29.95 seconds.
+A third concurrent conflicting-schema case passes in that same probe.
+
+Operator enrollment now rejects matching runtime profile hashes, known runtime service IDs,
+and non-event first-bound service/key IDs.
+Runtime maintenance always excludes event configuration publication.
+The owning operator path always checks actual publication after SQL, including calls that planned without a profile.
+Existing rows supply their actual retained body identity.
+The deterministic race pauses an unprofiled actor after preparation and lets a profiled actor commit without publication.
+The resumed actor now refuses acknowledgement.
+
+The complete corrected installed cohort passes eight cases in 124.01 seconds.
+Its command matches the full D10 module above and writes `/tmp/ticket41-event-bound-reviewed-green.xml`.
+It includes distinct valid operator publication, actual runtime-credential rejection with privileged SQL,
+first-enrollment publication fencing, and simultaneous conflicting schemas.
+Format, lint, and strict types pass. Independent correction confirmation remains pending.
