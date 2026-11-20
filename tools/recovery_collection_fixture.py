@@ -69,6 +69,11 @@ try:
     elif value['operation']=='receive_event':
         from mycelial.services.delivery import DeliveryStore
         result=DeliveryStore(store).receive_event(identity,rfc8785.dumps(value['event']))
+    elif value['operation']=='ingest_event':
+        from mycelial.services.goals import GoalStore
+        from mycelial.services.planning import PlanningStore
+        from mycelial.services.reassessment import GoalController
+        result={'processed':GoalController(PlanningStore(GoalStore(store)),identity).ingest()}
     elif value['operation'] in {'process_event','dispatch_outbox'}:
         import hashlib
         from datetime import UTC,datetime

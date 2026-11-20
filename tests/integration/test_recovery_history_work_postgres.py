@@ -7,12 +7,16 @@ import os
 import platform
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
+import rfc8785
 from sqlalchemy import text
 
 from mycelial.policy import definition_reference
+from mycelial.services.delivery_client import DeliveryClient
+from mycelial.services.network_client import NetworkClient
+from mycelial.services.settings import ServiceFault
 from tests.integration.test_work_postgres import WorkEnvironment
 from tests.integration.test_work_postgres import allocation_case as allocation_case
 from tests.integration.test_work_postgres import authority_environment as authority_environment
@@ -38,6 +42,64 @@ CAPTURED = {
     "capture_provider": True,
     "capture_provider_checkpoint": True,
 }
+
+
+@pytest.mark.parametrize("authority_environment", ["history_suspended_event"], indirect=True)
+@pytest.mark.parametrize(
+    "work_environment", [dict(CAPTURED, peer_event_source=True)], indirect=True
+)
+def test_suspended_peer_cannot_reserve_inbox_capture_quota(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    base = e.disclosure.case[0]
+    fixture = base.fixture
+    with fixture.admin_login() as login:
+        admin = NetworkClient(
+            base.network_settings.control_origin,
+            UUID(base.network_settings.network_id),
+            login,
+            tls=fixture.tls,
+        )
+        try:
+            admin.suspend(UUID(fixture.agent_id), 2, "security", command_id=uuid4())
+        finally:
+            admin.close()
+    with e.operator.begin() as connection:
+        before = connection.execute(
+            text(
+                "SELECT count(*) FROM control.recovery_retention_records WHERE record_kind='inbox'"
+            )
+        ).scalar_one()
+    client = DeliveryClient(
+        e.settings.public_origin, UUID(e.settings.instance_id), e.requester, tls=fixture.tls
+    )
+    try:
+        for _ in range(2):
+            with pytest.raises(ServiceFault) as refused:
+                client.publish_peer_event(
+                    rfc8785.dumps(
+                        {
+                            "sourceId": "peer-history-source",
+                            "eventId": str(uuid4()),
+                            "typeRef": {"name": "changed", "version": "1"},
+                            "payload": "operator-selected-signal",
+                        }
+                    )
+                )
+            assert refused.value.status == 403
+    finally:
+        client.close()
+    with e.operator.begin() as connection:
+        assert (
+            connection.execute(
+                text(
+                    "SELECT count(*) FROM control.recovery_retention_records "
+                    "WHERE record_kind='inbox'"
+                )
+            ).scalar_one()
+            == before
+        )
 
 
 def _setup(e: WorkEnvironment) -> dict[str, Any]:

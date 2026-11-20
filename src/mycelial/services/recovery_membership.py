@@ -274,9 +274,22 @@ def require_membership_publication(
     store: ControlStore, connection: Connection, agent: UUID
 ) -> None:
     """Require an approved live membership's exact current captured terminal."""
+    from mycelial.services.recovery_records import require_record
+
+    member = _member(store, connection, agent)
+    if member.state == "approved":
+        require_record(store, connection, "membership_reason", f"{agent}/{member.revision}")
+        event = connection.execute(
+            text(
+                "SELECT event_id FROM control.membership_change_events "
+                "WHERE agent_id=:agent AND revision=:revision"
+            ),
+            {"agent": agent, "revision": member.revision},
+        ).scalar_one_or_none()
+        if event is not None:
+            require_record(store, connection, "membership_event", str(event))
     if not require_membership_profile(store, connection):
         return
-    member = _member(store, connection, agent)
     history = _published_history(connection, _profile(store, connection), agent)
     saved = next((s for s in history if s.capsule.afterRevision == member.revision), None)
     if saved is None:

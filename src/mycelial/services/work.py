@@ -1081,6 +1081,21 @@ class WorkStore:
                 self._advance(connection, row)
                 if row["decision"]["decision"] != "pending":
                     return None
+                receipt_id = connection.execute(
+                    text(
+                        "SELECT receipt_id FROM control.inbox WHERE principal_id=:principal "
+                        "AND channel='message' AND source_id=:sender AND body_sha256=:sha"
+                    ),
+                    {
+                        "principal": row["principal_id"],
+                        "sender": str(sender),
+                        "sha": row["message_sha256"],
+                    },
+                ).scalar_one_or_none()
+                if receipt_id is not None:
+                    require_first_bound(self.store, connection, "inbox", receipt_id)
+                elif self.store.settings.recovery_journal_profile is not None:
+                    raise ServiceFault("journal_capture_pending")
                 message = row["message"]
                 if message is None or digest(message["payload"]) != row["request_sha256"]:
                     self._close(connection, row, "declined", "invalid_request")

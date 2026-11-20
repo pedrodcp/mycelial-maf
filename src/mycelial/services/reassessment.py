@@ -19,6 +19,7 @@ from sqlalchemy import Connection, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.planning import PlanningStore
+from mycelial.services.recovery_records import local_record_deadline, require_record
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
 
@@ -175,7 +176,12 @@ class GoalController:
                     and datetime.fromisoformat(body["expiresAt"]) <= datetime.now(UTC)
                 )
             )
+            first_until = local_record_deadline(
+                self.store, connection, "inbox", str(row["receipt_id"])
+            )
+            expired = expired or (first_until is not None and datetime.now(UTC) >= first_until)
             if not expired:
+                require_record(self.store, connection, "inbox", str(row["receipt_id"]))
                 targets = list(
                     connection.execute(
                         text(

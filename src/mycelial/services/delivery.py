@@ -152,8 +152,16 @@ class DeliveryStore:
             validate_signal_source(grant)
             validate_instance(grant, event.body["payload"])
 
+            permit = (
+                authority.verify(sender, UUID(self.store.settings.instance_id))
+                if authority and sender
+                else None
+            )
+
             def authorize(connection: Connection) -> None:
                 self._event_authorize(connection, identity, peer)
+                if authority and permit:
+                    authority.assert_current(connection, permit)
                 self.store.assert_identity_current(connection, identity)
                 if EventSourceRetention(self.store).schema(connection, source) != grant:
                     raise ServiceFault("forbidden", 403)

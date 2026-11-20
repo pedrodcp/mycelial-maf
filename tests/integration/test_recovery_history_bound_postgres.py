@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import time
 from typing import Any
 from uuid import uuid4
 
@@ -54,6 +55,40 @@ def _event(h: _Harness) -> dict[str, Any]:
 def _release(h: _Harness) -> None:
     with h.operator.begin() as connection:
         connection.execute(text("UPDATE control.coordinator SET expires_at='-infinity'"))
+
+
+def test_event_ingest_requires_publication_but_expiry_needs_no_custody() -> None:
+    with _harness("history_ingest_publication", captured_policy=False) as h:
+        event = _event(h)
+        with h.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE control.principals SET scopes=array_append(scopes,'owner:goal:manage') "
+                    "WHERE principal_id=:id"
+                ),
+                {"id": h.principal},
+            )
+        assert h.call(
+            {
+                "operation": "receive_event",
+                "event": event,
+                "interruptBeforeTerminal": True,
+                "interruptKind": "inbox",
+            }
+        ) == {"interruptedBeforeTerminal": True}
+        assert h.call({"operation": "ingest_event"}).get("status") == 503
+        with h.operator.begin() as connection:
+            assert (
+                connection.execute(text("SELECT state FROM control.inbox")).scalar_one()
+                == "pending"
+            )
+            connection.execute(text("UPDATE control.retention_policy SET history_seconds=1"))
+        time.sleep(1.1)
+        h.journal.pause_custodian()
+        try:
+            assert h.call({"operation": "ingest_event", "omitProfile": True}) == {"processed": True}
+        finally:
+            h.journal.resume_custodian()
 
 
 def test_inbox_outbox_actual_first_bounds_and_source_loss() -> None:

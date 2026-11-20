@@ -663,6 +663,17 @@ def work_environment(
             "work_contract_profile": str(manifest),
         }
     )
+    if isinstance(configuration, dict) and configuration.get("peer_event_source"):
+        from mycelial.services.operator import register_event_source
+
+        register_event_source(
+            operator,
+            UUID(fixture.agent_principal_id),
+            "peer-history-source",
+            "changed",
+            "1",
+            {"const": "operator-selected-signal"},
+        )
     if isinstance(configuration, dict) and configuration.get("capture_root"):
         journal = capture_work_service(request, fixture, root_settings, ["accounting", "fencing"])
     provider_journal = None

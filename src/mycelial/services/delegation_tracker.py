@@ -15,6 +15,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import task_settled, task_stopped
 from mycelial.services.history_retention import history_available
 from mycelial.services.pagination import PageQuery
+from mycelial.services.recovery_records import record_available
 from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
@@ -341,7 +342,9 @@ class DelegationTracker:
         if row is None:
             raise ServiceFault("not_found", 404)
         result = dict(row)
-        if not history_available(
+        if not record_available(
+            self.store, connection, "work_attempt", str(row["action_id"])
+        ) or not history_available(
             connection,
             row["created_at"],
             pinned=row["history_delete_by"],

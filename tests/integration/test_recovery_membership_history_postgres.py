@@ -156,6 +156,27 @@ def test_membership_reason_and_event_first_facts_survive_source_loss() -> None:
         assert restored["checkpoint"]["coverageScopes"] == []
 
 
+def test_approval_needs_history_publication_after_membership_terminal() -> None:
+    with _network() as e:
+        assert e.manage(e.suspension()).get("state") == "suspended"
+        grant = dict(e.suspension(), expectedRevision=3, state="approved")
+        assert e.manage(grant, interruptBeforeTerminal=True) == {"interruptedBeforeTerminal": True}
+        request = {"principalId": ADMIN_ID, "body": {"agentId": e.source.agent_id}}
+        assert membership_call(
+            e.journal, e.volume, request | {"operation": "publishMembershipOnly"}
+        ) == {"published": True}
+        assert (
+            membership_call(e.journal, e.volume, request | {"operation": "verifyMembership"}).get(
+                "status"
+            )
+            == 503
+        )
+        assert e.manage(grant).get("state") == "approved"
+        assert membership_call(
+            e.journal, e.volume, request | {"operation": "verifyMembership"}
+        ) == {"verified": True}
+
+
 @pytest.mark.parametrize("fault", ["custody", "quota", "profile", "history_sql"])
 def test_membership_denial_commits_with_explicit_gap_without_fresh_authority(fault: str) -> None:
     with _network() as e:

@@ -31,9 +31,11 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.artifacts import stamp
 from mycelial.services.contracts import validate_record
 from mycelial.services.disclosure_broker import CHUNK_BYTES, DisclosureOffer
+from mycelial.services.history_retention import require_history
 from mycelial.services.peer_access import require_peer
 from mycelial.services.received_artifacts import ReceivedArtifacts, received_artifact_id
 from mycelial.services.received_results import MAX_RESULT_BYTES, ReceivedResults
+from mycelial.services.recovery_records import require_record
 from mycelial.services.settings import ServiceFault
 from mycelial.services.wire import decode_body
 
@@ -213,7 +215,9 @@ class ReceivedTransfers:
                 rows = (
                     connection.execute(
                         text(
-                            "SELECT p.offer,c.expires_at FROM control.disclosure_offers c "
+                            "SELECT c.receipt_id,c.received_at,c.history_delete_by,"
+                            "p.offer,c.expires_at "
+                            "FROM control.disclosure_offers c "
                             "JOIN payload.disclosure_offers p USING(receipt_id) "
                             "WHERE c.sender_id=:sender AND c.expires_at>clock_timestamp() "
                             "AND p.offer->'binding'->>'dataSha256'=:digest "
@@ -245,6 +249,17 @@ class ReceivedTransfers:
             # No or ambiguous offer: the sender must first submit exactly one offer.
             raise ServiceFault("disclosure_offer_required", 409)
         stored = offers[0]
+        retained = next(row for row in rows if row["offer"] == stored)
+        with self.store.pools.ordinary.begin() as connection:
+            require_peer(self.store, connection, identity, SCOPE)
+            require_history(
+                connection,
+                retained["received_at"],
+                pinned=retained["history_delete_by"],
+                local_seconds=self.store.settings.history_retention_seconds,
+                until=retained["expires_at"],
+            )
+            require_record(self.store, connection, "disclosure_offer", str(retained["receipt_id"]))
         offer = DisclosureOffer(
             rfc8785.dumps(stored["binding"]), rfc8785.dumps(stored["decisions"])
         )

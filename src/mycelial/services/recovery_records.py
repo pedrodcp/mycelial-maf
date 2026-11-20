@@ -179,3 +179,60 @@ def verify_record_transaction(connection: Connection) -> None:
     """Check only new first-bound constraints before releasing a safety savepoint."""
     connection.execute(text("SET CONSTRAINTS control.complete_retention_record IMMEDIATE"))
     connection.execute(text("SET CONSTRAINTS control.complete_retention_record DEFERRED"))
+
+
+def local_record_deadline(
+    store: ControlStore,
+    connection: Connection,
+    kind: RetentionRecordKind,
+    key: str,
+) -> datetime | None:
+    """Apply restrictive local clocks without parsing publication receipts or contacting custody."""
+    row = (
+        connection.execute(
+            text(
+                "SELECT bound_plan,completion FROM control.recovery_retention_records "
+                "WHERE record_kind=:kind AND record_key_sha256=:key"
+            ),
+            {"kind": kind, "key": digest(key)},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        return None
+    plan = row["bound_plan"]
+    role = RETENTION_RECORD_ROLES[kind]
+    seconds = connection.execute(
+        text(
+            "SELECT CASE :role WHEN 'input' THEN input_seconds WHEN 'result' THEN result_seconds "
+            "WHEN 'knowledge' THEN knowledge_seconds WHEN 'history' THEN history_seconds "
+            "ELSE configuration_seconds END FROM control.retention_policy WHERE singleton"
+        ),
+        {"role": role},
+    ).scalar_one()
+    local = FirstBoundCapture(store).periods[role]
+    if seconds is None or local is None:
+        raise ServiceFault("retention_unavailable")
+    bounds = [
+        datetime.fromisoformat(plan["originalDeleteBy"]),
+        datetime.fromisoformat(plan["effectiveDeleteBy"]),
+        datetime.fromisoformat(plan["collectedAt"]) + timedelta(seconds=min(int(seconds), local)),
+    ]
+    if row["completion"] is not None:
+        bounds.append(datetime.fromisoformat(row["completion"]["effectiveDeleteBy"]))
+    return min(bounds)
+
+
+def record_available(
+    store: ControlStore,
+    connection: Connection,
+    kind: RetentionRecordKind,
+    key: str,
+) -> bool:
+    """Withhold private history while preserving independent mandatory control processing."""
+    try:
+        require_record(store, connection, kind, key)
+    except ServiceFault:
+        return False
+    return True
