@@ -169,3 +169,5 @@ The remaining matrix entries still prevent ticket closure.
 - [D9 configuration first bounds and export/expiry corrections](configuration-bound.md).
 
 - [D10 event configuration and separate operator publication](event-bound.md).
+
+- [D11 network configuration first bounds](network-bound.md): seven installed checks and two independent reviews.

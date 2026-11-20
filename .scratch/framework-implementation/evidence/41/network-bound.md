@@ -50,4 +50,4 @@ MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_RECOVERY_NETWORK_
 
 These checks establish component behavior only.
 They grant no epoch, scope, restored-work, workload, or release qualification.
-D12, D13, and D16 remain unfinished. Independent D11 review remains pending.
+D12, D13, and D16 remain unfinished. Both independent reviews report zero findings through `92660ab`.

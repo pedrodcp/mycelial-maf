@@ -216,3 +216,13 @@ Correction: `0499ab0..a435fa0`.
 Both independent reviewers confirm zero remaining or new findings.
 Eight installed Linux cases pass in 124.01 seconds after both reds reproduce.
 See [D10 evidence](../evidence/41/event-bound.md).
+
+## D11 network configuration first bounds
+
+Fixed review range: `ecc8d0b...92660ab`.
+Standards: zero actionable findings.
+Spec: zero findings.
+Both reviews inspect SQL locks, publisher quota, receipt trust, owner bounds, expiry, and private backup credentials.
+Seven installed Linux cases pass across four cohorts.
+Thirteen native cases and static checks pass.
+These results establish component behavior only.

@@ -117,3 +117,8 @@ Runtime reads and operator acknowledgements require actual signed publication.
 [D10 evidence](evidence/41/event-bound.md) covers eight installed cases, including both reproduced review defects.
 Both independent reviewers confirm the producer and first-enrollment corrections through `a435fa0`.
 D11–D13 and D16 remain unfinished.
+
+D11 now captures network copy first bounds after actual owner claims.
+[D11 evidence](evidence/41/network-bound.md) records seven installed cases across four cohorts.
+Both independent reviews report zero findings through `92660ab`.
+D12, D13, and D16 remain unfinished.

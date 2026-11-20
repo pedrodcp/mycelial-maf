@@ -250,7 +250,7 @@ The custody-outage expiry variant passes separately in 15.00 seconds.
 The native first-bound/catalogue cohort passes nine cases in 1.15 seconds.
 Both initial fixture permission failures remain in [D10 evidence](evidence/41/event-bound.md).
 Format, lint, and strict types pass. Independent review remains pending.
-D11–D13 and D16 remain unfinished.
+D12, D13, and D16 remain unfinished.
 
 ### D10 independent review corrections
 

@@ -1,7 +1,7 @@
 # D9–D13 and D16 implementation plan
 
 This plan implements the frozen matrix. It does not expand capture scope.
-D9 and D10 are implemented and independently reviewed. D11–D13 and D16 remain unfinished.
+D9, D10, and D11 are implemented and independently reviewed. D12, D13, and D16 remain unfinished.
 
 ## Closed record catalogue
 
