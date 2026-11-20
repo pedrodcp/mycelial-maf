@@ -17,6 +17,7 @@ import rfc8785
 from sqlalchemy import text
 
 from mycelial.identity import ServiceTokenClient
+from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
 from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
 from tests.integration.test_work_postgres import (
@@ -100,7 +101,13 @@ def test_real_worker_payloads_captured_parent_and_stopping_at_ordinary_quota(
     ) as client:
         deadline = time.monotonic() + 25
         while True:
-            task = client.task(task_id)
+            try:
+                task = client.task(task_id)
+            except ServiceFault as error:
+                assert (error.code, error.status) == ("temporarily_unavailable", 503)
+                assert time.monotonic() < deadline, "worker_publication_still_pending"
+                time.sleep(0.1)
+                continue
             if task["lifecycle"] == "completed" or time.monotonic() >= deadline:
                 break
             time.sleep(0.1)
