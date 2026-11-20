@@ -242,3 +242,29 @@ and deferred metadata expiry selection. Installed tests reproduce each issue.
 A separate installed quota case reproduces mandatory stop starvation. `66ff1c2` corrects these paths.
 Actual captured ancestry then exposes the old false-only SQL guard. `85a77d9` adds exact true-parent joins.
 Both reviewers confirm zero remaining or new findings. Root owns validation results.
+
+## D16 code and evidence review
+
+Fixed implementation: `76062c0..f7a7686`.
+Standards and Spec report zero implementation findings.
+The temporal/input-identity follow-up `f7a7686..a4905c9` also receives zero findings.
+Both reviewers confirm the validation-accounting correction through `a3f6d75`.
+Validation's private JSON uses fixed control quota; erasure refunds no unrelated payload quota.
+
+Fixed owner tests: `a3f6d75..5bc6a62`.
+Standards reports zero findings.
+Spec identifies missing per-record custody completeness and a missing delivery source-loss prefix comparison.
+Commit `586bc93` compares every eligible primary identity exactly once and the complete restored delivery prefix.
+Both reviewers confirm resolution without new findings.
+
+The composite custody configuration `586bc93..1a5ea5d` receives zero findings from both reviewers.
+The selected planner, worker, and requester tests use 64-MiB custody budgets.
+Other tests retain 16 MiB. Production quota guards remain in force.
+
+The composite pagination correction `1a5ea5d..e35fc39` replaces one-page snapshots with the bounded reader.
+Standards reports zero findings.
+Spec identifies a further response-size edge: a short page can precede the actual journal end.
+Commit `739c807` reads until an empty page and rejects nonadvancing cursors.
+Both reviewers confirm zero remaining or new findings.
+
+Root owns installed results and final gate completion.

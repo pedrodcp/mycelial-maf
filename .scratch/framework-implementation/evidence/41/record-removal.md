@@ -88,3 +88,100 @@ It conservatively retains the existing fixed control charge.
 The corrected direct case preserves both the unrelated payload counter and readable live input.
 The first seven accounting/owner cases pass in the continuing expanded cohort.
 The remaining network, membership, planning, requester, broker, and worker checks remain pending.
+
+## Custody capacity and evidence review
+
+The planner's isolated diagnostic reports `journal_capacity_exceeded`.
+The default test custodian has a 16-MiB byte budget.
+Each unresolved removal intent holds the existing 1,114,112-byte terminal reserve.
+A worker diagnostic confirms 14 unresolved intents before another reservation fails.
+Its inbox and work-request bodies remain unadmitted.
+These resource refusals preserve pending first facts and return no successful acknowledgement.
+
+The composite planner, worker, and requester fixtures explicitly provision 64 MiB.
+Other fixtures retain their 16-MiB default.
+Both independent reviewers confirm the configuration change.
+The original production resource guards and terminal reservation calculation apply to every case.
+
+Standards initially reports zero test findings.
+Spec identifies missing whole-identity comparison and a missing delivery source-loss prefix comparison.
+Commit `586bc93` checks every eligible primary identity exactly once in custody.
+It also compares the complete inbox/outbox journal after actual source-volume destruction.
+The separate event-operator publisher retains its own producer check.
+Both reviewers confirm zero remaining or new findings after correction.
+
+The final native quality suite passes 524 tests, with 787 explicit opt-in skips, in 180.15 seconds.
+[Native log](final-native-quality.log.gz).
+The stronger installed catalogue and final Linux quality checks remain in progress.
+
+## Final command configuration
+
+Native frozen installation and quality:
+
+```sh
+UV_CACHE_DIR="$PWD/.runtime/uv-cache" .venv/bin/uv sync --frozen --all-groups --offline --no-editable --no-build-isolation --reinstall-package mycelial-maf
+UV_CACHE_DIR="$PWD/.runtime/uv-cache" .venv/bin/python tools/check.py
+```
+
+Linux commands run after sourcing `$HOME/mycelial-qualification/toolchain-env.sh`
+in `$HOME/mycelial-qualification/src/ticket41`.
+The strengthened catalogue selects these flags for its pytest process only:
+
+```sh
+MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local \
+MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION=1 \
+MYCELIAL_RECOVERY_FIRST_BOUND_INTEGRATION=1 \
+MYCELIAL_RECOVERY_EVENT_BOUND_INTEGRATION=1 \
+MYCELIAL_RECOVERY_HISTORY_BOUND_INTEGRATION=1 \
+MYCELIAL_RECOVERY_PAYLOAD_BOUND_INTEGRATION=1 \
+MYCELIAL_RECOVERY_PAYLOAD_PLANNING_INTEGRATION=1 \
+MYCELIAL_RECOVERY_NETWORK_BOUND_INTEGRATION=1 \
+MYCELIAL_RECOVERY_MEMBERSHIP_HISTORY_INTEGRATION=1 \
+MYCELIAL_RECOVERY_PAYLOAD_BROKER_INTEGRATION=1 \
+MYCELIAL_RECOVERY_PAYLOAD_WORKER_INTEGRATION=1 \
+MYCELIAL_RECOVERY_HISTORY_WORK_INTEGRATION=1 \
+MYCELIAL_RETENTION_INTEGRATION=1 \
+.venv/bin/python -m pytest \
+ tests/integration/test_recovery_configuration_bound_postgres.py::test_first_configuration_clock_and_completion_survive_actual_source_loss \
+ tests/integration/test_recovery_event_bound_postgres.py::test_event_first_clock_and_private_hashes_survive_actual_source_loss \
+ tests/integration/test_recovery_history_bound_postgres.py::test_inbox_outbox_actual_first_bounds_and_source_loss \
+ 'tests/integration/test_recovery_payload_bound_postgres.py::test_owner_payload_first_clock_concurrent_retry_and_source_loss[validation]' \
+ 'tests/integration/test_recovery_payload_bound_postgres.py::test_owner_payload_first_clock_concurrent_retry_and_source_loss[performance]' \
+ tests/integration/test_recovery_network_bound_postgres.py::test_network_copy_first_clock_and_bounds_survive_actual_source_storage_loss \
+ tests/integration/test_recovery_membership_history_postgres.py::test_membership_reason_and_event_first_facts_survive_source_loss \
+ tests/integration/test_recovery_payload_planning_postgres.py \
+ tests/integration/test_recovery_payload_broker_postgres.py \
+ 'tests/integration/test_recovery_payload_worker_postgres.py::test_real_worker_payloads_captured_parent_and_stopping_at_ordinary_quota[False-work_environment0]' \
+ tests/integration/test_recovery_history_work_postgres.py::test_requester_original_decision_send_and_recipient_history_survive_source_loss \
+ tests/integration/test_work_retention_postgres.py::test_registered_worker_input_reference_cannot_substitute_different_bytes \
+ -q -x -p no:cacheprovider --junitxml=/tmp/ticket41-removal-strong-final.xml
+```
+
+The first nine cases pass. The worker then exposes the obsolete one-page test reader.
+The corrected remaining cases use:
+
+```sh
+MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local \
+MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION=1 \
+MYCELIAL_RECOVERY_PAYLOAD_WORKER_INTEGRATION=1 \
+MYCELIAL_RECOVERY_HISTORY_WORK_INTEGRATION=1 \
+MYCELIAL_RETENTION_INTEGRATION=1 \
+.venv/bin/python -m pytest \
+ 'tests/integration/test_recovery_payload_worker_postgres.py::test_real_worker_payloads_captured_parent_and_stopping_at_ordinary_quota[False-work_environment0]' \
+ tests/integration/test_recovery_history_work_postgres.py::test_requester_original_decision_send_and_recipient_history_survive_source_loss \
+ tests/integration/test_work_retention_postgres.py::test_registered_worker_input_reference_cannot_substitute_different_bytes \
+ -q -x -p no:cacheprovider --junitxml=/tmp/ticket41-removal-live-complete.xml
+```
+
+Final fault/accounting/restore checks and the separate default Linux quality run:
+
+```sh
+MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local \
+MYCELIAL_RECOVERY_RECORD_REMOVAL_INTEGRATION=1 \
+MYCELIAL_RESTORE_INTEGRATION=1 \
+.venv/bin/python -m pytest \
+ tests/integration/test_recovery_record_removal_postgres.py \
+ tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine \
+ -q -x -p no:cacheprovider --junitxml=/tmp/ticket41-final-boundaries.xml
+UV_CACHE_DIR="$HOME/mycelial-qualification/uv-cache" .venv/bin/python tools/check.py
+```

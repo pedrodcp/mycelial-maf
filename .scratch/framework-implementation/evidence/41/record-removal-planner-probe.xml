@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="22.762" timestamp="2026-11-20T19:31:33.998585+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_payload_planning_postgres" name="test_interrupted_activation_retries_same_api_and_plan_without_new_attempt" time="22.190"><failure message="AssertionError: assert {'activationF...'status': 503} == {'interrupted...rminal': True}&#10;  &#10;  Left contains 2 more items:&#10;  {'activationFault': 'journal_capacity_exceeded', 'status': 503}&#10;  Right contains 1 more item:&#10;  {'interruptedBeforeTerminal': True}&#10;  Use -v to get more diff">def test_interrupted_activation_retries_same_api_and_plan_without_new_attempt() -&gt; None:
+        with _harness("payload_plan_retry") as h:
+            goal = _setup(h)
+            request = {"operation": "plan", "goalId": goal}
+&gt;           assert h.call(
+                request | {"interruptBeforeTerminal": True, "interruptKind": "plan_body"}
+            ) == {"interruptedBeforeTerminal": True}
+E           AssertionError: assert {'activationF...'status': 503} == {'interrupted...rminal': True}
+E             
+E             Left contains 2 more items:
+E             {'activationFault': 'journal_capacity_exceeded', 'status': 503}
+E             Right contains 1 more item:
+E             {'interruptedBeforeTerminal': True}
+E             Use -v to get more diff
+
+tests/integration/test_recovery_payload_planning_postgres.py:101: AssertionError</failure></testcase></testsuite></testsuites>

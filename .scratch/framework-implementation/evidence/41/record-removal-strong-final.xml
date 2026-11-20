@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="10" time="454.868" timestamp="2026-11-20T19:43:59.130333+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_configuration_bound_postgres" name="test_first_configuration_clock_and_completion_survive_actual_source_loss" time="21.784" /><testcase classname="tests.integration.test_recovery_event_bound_postgres" name="test_event_first_clock_and_private_hashes_survive_actual_source_loss" time="24.774" /><testcase classname="tests.integration.test_recovery_history_bound_postgres" name="test_inbox_outbox_actual_first_bounds_and_source_loss" time="26.006" /><testcase classname="tests.integration.test_recovery_payload_bound_postgres" name="test_owner_payload_first_clock_concurrent_retry_and_source_loss[validation]" time="23.227" /><testcase classname="tests.integration.test_recovery_payload_bound_postgres" name="test_owner_payload_first_clock_concurrent_retry_and_source_loss[performance]" time="21.634" /><testcase classname="tests.integration.test_recovery_network_bound_postgres" name="test_network_copy_first_clock_and_bounds_survive_actual_source_storage_loss" time="80.939" /><testcase classname="tests.integration.test_recovery_membership_history_postgres" name="test_membership_reason_and_event_first_facts_survive_source_loss" time="21.903" /><testcase classname="tests.integration.test_recovery_payload_planning_postgres" name="test_interrupted_activation_retries_same_api_and_plan_without_new_attempt" time="36.904" /><testcase classname="tests.integration.test_recovery_payload_broker_postgres" name="test_action_and_actual_result_first_bounds_precede_ack_and_survive_source_loss[payload_broker_loss]" time="84.021" /><testcase classname="tests.integration.test_recovery_payload_worker_postgres" name="test_real_worker_payloads_captured_parent_and_stopping_at_ordinary_quota[False-work_environment0]" time="112.712"><failure message="AssertionError: assert {'command_res...work_request'} &gt;= {'task_input'...orker_result'}&#10;  &#10;  Extra items in the right set:&#10;  'worker_result'">work_environment = WorkEnvironment(disclosure=DisclosureEnvironment(case=(Environment(fixture=AuthorityFixture(directory=PosixPath('/tmp/...reader', 'mycelial-journal-2f9ec2ea03e8459e9e60704aac3aa53d-intruder'], authority_kind='agent'), provider_archive=None)
+quota = False
+
+    @pytest.mark.parametrize(
+        "work_environment",
+        [
+            {
+                "acceptance": 60,
+                "candidates": 3,
+                "capture_provider": True,
+                "capture_provider_worker": True,
+                "custody_bytes": 67108864,
+            }
+        ],
+        indirect=True,
+    )
+    @pytest.mark.parametrize("quota", [False, True])
+    def test_real_worker_payloads_captured_parent_and_stopping_at_ordinary_quota(
+        work_environment: WorkEnvironment,
+        quota: bool,
+    ) -&gt; None:
+        e = work_environment
+        fixture = e.disclosure.case[0].fixture
+        journal = e.provider_journal
+        assert journal is not None
+        settings, registration = install_worker(e, "echo")
+        fixture.docker("stop", "--time", "1", e.container)
+        e.container = start_service(
+            fixture,
+            settings,
+            os.environ["MYCELIAL_SERVICE_IMAGE"],
+            recovery_journal=journal,
+            worker_stop_fault="pause_before_result_intent" if quota else None,
+        )
+        message, permission = request_with_disclosure(e, accept_seconds=60, complete_seconds=180)
+        e.client.deliver(message, disclosure_receipt=permission)
+        decision = published_decision(e, UUID(message["payload"]["requestId"]))
+        assert decision["decision"] == "accepted", decision
+        task_id = UUID(decision["taskRef"]["taskId"])
+        input_message, input_permission = input_with_disclosure(e, e.client.task(task_id))
+        e.client.deliver(input_message, disclosure_receipt=input_permission)
+        e.policies.change("custom_handler", registration["handlerRef"], 0, command_id=uuid4())
+        if quota:
+            assert wait_stop_boundary(fixture, e.container)["taskId"] == str(task_id)
+            with e.operator.begin() as connection:
+                # The first result proposal already pays its fixed source reservation.
+                connection.execute(
+                    text("UPDATE control.storage_usage SET control_bytes=130019328 WHERE singleton")
+                )
+            release_stop_boundary(fixture, e.container)
+        with closing(
+            WorkerClient(
+                settings.control_origin, UUID(settings.instance_id), e.policies.session, tls=fixture.tls
+            )
+        ) as client:
+            deadline = time.monotonic() + 25
+            while True:
+                try:
+                    task = client.task(task_id)
+                except ServiceFault as error:
+                    assert (error.code, error.status) == ("temporarily_unavailable", 503)
+                    assert time.monotonic() &lt; deadline, "worker_publication_still_pending"
+                    time.sleep(0.1)
+                    continue
+                if task["lifecycle"] == "completed" or time.monotonic() &gt;= deadline:
+                    break
+                time.sleep(0.1)
+            assert task["lifecycle"] == "completed", task
+            assert json.loads(client.result(task_id)) == {"message": "hello"}
+        records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        first = [
+            r["record"]["data"]
+            for r in records
+            if r["record"]["data"].get("kind") == "first_retention_bound"
+        ]
+&gt;       assert {r["boundPlan"]["recordRef"]["recordKind"] for r in first} &gt;= {
+            "work_request",
+            "task_input",
+            "worker_result",
+        }
+E       AssertionError: assert {'command_res...work_request'} &gt;= {'task_input'...orker_result'}
+E         
+E         Extra items in the right set:
+E         'worker_result'
+
+tests/integration/test_recovery_payload_worker_postgres.py:124: AssertionError</failure></testcase></testsuite></testsuites>
