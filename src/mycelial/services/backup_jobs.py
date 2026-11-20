@@ -273,7 +273,14 @@ def run_backup_job(settings: BackupJobSettings) -> dict[str, Any]:
                     if profile is None or seconds is None:
                         raise ServiceFault("invalid_backup_configuration", 400)
                     with NetworkBackupSource(
-                        exporter, profile_file=Path(profile), intent=previous.intent
+                        exporter,
+                        profile_file=Path(profile),
+                        intent=previous.intent,
+                        recovery_journal_profile=(
+                            Path(settings.backup.recovery_journal_profile)
+                            if settings.backup.recovery_journal_profile is not None
+                            else None
+                        ),
                     ) as recovery_source:
                         recovery_source.validate_intent_identity(configuration_seconds=seconds)
                     authenticated = inspect_backup(
@@ -306,7 +313,14 @@ def run_backup_job(settings: BackupJobSettings) -> dict[str, Any]:
                         raise ServiceFault("invalid_backup_configuration", 400)
                     network_source = resources.enter_context(
                         NetworkBackupSource(
-                            exporter, profile_file=Path(profile), intent=previous.intent
+                            exporter,
+                            profile_file=Path(profile),
+                            intent=previous.intent,
+                            recovery_journal_profile=(
+                                Path(settings.backup.recovery_journal_profile)
+                                if settings.backup.recovery_journal_profile is not None
+                                else None
+                            ),
                         )
                     )
                     seconds = settings.backup.configuration_retention_seconds

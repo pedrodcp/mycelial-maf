@@ -236,6 +236,7 @@ class FirstBoundCapture:
             "configuration": store.settings.configuration_retention_seconds,
         }
         self.operator = False
+        self.network = store.settings.kind == "network"
 
     @classmethod
     def for_operator(cls, engine: Engine, profile: Path | None) -> FirstBoundCapture:
@@ -244,6 +245,7 @@ class FirstBoundCapture:
         source.engine, source.path = engine, profile
         source.periods = {role: None for role in RETENTION_RECORD_ROLES.values()}
         source.operator = True
+        source.network = False
         return source
 
     def _client(self) -> JournalClient:
@@ -335,6 +337,8 @@ class FirstBoundCapture:
         guard: Callable[[Connection], bool],
         source_bindings: Any = None,
         source_bounds: Sequence[datetime] = (),
+        publish_existing: bool = True,
+        on_reserve: Callable[[Connection, int], None] | None = None,
     ) -> BoundRecord | None:
         """Authorize and reserve before SQL; the guard reports an existing legacy body."""
         if self.operator and kind != "event_configuration":
@@ -368,6 +372,13 @@ class FirstBoundCapture:
                             "OR EXISTS(SELECT 1 FROM control.recovery_deletion_enrollment)"
                         )
                     ).scalar_one()
+                    if not previously_enrolled and self.network:
+                        previously_enrolled = connection.execute(
+                            text(
+                                "SELECT EXISTS(SELECT 1 FROM "
+                                "control.recovery_membership_enrollment)"
+                            )
+                        ).scalar_one()
                     if not previously_enrolled:
                         return None
                 profile = _profile(self.path, connection)
@@ -394,6 +405,8 @@ class FirstBoundCapture:
                         if source_bounds
                         else collected + timedelta(seconds=seconds)
                     )
+                    if until <= collected:
+                        raise ServiceFault("content_expired", 410)
                     plan = FirstRetentionBoundPlan(
                         recordRef=RetentionRecordRef(
                             recordKind=kind, recordId=str(identifier), recordKeySha256=digest(key)
@@ -418,6 +431,8 @@ class FirstBoundCapture:
                     if count >= MAX_RECORDS:
                         raise ServiceFault("journal_capacity_exceeded", 429)
                     charge(connection, RECORD_BYTES, 0)
+                    if on_reserve is not None:
+                        on_reserve(connection, RECORD_BYTES)
                     connection.execute(
                         text(
                             "INSERT INTO control.recovery_retention_records "
@@ -469,7 +484,7 @@ class FirstBoundCapture:
                     existing = _record(connection, kind, identifier)
             if existing is None:
                 raise ServiceFault("journal_capture_pending")
-            if existing.completion is not None:
+            if existing.completion is not None and publish_existing:
                 self.publish(kind, identifier)
                 with self.engine.begin() as connection:
                     existing = _record(connection, kind, identifier)

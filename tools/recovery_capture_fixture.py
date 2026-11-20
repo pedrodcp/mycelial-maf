@@ -105,7 +105,12 @@ finally:
 
 
 @contextmanager
-def source_profile(journal: RecoveryJournalFixture, settings: ServiceSettings) -> Iterator[str]:
+def source_profile(
+    journal: RecoveryJournalFixture,
+    settings: ServiceSettings,
+    *,
+    additional_files: dict[str, str] | None = None,
+) -> Iterator[str]:
     """Copy only synthetic runtime PG credentials into a new protected volume."""
     volume = "mycelial-capture-" + uuid4().hex
     data = settings.model_dump(mode="json")
@@ -117,6 +122,10 @@ def source_profile(journal: RecoveryJournalFixture, settings: ServiceSettings) -
         "database.password": Path(settings.database.password_file).read_text(),
         "database.crt": Path(settings.database.ca_file).read_text(),
     }
+    for name, content in (additional_files or {}).items():
+        if name in values or not name or name in {".", ".."} or "/" in name or "\x00" in name:
+            raise ValueError("source_fixture_invalid_additional_file")
+        values[name] = content
     journal._run("volume", "create", volume)
     try:
         journal._run(

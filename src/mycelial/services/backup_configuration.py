@@ -267,7 +267,13 @@ def current_configuration_deadline(
         from mycelial.services.network_backup_source import NetworkBackupSource
 
         with NetworkBackupSource(
-            settings.configuration_database, profile_file=Path(settings.network_backup_profile)
+            settings.configuration_database,
+            profile_file=Path(settings.network_backup_profile),
+            recovery_journal_profile=(
+                Path(settings.recovery_journal_profile)
+                if settings.recovery_journal_profile is not None
+                else None
+            ),
         ) as source:
             return source.retention_deadline(
                 network_bindings,

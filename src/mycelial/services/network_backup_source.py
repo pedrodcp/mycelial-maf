@@ -57,10 +57,16 @@ class NetworkBackupSource:
     """Keep a single export's exact per-body decisions outside runtime credentials."""
 
     def __init__(
-        self, exporter: DatabaseSettings, *, profile_file: Path, intent: BackupIntent | None = None
+        self,
+        exporter: DatabaseSettings,
+        *,
+        profile_file: Path,
+        intent: BackupIntent | None = None,
+        recovery_journal_profile: Path | None = None,
     ) -> None:
         """Load independent operator-selected credentials, never archive-selected paths."""
         self.exporter = DatabaseSettings.model_validate(exporter.model_dump())
+        self.recovery_journal_profile = recovery_journal_profile
         if not profile_file.is_absolute():
             raise ServiceFault("invalid_publisher_configuration")
         self.profile = load_publisher_profile(profile_file)
@@ -275,6 +281,18 @@ class NetworkBackupSource:
                         if retained
                         else self._candidates(connection)
                     )
+                    if not allow_expired:
+                        from mycelial.services.backup_retention_capture import (
+                            require_export_capture,
+                        )
+
+                        for retained_copy in [candidate] if candidate is not None else rows:
+                            require_export_capture(
+                                connection,
+                                self.recovery_journal_profile,
+                                "network_configuration",
+                                UUID(str(retained_copy["body_id"])),
+                            )
                     return identity, rows, origin
         except SQLAlchemyError:
             raise ServiceFault("backup_network_configuration_unavailable") from None
