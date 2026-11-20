@@ -208,6 +208,11 @@ try:
         from mycelial.services.recovery_first_bound import publish_first_bounds,first_bounds_pending
         publish_first_bounds(store)
         result={'pending':first_bounds_pending(store)}
+    elif value['operation'] in {'poll_record_retention','publish_record_removals'}:
+        from mycelial.services.retention import RetentionStore
+        retention=RetentionStore(store)
+        result=(retention.poll() if value['operation']=='poll_record_retention'
+                else retention.publish_recovery())
     elif value['operation']=='read':
         data=OriginStore(store).read(identity,UUID(value['contentId'])).data
         result={'readable':data==value['privateValue'].encode()}

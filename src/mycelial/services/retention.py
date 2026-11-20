@@ -453,6 +453,12 @@ class RetentionStore:
                 capture_pending = first_bounds_pending(self.store)
         except ServiceFault, SQLAlchemyError, ValidationError:
             capture_pending = True
+        from mycelial.services.recovery_first_bound import FirstBoundCapture
+        from mycelial.services.recovery_record_removal import RecordRemovalCapture
+
+        capture_pending = (
+            capture_pending or RecordRemovalCapture(FirstBoundCapture(self.store)).pending()
+        )
         if capture_pending:
             self._capture_fault()
             raise ServiceFault("journal_capture_pending")
@@ -470,13 +476,23 @@ class RetentionStore:
         failed = False
         pending = False
         try:
+            from mycelial.services.recovery_first_bound import FirstBoundCapture
+            from mycelial.services.recovery_record_removal import RecordRemovalCapture
+
+            records = RecordRemovalCapture(FirstBoundCapture(self.store))
+            records.prepare_pending()
+            records.publish()
+            pending = records.pending()
+        except ServiceFault, SQLAlchemyError, ValidationError:
+            failed = True
+        try:
             from mycelial.services.recovery_first_bound import (
                 first_bounds_pending,
                 publish_first_bounds,
             )
 
             publish_first_bounds(self.store)
-            pending = first_bounds_pending(self.store)
+            pending = pending or first_bounds_pending(self.store)
         except ServiceFault, SQLAlchemyError, ValidationError:
             failed = True
         # Each evidence family is published independently: a content-removal
@@ -582,15 +598,26 @@ class RetentionStore:
                             {"kind": kind, "key": item["recordKey"]},
                         ).scalar_one_or_none()
                         if known is None:
-                            charge(connection, 1024, 0, safety=True, admission=False)
-                            connection.execute(
-                                text(
-                                    "INSERT INTO "
-                                    "control.retention_quarantine(kind,record_key,reason) "
-                                    "VALUES (:kind,:key,'source_evidence_missing')"
-                                ),
-                                {"kind": kind, "key": item["recordKey"]},
-                            )
+                            try:
+                                with connection.begin_nested():
+                                    charge(connection, 1024, 0, safety=True, admission=False)
+                                    connection.execute(
+                                        text(
+                                            "INSERT INTO control.retention_quarantine"
+                                            "(kind,record_key,reason) "
+                                            "VALUES (:kind,:key,'source_evidence_missing')"
+                                        ),
+                                        {"kind": kind, "key": item["recordKey"]},
+                                    )
+                            except ServiceFault as error:
+                                if error.code != "rate_limited":
+                                    raise
+                                connection.execute(
+                                    text(
+                                        "UPDATE control.retention_health "
+                                        "SET capture_gap=true WHERE singleton"
+                                    )
+                                )
                 cleaned, failures = 0, 0
                 matches = self._policy_matches(connection)
                 if matches:

@@ -27,6 +27,7 @@ from mycelial.services.recovery_journal import (
     OriginalCollectionPlan,
     OriginalRetentionFloorCapsule,
     ReceivedCollectionIntent,
+    RecordLocalRemovedCapsule,
     TaskDerivationPlanIntent,
 )
 from mycelial.services.restore_record_retention import RecordRetentionReplay
@@ -35,6 +36,7 @@ from mycelial.services.settings import ServiceFault
 
 RETENTION_CAPSULE_TYPES = (
     FirstRetentionBoundCapsule,
+    RecordLocalRemovedCapsule,
     DeletionObligationCapsule,
     DeletionRemovalCapsule,
     OriginalRetentionFloorCapsule,

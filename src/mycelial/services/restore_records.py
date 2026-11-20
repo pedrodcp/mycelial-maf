@@ -70,6 +70,7 @@ SUPPORTED_CATALOGS = {
     "0069_recovery_history_bound": "control-v69",
     "0070_recovery_payload_bound": "control-v70",
     "0071_recovery_task_input_parent": "control-v71",
+    "0072_recovery_record_removal": "control-v72",
 }
 _METADATA_COLUMNS = (
     "body_id",

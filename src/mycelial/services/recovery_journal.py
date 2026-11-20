@@ -1078,6 +1078,123 @@ class FirstRetentionBoundIntent(JournalModel):
         return self
 
 
+# Broker results and the second task-input part are removed with their fixed owner.
+SQL_REMOVAL_KINDS = frozenset(RETENTION_RECORD_ROLES) - {"observation", "broker_result"}
+
+
+class RecordRemovalPlan(JournalModel):
+    """Prepay an independent local SQL removal obligation for one closed owning record."""
+
+    firstBoundPlan: FirstRetentionBoundPlan
+    firstIntentHash: Digest
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Reject separate observations/results and the folded task input part as primary owners."""
+        ref = self.firstBoundPlan.recordRef
+        if ref.recordKind not in SQL_REMOVAL_KINDS or (
+            ref.recordKind == "task_input"
+            and ref.recordKeySha256 != hashlib.sha256(rfc8785.dumps(ref.recordId)).hexdigest()
+        ):
+            raise ValueError("journal_invalid_record_removal")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind only immutable first facts; actual removal facts arrive after owning SQL."""
+        return hashlib.sha256(canonical(self)).hexdigest()
+
+
+def record_removal_transaction_id(authority: AuthorityRef, record: RetentionRecordRef) -> str:
+    """Separate removal custody from the already committed first-bound transaction."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                ["mycelial-record-removal-v1", authority.model_dump(), record.model_dump()]
+            ).decode(),
+        )
+    )
+
+
+class RecordRemovalIntent(JournalModel):
+    """Reserve finite removal evidence before body admission or an existing body's cleanup."""
+
+    kind: Literal["record_removal_planned"] = "record_removal_planned"
+    transactionId: TransactionId
+    bindingSha256: Digest
+    scopes: list[Literal["deletion"]] = Field(min_length=1, max_length=1)
+    entities: list[EntityRef] = Field(min_length=1, max_length=1)
+    removalPlan: RecordRemovalPlan
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep the same fixed primary owner and immutable independent obligation."""
+        ref = self.removalPlan.firstBoundPlan.recordRef
+        if self.bindingSha256 != self.removalPlan.transition_binding() or self.entities != [
+            EntityRef(family="retention_records", id=ref.recordId)
+        ]:
+            raise ValueError("journal_invalid_record_removal")
+        return self
+
+
+class RemovedRecordPart(JournalModel):
+    """Join one actually committed first part without publishing private body values."""
+
+    firstBound: FirstRetentionBoundCapsule
+    firstCommitHash: Digest
+
+
+class RecordLocalRemovedCapsule(JournalModel):
+    """Attest local owning SQL removal; this proves no remote erasure or scope completeness."""
+
+    kind: Literal["record_local_removed"] = "record_local_removed"
+    intentHash: Digest
+    removalPlan: RecordRemovalPlan
+    parts: list[RemovedRecordPart] = Field(min_length=1, max_length=2)
+    deleteBy: str = Field(min_length=20, max_length=40)
+    removedAt: str = Field(min_length=20, max_length=40)
+    bytesRemoved: SafeInt
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Allow only each primary record and its fixed, optional result or input part."""
+        first = self.parts[0].firstBound
+        primary = self.removalPlan.firstBoundPlan.recordRef
+        if first.boundPlan != self.removalPlan.firstBoundPlan or (
+            first.intentHash != self.removalPlan.firstIntentHash
+            or _utc_instant(self.deleteBy) > _utc_instant(self.removedAt)
+            or any(
+                _utc_instant(self.deleteBy) > _utc_instant(part.firstBound.effectiveDeleteBy)
+                for part in self.parts
+            )
+        ):
+            raise ValueError("journal_invalid_record_removal")
+        if len(self.parts) == 2:
+            secondary = self.parts[1].firstBound.boundPlan.recordRef
+            expected_kind = {"broker_action": "broker_result", "task_input": "task_input"}.get(
+                primary.recordKind
+            )
+            key = (
+                f"{primary.recordId}/input"
+                if primary.recordKind == "task_input"
+                else primary.recordId
+            )
+            if (
+                secondary.recordKind != expected_kind
+                or secondary.recordKeySha256 != hashlib.sha256(rfc8785.dumps(key)).hexdigest()
+                or secondary == primary
+                or (
+                    primary.recordKind == "broker_action" and secondary.recordId != primary.recordId
+                )
+            ):
+                raise ValueError("journal_invalid_record_removal")
+        return self
+
+    def transition_binding(self) -> str:
+        """Retain the independently prior obligation binding across actual expiry floors."""
+        return self.removalPlan.transition_binding()
+
+
 class AllocationIssueInputs(JournalModel):
     """Pin the existing goal/requester/request identity and exact binding."""
 
@@ -3397,6 +3514,7 @@ TransitionCapsule = (
     | FileStagingCompletionCapsule
     | ReceivedCollectionCompletionCapsule
     | FirstRetentionBoundCapsule
+    | RecordLocalRemovedCapsule
     | RecoverableAllocationIssuedCapsule
     | AllocationIssuedCapsule
     | AllocationClaimClosedCapsule
@@ -3417,6 +3535,7 @@ TransitionCapsule = (
 )
 CAPSULE_SCOPES = {
     "first_retention_bound": ("deletion", "retention_records"),
+    "record_local_removed": ("deletion", "retention_records"),
     "worker_checkpoint_created": ("session", "worker_checkpoints"),
     "worker_checkpoint_state_removed": ("deletion", "worker_checkpoints"),
     "worker_stop_reconciled": ("session", "worker_jobs"),
@@ -4247,6 +4366,7 @@ CAPSULE_TYPES = (
     FileStagingCompletionCapsule,
     ReceivedCollectionCompletionCapsule,
     FirstRetentionBoundCapsule,
+    RecordLocalRemovedCapsule,
     AllocationIssuedCapsule,
     AllocationClaimClosedCapsule,
     AllocationClaimedCapsule,
@@ -4512,6 +4632,7 @@ class JournalRecord(JournalModel):
         | TaskDerivationPlanIntent
         | ReceivedCollectionIntent
         | FirstRetentionBoundIntent
+        | RecordRemovalIntent
         | FileStagingIntent
         | FileCollectionPlanIntent
         | FileCollectionCompletionCapsule
@@ -4561,6 +4682,7 @@ class JournalRecord(JournalModel):
                     TaskDerivationPlanIntent,
                     ReceivedCollectionIntent,
                     FirstRetentionBoundIntent,
+                    RecordRemovalIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -4599,6 +4721,11 @@ class JournalRecord(JournalModel):
                 self.authorityRef, self.data.inputs.contentId
             ):
                 raise ValueError("journal_invalid_task_derivation_transaction")
+        elif self.phase == "intent" and isinstance(self.data, RecordRemovalIntent):
+            if self.transactionId != record_removal_transaction_id(
+                self.authorityRef, self.data.removalPlan.firstBoundPlan.recordRef
+            ):
+                raise ValueError("journal_invalid_record_removal")
         elif self.phase == "intent" and isinstance(self.data, FirstRetentionBoundIntent):
             if self.transactionId != first_retention_transaction_id(
                 self.authorityRef, self.data.boundPlan.recordRef
@@ -4786,6 +4913,20 @@ class JournalRecord(JournalModel):
                 ),
             ) and (len(self.entities) != 1 or self.entities[0].id != self.data.contentId):
                 raise ValueError("journal_deletion_entity_mismatch")
+            if isinstance(self.data, RecordLocalRemovedCapsule) and (
+                self.entities
+                != [
+                    EntityRef(
+                        family="retention_records",
+                        id=self.data.removalPlan.firstBoundPlan.recordRef.recordId,
+                    )
+                ]
+                or self.transactionId
+                != record_removal_transaction_id(
+                    self.authorityRef, self.data.removalPlan.firstBoundPlan.recordRef
+                )
+            ):
+                raise ValueError("journal_invalid_record_removal")
             if isinstance(self.data, FirstRetentionBoundCapsule) and (
                 self.entities
                 != [
@@ -5842,6 +5983,7 @@ class RpcRequest(JournalModel):
         | TaskDerivationPlanIntent
         | ReceivedCollectionIntent
         | FirstRetentionBoundIntent
+        | RecordRemovalIntent
         | AllocationTaskIntent
         | TaskAcceptanceIntent
         | WorkerLaunchIntent
@@ -6692,6 +6834,26 @@ class JournalClient:
             raise ServiceFault("journal_identity_mismatch", 403)
         return result
 
+    def reserve_record_removal(self, request: RecordRemovalIntent) -> AppendReceipt:
+        """Retain independent removal intent before covered source deletion."""
+        request = RecordRemovalIntent.model_validate(request.model_dump())
+        profile = _profile(self.profile_file)
+        if request.transactionId != record_removal_transaction_id(
+            profile.authorityRef, request.removalPlan.firstBoundPlan.recordRef
+        ):
+            raise ServiceFault("journal_invalid_request", 400)
+        result = self._rpc("reserve", intent=request.model_dump())
+        if (
+            not isinstance(result, AppendReceipt)
+            or result.phase != "intent"
+            or (
+                result.transactionId != request.transactionId
+                or result.bindingSha256 != request.bindingSha256
+            )
+        ):
+            raise ServiceFault("journal_identity_mismatch", 403)
+        return result
+
     def reserve_first_bound(self, request: FirstRetentionBoundIntent) -> AppendReceipt:
         """Reserve one closed first-bound plan before its owning SQL mutation."""
         request = FirstRetentionBoundIntent.model_validate(request.model_dump())
@@ -7197,3 +7359,45 @@ def validate_captured_task_parent(
         or _utc_instant(capsule.boundAt) > _utc_instant(child.data.collectionPlan.collectedAt)
     ):
         raise ValueError("journal_invalid_task_parent")
+
+
+def validate_record_removal_parent(
+    removal: JournalRecord,
+    first: SignedRecord,
+    terminal: SignedRecord | None = None,
+    part: RemovedRecordPart | None = None,
+) -> None:
+    """Join removal to exact prior first facts under the same authenticated producer."""
+    parent = first.record
+    if not isinstance(parent.data, FirstRetentionBoundIntent) or (
+        parent.authorityRef != removal.authorityRef
+        or parent.streamId != removal.streamId
+        or parent.epoch != removal.epoch
+        or parent.producerServiceId != removal.producerServiceId
+        or parent.producerKeyId != removal.producerKeyId
+        or parent.sequence >= removal.sequence
+    ):
+        raise ValueError("journal_invalid_record_removal_parent")
+    if part is None:
+        if not isinstance(removal.data, RecordRemovalIntent) or (
+            removal.data.removalPlan.firstBoundPlan != parent.data.boundPlan
+            or removal.data.removalPlan.firstIntentHash != first.recordHash
+        ):
+            raise ValueError("journal_invalid_record_removal_parent")
+    elif (
+        terminal is None
+        or not isinstance(removal.data, RecordLocalRemovedCapsule)
+        or (
+            terminal.record.data != part.firstBound
+            or terminal.recordHash != part.firstCommitHash
+            or part.firstBound.boundPlan != parent.data.boundPlan
+            or part.firstBound.intentHash != first.recordHash
+            or not parent.sequence < terminal.record.sequence < removal.sequence
+            or terminal.record.authorityRef != removal.authorityRef
+            or terminal.record.streamId != removal.streamId
+            or terminal.record.epoch != removal.epoch
+            or terminal.record.producerServiceId != removal.producerServiceId
+            or terminal.record.producerKeyId != removal.producerKeyId
+        )
+    ):
+        raise ValueError("journal_invalid_record_removal_parent")

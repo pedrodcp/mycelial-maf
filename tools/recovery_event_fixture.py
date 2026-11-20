@@ -49,7 +49,12 @@ if value.get('interruptBeforeTerminal'):
 try:
     parameters={'principal':UUID(value['principalId']),'source':value['sourceId'],
                 'name':value['typeName'],'version':value['typeVersion']}
-    if value.get('operation')=='uncaptured_sql':
+    if value.get('operation')=='publish_removals':
+        from mycelial.services.operator import publish_event_source_removals
+        if profile is None:
+            raise ServiceFault('journal_capture_pending')
+        result=publish_event_source_removals(engine,journal_profile=profile)
+    elif value.get('operation')=='uncaptured_sql':
         try:
             with engine.begin() as connection:
                 connection.execute(text('SELECT singleton FROM control.storage_usage FOR UPDATE'))

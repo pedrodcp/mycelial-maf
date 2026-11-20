@@ -50,6 +50,10 @@ from mycelial.services.recovery_journal import (
     OriginalRetentionFloorIntent,
     ReceivedCollectionCompletionCapsule,
     ReceivedCollectionIntent,
+    RecordLocalRemovedCapsule,
+    RecordRemovalIntent,
+    RemovedRecordPart,
+    RetentionRecordRef,
     SignedRecord,
     TaskAcceptanceIntent,
     TaskAcceptedCapsules,
@@ -97,6 +101,7 @@ from mycelial.services.recovery_journal import (
     validate_file_staging_parent,
     validate_received_completion,
     validate_received_parent_record,
+    validate_record_removal_parent,
     validate_transitive_ancestry,
     validate_worker_checkpoint_parent,
     validate_worker_session_parent,
@@ -209,6 +214,14 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
         ):
             raise ServiceFault("restore_journal_unavailable", 409)
     elif isinstance(capsule, FirstRetentionBoundCapsule):
+        raise ServiceFault("restore_journal_unavailable", 409)
+    if isinstance(planned, RecordRemovalIntent):
+        if (
+            not isinstance(capsule, RecordLocalRemovedCapsule)
+            or capsule.removalPlan != planned.removalPlan
+        ):
+            raise ServiceFault("restore_journal_unavailable", 409)
+    elif isinstance(capsule, RecordLocalRemovedCapsule):
         raise ServiceFault("restore_journal_unavailable", 409)
     if isinstance(planned, ReceivedCollectionIntent):
         if not isinstance(capsule, ReceivedCollectionCompletionCapsule) or (
@@ -435,6 +448,26 @@ def _task_parent(
     validate_allocation_task_parent(capsule, data)
 
 
+def _record_removal_parents(
+    record: JournalRecord, intents: dict[str, SignedRecord], terminals: dict[str, SignedRecord]
+) -> None:
+    """Join each removal observation to prior verified first-bound facts."""
+    data = record.data
+    if not isinstance(data, (RecordRemovalIntent, RecordLocalRemovedCapsule)):
+        return
+    refs: list[tuple[RetentionRecordRef, RemovedRecordPart | None]] = (
+        [(data.removalPlan.firstBoundPlan.recordRef, None)]
+        if isinstance(data, RecordRemovalIntent)
+        else [(part.firstBound.boundPlan.recordRef, part) for part in data.parts]
+    )
+    for ref, part in refs:
+        identifier = first_retention_transaction_id(record.authorityRef, ref)
+        first = intents.get(identifier)
+        if first is None:
+            raise ServiceFault("restore_journal_unavailable")
+        validate_record_removal_parent(record, first, terminals.get(identifier), part)
+
+
 def _captured_task_parent(
     record: JournalRecord, intents: dict[str, SignedRecord], terminals: dict[str, SignedRecord]
 ) -> None:
@@ -588,6 +621,7 @@ def _read(
                             TaskDerivationPlanIntent,
                             ReceivedCollectionIntent,
                             FirstRetentionBoundIntent,
+                            RecordRemovalIntent,
                             FileStagingIntent,
                             FileCollectionPlanIntent,
                             AllocationPlanIntent,
@@ -766,6 +800,7 @@ def _read(
                             )
                         ):
                             raise ServiceFault("restore_journal_unavailable")
+                    _record_removal_parents(record, intents, terminals)
                     _captured_task_parent(record, intents, terminals)
                     if isinstance(
                         record.data, (DerivedCollectionPlanIntent, TaskDerivationPlanIntent)
@@ -807,6 +842,7 @@ def _read(
                     if intent is None or record.transactionId in terminals:
                         raise ServiceFault("restore_journal_unavailable")
                     _terminal(intent, signed)
+                    _record_removal_parents(record, intents, terminals)
                     if isinstance(record.data, ReceivedCollectionCompletionCapsule):
                         stage_id = file_staging_transaction_id(authority, record.data.stagingId)
                         stage, stage_terminal = intents.get(stage_id), terminals.get(stage_id)

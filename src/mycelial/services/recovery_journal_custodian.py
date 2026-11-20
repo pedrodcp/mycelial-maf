@@ -79,7 +79,10 @@ from mycelial.services.recovery_journal import (
     ReadBaselineRpcRequest,
     ReceivedCollectionCompletionCapsule,
     ReceivedCollectionIntent,
+    RecordLocalRemovedCapsule,
     RecordPage,
+    RecordRemovalIntent,
+    RemovedRecordPart,
     ReserveAllocationClaimRpcRequest,
     ReserveAllocationCloseRpcRequest,
     ReserveAllocationObservationRpcRequest,
@@ -101,6 +104,7 @@ from mycelial.services.recovery_journal import (
     ReservedWorkerSessionReplacement,
     ReserveFileCollectionPlanRpcRequest,
     ReserveRetentionFloorRpcRequest,
+    RetentionRecordRef,
     RpcRequest,
     RpcResponse,
     Scope,
@@ -180,6 +184,7 @@ from mycelial.services.recovery_journal import (
     validate_file_staging_parent,
     validate_received_completion,
     validate_received_parent_record,
+    validate_record_removal_parent,
     validate_transitive_ancestry,
     validate_worker_checkpoint_parent,
     validate_worker_session_parent,
@@ -646,6 +651,7 @@ class JournalCustodian:
             or receipt.transactionId != record.transactionId
         ):
             raise ServiceFault("journal_unavailable")
+        self._record_removal_parents(ledger, record)
         if record.phase == "intent":
             if (
                 not isinstance(
@@ -657,6 +663,7 @@ class JournalCustodian:
                         TaskDerivationPlanIntent,
                         ReceivedCollectionIntent,
                         FirstRetentionBoundIntent,
+                        RecordRemovalIntent,
                         FileStagingIntent,
                         FileCollectionPlanIntent,
                         AllocationPlanIntent,
@@ -862,6 +869,13 @@ class JournalCustodian:
                 raise ServiceFault("journal_unavailable")
         elif isinstance(record.data, FirstRetentionBoundCapsule):
             raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, RecordRemovalIntent):
+            if not isinstance(record.data, RecordLocalRemovedCapsule) or (
+                record.data.removalPlan != intent.record.data.removalPlan
+            ):
+                raise ServiceFault("journal_conflict", 409)
+        elif isinstance(record.data, RecordLocalRemovedCapsule):
+            raise ServiceFault("journal_conflict", 409)
         if isinstance(intent.record.data, ReceivedCollectionIntent):
             if not isinstance(record.data, ReceivedCollectionCompletionCapsule) or (
                 record.data.collectionPlan != intent.record.data.collectionPlan
@@ -1020,6 +1034,34 @@ class JournalCustodian:
         )
         if any(identifier in ledger.transactions for identifier in identifiers):
             raise ServiceFault("journal_conflict", 409)
+
+    @staticmethod
+    def _record_removal_parents(ledger: _Ledger, record: JournalRecord) -> None:
+        """Require prior first intent and exact first terminals for removal."""
+        data = record.data
+        if not isinstance(data, (RecordRemovalIntent, RecordLocalRemovedCapsule)):
+            return
+        if isinstance(data, RecordRemovalIntent):
+            refs: list[tuple[RetentionRecordRef, RemovedRecordPart | None]] = [
+                (data.removalPlan.firstBoundPlan.recordRef, None)
+            ]
+        else:
+            refs = [(part.firstBound.boundPlan.recordRef, part) for part in data.parts]
+        for ref, part in refs:
+            first = ledger.transactions.get(
+                first_retention_transaction_id(record.authorityRef, ref)
+            )
+            if first is None:
+                raise ServiceFault("journal_conflict", 409)
+            try:
+                validate_record_removal_parent(
+                    record,
+                    first.intent.signed,
+                    first.terminal.signed if first.terminal is not None else None,
+                    part,
+                )
+            except ValueError:
+                raise ServiceFault("journal_conflict", 409) from None
 
     @staticmethod
     def _captured_task_parent(ledger: _Ledger, record: JournalRecord) -> None:
@@ -1461,6 +1503,7 @@ class JournalCustodian:
         | TaskDerivationPlanIntent
         | ReceivedCollectionIntent
         | FirstRetentionBoundIntent
+        | RecordRemovalIntent
         | FileStagingIntent
         | FileCollectionPlanIntent
         | AllocationPlanIntent
@@ -1492,6 +1535,7 @@ class JournalCustodian:
                     TaskDerivationPlanIntent,
                     ReceivedCollectionIntent,
                     FirstRetentionBoundIntent,
+                    RecordRemovalIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -1528,6 +1572,7 @@ class JournalCustodian:
                     TaskDerivationPlanIntent,
                     ReceivedCollectionIntent,
                     FirstRetentionBoundIntent,
+                    RecordRemovalIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -1569,6 +1614,7 @@ class JournalCustodian:
                     TaskDerivationPlanIntent,
                     ReceivedCollectionIntent,
                     FirstRetentionBoundIntent,
+                    RecordRemovalIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -1857,7 +1903,7 @@ class JournalCustodian:
                         raise ServiceFault("journal_invalid_request", 400)
                     self._require_checkpoint_removal_intent(request, intent)
                 elif entity.family == "retention_records":
-                    if not isinstance(intent, FirstRetentionBoundIntent):
+                    if not isinstance(intent, (FirstRetentionBoundIntent, RecordRemovalIntent)):
                         raise ServiceFault("journal_invalid_request", 400)
                 elif entity.family not in {"registered_content", "broker_actions"} and (
                     entity.id != request.authorityRef.id
@@ -1873,7 +1919,9 @@ class JournalCustodian:
                 if existing.intent.receipt is None:
                     raise ServiceFault("journal_unavailable")
                 return existing.intent.receipt
-            entry = self._entry(self._record(ledger, request, intent))
+            removal_record = self._record(ledger, request, intent)
+            self._record_removal_parents(ledger, removal_record)
+            entry = self._entry(removal_record)
             self._append(ledger, entry, pending_delta=1)
         elif request.operation == "commit":
             receipt, capsule = request.receipt, request.capsule
@@ -1906,6 +1954,13 @@ class JournalCustodian:
                 ):
                     raise ServiceFault("journal_conflict", 409)
             elif isinstance(capsule, FirstRetentionBoundCapsule):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, RecordRemovalIntent):
+                if not isinstance(capsule, RecordLocalRemovedCapsule) or (
+                    capsule.removalPlan != planned_commit.removalPlan
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+            elif isinstance(capsule, RecordLocalRemovedCapsule):
                 raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, ReceivedCollectionIntent):
                 if not isinstance(capsule, ReceivedCollectionCompletionCapsule) or (
@@ -2037,7 +2092,9 @@ class JournalCustodian:
                     raise ServiceFault("journal_conflict", 409)
             elif capsule.kind == "allocation_observed":
                 raise ServiceFault("journal_conflict", 409)
-            entry = self._entry(self._record(ledger, request, capsule))
+            removal_record = self._record(ledger, request, capsule)
+            self._record_removal_parents(ledger, removal_record)
+            entry = self._entry(removal_record)
             self._append(ledger, entry, pending_delta=-1)
         else:
             raise ServiceFault("journal_invalid_request", 400)

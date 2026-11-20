@@ -356,7 +356,11 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         f"control.recovery_retention_records TO {role}",
         f"GRANT UPDATE(capture_gap) ON control.recovery_retention_enrollment TO {role}",
         f"GRANT EXECUTE ON FUNCTION control.retention_record_exists(text,text) TO {role}",
-        "GRANT UPDATE(intent_receipt,admission_xid,completion,completion_xid,terminal_receipt) "
+        f"GRANT EXECUTE ON FUNCTION control.retention_candidates(), "
+        "control.record_retention_bound(text,text),"
+        f"control.record_retention_ref(text,text) TO {role}",
+        "GRANT UPDATE(intent_receipt,admission_xid,completion,completion_xid,terminal_receipt,"
+        "removal_intent_receipt,removal_terminal_receipt,removal_gap) "
         f"ON control.recovery_retention_records TO {role}",
         f"GRANT SELECT,INSERT ON control.recovery_received_collections TO {role}",
         "GRANT UPDATE(intent_receipt,admission_xid,completion,completion_xid,terminal_receipt) "
@@ -826,3 +830,14 @@ def register_membership_receiver(engine: Engine, agent: UUID, origin: str) -> No
         raise ServiceFault("invalid_membership_receiver") from None
     except SQLAlchemyError:
         raise ServiceFault("operator_receiver_registration_failed") from None
+
+
+def publish_event_source_removals(engine: Engine, *, journal_profile: Path) -> dict[str, bool]:
+    """Publish actual event-schema erasure only through its separate protected operator producer."""
+    from mycelial.services.recovery_first_bound import FirstBoundCapture
+    from mycelial.services.recovery_record_removal import RecordRemovalCapture
+
+    source = RecordRemovalCapture(FirstBoundCapture.for_operator(engine, journal_profile))
+    source.prepare_pending()
+    source.publish()
+    return {"pending": source.pending()}

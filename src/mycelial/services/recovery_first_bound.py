@@ -235,6 +235,17 @@ def require_first_bound(
         raise ServiceFault("journal_capture_pending")
     verify_append_receipt(profile, record.intent)
     verify_append_receipt(profile, record.terminal)
+    removal = connection.execute(
+        text(
+            "SELECT removal_intent_receipt FROM "
+            "control.recovery_retention_records WHERE record_kind=:kind AND record_id=:id"
+        ),
+        {"kind": kind, "id": identifier},
+    ).scalar_one()
+    if removal is not None:
+        from mycelial.services.recovery_record_removal import verify_removal_intent
+
+        verify_removal_intent(profile, record, AppendReceipt.model_validate(removal))
     if content is not None and (
         len(content) != record.completion.sizeBytes
         or hashlib.sha256(content).hexdigest() != record.completion.contentSha256
@@ -507,6 +518,10 @@ class FirstBoundCapture:
                 self.publish(kind, identifier)
                 with self.engine.begin() as connection:
                     existing = _record(connection, kind, identifier)
+            if existing is not None:
+                from mycelial.services.recovery_record_removal import prepare_record_removal
+
+                prepare_record_removal(self, existing, key, guard)
             return existing
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
