@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -175,6 +176,16 @@ def test_approval_needs_history_publication_after_membership_terminal() -> None:
         assert membership_call(
             e.journal, e.volume, request | {"operation": "verifyMembership"}
         ) == {"verified": True}
+        with e.operator.begin() as connection:
+            connection.execute(text("UPDATE control.retention_policy SET history_seconds=1"))
+        time.sleep(1.1)
+        e.journal.pause_custodian()
+        try:
+            assert membership_call(
+                e.journal, e.volume, request | {"operation": "verifyMembership"}
+            ) == {"verified": True}
+        finally:
+            e.journal.resume_custodian()
 
 
 @pytest.mark.parametrize("fault", ["custody", "quota", "profile", "history_sql"])
