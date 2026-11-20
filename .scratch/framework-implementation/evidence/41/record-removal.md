@@ -5,7 +5,7 @@ Date: 2026-11-20.
 Current status: D1–D16 implementation and independent reviews are complete.
 All 20 SQL primary cleanup kinds pass installed owner/source-loss checks.
 Native quality passes 524 tests with 787 explicit opt-in skips.
-Final Linux default quality and actual quarantine-restore verification remain pending.
+Final native/Linux quality and actual quarantine-restore verification pass.
 
 ## Implemented boundary
 
@@ -202,3 +202,72 @@ Its restore setup reports a missing `MYCELIAL_AGE_BINARY` setting before executi
 The existing VM has no age binary. The documented dependency is age v1.3.2.
 The official release archive checksum is verified before local test provisioning.
 The restore rerun and default Linux quality remain pending at this publication checkpoint.
+
+## Final component result, 2026-11-20
+
+D1–D16 are implemented and independently reviewed.
+The final production correction is `a3f6d75`. Reviewed fixture corrections continue through `739c807`.
+Nine strengthened owner cases pass in the retained catalogue report.
+The remaining worker, requester, and original regression cases pass in 404.27 seconds.
+Five fault/accounting cases pass in the retained boundary report.
+The actual quarantine-restore case passes separately in 59.02 seconds.
+Together these installed cases verify every D16 primary kind.
+Native quality passes 524 tests with 787 explicit opt-in skips in 180.15 seconds.
+Linux quality passes 524 tests with 787 explicit opt-in skips in 116.57 seconds.
+Formatting, lint, strict types, import boundaries, contracts, and frozen dependencies pass.
+
+- [Final live cases](record-removal-live-complete.xml).
+- [Final fault cases](final-boundaries-initial.xml).
+- [Corrected actual restore case](final-restore.xml).
+- [Strengthened catalogue report](record-removal-strong-final.xml).
+- [Native quality](final-native-quality.log.gz).
+- [Linux quality](final-linux-quality.log.gz).
+
+The catalogue report retains its one-page worker-test failure.
+The corrected full-prefix worker case passes in the final live report.
+All required selected cases therefore pass across the corrected runs.
+
+The service image is `sha256:449e4f6f014f3293a9528f5f22fc60b3bbf0889dd29516256132a2141e8975de`.
+The installed interpreter is CPython 3.14.7. Dependencies use the frozen lock and uv 0.13.7.
+The existing Ubuntu ARM64 VM provides four CPUs, 6 GiB RAM, and a 32-GiB disk.
+Composite custody fixtures explicitly select 64 MiB; other custody fixtures use 16 MiB.
+The ordinary source control ceiling remains 124 MiB; its hard safety ceiling remains 128 MiB.
+No hosted Actions run. No paid infrastructure is used.
+
+These results establish component behavior.
+They grant no complete A55/A77/A82 gate, deletion scope, qualified epoch, latest-state reconciliation, restored work, workload, or release qualification.
+Tickets 49 and 50 retain reconciliation and restored-work re-enablement.
+
+| Primary kinds | Actual owner evidence |
+| --- | --- |
+| `work_request`, `task_input`, `worker_result` | Installed worker, captured input ancestry, two input parts, source loss |
+| `plan_body` | Exact activation retry and actual plan cleanup |
+| `broker_action` with `broker_result` | Actual HTTPS effect, two captured parts, source loss |
+| `work_attempt`, `disclosure_decision`, `disclosure_send`, `disclosure_offer` | Installed requester and provider with real OAuth peers |
+| `membership_event`, `membership_reason` | Actual network membership SDK and source loss |
+| `command_result`, `safety_result` | Full quota, custody outage, both publication interruption sides, concurrent retry, source loss |
+| `validation`, `performance` | Actual owner SDK, strict first facts, expiry and source loss |
+| `inbox`, `outbox` | Actual event processing/dispatch and complete source-loss prefix |
+| `configuration_body`, `event_configuration`, `network_configuration` | Actual owner/operator/network APIs and source loss |
+
+## Restore dependency and validation-copy corrections
+
+The initial boundary report retains five passing fault/accounting cases and one restore setup error.
+The restore rerun explicitly sets `MYCELIAL_AGE_BINARY`. It passes in 59.02 seconds.
+The dependency is the documented [official age v1.3.2 release](https://github.com/FiloSottile/age/releases/tag/v1.3.2).
+Its Linux ARM64 archive SHA-256 is `6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4`.
+The archive is verified before either binary executes.
+Only `age` and `age-keygen` are extracted into the existing VM tool directory.
+
+```sh
+MYCELIAL_SERVICE_IMAGE=mycelial-ticket41-compat:local MYCELIAL_RESTORE_INTEGRATION=1 MYCELIAL_AGE_BINARY="$HOME/mycelial-qualification/tools/age-v1.3.2-linux-arm64/bin/age" .venv/bin/python -m pytest tests/integration/test_quarantine_restore_postgres.py::test_operator_restores_only_safe_control_into_readonly_quarantine -q -x -p no:cacheprovider --junitxml=/tmp/ticket41-final-restore.xml
+```
+
+The first Linux quality copy omits reference examples and specification inputs.
+The corrected exporter reads tracked working files through `git ls-files -z`.
+It excludes untracked runtime files, caches, and AppleDouble sidecars.
+An obsolete VM-only AppleDouble probe sidecar also causes a documentation decoding error.
+Its exact file and AppleDouble magic are verified before removal.
+Both independent reviews confirm the export correction.
+The final full Linux quality run then passes in 116.57 seconds.
+The earlier copy/setup failures remain archived without changing runtime guards.

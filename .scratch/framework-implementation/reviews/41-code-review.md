@@ -268,3 +268,11 @@ Commit `739c807` reads until an empty page and rejects nonadvancing cursors.
 Both reviewers confirm zero remaining or new findings.
 
 Root owns installed results and final gate completion.
+
+Final root verification: native quality passes 524 tests with 787 explicit skips; Linux quality passes its full default suite.
+All 20 D16 owner kinds pass across the corrected installed runs.
+Five final fault/accounting cases and actual quarantine restore pass; the original regression passes again.
+No review finding remains. See [evidence](../evidence/41/record-removal.md).
+
+The final tracked-source export correction through `ddc9721` receives zero findings from both reviewers.
+It includes specification inputs and reference examples while excluding untracked runtime files.

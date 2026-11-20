@@ -273,3 +273,16 @@ Both independent reviews report zero findings. D13 and D16 remain active.
 Commits `09f8e55`, `66ff1c2`, and `85a77d9` implement and correct payload first bounds.
 [Evidence](evidence/41/payload-bound.md) records eleven installed cases and four reproduced regressions.
 Both reviews confirm zero findings. D16 remains active.
+
+## Final D16 and whole-change verification
+
+Implementation commits: `f7a7686`, `a4905c9`, and `a3f6d75`.
+Reviewed evidence corrections: `5bc6a62`, `586bc93`, `1a5ea5d`, `e35fc39`, and `739c807`.
+All 20 primary SQL cleanup kinds have actual owning-SDK deletion and source-loss evidence.
+The original disclosure regression passes in the final live cohort.
+Five fault/accounting cases and one actual quarantine-restore case pass across corrected runs.
+Native quality: 524 passed, 787 explicit skips, 180.15 seconds.
+Linux quality: 524 passed, 787 explicit skips, 116.57 seconds.
+Both independent reviews report zero remaining or new findings.
+Exact commands, image, settings, failed diagnostics, durations, and skipped checks: [D16 evidence](evidence/41/record-removal.md).
+No hosted Actions run. Restored work remains quarantined.

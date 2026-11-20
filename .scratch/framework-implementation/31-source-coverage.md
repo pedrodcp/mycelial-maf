@@ -42,7 +42,7 @@ verification status are in [ticket31](issues/31-quarantined-control-restore.md).
 ### Ticket 41 progress, 2026-11-20
 
 The fixed inventory above records the conservative ticket 31 baseline.
-Ticket 41 later implements D1–D8 and D14/D15 from its user-approved finite matrix.
+Ticket 41 implements D1–D16 from its user-approved finite matrix.
 All those implemented rows pass independent Standards and Spec review after corrections.
 The source owners now include original-file floors, staging outcomes, available-file removal,
 task/received/transitive provenance, and owner consent changes.
@@ -50,7 +50,8 @@ The disclosure deadline correction also passes the original installed worker-inp
 
 Exact commands, component results, skipped checks, and failed probes remain in the
 [ticket 41 execution record](41-execution.md) and [matrix](41-deletion-matrix.md).
-D9–D13 and D16 remain unfinished.
+D9–D16 also complete component validation and independent review.
+See [final D16 evidence](evidence/41/record-removal.md).
 No deletion scope, qualified epoch, complete latest-state replay, workload, release, or restored work is claimed.
 
 The custodian currently proves mechanical properties of its own signed prefix:
@@ -519,3 +520,14 @@ Ticket 41 D9 now captures configuration-body first bounds, signed publication, a
 Both independent reviewers confirm the final correction through `0e0da0b`.
 Eight installed component cases cover corrected D9 cohorts.
 D10–D13 and D16 remain unfinished. This progress grants no complete scope, epoch, restored-work, or release qualification.
+
+## Ticket 41 finite producer completion, 2026-11-20
+
+The [approved D1–D16 matrix](41-deletion-matrix.md) is implemented and independently reviewed.
+`FirstBoundCapture` binds the closed owner catalogue before fresh private use.
+`RecordRemovalCapture` and fixed SQL cleanup triggers bind actual local removal without cleanup RPCs or new source quota.
+The separate event operator publishes its own event-schema removal.
+Captured task-input parts and broker results retain exact first proofs inside their fixed owner removal.
+[Final evidence](evidence/41/record-removal.md) maps every primary kind and preserves all failed diagnostics.
+The frozen ticket31 inventory remains historical.
+This component grants no complete deletion scope, qualified epoch, latest-state replay, restored work, workload, or release gate.

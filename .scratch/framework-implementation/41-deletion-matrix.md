@@ -1,6 +1,10 @@
 # Ticket 41: frozen deletion transition matrix
 
 Status: **frozen; user-approved 2026-11-19**. Base: `develop` at `829cf69`.
+Implementation: **D1–D16 complete and independently reviewed**.
+Current results: [D16 and final verification](evidence/41/record-removal.md).
+The tables retain the approved starting state.
+
 This matrix is the finite exit set for [ticket 41](issues/41-recovery-deletion-capture.md).
 Anything not listed here needs a separate issue. It grants no epoch/scope coverage
 (ticket 49) and enables no restored work (ticket 50).
@@ -17,7 +21,7 @@ Anything not listed here needs a separate issue. It grants no epoch/scope covera
 | R6 | Unchanged first-available file removal | `ArtifactCleanup` + file removal publisher | `test_recovery_file_removal_postgres.py` |
 | R7 | Worker checkpoint state removal | `recovery_worker_checkpoint` | `worker_checkpoint_state_removed`, ticket 31 follow-up PR #40 |
 
-## Remaining entries (complete every row)
+## Approved finite entries (starting state)
 
 Each row needs: independent intent before mutation, atomic owning SQL + relay,
 terminal before acknowledgement or dependent fresh use, and mandatory
@@ -25,7 +29,7 @@ denial/expiry that still runs during a custody outage, with pending proof explic
 
 ### Group 1: files, staging and removal
 
-| ID | Transition | Owning boundary | Dependent guards | Current state |
+| ID | Transition | Owning boundary | Dependent guards | Starting state |
 | --- | --- | --- | --- | --- |
 | D1 | Retention floor shortening a **file-backed** original's effective bound | `reconfigure_retention`; `zz_pin_file_origin_floor` trigger | `ArtifactStore.manifest/open`, per-chunk guard, `RetentionLedger.bound` | R3 capsule binds inline originals only; file bounds change in SQL without capture |
 | D2 | First-file staging **failed** (checksum/size/IO) after a plan | `ArtifactStore.put` failure path (`state='failed'`) | Plan reuse on retry; `require_file_collection_publication` | Plan stays unterminated; no terminal abort/failed record |
@@ -35,7 +39,7 @@ denial/expiry that still runs during a custody outage, with pending proof explic
 
 ### Group 2: provenance and first-retention bounds
 
-| ID | Transition | Owning boundary | Dependent guards | Current state |
+| ID | Transition | Owning boundary | Dependent guards | Starting state |
 | --- | --- | --- | --- | --- |
 | D6 | Task-derived registration | `OriginStore.register_task_derivation` (`result_export`) | `describe/load/read`, work/broker/planner resolution | **Fails open at the direct `OriginStore` seam:** skips `require_collection_profile` and writes uncaptured content under a journal profile. `result_export` already refuses first (`received_capture_unavailable`) |
 | D7 | Received artifact first collection | `ReceivedArtifacts.receive` | `open_for_task`, `bound_input`, worker staging | Fails closed: `received_capture_unavailable` |
@@ -48,7 +52,7 @@ denial/expiry that still runs during a custody outage, with pending proof explic
 
 ### Group 3: consent, denials and physical removal
 
-| ID | Transition | Owning boundary | Dependent guards | Current state |
+| ID | Transition | Owning boundary | Dependent guards | Starting state |
 | --- | --- | --- | --- | --- |
 | D14 | Consent change (allow/revoke control retention) | `OriginStore.set_consent` | `describe/load/read`, export/backup eligibility | Not captured; plain CAS UPDATE |
 | D15 | Restrictive floor/access denial from consent revocation | `set_consent` + retention SQL | Disclosure, manifest/open, export | Not captured |
@@ -131,3 +135,11 @@ D13 and D16 remain unfinished.
 D13 now captures explicit payload owners and exact true task-input ancestry.
 [Payload evidence](evidence/41/payload-bound.md) records eleven installed cases and reproduced corrections.
 Both independent reviews confirm zero findings through `85a77d9`. D16 remains unfinished.
+
+## Finite exit complete, 2026-11-20
+
+D1–D16 complete their component implementation, installed verification, and independent reviews.
+[D16 evidence](evidence/41/record-removal.md) maps all 20 SQL primary kinds.
+The original regression passes again after the final implementation.
+The retained historical progress entries describe earlier checkpoints.
+No complete scope, epoch, restored work, workload, or release gate is claimed.
