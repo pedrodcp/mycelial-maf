@@ -9,7 +9,7 @@ erasure of open descriptors, snapshots, remote copies or backups.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
@@ -86,6 +86,24 @@ class ArtifactCleanup:
             return ArtifactCleanupResult(artifact, delete_by, False, "artifact_removal_failed")
         if current["state"] != "available":
             record_staging_end(connection, current, "abandoned")
+            retryable = connection.execute(
+                text(
+                    "SELECT 1 FROM control.recovery_file_collection_outbox "
+                    "WHERE content_id=:id AND completion IS NULL"
+                ),
+                {"id": artifact},
+            ).scalar_one_or_none()
+            if retryable is not None and datetime.now(UTC) < current["delete_by"]:
+                # Staging expiry removes staged bytes, not the still-live first
+                # plan metadata needed for an exact retry with the same clock.
+                connection.execute(
+                    text(
+                        "UPDATE control.artifacts SET state='failed',reserved_bytes=0 "
+                        "WHERE artifact_id=:id"
+                    ),
+                    {"id": artifact},
+                )
+                return ArtifactCleanupResult(artifact, delete_by, True, "durable_staging_removal")
         finalized = connection.execute(
             text("SELECT control.finish_artifact_cleanup(:id,:token)"),
             {"id": artifact, "token": token},

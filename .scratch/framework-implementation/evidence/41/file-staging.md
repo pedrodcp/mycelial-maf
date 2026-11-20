@@ -54,4 +54,37 @@ These are installed component checks. They establish no Linux sandbox, workload,
 The restore reader accepts the new records but grants no coverage or restored work.
 Namespace removal does not attest physical erasure, remote erasure, or stopped workers.
 Legacy missing evidence stays explicit. Cleanup cannot create a retrospective independent intent.
-Independent review and existing file regression results remain pending at this commit.
+## Review corrections
+
+Commit `b398a2d` receives zero Standards findings and three Spec findings.
+The Spec findings concern predecessor publication, hidden receipt-loss uncertainty,
+and missing installed fault coverage.
+
+[Receipt-loss red](file-staging-receipt-red.xml) returns `pending: false` after custody accepts an intent and source SQL loses its receipt.
+[Predecessor red](file-staging-predecessor-red.xml) reserves a new attempt before publishing its failed predecessor.
+The corrected boundary publishes and verifies that exact predecessor before admission.
+All unadmitted proposals now retain explicit uncertainty.
+
+[Existing file cohort](file-staging-existing-files-initial.xml) passes seven cases and fails one typed-fault assertion.
+Staging publication masks an existing forged-signature refusal with a pending response.
+The correction validates first-collection signatures before checking the staging barrier.
+The isolated affected case then passes in the [expanded report](file-staging-expanded-initial.xml).
+
+That expanded report also exposes two retention-maintenance retry failures.
+Maintenance removes live first-plan metadata at the shorter staging deadline.
+The correction retains that metadata until its original bound, with zero file reservation.
+The fixed preview uses the original metadata deadline after staging removal.
+
+The [combined candidate report](file-staging-floor-initial.xml) passes all ten staging cases.
+Its two remaining failures belong to the in-progress D1 file-floor slice.
+The [staging subset](file-staging-reviewed-green.xml) contains those same ten unchanged passing cases.
+The candidate includes uncommitted D1 work, so this is component evidence rather than an exact-commit whole-suite claim.
+
+The expanded command selects `tests/integration/test_recovery_file_staging_postgres.py`
+with `MYCELIAL_RECOVERY_FILE_STAGING_INTEGRATION=1`, the same image and interpreter,
+`-q --tb=short --no-showlocals -p no:cacheprovider`, and its named XML output.
+The typed-fault case additionally enables `MYCELIAL_RECOVERY_FILE_COLLECTION_INTEGRATION=1`.
+The combined command adds `tests/integration/test_recovery_file_floor_postgres.py`
+with `MYCELIAL_RECOVERY_FILE_FLOOR_INTEGRATION=1` and writes `/tmp/ticket41-staging-floor-green.xml`.
+
+Independent correction verification remains pending.

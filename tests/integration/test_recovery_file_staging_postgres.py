@@ -134,8 +134,10 @@ def test_failed_removal_keeps_quota_and_records_failure_before_later_namespace_r
 
 
 @pytest.mark.parametrize("custody_outage", [False, True])
+@pytest.mark.parametrize("cleanup", ["reconcile", "poll"])
 def test_abandoned_source_cleanup_preserves_denial_and_fences_the_old_token(
     custody_outage: bool,
+    cleanup: str,
 ) -> None:
     with _harness("staging_abandoned") as h, file_collection_volume(h.journal) as files:
         request = _request(h) | {"stagingSeconds": 5}
@@ -161,10 +163,10 @@ def test_abandoned_source_cleanup_preserves_denial_and_fences_the_old_token(
                         files,
                         request
                         | {
-                            "operation": "reconcile",
+                            "operation": cleanup,
                         },
                     )
-                    if custody_outage:
+                    if custody_outage or cleanup == "poll":
                         assert cleaned.get("status") == 503, cleaned
                     else:
                         assert cleaned == {"cleaned": 1}, cleaned
@@ -205,3 +207,151 @@ def test_abandoned_source_cleanup_preserves_denial_and_fences_the_old_token(
                 ).get("readable")
                 is True
             )
+
+
+def test_lost_intent_receipt_stays_pending_and_exact_retry_reuses_the_first_proposal() -> None:
+    with _harness("staging_receipt_loss") as h, file_collection_volume(h.journal) as files:
+        request = _request(h)
+        with h.operator.begin() as connection:
+            connection.execute(
+                text("""
+                CREATE FUNCTION control.staging_receipt_fault() RETURNS trigger
+                LANGUAGE plpgsql AS $$ BEGIN
+                    IF OLD.intent_receipt IS NULL AND NEW.intent_receipt IS NOT NULL THEN
+                        RAISE EXCEPTION 'fixture_receipt_write_failed';
+                    END IF;
+                    RETURN NEW;
+                END $$;
+                CREATE TRIGGER staging_receipt_fault BEFORE UPDATE
+                    ON control.recovery_file_staging FOR EACH ROW
+                    EXECUTE FUNCTION control.staging_receipt_fault();
+            """)
+            )
+        refused = file_collection_call(h.journal, h.volume, files, request)
+        assert refused == {"error": "artifact_storage_unavailable", "status": 503}, refused
+        records = h.records()
+        with h.operator.begin() as connection:
+            plan, receipt = connection.execute(
+                text("SELECT staging_plan,intent_receipt FROM control.recovery_file_staging")
+            ).one()
+            assert receipt is None
+            assert (
+                connection.execute(text("SELECT count(*) FROM control.artifacts")).scalar_one() == 0
+            )
+            connection.execute(
+                text(
+                    "DROP TRIGGER staging_receipt_fault ON control.recovery_file_staging; "
+                    "DROP FUNCTION control.staging_receipt_fault()"
+                )
+            )
+        pending = file_collection_call(
+            h.journal, h.volume, files, request | {"operation": "publish"}
+        )
+        assert pending == {"pending": True}, pending
+        retried = file_collection_call(h.journal, h.volume, files, request)
+        assert retried.get("readable") is True, retried
+        assert retried["manifest"]["retention"]["collectedAt"] == plan["collectedAt"]
+        current = h.records()
+        assert current[: len(records)] == records
+        assert _terminals(h)[0]["stagingPlan"] == plan
+
+
+def test_source_loss_preserves_the_independently_pending_attempt_without_claiming_removal() -> None:
+    with _harness("staging_source_loss") as h, file_collection_volume(h.journal) as files:
+        request = _request(h)
+        with h.operator.begin() as connection:
+            connection.execute(
+                text("""
+                CREATE FUNCTION control.staging_admission_fault() RETURNS trigger
+                LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture_admission_failed'; END $$;
+                CREATE TRIGGER staging_admission_fault BEFORE INSERT ON control.artifacts
+                    FOR EACH ROW EXECUTE FUNCTION control.staging_admission_fault();
+            """)
+            )
+        refused = file_collection_call(h.journal, h.volume, files, request)
+        assert refused == {"error": "artifact_storage_unavailable", "status": 503}, refused
+        records = h.records()
+        assert any(item["record"]["data"].get("kind") == "file_staging_planned" for item in records)
+        assert _terminals(h) == []
+        h.operator.dispose()
+        h.source.destroy_database_volume()
+        prefix = read_restore_prefix(h.journal)
+        assert "error" not in prefix, prefix
+        assert prefix["records"] == records
+        assert prefix["checkpoint"]["coverageScopes"] == []
+        assert request["privateValue"] not in json.dumps(records)
+
+
+def test_concurrent_conflicting_inputs_cannot_replace_a_live_attempt() -> None:
+    with _harness("staging_concurrent") as h, file_collection_volume(h.journal) as files:
+        request = _request(h)
+        with file_collection_actor(
+            h.journal, h.volume, files, request | {"pauseAfterCreate": True}
+        ) as actor:
+            assert actor.process.stdout is not None
+            with selectors.DefaultSelector() as selector:
+                selector.register(actor.process.stdout, selectors.EVENT_READ)
+                assert selector.select(timeout=20)
+                assert json.loads(actor.process.stdout.readline()) == {"stagingPaused": True}
+            try:
+                before = h.records()
+                state = _state(h, request["contentId"])
+                conflicting = file_collection_call(
+                    h.journal, h.volume, files, request | {"privateValue": "other-content"}
+                )
+                assert conflicting.get("status") == 409, conflicting
+                assert h.records() == before
+                assert _state(h, request["contentId"]) == state
+            finally:
+                h.journal._run("kill", "--signal", "CONT", actor.name, check=False)
+            assert file_collection_actor_result(actor).get("readable") is True
+
+
+def test_retry_publishes_its_previous_terminal_before_a_new_attempt_intent() -> None:
+    with _harness("staging_retry_barrier") as h, file_collection_volume(h.journal) as files:
+        request = _request(h)
+        with file_collection_actor(
+            h.journal, h.volume, files, request | {"pauseAfterCreate": True, "corruptStream": True}
+        ) as actor:
+            assert actor.process.stdout is not None
+            with selectors.DefaultSelector() as selector:
+                selector.register(actor.process.stdout, selectors.EVENT_READ)
+                assert selector.select(timeout=20)
+                assert json.loads(actor.process.stdout.readline()) == {"stagingPaused": True}
+            h.journal.stop_custodian()
+            h.journal._run("kill", "--signal", "CONT", actor.name)
+            assert file_collection_actor_result(actor).get("status") == 503
+        assert _terminals_without_custody(h) == 1
+        h.journal.start_custodian()
+        assert _terminals(h) == []
+        # Simulate a caller after an unrelated full bounded reconciliation batch.
+        # The attempt boundary must enforce its own predecessor barrier.
+        retried = file_collection_call(
+            h.journal, h.volume, files, request | {"skipReconcile": True}
+        )
+        assert retried.get("readable") is True, retried
+        attempts = [
+            item["record"]
+            for item in h.records()
+            if item["record"]["data"].get("kind")
+            in {"file_staging_planned", "file_staging_finished"}
+        ]
+        assert [item["data"]["kind"] for item in attempts] == [
+            "file_staging_planned",
+            "file_staging_finished",
+            "file_staging_planned",
+            "file_staging_finished",
+        ]
+
+
+def _terminals_without_custody(h: _Harness) -> int:
+    """Inspect local terminal progress without claiming independent publication."""
+    with h.operator.begin() as connection:
+        return int(
+            connection.execute(
+                text(
+                    "SELECT count(*) FROM control.recovery_file_staging "
+                    "WHERE completion IS NOT NULL AND terminal_receipt IS NULL"
+                )
+            ).scalar_one()
+        )

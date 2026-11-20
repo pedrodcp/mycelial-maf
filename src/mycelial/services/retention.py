@@ -33,8 +33,13 @@ from mycelial.services.wire import PageRequest, decode_value
 # Expiry comes from the operator profile and authenticated first-collection clocks.
 # SQL composition below uses this fixed module constant, never request/table selectors.
 COMMON_CANDIDATE_ROWS_SQL = """
-    SELECT p.kind,p.record_key,p.delete_by,p.source_known,p.removal_blocked
+    SELECT p.kind,p.record_key,
+        CASE WHEN a.state='failed' AND a.reserved_bytes=0 AND f.content_id IS NOT NULL
+            AND f.completion IS NULL THEN a.delete_by ELSE p.delete_by END AS delete_by,
+        p.source_known,p.removal_blocked
     FROM control.retention_candidates() p
+    LEFT JOIN control.artifacts a ON p.kind='artifact' AND a.artifact_id::text=p.record_key
+    LEFT JOIN control.recovery_file_collection_outbox f ON f.content_id=a.artifact_id
     UNION ALL
     SELECT 'configuration_body'::text,d.body_id::text,
         CASE WHEN r.body_id IS NULL THEN NULL ELSE

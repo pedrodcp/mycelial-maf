@@ -99,3 +99,25 @@ The correction has two observed installed reds and an 11-case passing installed 
 Both original reviewers inspect correction commit `02651fb` against `5614e1a`.
 Both confirm that the correction resolves P1 and introduces no new findings.
 Standards: zero remaining findings; no worst issue. Spec: zero remaining findings; no worst issue.
+
+# File staging review, 2026-11-20
+
+Fixed point `02651fb` against `b398a2d`.
+Independent Standards and Spec agents inspect the pinned staging slice.
+They run no VM tests.
+
+## Standards
+
+Zero findings. No actionable documented-standard breach, security defect, or baseline smell appears.
+
+## Spec
+
+P1: a retry can admit its next staging token before the predecessor terminal reaches custody.
+P2: receipt loss can hide an independently pending attempt from local maintenance.
+P2: the installed cohort omits SQL interruption, conflicting concurrency, source loss, and the retention-maintenance D4 path.
+
+The corrections have installed red evidence and ten passing staging cases.
+The expanded checks also expose and correct premature staging-metadata removal.
+Independent correction verification remains pending.
+
+Standards: zero findings; no worst issue. Spec: three findings at the reviewed commit; worst P1.

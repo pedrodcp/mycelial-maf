@@ -293,6 +293,9 @@ class FileStagingCapture:
 
     def prepare(self, first: FileCollectionPlan, parent: AppendReceipt) -> None:
         """Commit a bounded proposal, then independently reserve its exact plan."""
+        # A new attempt depends on the actual cleanup of its predecessor.
+        # Publish outside source SQL, then verify that exact prior token below.
+        publish_staging(self.store, content=self.content)
         with self.store.pools.ordinary.begin() as connection:
             self.artifacts.origins._owner(connection, self.identity)
             profile = _file_profile(self.store, connection)
@@ -310,6 +313,13 @@ class FileStagingCapture:
             )
             if old is not None and (old["state"] != "failed" or old["reserved_bytes"] != 0):
                 raise ServiceFault("artifact_busy", 409)
+            if old is not None:
+                previous_relay = _relay(connection, old["token"])
+                if previous_relay is None or previous_relay.completion is None:
+                    raise ServiceFault("journal_capture_pending")
+                if previous_relay.completion.outcome not in {"failed", "abandoned"}:
+                    raise ServiceFault("journal_capture_pending")
+                _verify(profile, previous_relay, terminal=True)
             previous = old["token"] if old is not None else None
             key = connection.execute(
                 text(
@@ -446,8 +456,8 @@ def staging_pending(store: ControlStore) -> bool:
                 text(
                     "SELECT EXISTS(SELECT 1 FROM control.recovery_file_staging WHERE "
                     "(completion IS NOT NULL AND terminal_receipt IS NULL) OR "
-                    "(intent_receipt IS NOT NULL AND completion IS NULL "
-                    "AND (end_outcome IS NOT NULL OR due_at<=clock_timestamp()))) "
+                    "(completion IS NULL AND (admission_xid IS NULL "
+                    "OR end_outcome IS NOT NULL OR due_at<=clock_timestamp()))) "
                     "OR EXISTS(SELECT 1 FROM control.recovery_file_staging_health "
                     "WHERE capture_gap)"
                 )

@@ -86,9 +86,9 @@ def require_file_collection_publication(
     """Gate all content consumers without contacting custody or gating cleanup."""
     from mycelial.services.recovery_file_staging import require_staging_publication
 
-    require_staging_publication(store, connection, artifact)
     relay = _relay(connection, artifact)
     if relay is None:
+        require_staging_publication(store, connection, artifact)
         return
     profile = _file_profile(store, connection).value
     verify_append_receipt(profile, relay.intent)
@@ -111,6 +111,7 @@ def require_file_collection_publication(
         )
     except ValueError:
         raise ServiceFault("journal_capture_pending") from None
+    require_staging_publication(store, connection, artifact)
 
 
 def _relay(connection: Connection, artifact: UUID) -> _Relay | None:

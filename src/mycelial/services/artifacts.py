@@ -293,12 +293,12 @@ class ArtifactStore:
             if used + size > self.limits.agent_bytes:
                 raise ServiceFault("artifact_quota", 429)
             ends = min(delete_by, now + timedelta(seconds=self.limits.total_seconds))
-            slot = self._slot(connection, ends)
             token = uuid4()
             if collection is not None:
                 if collection.staging is None:
                     raise ServiceFault("journal_capture_pending")
                 token, ends = collection.staging.admit(connection, old, delete_by)
+            slot = self._slot(connection, ends)
             if old:
                 connection.execute(
                     text(

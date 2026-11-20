@@ -70,6 +70,8 @@ try:
     else:
         artifacts=ArtifactStore(store,Path('/files'),
             limits=ArtifactLimits(total_seconds=value.get('stagingSeconds',120)))
+        if value.get('skipReconcile'):
+            artifacts.reconcile=lambda _identity:0
         if value.get('failRemoval'):
             def failed_removal(volume,token):
                 raise OSError('fixture_staging_removal')

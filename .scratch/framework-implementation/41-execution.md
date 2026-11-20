@@ -85,5 +85,16 @@ Mandatory cleanup uses the existing intent and performs no custody RPC.
 A custody outage keeps the terminal pending after local cleanup.
 Closed capsule and catalogue checks pass nine native cases.
 Four installed Linux cases pass in 76.40 seconds.
-Existing file collection/removal regression checks and independent reviews remain pending.
+Existing file checks pass seven cases and expose one typed-fault ordering regression.
+The correction restores the existing signature-refusal precedence.
+Both independent reviews complete. Standards reports no findings.
+Spec identifies a missing predecessor-terminal barrier, hidden receipt-loss uncertainty,
+and missing fault coverage. Installed tests reproduce both implementation defects.
+The correction publishes and verifies the predecessor before admitting another attempt.
+Unadmitted proposals remain pending even when their local intent receipt is missing.
+Expanded tests also expose premature staging-metadata removal through retention maintenance.
+Cleanup now retains first-plan metadata until its original retention deadline.
+Ten staging cases pass, including SQL interruption, concurrency, source loss, and both cleanup paths.
+The prior typed-fault case also passes after correction.
+Independent correction review remains pending.
 See [staging evidence](evidence/41/file-staging.md).
