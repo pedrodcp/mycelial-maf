@@ -223,6 +223,7 @@ class ControlStore:
                         ('control.recovery_action_claims',ARRAY['SELECT','INSERT']),
                         ('control.recovery_file_collection_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_file_collection_outbox',ARRAY['SELECT','INSERT']),
+                        ('control.recovery_received_collections',ARRAY['SELECT','INSERT']),
                         ('payload.origin_contents',ARRAY['SELECT','INSERT']),
                         ('control.disclosure_decisions',ARRAY['SELECT','INSERT','UPDATE']),
                         ('payload.disclosure_decisions',ARRAY['SELECT','INSERT']),
@@ -337,6 +338,10 @@ class ControlStore:
                             "FROM unnest(ARRAY['intent_receipt','admission_xid','end_outcome',"
                             "'ended_at','end_xid','completion','completion_xid',"
                             "'terminal_receipt']) "
+                            "AS columns(column_name)) AND (SELECT bool_and(has_column_privilege("
+                            "current_user,'control.recovery_received_collections',column_name,"
+                            "'UPDATE')) FROM unnest(ARRAY['intent_receipt','admission_xid',"
+                            "'completion','completion_xid','terminal_receipt']) "
                             "AS columns(column_name))"
                         )
                     ).scalar_one()

@@ -98,12 +98,14 @@ class OriginStore:
         from mycelial.services.recovery_collection import require_collection_publication
         from mycelial.services.recovery_derived_collection import require_derived_publication
         from mycelial.services.recovery_file_collection import require_file_collection_publication
+        from mycelial.services.recovery_received_collection import require_received_publication
         from mycelial.services.recovery_task_derivation import require_task_derivation_publication
 
         require_collection_publication(self.store, connection, artifact)
         require_derived_publication(self.store, connection, artifact)
         require_file_collection_publication(self.store, connection, artifact)
         require_task_derivation_publication(self.store, connection, artifact)
+        require_received_publication(self.store, connection, artifact)
         row = (
             connection.execute(
                 text(

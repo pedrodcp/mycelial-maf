@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="1" time="100.281" timestamp="2026-11-20T12:18:45.173266+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_collection_has_prior_intent_and_available_proof_before_acknowledgement[work_environment0]" time="98.542"><failure message="mycelial.services.settings.ServiceFault: temporarily_unavailable">tests/integration/test_recovery_received_postgres.py:56: in test_received_collection_has_prior_intent_and_available_proof_before_acknowledgement
+    task, source, offer = artifact_task(e, data)
+                          ^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_worker_artifact_input_postgres.py:124: in artifact_task
+    decision = decided(e, UUID(message["payload"]["requestId"]))
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests/integration/test_work_postgres.py:991: in decided
+    result = e.client.request(request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv/lib/python3.14/site-packages/mycelial/services/work_client.py:89: in request
+    result = authenticated_request(
+.venv/lib/python3.14/site-packages/mycelial/services/transport.py:79: in authenticated_request
+    raise ServiceFault(
+E   mycelial.services.settings.ServiceFault: temporarily_unavailable</failure></testcase></testsuite></testsuites>

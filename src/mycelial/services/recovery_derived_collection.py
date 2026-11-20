@@ -170,7 +170,17 @@ class DerivedCollectionCapture:
                         raise ServiceFault("source_evidence_missing", 409)
                     plan = candidate.plan
                 else:
-                    plan = None
+                    from mycelial.services.recovery_received_collection import (
+                        _relay as received_relay,
+                    )
+
+                    received = received_relay(connection, source)
+                    if received is not None:
+                        if received.completion is None or received.terminal is None:
+                            raise ServiceFault("source_evidence_missing", 409)
+                        plan = received.completion.available_plan()
+                    else:
+                        plan = None
             else:
                 plan = None
             if captured is not None:
@@ -413,7 +423,9 @@ class DerivedCollectionCapture:
                             "SELECT EXISTS(SELECT 1 FROM "
                             "control.recovery_derived_collection_outbox "
                             "WHERE content_id=ANY(:ids) UNION ALL SELECT 1 FROM "
-                            "control.recovery_task_derivation_outbox WHERE content_id=ANY(:ids))"
+                            "control.recovery_task_derivation_outbox WHERE content_id=ANY(:ids) "
+                            "UNION ALL SELECT 1 FROM control.recovery_received_collections "
+                            "WHERE content_id=ANY(:ids))"
                         ),
                         {"ids": list(sources)},
                     ).scalar_one()

@@ -1,0 +1,310 @@
+"""Capture received bytes through the installed SDK and real task/original authority services."""
+
+from __future__ import annotations
+
+import json
+import os
+import platform
+import selectors
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
+
+import psycopg.sql
+import pytest
+from sqlalchemy import text
+
+from tests.integration.test_work_postgres import WorkEnvironment
+from tests.integration.test_worker_artifact_input_postgres import allocation_case as allocation_case
+from tests.integration.test_worker_artifact_input_postgres import artifact_task
+from tests.integration.test_worker_artifact_input_postgres import (
+    authority_environment as authority_environment,
+)
+from tests.integration.test_worker_artifact_input_postgres import (
+    disclosure_environment as disclosure_environment,
+)
+from tests.integration.test_worker_artifact_input_postgres import (
+    work_environment as work_environment,
+)
+from tools.recovery_file_collection_fixture import (
+    file_collection_actor_result,
+    file_collection_entries,
+    file_collection_volume,
+)
+from tools.recovery_journal_records_fixture import read_record_page, read_restore_prefix
+from tools.recovery_received_fixture import received_actor, received_call
+
+pytestmark = [
+    pytest.mark.acceptance("A19", "A55", "A71", "A77", "A82"),
+    pytest.mark.skipif(
+        os.environ.get("MYCELIAL_RECOVERY_RECEIVED_INTEGRATION") != "1"
+        or platform.system() != "Linux",
+        reason="requires installed received SDK, real peer/OIDC services, TLS PG, and custody",
+    ),
+]
+
+CAPTURED_PROVIDER = {
+    "acceptance": 60,
+    "candidates": 3,
+    "artifact_input": True,
+    "capture_provider": True,
+    "capture_provider_checkpoint": True,
+}
+
+
+def _request(e: WorkEnvironment) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Obtain a real accepted task and its independently authorized artifact offer."""
+    data = b"received-capture-private-value\n"
+    task, source, offer = artifact_task(e, data)
+    # Keep source publication under the named SDK process. The service's
+    # maintenance publisher could otherwise complete an intentionally lost ACK.
+    e.disclosure.case[0].fixture.docker("stop", "--time", "1", e.container)
+    return task, {
+        "privateValue": data.decode(),
+        "binding": offer.binding,
+        "decisions": offer.decisions,
+        "retention": source.retention,
+        "sourceRef": {
+            "ownerAgentId": source.origin_ref["authorityAgentId"],
+            "artifactId": source.origin_ref["artifactId"],
+            "sha256": source.origin_ref["sha256"],
+        },
+    }
+
+
+def _records(e: WorkEnvironment, kind: str) -> list[dict[str, Any]]:
+    """Read bounded independent records without consulting source-local progress."""
+    assert e.provider_journal is not None
+    return [
+        item
+        for item in read_record_page(e.provider_journal, after_sequence=0, limit=64)["records"]
+        if item["record"]["data"].get("kind") == kind
+    ]
+
+
+@pytest.mark.parametrize("work_environment", [CAPTURED_PROVIDER], indirect=True)
+def test_received_collection_has_prior_intent_and_available_proof_before_acknowledgement(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    journal = e.provider_journal
+    assert journal is not None
+    task, request = _request(e)
+    data = request["privateValue"].encode()
+    with file_collection_volume(journal) as files:
+        received = received_call(journal, e.container, files, request)
+        assert received.get("readable") is True, received
+        assert received["sizeBytes"] == len(data)
+        assert received["receipt"]["taskRef"] == task["taskRef"]
+        records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        intents = [
+            item
+            for item in records
+            if item["record"]["data"].get("kind") == "received_collection_planned"
+        ]
+        completions = [
+            item
+            for item in records
+            if item["record"]["data"].get("kind") == "received_collection_available"
+        ]
+        assert len(intents) == len(completions) == 1
+        assert intents[0]["record"]["sequence"] < completions[0]["record"]["sequence"]
+        assert completions[0]["record"]["data"]["intentHash"] == intents[0]["recordHash"]
+        assert (
+            received["retention"]["collectedAt"]
+            == intents[0]["record"]["data"]["collectionPlan"]["collectedAt"]
+        )
+        assert data.decode() not in json.dumps(records)
+        assert received_call(journal, e.container, files, request) == received
+        with e.operator.begin() as connection:
+            principal = connection.execute(
+                text(
+                    "SELECT principal_id FROM control.principals "
+                    "WHERE kind='owner_service' AND enabled"
+                )
+            ).scalar_one()
+            connection.execute(
+                text(
+                    "UPDATE control.principals SET scopes="
+                    "array_append(scopes,'owner:artifact:manage') WHERE principal_id=:id"
+                ),
+                {"id": principal},
+            )
+        derived = received_call(
+            journal,
+            e.container,
+            files,
+            {
+                "operation": "derive",
+                "principalId": str(principal),
+                "contentId": str(uuid4()),
+                "parentId": received["receipt"]["artifactRef"]["artifactId"],
+                "privateValue": "received-derived-private-value",
+                "classification": received["retention"]["classification"],
+                "deleteBy": received["retention"]["deleteBy"],
+            },
+        )
+        assert derived.get("readable") is True, derived
+        assert derived["retention"]["deleteBy"] == received["retention"]["deleteBy"]
+        assert all(
+            ref in derived["retention"]["originRefs"] for ref in received["retention"]["originRefs"]
+        )
+        journal.restart_custodian()
+        assert (
+            read_restore_prefix(journal)["records"]
+            == read_record_page(journal, after_sequence=0, limit=64)["records"]
+        )
+        records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+        e.operator.dispose()
+        fixture = e.disclosure.case[0].fixture
+        fixture.docker("stop", "--time", "1", e.container)
+        with fixture.connect() as connection:
+            connection.execute(
+                psycopg.sql.SQL("DROP DATABASE {} WITH (FORCE)").format(
+                    psycopg.sql.Identifier(e.settings.database.name)
+                )
+            )
+    # The private file volume and the provider database are now absent.
+    replay = read_restore_prefix(journal)
+    assert replay["records"] == records
+    assert replay["checkpoint"]["coverageScopes"] == []
+
+
+@pytest.mark.parametrize("work_environment", [CAPTURED_PROVIDER], indirect=True)
+def test_received_failures_keep_first_bounds_and_publication_gates_concurrent_retry(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    journal = e.provider_journal
+    assert journal is not None
+    _task, request = _request(e)
+    request["maximumBytes"] = 1024
+    with file_collection_volume(journal) as files:
+        journal.pause_custodian()
+        try:
+            refused = received_call(journal, e.container, files, request)
+            assert refused.get("status") == 503, refused
+            with e.operator.begin() as connection:
+                assert (
+                    connection.execute(text("SELECT count(*) FROM control.artifacts")).scalar_one()
+                    == 0
+                )
+                first_plan = connection.execute(
+                    text("SELECT collection_plan FROM control.recovery_received_collections")
+                ).scalar_one()
+        finally:
+            journal.resume_custodian()
+        with e.operator.begin() as connection:
+            connection.execute(
+                text("""
+                CREATE FUNCTION control.received_sql_fault() RETURNS trigger
+                LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'fixture_sql_abort'; END $$;
+                CREATE TRIGGER received_sql_fault AFTER INSERT ON control.artifacts
+                    FOR EACH ROW EXECUTE FUNCTION control.received_sql_fault();
+            """)
+            )
+        refused = received_call(journal, e.container, files, request)
+        assert refused == {"error": "artifact_storage_unavailable", "status": 503}, refused
+        with e.operator.begin() as connection:
+            assert (
+                connection.execute(text("SELECT count(*) FROM control.artifacts")).scalar_one() == 0
+            )
+            connection.execute(
+                text(
+                    "DROP TRIGGER received_sql_fault ON control.artifacts; "
+                    "DROP FUNCTION control.received_sql_fault()"
+                )
+            )
+        refused = received_call(journal, e.container, files, request | {"corruptStream": True})
+        assert refused == {"error": "artifact_digest_mismatch", "status": 400}, refused
+        assert file_collection_entries(journal, files) == []
+        failed = _records(e, "file_staging_finished")
+        assert len(failed) == 1 and failed[0]["record"]["data"]["namespaceRemoved"] is True
+        interrupted = received_call(
+            journal, e.container, files, request | {"interruptBeforeTerminal": True}
+        )
+        assert interrupted == {"interruptedBeforeTerminal": True}, interrupted
+        denied = received_call(journal, e.container, files, request | {"operation": "read"})
+        assert denied == {"error": "journal_capture_pending", "status": 503}, denied
+        assert len(_records(e, "received_collection_planned")) == 1
+        assert _records(e, "received_collection_available") == []
+        journal.restart_custodian()
+        with ThreadPoolExecutor(max_workers=2) as callers:
+            responses = list(
+                callers.map(lambda _: received_call(journal, e.container, files, request), range(2))
+            )
+        assert responses[0] == responses[1] and responses[0].get("readable") is True, responses
+        assert responses[0]["retention"]["collectedAt"] == first_plan["collectedAt"]
+        assert len(_records(e, "received_collection_available")) == 1
+
+
+@pytest.mark.parametrize("work_environment", [CAPTURED_PROVIDER], indirect=True)
+def test_abandoned_received_copy_cleans_during_custody_outage_and_reuses_the_first_clock(
+    work_environment: WorkEnvironment,
+) -> None:
+    e = work_environment
+    journal = e.provider_journal
+    assert journal is not None
+    _task, request = _request(e)
+    request["stagingSeconds"] = 5
+    with file_collection_volume(journal) as files:
+        with received_actor(
+            journal, e.container, files, request | {"pauseAfterCreate": True}
+        ) as actor:
+            assert actor.process.stdout is not None
+            with selectors.DefaultSelector() as selector:
+                selector.register(actor.process.stdout, selectors.EVENT_READ)
+                assert selector.select(timeout=20)
+                assert json.loads(actor.process.stdout.readline()) == {"stagingPaused": True}
+            journal._run("kill", "--signal", "STOP", actor.name)
+            try:
+                with e.operator.begin() as connection:
+                    token, due, content, reserved = connection.execute(
+                        text(
+                            "SELECT token,due_by,artifact_id,reserved_bytes FROM control.artifacts"
+                        )
+                    ).one()
+                    first_plan = connection.execute(
+                        text("SELECT collection_plan FROM control.recovery_received_collections")
+                    ).scalar_one()
+                assert reserved > 0
+                time.sleep(max(0, (due - datetime.now(UTC)).total_seconds()) + 0.1)
+                journal.pause_custodian()
+                try:
+                    refused = received_call(journal, e.container, files, {"operation": "poll"})
+                    assert refused.get("status") == 503, refused
+                    assert file_collection_entries(journal, files) == []
+                    with e.operator.begin() as connection:
+                        assert connection.execute(
+                            text(
+                                "SELECT state,reserved_bytes FROM control.artifacts "
+                                "WHERE artifact_id=:id"
+                            ),
+                            {"id": content},
+                        ).one() == ("failed", 0)
+                finally:
+                    journal.resume_custodian()
+                assert received_call(journal, e.container, files, {"operation": "publish"}) == {
+                    "pending": False
+                }
+                assert (
+                    _records(e, "file_staging_finished")[0]["record"]["data"]["outcome"]
+                    == "abandoned"
+                )
+                retried = received_call(journal, e.container, files, request)
+                assert retried.get("readable") is True, retried
+                assert retried["retention"]["collectedAt"] == first_plan["collectedAt"]
+                with e.operator.begin() as connection:
+                    assert (
+                        connection.execute(
+                            text("SELECT token FROM control.artifacts WHERE artifact_id=:id"),
+                            {"id": content},
+                        ).scalar_one()
+                        != token
+                    )
+            finally:
+                journal._run("kill", "--signal", "CONT", actor.name, check=False)
+            old = file_collection_actor_result(actor)
+            assert old.get("status") == 410, old

@@ -89,7 +89,9 @@ class ArtifactCleanup:
             retryable = connection.execute(
                 text(
                     "SELECT 1 FROM control.recovery_file_collection_outbox "
-                    "WHERE content_id=:id AND completion IS NULL"
+                    "WHERE content_id=:id AND completion IS NULL UNION ALL "
+                    "SELECT 1 FROM control.recovery_received_collections "
+                    "WHERE content_id=:id AND completion IS NULL LIMIT 1"
                 ),
                 {"id": artifact},
             ).scalar_one_or_none()

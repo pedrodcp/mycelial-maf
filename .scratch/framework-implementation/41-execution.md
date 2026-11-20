@@ -146,3 +146,17 @@ The [installed failure](evidence/41/received-real-provenance-red.xml) reports `s
 The native affected cohort passes 26 cases in 1.30 seconds.
 Command: `.venv/bin/python -m pytest tests/test_task_derivation_capture.py tests/test_received_capture.py tests/test_transitive_capture.py tests/test_file_staging_capture.py tests/test_file_floor_capture.py tests/test_restore_catalog_compatibility.py -q -p no:cacheprovider --junitxml=/tmp/ticket41-received-provenance-native.xml`.
 The installed correction cohort remains in progress.
+
+## D7 received collection and received D8 parents
+
+Received first proposals, per-attempt staging, and actual availability now have separate typed facts.
+Independent intent precedes receiving SQL and bytes. Owning availability SQL retains its immutable completion atomically.
+Signed staging and availability terminals precede acknowledgement and dependent reads.
+Retries preserve the first clock, task/source identity, and maximum reservation.
+Committed received parents supply actual metadata hashes to transitive derivation.
+Their task-input observations remain uncaptured, and passive restore keeps them quarantined.
+The first installed cohort passes normal collection and abandonment.
+Its fault assertion exposes background maintenance completing the intentionally interrupted publication.
+The corrected fixture isolates the source SDK and explicitly provisions its owner artifact scope.
+Expanded installed verification and native quality verification remain in progress.
+See [received evidence](evidence/41/received.md).

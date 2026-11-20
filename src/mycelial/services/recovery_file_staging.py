@@ -23,13 +23,15 @@ from mycelial.services.goals import timestamp
 from mycelial.services.recovery_collection import _Profile
 from mycelial.services.recovery_file_collection import _file_profile
 from mycelial.services.recovery_journal import (
+    STAGING_PLAN,
     AppendReceipt,
     EntityRef,
     FileCollectionPlan,
     FileStagingCompletionCapsule,
     FileStagingIntent,
-    FileStagingPlan,
     JournalClient,
+    ReceivedStagingPlan,
+    StagingPlan,
     file_staging_transaction_id,
     verify_append_receipt,
 )
@@ -45,7 +47,7 @@ STAGING_RELAY_BYTES = 24576
 
 @dataclass(frozen=True)
 class _Relay:
-    plan: FileStagingPlan
+    plan: StagingPlan
     previous_token: UUID | None
     profile_sha256: str
     intent: AppendReceipt | None
@@ -68,7 +70,7 @@ def _relay(connection: Connection, staging: UUID) -> _Relay | None:
     if row is None:
         return None
     try:
-        plan = FileStagingPlan.model_validate(row["staging_plan"])
+        plan = STAGING_PLAN.validate_python(row["staging_plan"])
         intent = (
             AppendReceipt.model_validate(row["intent_receipt"]) if row["intent_receipt"] else None
         )
@@ -211,6 +213,8 @@ def record_staging_end(
     connection: Connection,
     row: dict[str, Any],
     outcome: Literal["available", "failed", "abandoned"],
+    *,
+    available_size: int | None = None,
 ) -> None:
     """Record actual fsync/removal before owning SQL finalization, without custody I/O.
 
@@ -241,6 +245,12 @@ def record_staging_end(
             raise ServiceFault("journal_capture_pending")
         plan = relay.plan
         if (
+            outcome == "available"
+            and isinstance(plan, ReceivedStagingPlan)
+            and (type(available_size) is not int or not 0 <= available_size <= plan.sizeBytes)
+        ):
+            raise ServiceFault("journal_capture_pending")
+        if (
             plan.contentId != str(row["artifact_id"])
             or plan.contentSha256 != row["content_sha256"]
             or plan.artifactBindingSha256 != row["binding_sha256"]
@@ -259,7 +269,15 @@ def record_staging_end(
             effectiveDueBy=timestamp(row["due_by"]),
             effectiveDeleteBy=timestamp(row["delete_by"]),
             namespaceRemoved=outcome != "available",
-            releasedBytes=0 if outcome == "available" else row["reserved_bytes"],
+            releasedBytes=(
+                plan.sizeBytes - available_size
+                if outcome == "available"
+                and isinstance(plan, ReceivedStagingPlan)
+                and available_size is not None
+                else 0
+                if outcome == "available"
+                else row["reserved_bytes"]
+            ),
         )
         connection.execute(
             text(
@@ -276,11 +294,23 @@ def record_staging_end(
         _gap(connection)
 
 
+@dataclass(frozen=True)
+class ReceivedAttemptFacts:
+    """Bind one received attempt's metadata and reservation under the prior collection plan."""
+
+    contentSha256: str
+    metadataSha256: str
+    artifactBindingSha256: str
+    sizeBytes: int
+    collectedAt: str
+    effectiveDeleteBy: str
+
+
 class FileStagingCapture:
     """Prepare one stable staging token outside the owning receiving transaction."""
 
     def __init__(
-        self, artifacts: ArtifactStore, identity: AuthenticatedIdentity, content: UUID
+        self, artifacts: ArtifactStore, identity: AuthenticatedIdentity | None, content: UUID
     ) -> None:
         """Bind one installed owner call and its private artifact store."""
         self.artifacts, self.store, self.identity, self.content = (
@@ -291,13 +321,21 @@ class FileStagingCapture:
         )
         self.relay: _Relay | None = None
 
-    def prepare(self, first: FileCollectionPlan, parent: AppendReceipt) -> None:
+    def _authorize(self, connection: Connection) -> None:
+        """Require owner authority unless a task-bound installed subclass supplies its guard."""
+        if self.identity is None:
+            raise ServiceFault("unauthenticated", 401)
+        self.artifacts.origins._owner(connection, self.identity)
+
+    def prepare(
+        self, first: FileCollectionPlan | ReceivedAttemptFacts, parent: AppendReceipt
+    ) -> None:
         """Commit a bounded proposal, then independently reserve its exact plan."""
         # A new attempt depends on the actual cleanup of its predecessor.
         # Publish outside source SQL, then verify that exact prior token below.
         publish_staging(self.store, content=self.content)
         with self.store.pools.ordinary.begin() as connection:
-            self.artifacts.origins._owner(connection, self.identity)
+            self._authorize(connection)
             profile = _file_profile(self.store, connection)
             verify_append_receipt(profile.value, parent)
             old = (
@@ -343,19 +381,22 @@ class FileStagingCapture:
                 due = min(
                     deletion, started + timedelta(seconds=self.artifacts.limits.total_seconds)
                 )
-                plan = FileStagingPlan(
-                    contentId=str(self.content),
-                    stagingId=str(uuid4()),
-                    collectionIntentHash=parent.recordHash,
-                    contentSha256=first.contentSha256,
-                    metadataSha256=first.metadataSha256,
-                    artifactBindingSha256=first.artifactBindingSha256,
-                    sizeBytes=first.sizeBytes,
-                    collectedAt=first.collectedAt,
-                    startedAt=timestamp(started),
-                    dueBy=timestamp(due),
-                    deleteBy=timestamp(deletion),
-                )
+                values: dict[str, Any] = {
+                    "contentId": str(self.content),
+                    "stagingId": str(uuid4()),
+                    "collectionIntentHash": parent.recordHash,
+                    "contentSha256": first.contentSha256,
+                    "metadataSha256": first.metadataSha256,
+                    "artifactBindingSha256": first.artifactBindingSha256,
+                    "sizeBytes": first.sizeBytes,
+                    "collectedAt": first.collectedAt,
+                    "startedAt": timestamp(started),
+                    "dueBy": timestamp(due),
+                    "deleteBy": timestamp(deletion),
+                }
+                if isinstance(first, ReceivedAttemptFacts):
+                    values["received"] = True
+                plan = STAGING_PLAN.validate_python(values)
                 charge(connection, STAGING_RELAY_BYTES, 0)
                 key = UUID(plan.stagingId)
                 connection.execute(
@@ -402,7 +443,7 @@ class FileStagingCapture:
             )
         verify_append_receipt(profile.value, intent)
         with self.store.pools.ordinary.begin() as connection:
-            self.artifacts.origins._owner(connection, self.identity)
+            self._authorize(connection)
             if _file_profile(self.store, connection).sha256 != profile.sha256:
                 raise ServiceFault("journal_identity_mismatch", 403)
             connection.execute(

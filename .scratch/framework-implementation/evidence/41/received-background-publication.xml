@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="0" failures="1" skipped="0" tests="3" time="262.536" timestamp="2026-11-20T12:42:51.583683+00:00" hostname="lima-mycelial-qualification"><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_collection_has_prior_intent_and_available_proof_before_acknowledgement[work_environment0]" time="117.091" /><testcase classname="tests.integration.test_recovery_received_postgres" name="test_received_failures_keep_first_bounds_and_publication_gates_concurrent_retry[work_environment0]" time="72.486"><failure message="AssertionError: {'readable': True, 'sizeBytes': 31, 'retention': {'classification': 'internal', 'collectedAt': '2026-11-20T12:45:35.53...000-0000-4000-8000-000000000411', 'sha256': '5208db71c1843d8d2da413d9da9c4933599e7ae5db0924488384bbe526aaeb15'}], ...}}&#10;assert {'readable': ...eb15'}], ...}} == {'error': 'jo...'status': 503}&#10;  &#10;  Left contains 3 more items:&#10;  {'readable': True,&#10;   'retention': {'classification': 'internal',&#10;                 'collectedAt': '2026-11-20T12:45:35.538790Z',&#10;[+4 more lines; full report in element text]">tests/integration/test_recovery_received_postgres.py:178: in test_received_failures_keep_first_bounds_and_publication_gates_concurrent_retry
+    assert denied == {"error": "journal_capture_pending", "status": 503}, denied
+E   AssertionError: {'readable': True, 'sizeBytes': 31, 'retention': {'classification': 'internal', 'collectedAt': '2026-11-20T12:45:35.53...000-0000-4000-8000-000000000411', 'sha256': '5208db71c1843d8d2da413d9da9c4933599e7ae5db0924488384bbe526aaeb15'}], ...}}
+E   assert {'readable': ...eb15'}], ...}} == {'error': 'jo...'status': 503}
+E     
+E     Left contains 3 more items:
+E     {'readable': True,
+E      'retention': {'classification': 'internal',
+E                    'collectedAt': '2026-11-20T12:45:35.538790Z',
+E                    'deleteBy': '2026-11-20T12:47:07.942566Z',
+E                    'originRefs': [{'artifactId': '8bfae068-9022-4f53-8056-e4f41b288fab',...
+E     
+E     ...Full output truncated, use '-vv' to show</failure></testcase><testcase classname="tests.integration.test_recovery_received_postgres" name="test_abandoned_received_copy_cleans_during_custody_outage_and_reuses_the_first_clock[work_environment0]" time="71.936" /></testsuite></testsuites>

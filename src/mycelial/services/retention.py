@@ -34,12 +34,15 @@ from mycelial.services.wire import PageRequest, decode_value
 # SQL composition below uses this fixed module constant, never request/table selectors.
 COMMON_CANDIDATE_ROWS_SQL = """
     SELECT p.kind,p.record_key,
-        CASE WHEN a.state='failed' AND a.reserved_bytes=0 AND f.content_id IS NOT NULL
-            AND f.completion IS NULL THEN a.delete_by ELSE p.delete_by END AS delete_by,
+        CASE WHEN a.state='failed' AND a.reserved_bytes=0 AND (
+            (f.content_id IS NOT NULL AND f.completion IS NULL)
+            OR (r.content_id IS NOT NULL AND r.completion IS NULL))
+            THEN a.delete_by ELSE p.delete_by END AS delete_by,
         p.source_known,p.removal_blocked
     FROM control.retention_candidates() p
     LEFT JOIN control.artifacts a ON p.kind='artifact' AND a.artifact_id::text=p.record_key
     LEFT JOIN control.recovery_file_collection_outbox f ON f.content_id=a.artifact_id
+    LEFT JOIN control.recovery_received_collections r ON r.content_id=a.artifact_id
     UNION ALL
     SELECT 'configuration_body'::text,d.body_id::text,
         CASE WHEN r.body_id IS NULL THEN NULL ELSE
@@ -357,7 +360,11 @@ class RetentionStore:
         validate_record("DeletionReport", record)
         if previous is None:
             prepaid = connection.execute(
-                text("SELECT 1 FROM control.recovery_file_collection_outbox WHERE content_id=:id"),
+                text(
+                    "SELECT 1 FROM control.recovery_file_collection_outbox WHERE content_id=:id "
+                    "UNION ALL SELECT 1 FROM control.recovery_received_collections "
+                    "WHERE content_id=:id LIMIT 1"
+                ),
                 {"id": artifact},
             ).scalar_one_or_none()
             if prepaid is None:
@@ -436,6 +443,10 @@ class RetentionStore:
                 from mycelial.services.recovery_retention_floor import floor_capture_pending
 
                 capture_pending = floor_capture_pending(self.store)
+            if self.store.settings.kind == "agent" and not capture_pending:
+                from mycelial.services.recovery_received_collection import received_pending
+
+                capture_pending = received_pending(self.store)
         except ServiceFault, SQLAlchemyError, ValidationError:
             capture_pending = True
         if capture_pending:
@@ -487,6 +498,16 @@ class RetentionStore:
                 from mycelial.services.recovery_retention_floor import floor_capture_pending
 
                 pending = pending or floor_capture_pending(self.store)
+            except ServiceFault, SQLAlchemyError, ValidationError:
+                failed = True
+            try:
+                from mycelial.services.recovery_received_collection import (
+                    publish_received,
+                    received_pending,
+                )
+
+                publish_received(self.store)
+                pending = pending or received_pending(self.store)
             except ServiceFault, SQLAlchemyError, ValidationError:
                 failed = True
         if failed:

@@ -45,6 +45,8 @@ from mycelial.services.recovery_journal import (
     JournalRecord,
     OriginalRetentionFloorCapsule,
     OriginalRetentionFloorIntent,
+    ReceivedCollectionCompletionCapsule,
+    ReceivedCollectionIntent,
     SignedRecord,
     TaskAcceptanceIntent,
     TaskAcceptedCapsules,
@@ -76,7 +78,9 @@ from mycelial.services.recovery_journal import (
     derived_collection_transaction_id,
     digest,
     file_collection_transaction_id,
+    file_staging_transaction_id,
     protected_json,
+    received_collection_transaction_id,
     task_derivation_capsule,
     task_derivation_transaction_id,
     validate_allocation_claim_issue,
@@ -86,6 +90,8 @@ from mycelial.services.recovery_journal import (
     validate_derived_parent_record,
     validate_file_completion,
     validate_file_staging_parent,
+    validate_received_completion,
+    validate_received_parent_record,
     validate_transitive_ancestry,
     validate_worker_checkpoint_parent,
     validate_worker_session_parent,
@@ -191,6 +197,13 @@ def _terminal(intent: SignedRecord, terminal: SignedRecord) -> None:
     if isinstance(planned, CollectionPlanIntent) and capsule != collection_capsule(
         planned.inputs, planned.collectionPlan, intent.recordHash
     ):
+        raise ServiceFault("restore_journal_unavailable")
+    if isinstance(planned, ReceivedCollectionIntent):
+        if not isinstance(capsule, ReceivedCollectionCompletionCapsule) or (
+            capsule.collectionPlan != planned.collectionPlan
+        ):
+            raise ServiceFault("restore_journal_unavailable")
+    elif isinstance(capsule, ReceivedCollectionCompletionCapsule):
         raise ServiceFault("restore_journal_unavailable")
     if isinstance(planned, DerivedCollectionPlanIntent) and capsule != derived_collection_capsule(
         planned.inputs, planned.collectionPlan, intent.recordHash
@@ -439,6 +452,7 @@ def _derived_parents(
             file_collection_transaction_id,
             derived_collection_transaction_id,
             task_derivation_transaction_id,
+            received_collection_transaction_id,
         ):
             identifier = transaction_id(record.authorityRef, binding.contentId)
             parent = intents.get(identifier)
@@ -446,7 +460,13 @@ def _derived_parents(
                 break
         if parent is None or identifier not in terminals or binding.contentId in removed:
             raise ServiceFault("restore_journal_unavailable")
-        validate_derived_parent_record(binding, parent.record, record, floors)
+        if isinstance(parent.record.data, ReceivedCollectionIntent):
+            completion = terminals[identifier].record.data
+            if not isinstance(completion, ReceivedCollectionCompletionCapsule):
+                raise ServiceFault("restore_journal_unavailable")
+            validate_received_parent_record(binding, parent.record, completion, record)
+        else:
+            validate_derived_parent_record(binding, parent.record, record, floors)
         parents.append(parent.record)
     validate_transitive_ancestry(planned, record.authorityRef, parents)
 
@@ -538,6 +558,7 @@ def _read(
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,
                             TaskDerivationPlanIntent,
+                            ReceivedCollectionIntent,
                             FileStagingIntent,
                             FileCollectionPlanIntent,
                             AllocationPlanIntent,
@@ -559,6 +580,10 @@ def _read(
                     if isinstance(record.data, FileStagingIntent):
                         parent = intents.get(
                             file_collection_transaction_id(
+                                record.authorityRef, record.data.stagingPlan.contentId
+                            )
+                        ) or intents.get(
+                            received_collection_transaction_id(
                                 record.authorityRef, record.data.stagingPlan.contentId
                             )
                         )
@@ -696,6 +721,7 @@ def _read(
                             CollectionPlanIntent,
                             DerivedCollectionPlanIntent,
                             TaskDerivationPlanIntent,
+                            ReceivedCollectionIntent,
                             FileCollectionPlanIntent,
                         ),
                     ):
@@ -707,6 +733,7 @@ def _read(
                                 derived_collection_transaction_id(authority, target),
                                 task_derivation_transaction_id(authority, target),
                                 file_collection_transaction_id(authority, target),
+                                received_collection_transaction_id(authority, target),
                             )
                         ):
                             raise ServiceFault("restore_journal_unavailable")
@@ -750,6 +777,12 @@ def _read(
                     if intent is None or record.transactionId in terminals:
                         raise ServiceFault("restore_journal_unavailable")
                     _terminal(intent, signed)
+                    if isinstance(record.data, ReceivedCollectionCompletionCapsule):
+                        stage_id = file_staging_transaction_id(authority, record.data.stagingId)
+                        stage, stage_terminal = intents.get(stage_id), terminals.get(stage_id)
+                        if stage is None or stage_terminal is None:
+                            raise ServiceFault("restore_journal_unavailable")
+                        validate_received_completion(record.data, intent, stage, stage_terminal)
                     if isinstance(record.data, WorkerSessionReplacedCapsule):
                         _session_parent(record, record.data.plan(), terminals)
                     if isinstance(record.data, WorkerCheckpointCreatedCapsule):

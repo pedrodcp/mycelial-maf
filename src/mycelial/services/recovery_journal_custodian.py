@@ -67,7 +67,6 @@ from mycelial.services.recovery_journal import (
     FileCollectionTransactionState,
     FileStagingCompletionCapsule,
     FileStagingIntent,
-    FileStagingPlan,
     IntentRequest,
     JournalCheckpoint,
     JournalRecord,
@@ -75,6 +74,8 @@ from mycelial.services.recovery_journal import (
     OriginalRetentionFloorCapsule,
     OriginalRetentionFloorIntent,
     ReadBaselineRpcRequest,
+    ReceivedCollectionCompletionCapsule,
+    ReceivedCollectionIntent,
     RecordPage,
     ReserveAllocationClaimRpcRequest,
     ReserveAllocationCloseRpcRequest,
@@ -113,6 +114,7 @@ from mycelial.services.recovery_journal import (
     SignedRequest,
     SignedRetentionFloorRequest,
     SourceRegistration,
+    StagingPlan,
     TaskAcceptanceIntent,
     TaskAcceptanceTransactionState,
     TaskAcceptedCapsules,
@@ -151,9 +153,11 @@ from mycelial.services.recovery_journal import (
     digest,
     file_collection_binding,
     file_collection_transaction_id,
+    file_staging_transaction_id,
     peer_credentials,
     protected_json,
     read_private_key,
+    received_collection_transaction_id,
     recv_frame,
     retention_floor_transaction_id,
     secure_directory,
@@ -169,6 +173,8 @@ from mycelial.services.recovery_journal import (
     validate_derived_parent_record,
     validate_file_completion,
     validate_file_staging_parent,
+    validate_received_completion,
+    validate_received_parent_record,
     validate_transitive_ancestry,
     validate_worker_checkpoint_parent,
     validate_worker_session_parent,
@@ -190,6 +196,7 @@ COLLECTION_INTENTS = (
     DerivedCollectionPlanIntent,
     FileCollectionPlanIntent,
     TaskDerivationPlanIntent,
+    ReceivedCollectionIntent,
 )
 MAX_RECORDS = 100000
 MAX_FILES = 100000
@@ -643,6 +650,7 @@ class JournalCustodian:
                         CollectionPlanIntent,
                         DerivedCollectionPlanIntent,
                         TaskDerivationPlanIntent,
+                        ReceivedCollectionIntent,
                         FileStagingIntent,
                         FileCollectionPlanIntent,
                         AllocationPlanIntent,
@@ -840,6 +848,14 @@ class JournalCustodian:
                 planned.inputs, planned.collectionPlan, intent.recordHash
             ):
                 raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, ReceivedCollectionIntent):
+            if not isinstance(record.data, ReceivedCollectionCompletionCapsule) or (
+                record.data.collectionPlan != intent.record.data.collectionPlan
+            ):
+                raise ServiceFault("journal_unavailable")
+            self._received_completion(ledger, record.data, intent)
+        elif isinstance(record.data, ReceivedCollectionCompletionCapsule):
+            raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, FileStagingIntent):
             if (
                 not isinstance(record.data, FileStagingCompletionCapsule)
@@ -986,6 +1002,7 @@ class JournalCustodian:
             derived_collection_transaction_id(record.authorityRef, target),
             file_collection_transaction_id(record.authorityRef, target),
             task_derivation_transaction_id(record.authorityRef, target),
+            received_collection_transaction_id(record.authorityRef, target),
         )
         if any(identifier in ledger.transactions for identifier in identifiers):
             raise ServiceFault("journal_conflict", 409)
@@ -1028,11 +1045,24 @@ class JournalCustodian:
                 or ledger.transactions.get(
                     task_derivation_transaction_id(record.authorityRef, binding.contentId)
                 )
+                or ledger.transactions.get(
+                    received_collection_transaction_id(record.authorityRef, binding.contentId)
+                )
             )
             if parent is None or parent.terminal is None or binding.contentId in removed:
                 raise ServiceFault("journal_conflict", 409)
             try:
-                validate_derived_parent_record(binding, parent.intent.signed.record, record, floors)
+                if isinstance(parent.intent.signed.record.data, ReceivedCollectionIntent):
+                    completion = parent.terminal.signed.record.data
+                    if not isinstance(completion, ReceivedCollectionCompletionCapsule):
+                        raise ServiceFault("journal_conflict", 409)
+                    validate_received_parent_record(
+                        binding, parent.intent.signed.record, completion, record
+                    )
+                else:
+                    validate_derived_parent_record(
+                        binding, parent.intent.signed.record, record, floors
+                    )
                 parents.append(parent.intent.signed.record)
             except ValueError:
                 raise ServiceFault("journal_conflict", 409) from None
@@ -1394,6 +1424,7 @@ class JournalCustodian:
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
         | TaskDerivationPlanIntent
+        | ReceivedCollectionIntent
         | FileStagingIntent
         | FileCollectionPlanIntent
         | AllocationPlanIntent
@@ -1423,6 +1454,7 @@ class JournalCustodian:
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
+                    ReceivedCollectionIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -1457,6 +1489,7 @@ class JournalCustodian:
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
+                    ReceivedCollectionIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -1496,6 +1529,7 @@ class JournalCustodian:
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
+                    ReceivedCollectionIntent,
                     FileStagingIntent,
                     FileCollectionPlanIntent,
                     AllocationPlanIntent,
@@ -1768,6 +1802,11 @@ class JournalCustodian:
                 self._file_staging_parent(
                     ledger, intent.stagingPlan, source.serviceId, source.keyId
                 )
+            if (
+                isinstance(intent, ReceivedCollectionIntent)
+                and intent.transactionId not in ledger.transactions
+            ):
+                self._collection_target(ledger, self._record(ledger, request, intent))
             for entity in intent.entities:
                 if entity.family == "memberships":
                     if request.authorityRef.kind != "network":
@@ -1817,6 +1856,14 @@ class JournalCustodian:
                 # File availability is accepted only by its distinct typed RPC.
                 raise ServiceFault("journal_invalid_request", 400)
             planned_commit = transaction.intent.signed.record.data
+            if isinstance(planned_commit, ReceivedCollectionIntent):
+                if not isinstance(capsule, ReceivedCollectionCompletionCapsule) or (
+                    capsule.collectionPlan != planned_commit.collectionPlan
+                ):
+                    raise ServiceFault("journal_conflict", 409)
+                self._received_completion(ledger, capsule, transaction.intent.signed)
+            elif isinstance(capsule, ReceivedCollectionCompletionCapsule):
+                raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, FileStagingIntent):
                 if (
                     not isinstance(capsule, FileStagingCompletionCapsule)
@@ -1948,12 +1995,33 @@ class JournalCustodian:
         return entry.receipt
 
     @staticmethod
+    def _received_completion(
+        ledger: _Ledger,
+        completion: ReceivedCollectionCompletionCapsule,
+        intent: SignedRecord,
+    ) -> None:
+        """Require actual completed staging before receiving collection publication."""
+        staging = ledger.transactions.get(
+            file_staging_transaction_id(ledger.registration.authorityRef, completion.stagingId)
+        )
+        if staging is None or staging.terminal is None:
+            raise ServiceFault("journal_conflict", 409)
+        try:
+            validate_received_completion(
+                completion, intent, staging.intent.signed, staging.terminal.signed
+            )
+        except ValueError:
+            raise ServiceFault("journal_conflict", 409) from None
+
+    @staticmethod
     def _file_staging_parent(
-        ledger: _Ledger, plan: FileStagingPlan, service: str | None, key: str | None
+        ledger: _Ledger, plan: StagingPlan, service: str | None, key: str | None
     ) -> None:
         """Require this producer's exact independent first-file plan before staging."""
         parent = ledger.transactions.get(
             file_collection_transaction_id(ledger.registration.authorityRef, plan.contentId)
+        ) or ledger.transactions.get(
+            received_collection_transaction_id(ledger.registration.authorityRef, plan.contentId)
         )
         if parent is None or (
             parent.intent.signed.record.producerServiceId,

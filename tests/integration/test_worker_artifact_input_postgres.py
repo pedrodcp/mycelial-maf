@@ -121,7 +121,12 @@ def artifact_task(
         constraints=None if max_input_bytes is None else {"maxInputBytes": max_input_bytes},
     )
     e.client.deliver(message, disclosure_receipt=permission)
-    decision = decided(e, UUID(message["payload"]["requestId"]))
+    if e.provider_journal is not None:
+        from tests.integration.test_recovery_provider_acceptance_postgres import published_decision
+
+        decision = published_decision(e, UUID(message["payload"]["requestId"]))
+    else:
+        decision = decided(e, UUID(message["payload"]["requestId"]))
     assert decision["decision"] == "accepted", decision
     task_id = UUID(decision["taskRef"]["taskId"])
     task = e.client.task(task_id)

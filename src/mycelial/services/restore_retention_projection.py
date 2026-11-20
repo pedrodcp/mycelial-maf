@@ -25,6 +25,7 @@ from mycelial.services.recovery_journal import (
     FileCollectionPlanIntent,
     OriginalCollectionPlan,
     OriginalRetentionFloorCapsule,
+    ReceivedCollectionIntent,
     TaskDerivationPlanIntent,
 )
 from mycelial.services.restore_replay import RecoverySnapshot
@@ -125,7 +126,7 @@ class RetentionReplay:
         task_contents = {
             signed.record.data.inputs.contentId
             for signed in records
-            if isinstance(signed.record.data, TaskDerivationPlanIntent)
+            if isinstance(signed.record.data, (TaskDerivationPlanIntent, ReceivedCollectionIntent))
             and signed.record.transactionId in committed
         }
         file_completions = {
