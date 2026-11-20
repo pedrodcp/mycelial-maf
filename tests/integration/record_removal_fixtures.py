@@ -24,9 +24,12 @@ def all_records(journal: RecoveryJournalFixture) -> list[dict[str, Any]]:
     for _ in range(32):
         page = read_record_page(journal, after_sequence=after, limit=64)["records"]
         records.extend(page)
-        if len(page) < 64:
+        if not page:
             return records
-        after = page[-1]["record"]["sequence"]
+        following = page[-1]["record"]["sequence"]
+        if following <= after:
+            raise AssertionError("record_removal_fixture_sequence_did_not_advance")
+        after = following
     raise AssertionError("record_removal_fixture_record_limit")
 
 
