@@ -241,3 +241,13 @@ An earlier project quality run passes 493 tests, with 733 explicit opt-in skips,
 The final D9 review confirmation remains pending.
 
 Both independent D9 reviewers confirm `0e0da0b`, with zero remaining or new findings.
+
+### D10 event configuration first bounds
+
+D10 uses the separate privileged operator producer and fixed first schema identity.
+Five installed cases pass in 88.04 seconds.
+The custody-outage expiry variant passes separately in 15.00 seconds.
+The native first-bound/catalogue cohort passes nine cases in 1.15 seconds.
+Both initial fixture permission failures remain in [D10 evidence](evidence/41/event-bound.md).
+Format, lint, and strict types pass. Independent review remains pending.
+D11–D13 and D16 remain unfinished.

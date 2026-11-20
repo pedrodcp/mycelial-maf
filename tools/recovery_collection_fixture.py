@@ -72,6 +72,22 @@ try:
         result={'corrupted':True}
     elif value['operation']=='register_configuration':
         result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
+    elif value['operation']=='read_event_configuration':
+        from sqlalchemy import text
+        from mycelial.services.event_configuration_retention import EventSourceRetention
+        with pools.ordinary.begin() as connection:
+            store.authorize(connection,identity.principal_id,'owner:event:publish',identity.receiver_id)
+            store.assert_identity_current(connection,identity)
+            schema=EventSourceRetention(store).schema(connection,{
+                'principal':identity.principal_id,'source':value['sourceId'],
+                'name':value['typeName'],'version':value['typeVersion']})
+        result={'usable':True}
+    elif value['operation']=='commit_first_bound':
+        from mycelial.services.recovery_journal import (
+            JournalClient,AppendReceipt,FirstRetentionBoundCapsule)
+        with JournalClient(Path('/producer/profile.json')) as client:
+            result=client.commit_intent(AppendReceipt.model_validate(value['receipt']),
+                FirstRetentionBoundCapsule.model_validate(value['completion'])).model_dump()
     elif value['operation']=='read_configuration':
         result=PolicyStore(store).read(identity,value['definitionRef'])
     elif value['operation']=='publish_first_bounds':

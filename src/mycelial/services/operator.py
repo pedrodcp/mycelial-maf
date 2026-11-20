@@ -506,6 +506,8 @@ def register_event_source(
     type_name: str,
     type_version: str,
     payload_schema: dict[str, Any] | bool,
+    *,
+    journal_profile: Path | None = None,
 ) -> None:
     """Install an immutable owner event source/type binding under operator authority.
 
@@ -530,24 +532,76 @@ def register_event_source(
         "version": type_version,
     }
     encoded = rfc8785.dumps(payload_schema)
+    from mycelial.services.recovery_first_bound import FirstBoundCapture, record_id
+
+    capture = FirstBoundCapture.for_operator(engine, journal_profile)
+    key = [str(principal_id), source_id, type_name, type_version]
+    try:
+        with engine.begin() as connection:
+            require_schema(connection, runtime=False)
+            authority = connection.execute(
+                text("SELECT instance_id::text FROM control.instance WHERE singleton")
+            ).scalar_one()
+            prior_id = connection.execute(
+                text(
+                    "SELECT body_id FROM control.event_source_retention "
+                    "WHERE principal_id=:principal "
+                    "AND source_id=:source AND type_name=:name AND type_version=:version"
+                ),
+                values,
+            ).scalar_one_or_none()
+    except SQLAlchemyError:
+        raise ServiceFault("operator_event_source_failed") from None
+    body_id = prior_id or record_id("event_configuration", authority, key)
+
+    def authorize(connection: Connection) -> bool:
+        if (
+            connection.execute(
+                text("SELECT has_table_privilege(current_user,'control.event_sources','INSERT')")
+            ).scalar_one()
+            is not True
+        ):
+            raise ServiceFault("forbidden", 403)
+
+        permitted = connection.execute(
+            text(
+                "SELECT 1 FROM control.principals p CROSS JOIN control.instance i "
+                "WHERE p.principal_id=:principal AND p.enabled AND i.kind='agent' AND ("
+                "(p.kind IN ('owner_human','owner_service') AND p.owner_id=i.owner_id "
+                "AND 'owner:event:publish'=ANY(p.scopes) "
+                "AND (p.agent_id IS NULL OR p.agent_id=i.instance_id)) OR "
+                "(p.kind='agent' AND p.network_id=i.network_id "
+                "AND 'peer:event:publish'=ANY(p.scopes)))"
+            ),
+            values,
+        ).scalar_one_or_none()
+        if permitted is None:
+            raise ServiceFault("forbidden", 403)
+        return (
+            connection.execute(
+                text(
+                    "SELECT 1 FROM control.event_sources WHERE principal_id=:principal "
+                    "AND source_id=:source "
+                    "AND type_name=:name AND type_version=:version"
+                ),
+                values,
+            ).scalar_one_or_none()
+            is not None
+        )
+
+    bound = capture.prepare(
+        "event_configuration",
+        body_id,
+        key,
+        event_source_digest(values, payload_schema),
+        len(encoded),
+        guard=authorize,
+    )
     try:
         with engine.begin() as connection:
             require_schema(connection, runtime=False)
             connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
-            permitted = connection.execute(
-                text(
-                    "SELECT 1 FROM control.principals p CROSS JOIN control.instance i "
-                    "WHERE p.principal_id=:principal AND p.enabled AND i.kind='agent' AND ("
-                    "(p.kind IN ('owner_human','owner_service') AND p.owner_id=i.owner_id "
-                    "AND 'owner:event:publish'=ANY(p.scopes) "
-                    "AND (p.agent_id IS NULL OR p.agent_id=i.instance_id)) OR "
-                    "(p.kind='agent' AND p.network_id=i.network_id "
-                    "AND 'peer:event:publish'=ANY(p.scopes)))"
-                ),
-                values,
-            ).scalar_one_or_none()
-            if permitted is None:
-                raise ServiceFault("forbidden", 403)
+            authorize(connection)
             existing = (
                 connection.execute(
                     text(
@@ -569,17 +623,21 @@ def register_event_source(
                     raise ServiceFault("conflict", 409)
                 if not existing["body_present"]:
                     raise ServiceFault("configuration_unavailable", 503)
-                return
-            metadata = {**values, "principal": str(principal_id), "schema": payload_schema}
-            charge(connection, len(rfc8785.dumps(metadata)) + 4096, 0)
-            connection.execute(
-                text(
-                    "INSERT INTO control.event_sources VALUES "
-                    "(:principal,:source,:name,:version,CAST(:schema AS jsonb))"
-                ),
-                {**values, "schema": encoded.decode()},
-            )
-            retention.bind(connection, values, digest)
+            else:
+                metadata = {**values, "principal": str(principal_id), "schema": payload_schema}
+                charge(connection, len(rfc8785.dumps(metadata)) + 4096, 0)
+                connection.execute(
+                    text(
+                        "INSERT INTO control.event_sources VALUES "
+                        "(:principal,:source,:name,:version,CAST(:schema AS jsonb))"
+                    ),
+                    {**values, "schema": encoded.decode()},
+                )
+                retention.bind(connection, values, digest, capture=bound)
+                if bound is not None:
+                    capture.complete(connection, bound, encoded, metadata)
+        if bound is not None:
+            capture.publish("event_configuration", body_id)
     except SQLAlchemyError:
         raise ServiceFault("operator_event_source_failed") from None
 
