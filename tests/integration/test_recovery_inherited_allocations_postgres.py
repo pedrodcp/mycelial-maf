@@ -20,6 +20,7 @@ from mycelial.services.database import create_pool
 from mycelial.services.goals import timestamp
 from mycelial.services.settings import ServiceFault
 from mycelial.services.worker_client import WorkerClient
+from mycelial.work import allocation_binding
 from tests.integration.test_goals_postgres import request_binding
 from tests.integration.test_scheduling_postgres import task
 from tests.integration.test_work_postgres import WorkEnvironment, decided, request_with_disclosure
@@ -375,8 +376,6 @@ def test_narrowed_claim_waits_for_own_proof_and_joins_observation_and_settlement
         recovery_journal=journal,
         accounting_journal=journal,
     )
-    from mycelial.services.work import allocation_binding
-
     message, permission = request_with_disclosure(
         e,
         accept_seconds=100,
