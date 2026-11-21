@@ -134,6 +134,19 @@ def decision_operation(state: str) -> ChildOperation:
     return "request_withdrawn" if state == "withdrawn" else "provider_decision_closed"
 
 
+class _AcceptancePublicationPending(Exception):
+    """An accepted decision committed, but its acceptance relay awaits custody.
+
+    Carries only the authenticated requester ID so the read can resume that one
+    publication outside any SQL transaction.
+    """
+
+    def __init__(self, sender: UUID) -> None:
+        """Retain the requester that owns the committed acceptance."""
+        super().__init__("journal_capture_pending")
+        self.sender = sender
+
+
 class WorkStore:
     """Own durable admission and pending reservations; this module launches no worker."""
 
@@ -2038,7 +2051,19 @@ class WorkStore:
         A non-pending decision is returned only after its N3 terminal exists. An
         expiry closed by this read commits first, so custody loss cannot reopen it.
         """
-        result = self._request_decision(identity, request, requester)
+        try:
+            result = self._request_decision(identity, request, requester)
+        except _AcceptancePublicationPending as pending:
+            # The admission path commits the acceptance before it publishes the
+            # relay, so a poll can land in between. Resume only that committed
+            # publication (custody retry; no acceptance SQL or clock is repeated),
+            # then re-read under fresh authorization. Unavailable custody still
+            # denies with explicit pending proof.
+            publish_acceptance(self.store, pending.sender, request)
+            try:
+                result = self._request_decision(identity, request, requester)
+            except _AcceptancePublicationPending:
+                raise ServiceFault("journal_capture_pending") from None
         if result["decision"] != "pending":
             try:
                 self._require_child_published(
@@ -2100,7 +2125,12 @@ class WorkStore:
                 if row["decision"]["decision"] == "pending":
                     self.require_capacity_accounting(connection)
                 if row["decision"]["decision"] == "accepted":
-                    require_acceptance_publication(self.store, connection, actual, request)
+                    try:
+                        require_acceptance_publication(self.store, connection, actual, request)
+                    except ServiceFault as error:
+                        if error.code != "journal_capture_pending":
+                            raise
+                        raise _AcceptancePublicationPending(actual) from None
                 return dict(row["decision"])
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
