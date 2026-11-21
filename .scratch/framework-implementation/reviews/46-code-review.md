@@ -62,3 +62,12 @@ Commits `ce8419c` and `dfe0dc3` fix F1–F9. The unit tests use the real
 | F8 | Fixed in `ce8419c`. Each due task runs in a savepoint. One 409 conflict does not roll back the batch. |
 | F9 | Fixed in `ce8419c`. The R2 retry change key excludes the re-issuable check expiry. |
 | F10 | Deferred as a follow-up. This is the same open lock-budget finding as ticket 44. |
+
+### Defects found later by installed runs
+
+| Commit | Fix |
+| --- | --- |
+| `5b0fdff` | The provider request read resumes a committed acceptance publication once, outside SQL, instead of returning 503. |
+| `ab33ee8` | The goal-work tracker publishes each commit before its next remote call. The requester resumes pending `goal_work` relays before its guard. |
+
+See [46-validation.md](../46-validation.md) for the evidence.
