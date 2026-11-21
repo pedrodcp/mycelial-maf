@@ -468,7 +468,8 @@ def test_registry_revision_requires_terminal_before_custody_use(
         assert floor["registryRevision"] == 2
         assert floor["transitionId"] == pending["transactionId"]
     assert "registry-proof-2.json" not in anchors
-    conflict = {**prior_registry, "registryRevision": 3}
+    # Keep both streams in the conflicting proposal to reach the pending-proof guard.
+    conflict = {**changed, "registryRevision": 3}
     journal.replace_registry(conflict)
     assert checkpoint() == {"error": "journal_unavailable"}
     assert journal.snapshot_journal("anchors") == anchors
