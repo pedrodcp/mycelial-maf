@@ -32,6 +32,7 @@ Publish the floor and its relay atomically.
 Persist the signed terminal before any RPC uses the revision.
 While proof is pending, deny RPCs and retain existing work evidence.
 Reserve space for the terminal across restart.
+Budget new stream records and anchors before accepting the revision.
 Open newly registered streams after the terminal is durable.
 Use the existing custody record key and a distinct signing domain.
 Keep proof outside source SQL and separate from per-authority business histories.

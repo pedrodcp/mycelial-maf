@@ -51,18 +51,27 @@ if max_files:
     from mycelial.services import recovery_journal_custodian
 
     recovery_journal_custodian.MAX_FILES = int(max_files)
-if fault:
+if fault == 'terminal_rename':
+    replace = os.replace
+
+    def interrupt_terminal(source, target, **kwargs):
+        if target.startswith('registry-proof-'):
+            os._exit(8)
+        return replace(source, target, **kwargs)
+
+    os.replace = interrupt_terminal
+elif fault:
     from mycelial.services.recovery_journal_custodian import JournalCustodian
     from mycelial.services.settings import ServiceFault
 
     atomic = JournalCustodian._atomic
 
-    def block_publication(self, directory, name, model, limit):
+    def block_publication(self, directory, name, model, limit, **kwargs):
         floor = name == 'registry-floor.json' and getattr(model, 'transitionId', None) is not None
         terminal = name.startswith('registry-proof-')
         if (fault == 'floor' and floor) or (fault == 'terminal' and terminal):
             raise ServiceFault('journal_unavailable')
-        return atomic(self, directory, name, model, limit)
+        return atomic(self, directory, name, model, limit, **kwargs)
 
     JournalCustodian._atomic = block_publication
 with open('/custodian/server.pid','w',encoding='ascii') as target:
@@ -373,7 +382,7 @@ class RecoveryJournalFixture:
     def start_custodian(
         self,
         *,
-        registry_fault: Literal["floor", "terminal"] | None = None,
+        registry_fault: Literal["floor", "terminal", "terminal_rename"] | None = None,
         max_files: int | None = None,
     ) -> None:
         """Launch the real installed server as the separate custodian UID."""
@@ -522,7 +531,8 @@ for name in sorted(os.listdir(directory)):
     allowed=(re.fullmatch(re.escape(stream)+r'\.1\.[0-9]{8}\.jsonl',name)
              if kind=='segments' else
              name in (stream+'.1.anchor.json','registry-floor.json','registry-intent.json')
-             or re.fullmatch(r'registry-proof-[0-9]{1,16}\.json',name))
+             or re.fullmatch(r'registry-proof-[0-9]{1,16}\.json',name)
+             or re.fullmatch(r'\.registry-[0-9a-f]{32}\.part',name))
     if not allowed:
         continue
     assert len(result)<32

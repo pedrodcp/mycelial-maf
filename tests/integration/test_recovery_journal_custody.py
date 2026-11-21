@@ -536,7 +536,7 @@ def test_registry_revision_preserves_pending_terminal_file_capacity(
     """Keep a reserved segment slot available for an already accepted intent."""
     from mycelial.services.recovery_journal import EntityRef, FenceCapsule, IntentRequest
 
-    journal.start_custodian(max_files=6)
+    journal.start_custodian(max_files=8)
     capsule = FenceCapsule(
         kind="coordinator_fenced",
         intentHash="0" * 64,
@@ -554,28 +554,47 @@ def test_registry_revision_preserves_pending_terminal_file_capacity(
     assert reserved["phase"] == "intent", reserved
     anchors = journal.snapshot_journal("anchors")
     segments = journal.snapshot_journal("segments")
-    # Two anchors, the segment, and the custody lock use four slots. The
-    # reservation leaves just one slot unused for the two-file registry proof.
+    # Bootstrap uses four slots. The accepted terminal leaves three slots for
+    # a proposal that needs two proof files and two new stream files.
     assert len(anchors) == 2 and len(segments) == 1
     original = journal.read_registry()
-    proposed = {**original, "registryRevision": 2}
+    new_stream = str(uuid4())
+    proposed = deepcopy(original)
+    proposed["registryRevision"] = 2
+    proposed["authorities"].append(
+        {
+            **original["authorities"][0],
+            "authorityRef": {"kind": "agent", "id": str(uuid4())},
+            "streamId": new_stream,
+        }
+    )
     journal.replace_registry(proposed)
     denied = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
     assert denied == {"error": "journal_capacity_exceeded"}
     assert journal.snapshot_journal("anchors") == anchors
     assert journal.snapshot_journal("segments") == segments
+    assert journal.snapshot_journal("segments", stream_id=new_stream) == {}
 
     journal.replace_registry(original)
     journal.stop_custodian()
-    journal.start_custodian(max_files=6)
+    journal.start_custodian(max_files=8, registry_fault="terminal_rename")
     exact_capsule = capsule.model_copy(update={"intentHash": reserved["recordHash"]})
     terminal = journal.sdk(
         "commit", receipt=reserved, capsule=exact_capsule.model_dump(mode="json")
     )
     assert terminal["phase"] == "commit", terminal
     assert terminal["transactionId"] == reserved["transactionId"]
+    closed_segments = journal.snapshot_journal("segments")
 
     journal.replace_registry(proposed)
+    interrupted = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    assert interrupted == {"error": "journal_unavailable"}
+    anchors = journal.snapshot_journal("anchors")
+    (temporary,) = (name for name in anchors if name.startswith(".registry-"))
+    assert "registry-proof-2.json" not in anchors
+    assert journal.snapshot_journal("segments", stream_id=new_stream) == {}
+
+    journal.start_custodian(max_files=8)
     published = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
     assert published["headHash"] == terminal["recordHash"]
     assert published["unresolvedCount"] == 0
@@ -583,3 +602,6 @@ def test_registry_revision_preserves_pending_terminal_file_capacity(
     floor = json.loads(base64.b64decode(anchors["registry-floor.json"]))
     proof = json.loads(base64.b64decode(anchors["registry-proof-2.json"]))
     assert floor["registryRevision"] == 2 and floor["transitionId"] == proof["transactionId"]
+    assert temporary not in anchors
+    assert journal.snapshot_journal("segments") == closed_segments
+    assert journal.snapshot_journal("segments", stream_id=new_stream)

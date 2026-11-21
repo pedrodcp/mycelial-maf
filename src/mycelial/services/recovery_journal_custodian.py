@@ -219,6 +219,7 @@ REGISTRY_INTENT_DOMAIN = b"mycelial-recovery-registry-intent-v1\x00"
 REGISTRY_TERMINAL_DOMAIN = b"mycelial-recovery-registry-terminal-v1\x00"
 REGISTRY_INTENT_FILE = "registry-intent.json"
 REGISTRY_PROOF_BYTES = 2048
+REGISTRY_TEMP_NAME = re.compile(r"\.registry-[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}\.part")
 _REQUESTS = TypeAdapter(
     SignedRequest
     | SignedBaselineReadRequest
@@ -380,6 +381,7 @@ class JournalCustodian:
             fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ServiceFault("journal_unavailable") from None
+        self._discard_registry_temporary_files()
         self._floor: _RegistryFloor | None = None
         self._registry()
 
@@ -413,13 +415,36 @@ class JournalCustodian:
         finally:
             os.close(descriptor)
 
-    def _atomic(self, directory: int, name: str, model: BaseModel, limit: int) -> None:
+    def _discard_registry_temporary_files(self) -> None:
+        """Discard only unpublished registry staging files under the custody lock."""
+        removed = False
+        with os.scandir(self.anchors) as entries:
+            for count, entry in enumerate(entries, start=1):
+                if count > MAX_FILES + 1:
+                    raise ServiceFault("journal_capacity_exceeded")
+                if REGISTRY_TEMP_NAME.fullmatch(entry.name) is None:
+                    continue
+                descriptor = os.open(
+                    entry.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=self.anchors
+                )
+                try:
+                    self._regular(descriptor)
+                    os.unlink(entry.name, dir_fd=self.anchors)
+                    removed = True
+                finally:
+                    os.close(descriptor)
+        if removed:
+            os.fsync(self.anchors)
+
+    def _atomic(
+        self, directory: int, name: str, model: BaseModel, limit: int, *, registry: bool = False
+    ) -> None:
         content = canonical(model)
         if len(content) > limit:
             raise ServiceFault("journal_capacity_exceeded")
         existing = self._read_owned(directory, name, limit)
         del existing
-        temporary = f".{uuid4()}.part"
+        temporary = f".registry-{uuid4().hex}.part" if registry else f".{uuid4()}.part"
         descriptor = os.open(
             temporary,
             os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -520,12 +545,45 @@ class JournalCustodian:
             )
         return proof
 
+    def _check_registry_capacity(
+        self, registry: OperatorRegistry, proposed: _RegistryFloor, *, proof_files: int
+    ) -> None:
+        """Budget the revision and all unopened streams without using terminal reservations."""
+        floor_bytes = len(canonical(proposed))
+        if floor_bytes > MAX_FRAME:
+            raise ServiceFault("journal_capacity_exceeded")
+        current_bytes = len(canonical(self._floor)) if self._floor is not None else 0
+        additional_bytes = max(0, floor_bytes - current_bytes) + proof_files * REGISTRY_PROOF_BYTES
+        records = 0
+        for registration in registry.authorities:
+            stream = (registration.streamId, registration.activeEpoch)
+            if stream in self._ledgers:
+                continue
+            genesis = self._genesis_entry(registration, proposed.registryRevision)
+            frame_bytes = len(canonical(genesis)) + 1
+            if frame_bytes > min(MAX_FRAME, self.config.segmentBytes):
+                raise ServiceFault("journal_capacity_exceeded")
+            anchor = _Anchor(
+                streamId=registration.streamId,
+                epoch=registration.activeEpoch,
+                headSequence=genesis.signed.record.sequence,
+                headHash=genesis.signed.recordHash,
+            )
+            additional_bytes += frame_bytes + len(canonical(anchor))
+            records += 1
+        additional_files = proof_files + int(self._floor is None) + 2 * records
+        if additional_files or additional_bytes:
+            self._capacity(
+                additional_bytes, additional_records=records, additional_files=additional_files
+            )
+
     def _commit_registry_floor(self, registry: OperatorRegistry, proposed: _RegistryFloor) -> None:
         """Publish protected revision evidence before processing any request under it."""
         current = self._floor
         if current is None:
             # Preserve original bootstrap semantics and read existing v1 floors.
-            self._atomic(self.anchors, "registry-floor.json", proposed, MAX_FRAME)
+            self._check_registry_capacity(registry, proposed, proof_files=0)
+            self._atomic(self.anchors, "registry-floor.json", proposed, MAX_FRAME, registry=True)
             self._floor = proposed
             return
 
@@ -545,6 +603,7 @@ class JournalCustodian:
                 pending = None
 
         if pending is None and current.registryRevision == proposed.registryRevision:
+            self._check_registry_capacity(registry, current, proof_files=0)
             return
         terminal_file = f"registry-proof-{proposed.registryRevision}.json"
         if self._registry_proof(registry, terminal_file, terminal=True) is not None:
@@ -587,17 +646,17 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
 
         committed = proposed.model_copy(update={"transitionId": pending.transactionId})
-        growth = max(0, len(canonical(committed)) - len(canonical(current)))
-        files = 2 if new_intent else 1
-        self._capacity(files * REGISTRY_PROOF_BYTES + growth, additional_files=files)
+        self._check_registry_capacity(registry, committed, proof_files=2 if new_intent else 1)
         if new_intent:
-            self._atomic(self.anchors, REGISTRY_INTENT_FILE, pending, REGISTRY_PROOF_BYTES)
+            self._atomic(
+                self.anchors, REGISTRY_INTENT_FILE, pending, REGISTRY_PROOF_BYTES, registry=True
+            )
         if committed != current:
-            self._atomic(self.anchors, "registry-floor.json", committed, MAX_FRAME)
+            self._atomic(self.anchors, "registry-floor.json", committed, MAX_FRAME, registry=True)
             self._floor = committed
         signature = sign(self.record_key, REGISTRY_TERMINAL_DOMAIN, pending)
         terminal = pending.model_copy(update={"terminalSignature": signature})
-        self._atomic(self.anchors, terminal_file, terminal, REGISTRY_PROOF_BYTES)
+        self._atomic(self.anchors, terminal_file, terminal, REGISTRY_PROOF_BYTES, registry=True)
         # The protected file can change during these durable writes. A conflicting
         # proposal never obtains an acknowledgement through the earlier snapshot.
         live = OperatorRegistry.model_validate(protected_json(Path(self.config.registryFile)))
@@ -1414,6 +1473,30 @@ class JournalCustodian:
         elif record.phase == "commit" and record.transactionId is not None:
             ledger.transactions[record.transactionId].terminal = entry
 
+    def _genesis_entry(
+        self, registration: AuthorityRegistration, registry_revision: int
+    ) -> _StoredEntry:
+        """Use identical signed genesis bytes for capacity checks and publication."""
+        data = EpochOpenData(registryRevision=registry_revision)
+        return self._entry(
+            JournalRecord(
+                authorityRef=registration.authorityRef,
+                streamId=registration.streamId,
+                epoch=registration.activeEpoch,
+                sequence=1,
+                previousHash=ZERO_HASH,
+                keyId=self.config.recordKeyId,
+                transactionId=None,
+                producerServiceId=None,
+                producerKeyId=None,
+                phase="epoch_open",
+                scopes=[],
+                entities=[],
+                bindingSha256=digest(RECORD_DOMAIN, data),
+                data=data,
+            )
+        )
+
     def _load(
         self, registration: AuthorityRegistration, registry_revision: int, *, allow_genesis: bool
     ) -> None:
@@ -1480,24 +1563,9 @@ class JournalCustodian:
         ):
             raise ServiceFault("journal_unavailable")
         if raw is None:
-            data = EpochOpenData(registryRevision=registry_revision)
-            genesis = JournalRecord(
-                authorityRef=registration.authorityRef,
-                streamId=registration.streamId,
-                epoch=registration.activeEpoch,
-                sequence=1,
-                previousHash=ZERO_HASH,
-                keyId=self.config.recordKeyId,
-                transactionId=None,
-                producerServiceId=None,
-                producerKeyId=None,
-                phase="epoch_open",
-                scopes=[],
-                entities=[],
-                bindingSha256=digest(RECORD_DOMAIN, data),
-                data=data,
+            self._append(
+                ledger, self._genesis_entry(registration, registry_revision), pending_delta=0
             )
-            self._append(ledger, self._entry(genesis), pending_delta=0)
         self._validate_checkpoint(ledger)
         self._ledgers[(registration.streamId, registration.activeEpoch)] = ledger
 
