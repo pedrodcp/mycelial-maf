@@ -101,6 +101,7 @@ def granted_request(
             "candidates": 3,
             "capture_provider": True,
             "capture_provider_approval": True,
+            "custody_bytes": 64 * 1048576,
         }
     ],
     indirect=True,
