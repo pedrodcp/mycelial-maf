@@ -18,7 +18,7 @@ from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFau
 if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture
 
-SCHEMA_REVISION = "0077_retention_metadata"
+SCHEMA_REVISION = "0078_child_changes"
 
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:

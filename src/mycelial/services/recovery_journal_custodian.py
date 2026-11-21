@@ -60,6 +60,8 @@ from mycelial.services.recovery_journal import (
     AuthorityRegistration,
     BaselineChunk,
     CapturedTaskInputParent,
+    ChildChangeCapsule,
+    ChildChangeIntent,
     CollectionPlanIntent,
     CollectionTransactionState,
     CommitFileCollectionRpcRequest,
@@ -929,6 +931,7 @@ class JournalCustodian:
                     (
                         IntentRequest,
                         AccountingChangeIntent,
+                        ChildChangeIntent,
                         CollectionPlanIntent,
                         DerivedCollectionPlanIntent,
                         TaskDerivationPlanIntent,
@@ -1084,6 +1087,10 @@ class JournalCustodian:
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, AccountingChangeIntent) != isinstance(
             record.data, AccountingChangeCapsule
+        ):
+            raise ServiceFault("journal_unavailable")
+        if isinstance(intent.record.data, ChildChangeIntent) != isinstance(
+            record.data, ChildChangeCapsule
         ):
             raise ServiceFault("journal_unavailable")
         if isinstance(intent.record.data, WorkerCheckpointIntent):
@@ -1892,6 +1899,7 @@ class JournalCustodian:
         | ReserveAllocationObservationRpcRequest,
         data: IntentRequest
         | AccountingChangeIntent
+        | ChildChangeIntent
         | CollectionPlanIntent
         | DerivedCollectionPlanIntent
         | TaskDerivationPlanIntent
@@ -1925,6 +1933,7 @@ class JournalCustodian:
                 (
                     IntentRequest,
                     AccountingChangeIntent,
+                    ChildChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -1963,6 +1972,7 @@ class JournalCustodian:
                 (
                     IntentRequest,
                     AccountingChangeIntent,
+                    ChildChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -2006,6 +2016,7 @@ class JournalCustodian:
                 (
                     IntentRequest,
                     AccountingChangeIntent,
+                    ChildChangeIntent,
                     CollectionPlanIntent,
                     DerivedCollectionPlanIntent,
                     TaskDerivationPlanIntent,
@@ -2269,6 +2280,7 @@ class JournalCustodian:
                 accountingPlan=accounting.plan
                 if isinstance(accounting, AccountingChangeIntent)
                 else None,
+                childPlan=accounting.plan if isinstance(accounting, ChildChangeIntent) else None,
             )
         if source.role != "producer":
             raise ServiceFault("journal_forbidden", 403)
@@ -2319,7 +2331,7 @@ class JournalCustodian:
                     if not isinstance(intent, (FirstRetentionBoundIntent, RecordRemovalIntent)):
                         raise ServiceFault("journal_invalid_request", 400)
                 elif (
-                    not isinstance(intent, AccountingChangeIntent)
+                    not isinstance(intent, (AccountingChangeIntent, ChildChangeIntent))
                     and (entity.family not in {"registered_content", "broker_actions"})
                     and (entity.id != request.authorityRef.id)
                 ):
@@ -2376,6 +2388,10 @@ class JournalCustodian:
             planned_commit = transaction.intent.signed.record.data
             if isinstance(planned_commit, AccountingChangeIntent) != isinstance(
                 capsule, AccountingChangeCapsule
+            ):
+                raise ServiceFault("journal_conflict", 409)
+            if isinstance(planned_commit, ChildChangeIntent) != isinstance(
+                capsule, ChildChangeCapsule
             ):
                 raise ServiceFault("journal_conflict", 409)
             if isinstance(planned_commit, FirstRetentionBoundIntent):
