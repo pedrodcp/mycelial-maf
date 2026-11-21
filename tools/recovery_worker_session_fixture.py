@@ -433,6 +433,7 @@ try:
         if heartbeat.is_alive():
             raise RuntimeError('worker_session_fixture_heartbeat_alive')
         # Expire only the process lease. SQL and its signed terminal stay live.
+        valid_until=coordinator._valid_until
         coordinator._valid_until=time.monotonic()
         with pools.ordinary.begin() as connection:
             fencing['sqlLeaseLive']=connection.execute(text(
@@ -444,6 +445,17 @@ try:
             fencing['processLeaseDenial']=error.code
         else:
             fencing['processLeaseDenial']=None
+        # Test the other clock with the unchanged original process deadline.
+        coordinator._valid_until=valid_until
+        with pools.ordinary.begin() as connection:
+            connection.execute(text("UPDATE control.coordinator SET expires_at='-infinity'"))
+        fencing['processLeaseLive']=time.monotonic()<valid_until
+        try:
+            workers.guard(new)
+        except ServiceFault as error:
+            fencing['sqlLeaseDenial']=error.code
+        else:
+            fencing['sqlLeaseDenial']=None
     print('WORKER_SESSION_DRIVER_RESULT '+json.dumps({
         'status':'replaced','jobId':str(new.job_id),'previousGeneration':old.generation,
         'generation':new.generation,'oldRejected':True,'newAuthorized':True,

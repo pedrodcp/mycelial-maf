@@ -81,11 +81,13 @@ class DeliveryCoordinator:
     def acquire(self) -> bool:
         """Acquire an expired lease or acknowledge this process's pending acquisition."""
         started = time.monotonic()
+        holder = self.holder
         try:
             if self.delivery.store.settings.recovery_journal_profile is not None:
-                pending = self._pending_acquisition
-                row = acquire_captured(self.delivery.store, self.holder, pending)
-                started = pending.started
+                acquired = acquire_captured(self.delivery.store, holder, self._pending_acquisition)
+                row = None
+                if acquired is not None:
+                    row, holder, started = acquired
             else:
                 row = self._acquire_uncaptured()
             if row is None:
@@ -93,6 +95,7 @@ class DeliveryCoordinator:
                 return False
             if time.monotonic() >= started + LEASE_SECONDS:
                 raise ServiceFault("coordinator_fenced")
+            self.holder = holder
             self.generation = row
             self._valid_until = started + LEASE_SECONDS
             self._renew_at = started + 2

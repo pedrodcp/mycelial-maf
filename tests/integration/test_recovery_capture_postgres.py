@@ -316,6 +316,7 @@ from mycelial.services import recovery_capture
 
 def run():
     elapsed_holder = coordinator()
+    original_holder = str(elapsed_holder.holder)
     reserve = JournalClient.reserve_intent
     lost_intents = []
 
@@ -338,6 +339,26 @@ def run():
         'lostIntents': lost_intents,
     }
 
+    commit = JournalClient.commit_intent
+    holders_before_ack = []
+
+    def observe_holder_before_ack(client, intent, capsule):
+        holders_before_ack.append(str(elapsed_holder.holder))
+        return commit(client, intent, capsule)
+
+    with patch.object(JournalClient, 'commit_intent', observe_holder_before_ack):
+        result['nextPoll'] = attempt(elapsed_holder.poll)
+    result['originalHolder'] = original_holder
+    result['holdersBeforeAck'] = holders_before_ack
+    result['resumedHolder'] = str(elapsed_holder.holder)
+    if result['nextPoll'] is not None:
+        return result
+    with pools.ordinary.begin() as connection:
+        result['resumedGeneration'] = elapsed_holder.fence(connection)
+    result['resumedLease'] = lease()
+    result['resumedRelay'] = relay(1)
+    wait_until_expired()
+
     both_reserved = Barrier(2)
     intents = []
 
@@ -353,7 +374,7 @@ def run():
     with patch.object(JournalClient, 'reserve_intent', reserve_before_race):
         with ThreadPoolExecutor(max_workers=2) as executor:
             attempts = list(executor.map(acquire, (coordinator(), coordinator())))
-    return dict(result, attempts=attempts, intents=intents, lease=lease(), relay=relay(1))
+    return dict(result, attempts=attempts, intents=intents, lease=lease(), relay=relay(2))
 
 
 try:
@@ -490,17 +511,27 @@ def test_elapsed_coordinator_retry_and_concurrent_winner_preserve_unresolved_int
     with _fencing_source("fence_concurrent_race") as fixture:
         journal, _, volume, _, _ = fixture
         result = run_captured_source_sdk(
-            journal, volume, _COORDINATOR_SOURCE + _ELAPSED_ACQUISITION_RACE
+            journal, volume, _COORDINATOR_SOURCE + _ELAPSED_ACQUISITION_RACE, timeout=45
         )
         assert result["lostReply"] == "journal_unavailable"
         assert result["retry"] == "coordinator_fenced", result
         assert result["unmodifiedLease"] is True
         (elapsed,) = result["lostIntents"]
+        assert result["nextPoll"] is None, result
+        assert result["holdersBeforeAck"] == [result["originalHolder"]]
+        assert result["resumedHolder"] != result["originalHolder"]
+        assert result["resumedGeneration"] == 1
+        assert result["resumedLease"][:2] == [1, result["resumedHolder"]]
+        resumed, resumed_terminal = result["resumedRelay"]
+        assert resumed_terminal is True and resumed != elapsed
+        assert journal.sdk("transaction", role="reader", transactionId=resumed)["state"] == (
+            "committed"
+        )
         winner = [entry["holder"] for entry in result["attempts"] if entry["result"] is True]
         assert len(winner) == 1
         (denial,) = [entry["result"] for entry in result["attempts"] if entry["result"] is not True]
         assert denial is False or denial == "journal_capture_pending"
-        assert result["lease"][:2] == [1, winner[0]]
+        assert result["lease"][:2] == [2, winner[0]]
         committed, terminal_present = result["relay"]
         assert terminal_present is True
         intents = set(result["intents"])

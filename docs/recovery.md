@@ -358,6 +358,8 @@ The original process can recover its acknowledgement within the original lease
 deadlines. Another process can publish the relay and wait for lease expiry.
 Renewal extends only the current live holder's deadline.
 Expiry denies use locally and preserves unresolved evidence.
+After an overdue pre-SQL attempt, a later poll can reserve a new holder.
+The old intent remains unresolved.
 
 The installed `enroll_coordinator_capture` hook pins the protected profile to
 the actual source database. Qualified epoch activation joins this pin with the

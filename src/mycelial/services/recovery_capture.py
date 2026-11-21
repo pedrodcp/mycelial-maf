@@ -11,7 +11,7 @@ import hashlib
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 import rfc8785
 from pydantic import ValidationError
@@ -44,6 +44,7 @@ class PendingAcquisition:
 
     generation: int | None = None
     started: float = 0.0
+    tentative_holder: UUID | None = None
 
 
 def _profile(settings: ServiceSettings) -> tuple[ClientProfile, str]:
@@ -292,7 +293,9 @@ def require_published_lease(
     return int(live)
 
 
-def acquire_captured(store: ControlStore, holder: UUID, pending: PendingAcquisition) -> int | None:
+def acquire_captured(
+    store: ControlStore, holder: UUID, pending: PendingAcquisition
+) -> tuple[int, UUID, float] | None:
     """Reserve independently, commit once, and confirm the same live source lease."""
     started = time.monotonic()
     path = store.settings.recovery_journal_profile
@@ -305,6 +308,7 @@ def acquire_captured(store: ControlStore, holder: UUID, pending: PendingAcquisit
         with store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
             lock_coordinator(connection, store.settings)
+            holder = pending.tentative_holder or holder
             current = connection.execute(
                 text(
                     "SELECT generation,holder,expires_at>clock_timestamp() AS live "
@@ -316,8 +320,10 @@ def acquire_captured(store: ControlStore, holder: UUID, pending: PendingAcquisit
                 and current.holder == holder
                 and pending.generation == current.generation
             ):
-                return require_published_lease(
-                    connection, store.settings, holder, current.generation
+                return (
+                    require_published_lease(connection, store.settings, holder, current.generation),
+                    holder,
+                    pending.started,
                 )
             require_capture_barrier(connection, store.settings)
             if current.live:
@@ -330,8 +336,13 @@ def acquire_captured(store: ControlStore, holder: UUID, pending: PendingAcquisit
                 pending.generation = before + 1
                 pending.started = started
             started = pending.started
-        if time.monotonic() >= started + LEASE_SECONDS:
-            raise ServiceFault("coordinator_fenced")
+            if time.monotonic() >= started + LEASE_SECONDS:
+                # No live SQL lease exists. Leave the old intent unresolved and
+                # use a new transition identity on the next poll.
+                pending.tentative_holder = uuid4()
+                pending.generation = None
+                pending.started = 0.0
+                raise ServiceFault("coordinator_fenced")
         capsule = FenceCapsule(
             kind="coordinator_fenced",
             intentHash="0" * 64,
@@ -395,4 +406,8 @@ def acquire_captured(store: ControlStore, holder: UUID, pending: PendingAcquisit
         with store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
             lock_coordinator(connection, store.settings)
-            return require_published_lease(connection, store.settings, holder, int(generation))
+            return (
+                require_published_lease(connection, store.settings, holder, int(generation)),
+                holder,
+                started,
+            )

@@ -469,11 +469,14 @@ class JournalCustodian:
     ) -> None:
         pending = sum(ledger.unresolved for ledger in self._ledgers.values()) + pending_delta
         records = sum(len(ledger.entries) for ledger in self._ledgers.values())
+        # A terminal can require its own segment. File-producing writes and new
+        # reservations must leave room for every remaining terminal.
+        file_reserve = pending if additional_files or pending_delta > 0 else 0
         if (
             pending < 0
             or records + additional_records + pending > MAX_RECORDS
             or (
-                self._usage(additional_files=additional_files)
+                self._usage(additional_files=additional_files + file_reserve)
                 + additional
                 + pending * TERMINAL_RESERVE
                 + CHECKPOINT_RESERVE
@@ -1477,8 +1480,6 @@ class JournalCustodian:
         ):
             raise ServiceFault("journal_unavailable")
         if raw is None:
-            # Genesis adds both a segment and its independent anchor.
-            self._usage(additional_files=2)
             data = EpochOpenData(registryRevision=registry_revision)
             genesis = JournalRecord(
                 authorityRef=registration.authorityRef,
@@ -1546,15 +1547,19 @@ class JournalCustodian:
         content = canonical(entry) + b"\n"
         if len(content) > min(MAX_FRAME, self.config.segmentBytes):
             raise ServiceFault("journal_capacity_exceeded")
-        # Each unresolved intent keeps both terminal bytes and one terminal
-        # record slot. Fresh intents cannot book out an accepted intent's close.
-        self._capacity(len(content), pending_delta, additional_records=1)
         filename = ledger.segments[-1] if ledger.segments else ""
         if filename:
             info = os.stat(filename, dir_fd=self.storage, follow_symlinks=False)
             if info.st_size + len(content) > self.config.segmentBytes:
                 filename = ""
         new_file = not filename
+        # Genesis also adds the first anchor. Existing anchors are replaced.
+        self._capacity(
+            len(content),
+            pending_delta,
+            additional_records=1,
+            additional_files=int(new_file) + int(not ledger.entries),
+        )
         if new_file:
             index = len(ledger.segments) + 1
             if index > 99999999:

@@ -24,6 +24,7 @@ Only the original process can recover its same live acquisition.
 A different process can publish the relay and can acquire only after expiry.
 An unresolved intent remains visible after a competing update or source loss.
 An overdue attempt preserves its intent and cannot reset its process deadline.
+If SQL shows no live lease, a later poll can reserve a new holder identity.
 
 For F5, keep the protected registry file as the operator proposal.
 Persist a signed intent before advancing the effective floor.

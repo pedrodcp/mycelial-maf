@@ -528,3 +528,58 @@ def test_registry_revision_requires_terminal_before_custody_use(
     assert checkpoint()["unresolvedCount"] == 1
     assert journal.snapshot_journal("anchors")["registry-proof-2.json"] == completed
     assert journal.snapshot_journal("segments") == segments
+
+
+def test_registry_revision_preserves_pending_terminal_file_capacity(
+    journal: RecoveryJournalFixture,
+) -> None:
+    """Keep a reserved segment slot available for an already accepted intent."""
+    from mycelial.services.recovery_journal import EntityRef, FenceCapsule, IntentRequest
+
+    journal.start_custodian(max_files=6)
+    capsule = FenceCapsule(
+        kind="coordinator_fenced",
+        intentHash="0" * 64,
+        beforeGeneration=0,
+        afterGeneration=1,
+        holderId=str(uuid4()),
+    )
+    request = IntentRequest(
+        transactionId=str(uuid4()),
+        bindingSha256=capsule.transition_binding(),
+        scopes=["fencing"],
+        entities=[EntityRef(family="coordinator", id=journal.authority_id)],
+    ).model_dump(mode="json")
+    reserved = journal.sdk("reserve", request=request)
+    assert reserved["phase"] == "intent", reserved
+    anchors = journal.snapshot_journal("anchors")
+    segments = journal.snapshot_journal("segments")
+    # Two anchors, the segment, and the custody lock use four slots. The
+    # reservation leaves just one slot unused for the two-file registry proof.
+    assert len(anchors) == 2 and len(segments) == 1
+    original = journal.read_registry()
+    proposed = {**original, "registryRevision": 2}
+    journal.replace_registry(proposed)
+    denied = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    assert denied == {"error": "journal_capacity_exceeded"}
+    assert journal.snapshot_journal("anchors") == anchors
+    assert journal.snapshot_journal("segments") == segments
+
+    journal.replace_registry(original)
+    journal.stop_custodian()
+    journal.start_custodian(max_files=6)
+    exact_capsule = capsule.model_copy(update={"intentHash": reserved["recordHash"]})
+    terminal = journal.sdk(
+        "commit", receipt=reserved, capsule=exact_capsule.model_dump(mode="json")
+    )
+    assert terminal["phase"] == "commit", terminal
+    assert terminal["transactionId"] == reserved["transactionId"]
+
+    journal.replace_registry(proposed)
+    published = journal.sdk("checkpoint", role="reader", challenge=secrets.token_hex(32))
+    assert published["headHash"] == terminal["recordHash"]
+    assert published["unresolvedCount"] == 0
+    anchors = journal.snapshot_journal("anchors")
+    floor = json.loads(base64.b64decode(anchors["registry-floor.json"]))
+    proof = json.loads(base64.b64decode(anchors["registry-proof-2.json"]))
+    assert floor["registryRevision"] == 2 and floor["transitionId"] == proof["transactionId"]

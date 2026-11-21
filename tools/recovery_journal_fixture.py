@@ -46,12 +46,16 @@ os.chmod('/socket',0o750)
 
 _SERVER = """
 import os, runpy, sys
-if sys.argv[1:]:
+fault, max_files = sys.argv[1:]
+if max_files:
+    from mycelial.services import recovery_journal_custodian
+
+    recovery_journal_custodian.MAX_FILES = int(max_files)
+if fault:
     from mycelial.services.recovery_journal_custodian import JournalCustodian
     from mycelial.services.settings import ServiceFault
 
     atomic = JournalCustodian._atomic
-    fault = sys.argv[1]
 
     def block_publication(self, directory, name, model, limit):
         floor = name == 'registry-floor.json' and getattr(model, 'transitionId', None) is not None
@@ -367,10 +371,12 @@ class RecoveryJournalFixture:
         return result
 
     def start_custodian(
-        self, *, registry_fault: Literal["floor", "terminal"] | None = None
+        self,
+        *,
+        registry_fault: Literal["floor", "terminal"] | None = None,
+        max_files: int | None = None,
     ) -> None:
         """Launch the real installed server as the separate custodian UID."""
-        args = (registry_fault,) if registry_fault is not None else ()
         self._run(
             "exec",
             "--detach",
@@ -381,7 +387,8 @@ class RecoveryJournalFixture:
             "-I",
             "-c",
             _SERVER,
-            *args,
+            registry_fault or "",
+            str(max_files) if max_files is not None else "",
         )
         ready = """
 import os, socket, time
@@ -602,7 +609,6 @@ os.close(directory)
         self, *, registry_fault: Literal["floor", "terminal"] | None = None
     ) -> None:
         """Require the real operator daemon to reject custody, not merely time out a client."""
-        args = (registry_fault,) if registry_fault is not None else ()
         try:
             result = self._run(
                 "exec",
@@ -613,7 +619,8 @@ os.close(directory)
                 "-I",
                 "-c",
                 _SERVER,
-                *args,
+                registry_fault or "",
+                "",
                 check=False,
                 timeout=5,
             )

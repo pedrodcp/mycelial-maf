@@ -121,6 +121,8 @@ def test_replacing_worker_session_retains_original_job_and_revokes_old_channel(
     assert result["previousGeneration"] == 1 and result["generation"] == 2
     assert result["sqlLeaseLive"] is True
     assert result["processLeaseDenial"] == "job_authority_unavailable"
+    assert result["processLeaseLive"] is True
+    assert result["sqlLeaseDenial"] == "job_authority_unavailable"
     records = read_record_page(journal, after_sequence=0, limit=64)["records"]
     launches = [r for r in records if r["record"]["data"].get("kind") == "worker_launch_claimed"]
     replacements = [
