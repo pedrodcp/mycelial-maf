@@ -249,7 +249,8 @@ def test_enrollment_rollback_reuses_signed_quota_intents_with_a_fresh_proof() ->
                 # Verify independent signed custody after source exit, before any business retry.
                 initial = read_restore_prefix(journal)
                 assert "records" in initial, initial
-                intents = initial["records"]
+                genesis, *intents = initial["records"]
+                assert genesis["record"]["phase"] == "epoch_open"
                 assert len(intents) == 2
                 assert {item["record"]["phase"] for item in intents} == {"intent"}
                 subjects = {
@@ -300,7 +301,8 @@ def test_enrollment_rollback_reuses_signed_quota_intents_with_a_fresh_proof() ->
 
         complete = read_restore_prefix(journal)
         assert "records" in complete, complete
-        records = complete["records"]
+        final_genesis, *records = complete["records"]
+        assert final_genesis == genesis
         assert len(records) == 4
         assert [item for item in records if item["record"]["phase"] == "intent"] == intents
         terminals = {
