@@ -45,7 +45,7 @@ git archive --format=tar.gz -o /tmp/mycelial-ticket44-e910338.tar.gz e910338
 limactl copy /tmp/mycelial-ticket44-e910338.tar.gz mycelial-qualification:/tmp/mycelial-ticket44-e910338.tar.gz
 ```
 
-In the extracted directory `~/mycelial-qualification/src/ticket44-e910338`:
+Run inside the extracted `~/mycelial-qualification/src/ticket44-e910338` directory.
 
 ```sh
 source "$HOME/mycelial-qualification/toolchain-env.sh"

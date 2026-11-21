@@ -327,3 +327,7 @@ def test_mandatory_goal_expiry_commits_when_the_relay_cannot_fit() -> None:
         assert state["revision"] == 2
         assert datetime.fromisoformat(state["deadline"]) == deadline
         assert gap == 1
+        assert h.call({"operation": "goal_evaluate", "goalId": first_goal}) == {
+            "error": "journal_capture_pending",
+            "status": 503,
+        }

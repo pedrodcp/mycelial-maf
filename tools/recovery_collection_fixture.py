@@ -208,7 +208,8 @@ try:
         else:
             with pools.control.begin() as connection:
                 result={'ready':approval.ready(connection,identifier,binding)}
-    elif value['operation'] in {'goal_submit','goal_read','goal_change','renew_goal'}:
+    elif value['operation'] in {'goal_submit','goal_read','goal_change','goal_evaluate',
+                                'renew_goal'}:
         from mycelial.services.goals import GoalStore
         goals=GoalStore(store)
         if value['operation']=='goal_submit':
@@ -217,6 +218,10 @@ try:
             result=goals.read(identity,UUID(value['goalId']))
         elif value['operation']=='goal_change':
             result=goals.change(identity,UUID(value['goalId']),rfc8785.dumps(value['body']))
+        elif value['operation']=='goal_evaluate':
+            from mycelial.services.goal_outcomes import GoalOutcomeStore
+            from mycelial.services.planning import PlanningStore
+            result=GoalOutcomeStore(PlanningStore(goals)).evaluate(identity,UUID(value['goalId']))
         else:
             from mycelial.services.renewal import RenewalStore
             result={'renewal':RenewalStore(goals).process(identity,UUID(value['goalId']))}
