@@ -482,11 +482,12 @@ class PlanningStore:
         """
         if not self.enabled:
             raise ServiceFault("planner_disabled", 403)
-        self._publish_active(identity, goal)
+        published_attempt = self._publish_active(identity, goal)
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             row = self._goal(connection, goal)
             active = self._run(connection, goal, "active")
+            selected_plan = active if not revise else None
             if evaluation is not None:
                 prior = (
                     connection.execute(
@@ -497,12 +498,14 @@ class PlanningStore:
                     .one_or_none()
                 )
                 if prior is not None:
-                    if prior["state"] == "active":
-                        return self._body(connection, dict(prior))[0]
                     # Never turn recovery of a spent event attempt into a second attempt.
-                    raise ServiceFault("planning_authority_unavailable", 403)
-            if active and not revise:
-                return self._body(connection, active)[0]
+                    if prior["state"] != "active":
+                        raise ServiceFault("planning_authority_unavailable", 403)
+                    selected_plan = dict(prior)
+            if selected_plan is not None:
+                if selected_plan["attempt_id"] != published_attempt:
+                    raise ServiceFault("journal_capture_pending")
+                return self._body(connection, selected_plan)[0]
             if self._run(connection, goal, "planning"):
                 raise ServiceFault("planning_in_progress", 409)
             methods = self._methods(connection)
@@ -792,14 +795,17 @@ class PlanningStore:
         _, graph = self._body(connection, active)
         self._approved(connection, active, graph)
 
-    def _publish_active(self, identity: AuthenticatedIdentity, goal: UUID) -> None:
+    def _publish_active(self, identity: AuthenticatedIdentity, goal: UUID) -> UUID | None:
         """Recover committed activation publication without creating another planning attempt."""
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             self._goal(connection, goal, check_accounting=False)
             active = self._run(connection, goal, "active")
-        if active is not None:
-            self._publish_activation(active["attempt_id"])
+        if active is None:
+            return None
+        attempt = UUID(str(active["attempt_id"]))
+        self._publish_activation(attempt)
+        return attempt
 
     def _publish_activation(self, attempt: UUID) -> None:
         """Recover the exact activation charge, goal transition and retained plan body."""
