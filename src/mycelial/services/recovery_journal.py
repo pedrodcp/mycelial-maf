@@ -60,6 +60,9 @@ KeyId = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")]
 Scope = Literal[
     "deletion", "revocation", "fencing", "accounting", "action", "child", "session", "delivery"
 ]
+RevocationFamily = Literal[
+    "identity_revocations", "memberships", "membership_observations", "policy_activations"
+]
 ErrorCode = Literal[
     "journal_conflict",
     "journal_identity_mismatch",
@@ -212,6 +215,9 @@ class SourceRegistration(JournalModel):
     role: Literal["producer", "reader"]
     scopes: list[Scope] = Field(min_length=1, max_length=8)
     state: Literal["active", "retired", "revoked"]
+    revocationFamilies: list[RevocationFamily] = Field(
+        default_factory=list, max_length=4, exclude_if=lambda families: not families
+    )
 
     @model_validator(mode="after")
     def valid(self) -> Self:
@@ -219,7 +225,28 @@ class SourceRegistration(JournalModel):
         _public_key(self.publicKey)
         if self.scopes != sorted(set(self.scopes)):
             raise ValueError("journal_scopes_not_canonical")
+        if self.revocationFamilies and (
+            self.role != "producer"
+            or "revocation" not in self.scopes
+            or self.revocationFamilies != sorted(set(self.revocationFamilies))
+            or (
+                any(
+                    value in {"identity_revocations", "memberships"}
+                    for value in self.revocationFamilies
+                )
+                and any(
+                    value in {"membership_observations", "policy_activations"}
+                    for value in self.revocationFamilies
+                )
+            )
+        ):
+            raise ValueError("journal_revocation_families_invalid")
         return self
+
+    def allows_revocation(self, entities: list[EntityRef]) -> bool:
+        """Require an explicit family grant for new runtime revocation producers."""
+        families = self.revocationFamilies or ["identity_revocations", "memberships"]
+        return all(entity.family in families for entity in entities)
 
 
 class AuthorityRegistration(JournalModel):
@@ -385,6 +412,8 @@ class EntityRef(JournalModel):
         "coordinator",
         "identity_revocations",
         "memberships",
+        "membership_observations",
+        "policy_activations",
         "registered_content",
         "goals",
         "request_allocations",
@@ -422,14 +451,20 @@ class IntentRequest(JournalModel):
             "deletion": "registered_content",
             "action": "broker_actions",
         }[self.scopes[0]]
-        if self.scopes == ["revocation"] and self.entities[0].family == "memberships":
-            family = "memberships"
+        if self.scopes == ["revocation"] and self.entities[0].family in {
+            "memberships",
+            "membership_observations",
+            "policy_activations",
+        }:
+            family = self.entities[0].family
         # Saved checkpoint state is retained under its own family, not as
         # registered content; its removal observation keeps that identity.
         if self.scopes == ["deletion"] and self.entities[0].family == "worker_checkpoints":
             family = "worker_checkpoints"
-        if (self.scopes[0] in {"deletion", "action"} or family == "memberships") and (
-            len(self.entities) != 1
+        if (
+            family != "identity_revocations"
+            and self.scopes[0] != "fencing"
+            and len(self.entities) != 1
         ):
             raise ValueError("journal_single_entity_required")
         if any(entity.family != family for entity in self.entities):
@@ -582,6 +617,272 @@ def membership_change_transaction_id(
                     command,
                 ]
             ).decode("utf-8"),
+        )
+    )
+
+
+class MembershipObservationState(JournalModel):
+    """Retain the local revision, denial floor and finite reason for one member."""
+
+    revision: SafeInt
+    state: Literal["unknown", "requested", "approved", "suspended", "removed"]
+    blocked: bool
+    conflictRevision: int = Field(ge=-1, le=MAX_SAFE)
+    reasonCode: Literal[
+        "authority_unavailable",
+        "membership_conflict",
+        "membership_current",
+        "membership_unknown",
+        "membership_requested",
+        "membership_approved",
+        "membership_suspended",
+        "membership_removed",
+    ]
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep denied observations and their reasons consistent with the floor."""
+        if (
+            (self.revision == 0) != (self.state == "unknown")
+            or self.conflictRevision > self.revision
+            or (
+                not self.blocked
+                and (self.state, self.reasonCode) != ("approved", "membership_current")
+            )
+            or (self.conflictRevision == self.revision and not self.blocked)
+            or (self.reasonCode == "membership_current" and self.blocked)
+            or (self.reasonCode == "membership_conflict" and self.conflictRevision != self.revision)
+            or (self.reasonCode == "authority_unavailable" and self.state != "approved")
+            or (
+                self.reasonCode
+                not in {"membership_current", "membership_conflict", "authority_unavailable"}
+                and self.reasonCode != f"membership_{self.state}"
+            )
+        ):
+            raise ValueError("journal_invalid_membership_observation")
+        return self
+
+
+class MembershipObservationPlan(JournalModel):
+    """Bind one installed event, live response or local outage to its exact revision floor."""
+
+    kind: Literal["membership_observed"] = "membership_observed"
+    changeId: TransactionId
+    agentId: Uuid
+    networkId: Uuid
+    sequence: PositiveInt
+    observationKind: Literal["event", "event_conflict", "live", "live_conflict", "unavailable"]
+    actorPrincipalId: Uuid | None
+    bodySha256: Digest | None
+    queryId: Uuid | None = None
+    observedAt: str | None = Field(default=None, min_length=20, max_length=40)
+    eventRevision: PositiveInt | None = None
+    eventState: MembershipState | None = None
+    before: MembershipObservationState | None
+    after: MembershipObservationState
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Keep event identity and mandatory restrictive transitions explicit."""
+        before, after = self.before, self.after
+        event = self.observationKind in {"event", "event_conflict"}
+        conflict = self.observationKind in {"event_conflict", "live_conflict"}
+        unavailable = self.observationKind == "unavailable"
+        live = self.observationKind in {"live", "live_conflict"}
+        if (
+            event != (self.bodySha256 is not None)
+            or event != (self.eventRevision is not None)
+            or event != (self.eventState is not None)
+            or unavailable != (self.actorPrincipalId is None)
+            or live != (self.queryId is not None)
+            or ((live or event) != (self.observedAt is not None))
+            or (before is None and (unavailable or conflict))
+            or (
+                self.observationKind == "event"
+                and (
+                    after.revision != self.eventRevision
+                    or after.state != self.eventState
+                    or not after.blocked
+                )
+            )
+            or (
+                self.observationKind == "event_conflict"
+                and (
+                    before is None
+                    or before.revision != self.eventRevision
+                    or before.state == self.eventState
+                )
+            )
+        ):
+            raise ValueError("journal_invalid_observation_transition")
+        if self.observedAt is not None:
+            _utc_instant(self.observedAt)
+        if before is None:
+            return self
+        if (
+            after.revision < before.revision
+            or (before.state == "removed" and after.state != "removed")
+            or after.conflictRevision < before.conflictRevision
+            or (
+                (conflict or unavailable)
+                and (
+                    after.revision != before.revision
+                    or after.state != before.state
+                    or not after.blocked
+                )
+            )
+            or (conflict and after.reasonCode != "membership_conflict")
+            or (unavailable and after.conflictRevision != before.conflictRevision)
+        ):
+            raise ValueError("journal_invalid_observation_transition")
+        return self
+
+    def transition_binding(self) -> str:
+        """Bind the immutable event input or the planned local observation."""
+        if self.bodySha256 is not None:
+            # The authenticated event remains exact when source CAS replans its
+            # effect. The terminal signs the actual before/after state separately.
+            fields = self.model_dump(
+                include={
+                    "changeId",
+                    "agentId",
+                    "networkId",
+                    "actorPrincipalId",
+                    "bodySha256",
+                    "observedAt",
+                    "eventRevision",
+                    "eventState",
+                }
+            )
+            return hashlib.sha256(canonical({"kind": "membership_event", **fields})).hexdigest()
+        return hashlib.sha256(
+            canonical(self.model_dump(exclude={"intentHash", "recordedAt", "eventReceiptSha256"}))
+        ).hexdigest()
+
+
+class MembershipObservedCapsule(MembershipObservationPlan):
+    """Seal the actual observation clock and exact durable event acknowledgement."""
+
+    intentHash: Digest
+    recordedAt: str = Field(min_length=20, max_length=40)
+    eventReceiptSha256: Digest | None = None
+
+    @model_validator(mode="after")
+    def valid_clock_and_receipt(self) -> Self:
+        """Record a receipt only when the accepted event has one."""
+        _utc_instant(self.recordedAt)
+        if (self.eventReceiptSha256 is not None) != (self.observationKind == "event"):
+            raise ValueError("journal_invalid_observation_receipt")
+        return self
+
+
+PolicySlot = Literal["policy", "limits"]
+
+
+class PolicyActivationState(JournalModel):
+    """Bind an exact owner activation epoch without its definition body."""
+
+    activationId: Uuid
+    revision: PositiveInt
+    definitionSha256: Digest
+    state: Literal["active", "revoked"]
+
+
+class PolicyActivationPlan(JournalModel):
+    """Reserve a singleton policy or limits change and the authority it replaces."""
+
+    kind: Literal["policy_activation_changed"] = "policy_activation_changed"
+    changeId: TransactionId
+    agentId: Uuid
+    sequence: PositiveInt
+    slot: PolicySlot
+    actorPrincipalId: Uuid
+    commandId: Uuid
+    bodySha256: Digest
+    before: PolicyActivationState | None
+    after: PolicyActivationState
+
+    @model_validator(mode="after")
+    def valid(self) -> Self:
+        """Require one revision increment and an exact current revocation target."""
+        if self.before is None:
+            if self.after.revision != 1 or self.after.state != "active":
+                raise ValueError("journal_invalid_policy_activation")
+        elif (
+            self.after.revision != self.before.revision + 1
+            or self.after.activationId == self.before.activationId
+            or (
+                self.after.state == "revoked"
+                and (
+                    self.before.state != "active"
+                    or self.before.definitionSha256 != self.after.definitionSha256
+                )
+            )
+        ):
+            raise ValueError("journal_invalid_policy_activation")
+        return self
+
+    def transition_binding(self) -> str:
+        """Pin the original and replacement policy dependencies independently of the clock."""
+        return hashlib.sha256(
+            canonical(self.model_dump(exclude={"intentHash", "recordedAt"}))
+        ).hexdigest()
+
+
+class PolicyActivationChangedCapsule(PolicyActivationPlan):
+    """Retain the actual activation or revocation clock."""
+
+    intentHash: Digest
+    recordedAt: str = Field(min_length=20, max_length=40)
+
+    @model_validator(mode="after")
+    def valid_clock(self) -> Self:
+        """Keep control clocks in explicit UTC."""
+        _utc_instant(self.recordedAt)
+        return self
+
+
+AuthorityChangePlan = MembershipObservationPlan | PolicyActivationPlan
+AuthorityChangeCapsule = MembershipObservedCapsule | PolicyActivationChangedCapsule
+
+
+def authority_completion_hash(data: JournalModel) -> str | None:
+    """Bind actual completion metadata for the new authority receipt types."""
+    if isinstance(data, AuthorityChangeCapsule):
+        return hashlib.sha256(canonical(data)).hexdigest()
+    return None
+
+
+def authority_change_entity(plan: AuthorityChangePlan) -> EntityRef:
+    """Name the exact local membership observation or policy authority."""
+    return EntityRef(
+        family=(
+            "membership_observations"
+            if isinstance(plan, MembershipObservationPlan)
+            else "policy_activations"
+        ),
+        id=plan.agentId,
+    )
+
+
+def authority_change_transaction_id(
+    authority: AuthorityRef, stream: str, epoch: int, service: str, key: str, change: str
+) -> str:
+    """Keep one recovery transaction for a stable change in its producer epoch."""
+    return str(
+        uuid5(
+            NAMESPACE_URL,
+            rfc8785.dumps(
+                [
+                    "mycelial-authority-change-v1",
+                    authority.model_dump(),
+                    stream,
+                    epoch,
+                    service,
+                    key,
+                    change,
+                ]
+            ).decode(),
         )
     )
 
@@ -3506,6 +3807,8 @@ TransitionCapsule = (
     FenceCapsule
     | IdentityRevokedCapsule
     | MembershipChangedCapsule
+    | MembershipObservedCapsule
+    | PolicyActivationChangedCapsule
     | ActionClaimedCapsule
     | ApprovedActionClaimedCapsule
     | ActionObservedCapsule
@@ -3549,6 +3852,8 @@ CAPSULE_SCOPES = {
     "coordinator_fenced": ("fencing", "coordinator"),
     "identity_revoked": ("revocation", "identity_revocations"),
     "membership_changed": ("revocation", "memberships"),
+    "membership_observed": ("revocation", "membership_observations"),
+    "policy_activation_changed": ("revocation", "policy_activations"),
     "action_claimed": ("action", "broker_actions"),
     "approved_action_claimed": ("action", "broker_actions"),
     "action_observed": ("action", "broker_actions"),
@@ -4358,6 +4663,8 @@ CAPSULE_TYPES = (
     FenceCapsule,
     IdentityRevokedCapsule,
     MembershipChangedCapsule,
+    MembershipObservedCapsule,
+    PolicyActivationChangedCapsule,
     ActionClaimedCapsule,
     ApprovedActionClaimedCapsule,
     ActionObservedCapsule,
@@ -4897,6 +5204,26 @@ class JournalRecord(JournalModel):
                     )
                 ):
                     raise ValueError("journal_invalid_membership_transaction")
+            if isinstance(self.data, AuthorityChangeCapsule) and (
+                self.authorityRef.kind != "agent"
+                or (
+                    isinstance(self.data, PolicyActivationChangedCapsule)
+                    and self.authorityRef.id != self.data.agentId
+                )
+                or self.entities != [authority_change_entity(self.data)]
+                or self.producerServiceId is None
+                or self.producerKeyId is None
+                or self.transactionId
+                != authority_change_transaction_id(
+                    self.authorityRef,
+                    self.streamId,
+                    self.epoch,
+                    self.producerServiceId,
+                    self.producerKeyId,
+                    self.data.changeId,
+                )
+            ):
+                raise ValueError("journal_invalid_authority_change_transaction")
             if isinstance(
                 self.data,
                 (ActionClaimedCapsule, ApprovedActionClaimedCapsule, ActionObservedCapsule),
@@ -5270,6 +5597,7 @@ class AppendReceipt(JournalModel):
     sequence: PositiveInt
     recordHash: Digest
     bindingSha256: Digest
+    completionSha256: Digest | None = Field(default=None, exclude_if=lambda value: value is None)
     keyId: KeyId
     signature: str = ""
 
@@ -6504,6 +6832,9 @@ def _record_page(profile: ClientProfile, request: RpcRequest, page: RecordPage) 
                 if entity.family == "memberships":
                     if profile.authorityRef.kind != "network":
                         raise ServiceFault("journal_identity_mismatch", 403)
+                elif entity.family == "membership_observations":
+                    if profile.authorityRef.kind != "agent":
+                        raise ServiceFault("journal_identity_mismatch", 403)
                 elif (
                     entity.family
                     not in {
@@ -6558,11 +6889,12 @@ def verify_checkpoint(
 class JournalClient:
     """Expose fixed authenticated custody operations without persistent transport."""
 
-    def __init__(self, profile_file: Path) -> None:
+    def __init__(self, profile_file: Path, *, deadline: float | None = None) -> None:
         """Load public trust and defer private signing-key reads until a call."""
         _profile(profile_file)
         self.profile_file = profile_file.resolve()
         self._closed = False
+        self._deadline = deadline
 
     def __enter__(self) -> JournalClient:
         """Own a bounded lifetime, never a source DB or archive credential."""
@@ -6578,6 +6910,14 @@ class JournalClient:
     ) -> None:
         """Prevent reusing a completed client lifetime."""
         self._closed = True
+
+    def _socket_timeout(self) -> float:
+        if self._deadline is None:
+            return 5
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise ServiceFault("journal_unavailable")
+        return min(5, remaining)
 
     def _rpc(
         self, operation: str, **fields: Any
@@ -6731,12 +7071,14 @@ class JournalClient:
                     request=request, signature=sign(key, REQUEST_DOMAIN, request)
                 )
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-                connection.settimeout(5)
+                connection.settimeout(self._socket_timeout())
                 connection.connect(profile.socketPath)
                 _, uid, _ = peer_credentials(connection)
                 if uid != profile.custodianUid:
                     raise ServiceFault("journal_identity_mismatch", 403)
+                connection.settimeout(self._socket_timeout())
                 send_frame(connection, envelope)
+                connection.settimeout(self._socket_timeout())
                 response = RpcResponse.model_validate(recv_frame(connection))
             response_key = _registered_key(profile.recordKeys, response.keyId)
             verify(response_key.publicKey, RESPONSE_DOMAIN, unsigned(response), response.signature)
@@ -7242,6 +7584,7 @@ class JournalClient:
             or (
                 result.transactionId != receipt.transactionId
                 or result.bindingSha256 != receipt.bindingSha256
+                or result.completionSha256 != authority_completion_hash(capsule)
                 or result.sequence <= receipt.sequence
             )
         ):

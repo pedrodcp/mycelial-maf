@@ -46,6 +46,7 @@ from mycelial.services.policy import PolicyStore
 from mycelial.services.received_artifacts import ReceivedArtifacts
 from mycelial.services.received_results import ReceivedResults
 from mycelial.services.received_transfer import ReceivedTransfers
+from mycelial.services.recovery_authority import AuthorityCapture
 from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -190,6 +191,7 @@ async def _serve(
     work: WorkStore | None = None,
     workers: WorkerStore | None = None,
     retention: RetentionStore | None = None,
+    authority_capture: AuthorityCapture | None = None,
 ) -> None:
     state = ServerState()
     stopped = asyncio.Event()
@@ -298,6 +300,23 @@ async def _serve(
                             pass
 
                 accepting.append(asyncio.create_task(publish_retention_evidence()))
+        if authority_capture is not None:
+
+            async def publish_authority_evidence() -> None:
+                # Custody retries must not take the control slots used for denial.
+                while not stopped.is_set():
+                    try:
+                        await applications[0].capacity.run(
+                            authority_capture.publish_pending, control=False
+                        )
+                    except ServiceFault:
+                        pass
+                    try:
+                        await asyncio.wait_for(stopped.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+
+            accepting.append(asyncio.create_task(publish_authority_evidence()))
         if workers is not None:
 
             async def execute_work() -> None:
@@ -556,6 +575,7 @@ def serve(settings: ServiceSettings) -> None:
                 work,
                 workers,
                 retention,
+                AuthorityCapture(store) if settings.recovery_authority_journal_profile else None,
             )
         )
     finally:

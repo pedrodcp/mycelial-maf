@@ -56,10 +56,17 @@ class _Harness:
     role: str
     settings: ServiceSettings
     migrator: DatabaseSettings
+    capture_policy_authority: bool = False
 
     def call(self, request: dict[str, Any]) -> dict[str, Any]:
         return collection_call(
-            self.journal, self.volume, {"principalId": str(self.principal), **request}
+            self.journal,
+            self.volume,
+            {
+                "principalId": str(self.principal),
+                "capturePolicyAuthority": self.capture_policy_authority,
+                **request,
+            },
         )
 
     def original(self, *, allowed: bool = False) -> tuple[UUID, str]:
@@ -104,7 +111,11 @@ class _Harness:
 
 @contextmanager
 def _harness(
-    name: str, *, captured_policy: bool = True, custody_bytes: int = 16777216
+    name: str,
+    *,
+    captured_policy: bool = True,
+    custody_bytes: int = 16777216,
+    capture_policy_authority: bool = False,
 ) -> Iterator[_Harness]:
     journal = RecoveryJournalFixture.start(total_bytes=custody_bytes)
     source = None
@@ -114,6 +125,10 @@ def _harness(
         registry["registryRevision"] += 1
         for producer in registry["authorities"][0]["sources"]:
             producer["scopes"] = ["deletion", "fencing"]
+            if capture_policy_authority:
+                producer["scopes"].append("revocation")
+                if producer["role"] == "producer":
+                    producer["revocationFamilies"] = ["policy_activations"]
         journal.replace_registry(registry)
         journal.start_custodian()
         source = RestoreDrillDatabase.start()
@@ -124,13 +139,15 @@ def _harness(
         )
         operator = create_pool(migrator, 3, control=False)
         with operator.begin() as connection:
+            scopes = ["owner:artifact:manage", "owner:policy:manage"]
+            if capture_policy_authority:
+                scopes.append("owner:approval:manage")
             connection.execute(
                 text(
                     "UPDATE control.principals SET principal_id=:id,"
-                    "scopes=array_append(array_append(scopes,'owner:artifact:manage'),"
-                    "'owner:policy:manage') WHERE principal_id=:old"
+                    "scopes=scopes || CAST(:scopes AS text[]) WHERE principal_id=:old"
                 ),
-                {"id": principal, "old": UUID(int=301)},
+                {"id": principal, "old": UUID(int=301), "scopes": scopes},
             )
         policy = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
         policy.update(ownerId=str(owner), agentId=settings.instance_id, name="consent-capture")
@@ -144,6 +161,7 @@ def _harness(
                 settings.database.role,
                 settings,
                 migrator,
+                capture_policy_authority,
             )
             assert "error" not in harness.call(
                 {"operation": "setup", "policy": policy, "omitProfile": not captured_policy}

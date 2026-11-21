@@ -308,6 +308,24 @@ class ControlStore:
                     )
                 ).scalar_one()
                 if (
+                    self.settings.kind == "agent"
+                    and not connection.execute(
+                        text("""
+                        SELECT has_table_privilege(
+                            current_user,'control.recovery_authority_enrollment','SELECT')
+                        AND has_table_privilege(
+                            current_user,'control.recovery_authority_enrollment','INSERT')
+                        AND has_table_privilege(
+                            current_user,'control.recovery_authority_outbox','SELECT')
+                        AND has_table_privilege(
+                            current_user,'control.recovery_authority_outbox','INSERT')
+                        AND has_column_privilege(current_user,'control.recovery_authority_outbox',
+                            'terminal_receipt','UPDATE')
+                        """)
+                    ).scalar_one()
+                ):
+                    raise ServiceFault("runtime_role_incompatible")
+                if (
                     cleanup_grants is not True
                     or private_proof_access is not False
                     or grants is not True

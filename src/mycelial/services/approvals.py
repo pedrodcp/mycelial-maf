@@ -129,6 +129,11 @@ class ApprovalStore:
         record.update(revision=record["revision"] + 1, updatedAt=_timestamp(now))
         self._save(connection, row)
 
+    def _require_publication(self, connection: Connection) -> None:
+        """Fence both the grant's policy revision and its current limits."""
+        self.policy.require_publication(connection, "policy")
+        self.policy.require_publication(connection, "limits")
+
     def propose(
         self,
         connection: Connection,
@@ -323,6 +328,7 @@ class ApprovalStore:
             return False
         if row["record"]["state"] != "granted":
             raise ServiceFault("approval_unavailable", 403)
+        self._require_publication(connection)
         return True
 
     def consume(
@@ -342,10 +348,16 @@ class ApprovalStore:
             record["state"] != "granted"
             or record["binding"] != binding
             or not self._current_epoch(connection, row)
-            or datetime.now(UTC) >= self._effective_expiry(record, approval_seconds)
         ):
             raise ServiceFault("approval_unavailable", 403)
-        now = _timestamp(datetime.now(UTC))
+        expiry = self._effective_expiry(record, approval_seconds)
+        if datetime.now(UTC) >= expiry:
+            raise ServiceFault("approval_unavailable", 403)
+        self._require_publication(connection)
+        checked_at = datetime.now(UTC)
+        if checked_at >= expiry:
+            raise ServiceFault("approval_unavailable", 403)
+        now = _timestamp(checked_at)
         record.update(
             state="consumed",
             consumedAt=now,
@@ -355,7 +367,7 @@ class ApprovalStore:
         )
         row["consumed_claim_id"] = claim
         self._save(connection, row)
-        return self._effective_expiry(record, approval_seconds)
+        return expiry
 
     def assert_consumed(
         self,
@@ -375,11 +387,15 @@ class ApprovalStore:
             or row["consumed_claim_id"] != claim
             or record["binding"] != binding
             or not self._current_epoch(connection, row)
-            or datetime.now(UTC) >= self._effective_expiry(record, approval_seconds)
         ):
             raise ServiceFault("approval_unavailable", 403)
-
-        return self._effective_expiry(record, approval_seconds)
+        expiry = self._effective_expiry(record, approval_seconds)
+        if datetime.now(UTC) >= expiry:
+            raise ServiceFault("approval_unavailable", 403)
+        self._require_publication(connection)
+        if datetime.now(UTC) >= expiry:
+            raise ServiceFault("approval_unavailable", 403)
+        return expiry
 
     @staticmethod
     def _effective_expiry(record: dict[str, Any], approval_seconds: int) -> datetime:

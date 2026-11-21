@@ -26,6 +26,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.control_exports import (
     CONTROL_TABLES,
+    TABLE_SET_VERSION,
     control_json_value,
     validate_control_exporter,
 )
@@ -446,9 +447,7 @@ def capture_fenced_baseline(
                         headHash=checkpoint.headHash,
                         checkpointRevision=checkpoint.checkpointRevision,
                         schemaRevision=observed["schema_revision"],
-                        tableSetVersion="agent-control-v72"
-                        if authority.kind == "agent"
-                        else "network-control-v72",
+                        tableSetVersion=f"{authority.kind}-{TABLE_SET_VERSION}",
                         fence=BaselineFence(
                             databaseSha256=fingerprint, fencedAt=fenced_at.isoformat()
                         ),

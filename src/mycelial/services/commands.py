@@ -40,6 +40,14 @@ class CommandTarget:
     path_bindings: dict[str, UUID]
 
 
+def command_digest(target: CommandTarget, body: dict[str, Any]) -> str:
+    """Bind a command to the same operation identity in every owning ledger."""
+    canonical = rfc8785.dumps(
+        {"method": target.method, "path": target.path, "scope": target.scope, "body": body}
+    )
+    return hashlib.sha256(canonical).hexdigest()
+
+
 @dataclass(frozen=True)
 class _CommandOutcome:
     """Separate an actual local control commit from permission to return private history."""
@@ -74,12 +82,13 @@ class CommandLedger:
         mutate: Callable[[Connection], dict[str, Any]],
         creation: bool = False,
         retention_records: tuple[RecordAdmission, ...] = (),
+        after_commit: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         """Commit one local mutation/result, or roll back stale/conflicting/over-quota work.
 
         Callers must authenticate a fresh transport proof before every invocation.
-        Callbacks must use only this transaction: no remote I/O, worker launch or
-        independent commits. Domain event/outbox dispatch belongs to later tickets.
+        Mutation callbacks use only the owning transaction. The optional publication
+        callback runs after SQL commit and before the caller can receive the result.
         """
         from mycelial.services.recovery_first_bound import record_id
         from mycelial.services.recovery_records import (
@@ -114,10 +123,7 @@ class CommandLedger:
         for field, value in bindings.items():
             if field in body and body[field] != str(value):
                 raise ServiceFault("invalid_request", 400)
-        canonical = rfc8785.dumps(
-            {"method": target.method, "path": target.path, "scope": target.scope, "body": body}
-        )
-        digest = hashlib.sha256(canonical).hexdigest()
+        digest = command_digest(target, body)
         result_kind: Literal["safety_result", "command_result"] = (
             "safety_result" if self._safety else "command_result"
         )
@@ -190,6 +196,8 @@ class CommandLedger:
             )
             if outcome.capture_gap:
                 raise ServiceFault("journal_capture_pending") from None
+            if after_commit is not None:
+                after_commit()
             publish_records(self.store, records)
             # Publication adds no authority; read under the current principal and first bound.
             with self._engine.begin() as connection:

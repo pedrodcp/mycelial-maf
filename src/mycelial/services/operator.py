@@ -465,6 +465,9 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         # Re-provisioned agent roles may retain the earlier common grants.
         # Column privileges are separate and require an explicit revocation.
         statements += (
+            "GRANT SELECT,INSERT ON control.recovery_authority_enrollment,"
+            f"control.recovery_authority_outbox TO {role}",
+            f"GRANT UPDATE(terminal_receipt) ON control.recovery_authority_outbox TO {role}",
             "REVOKE ALL ON control.recovery_membership_enrollment,"
             f"control.recovery_membership_changes FROM {role}",
             f"REVOKE UPDATE(terminal_receipt) ON control.recovery_membership_changes FROM {role}",

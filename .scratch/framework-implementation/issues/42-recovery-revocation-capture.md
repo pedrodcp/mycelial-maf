@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: Implemented and component-verified on `codex/42-recovery-revocation-capture`.
+Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `revocation` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -29,12 +29,12 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 ## Finite exit criteria
 
-- [ ] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
-- [ ] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
+- [x] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
+- [x] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
 - [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
-- [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
-- [ ] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
-- [ ] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
+- [x] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
+- [x] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
+- [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
 
 ## Verification scope
 
@@ -52,6 +52,26 @@ passed. Existing source specification requirements remain authoritative.
 - [Traceability](../../framework/traceability.json).
 - [Independent recovery evidence ADR](../../../docs/adr/0002-independent-recovery-evidence.md).
 
+## Answer
+
+The agent captures authenticated events, conflict floors, live observations
+and outage denials. Policy and limits changes retain their exact activation
+dependencies. Signed terminal receipts gate acknowledgement and fresh use.
+
+Known denials hold current permits during custody I/O. Local denial continues
+during a custody failure. A pending or expired hold preserves its restrictive
+floor and exposes missing proof.
+The owner confirms the existing operator intent-before-denial behavior.
+
+The [transition matrix](../42-revocation-matrix.md) and
+[validation record](../42-validation.md) describe the installed seams,
+commands, results, review corrections and remaining qualification.
+The focused Linux cohort passes five cases. The native suite passes
+524 cases with 789 explicit skips. Separate end-to-end runs for each
+dependent caller and fault combination remain unverified.
+
 ## Comments
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+- 2026-11-21: Start from merged ticket 41 at `6e67946`. Use the
+  [transition matrix](../42-revocation-matrix.md) to track scope and verification.
