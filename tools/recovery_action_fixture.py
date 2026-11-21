@@ -274,13 +274,17 @@ try:
                 _,refs=recovery.ledger(connection,UUID(value['taskId']))
             print(json.dumps({'receiptRefs':refs}))
         raise SystemExit(0)
-    if value.get('operation')=='resume':
+    if value.get('operation')=='inspect':
+        result=broker.inspect(value['session'],UUID(value['actionId']))
+    elif value.get('operation')=='resume':
         result=broker.resume_approval(value['session'],UUID(value['actionId']))
     else:
         result=broker.execute(value['session'],value['actionKey'],value['adapterRef'],
             '/effects/add',{'amount':1},parameters_ref=value['parametersRef'])
     response={'actionId':result.intent['actionId'],'state':result.intent['state'],
               'receipt':result.receipt}
+    if value.get('operation')=='inspect' and 'approvalRef' in result.intent:
+        response['approvalRef']=result.intent['approvalRef']
     if value.get('retainResult'):
         response['resultAvailable']=result.result_available
     print(json.dumps(response))

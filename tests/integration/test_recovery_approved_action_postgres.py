@@ -100,7 +100,8 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            # The broker body has an independently captured first retention bound.
+            producer["scopes"] = ["action", "deletion", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         activate_policy(b, "require_approval")
@@ -124,8 +125,14 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
             )
             assert "error" not in proposed and proposed["state"] == "recorded"
             action = UUID(proposed["actionId"])
-            record = b.broker.inspect(b.session, action)
-            approval = UUID(record.intent["approvalRef"])
+            record = action_as_producer(
+                journal,
+                source_volume,
+                network_volume,
+                transport,
+                {**request, "operation": "inspect", "actionId": str(action)},
+            )
+            approval = UUID(record["approvalRef"])
             pending = owner_api.read(approval)
             assert pending["state"] == "pending" and b.destination.effects == []
             granted = owner_api.change(
