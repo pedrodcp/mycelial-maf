@@ -761,6 +761,12 @@ class AllocationStore:
                 )
             ):
                 raise ServiceFault("invalid_service_response")
+        if view is not None and binding["recipientAgentId"] == self.store.settings.instance_id:
+            # S3: a stopped/settled view never releases the hold before its
+            # settlement is published. A remote provider enforces the same
+            # barrier before its task read returns the view.
+            with self.store.pools.control.begin() as connection:
+                self.store.child.require(connection, "work_tasks", UUID(view["taskRef"]["taskId"]))
         if self.store.settings.recovery_journal_profile is not None:
             from mycelial.services.recovery_allocation_observation import (
                 AllocationObservationCapture,
