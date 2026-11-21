@@ -990,33 +990,56 @@ def test_administrator_suspension_and_removal_survive_ordinary_storage_pressure(
                             ),
                             {"bytes": usage["control_bytes"]},
                         )
-                    with pytest.raises(ServiceFault, match="rate_limited"):
-                        admin.remove(
-                            UUID(e.fixture.second_agent_id), 3, "no_space", command_id=uuid4()
-                        )
-                    assert (
-                        next(
-                            row
-                            for row in admin.members()["items"]
-                            if row["agentId"] == e.fixture.second_agent_id
-                        )["revision"]
-                        == 3
-                    )
-                    with operator.begin() as connection:
-                        connection.execute(
-                            text("UPDATE control.storage_usage SET payload_bytes=:bytes"),
-                            {"bytes": usage["payload_bytes"]},
-                        )
                     assert (
                         admin.suspend(
                             UUID(e.fixture.second_agent_id), 2, "safety", command_id=command
                         )
                         == result
                     )
-                    removed = admin.remove(
-                        UUID(e.fixture.second_agent_id), 3, "retired", command_id=uuid4()
+                    removal_command = uuid4()
+                    # Full payload storage prevents a new private acknowledgement.
+                    # The authenticated safety transition still withdraws membership.
+                    with pytest.raises(ServiceFault, match="temporarily_unavailable") as pending:
+                        admin.remove(
+                            UUID(e.fixture.second_agent_id),
+                            3,
+                            "no_space",
+                            command_id=removal_command,
+                        )
+                    assert pending.value.status == 503
+                    removed = next(
+                        row
+                        for row in admin.members()["items"]
+                        if row["agentId"] == e.fixture.second_agent_id
                     )
                     assert removed["state"] == "removed" and removed["revision"] == 4
+                    assert removed["reasonCode"] == "reason_unavailable"
+                    assert removed["reasonAvailable"] is False
+                    with operator.begin() as connection:
+                        evidence = (
+                            connection.execute(
+                                text(
+                                    "SELECT capture_gap, EXISTS(SELECT 1 FROM control.commands "
+                                    "WHERE command_id=:command) AS acknowledged "
+                                    "FROM control.retention_health WHERE singleton"
+                                ),
+                                {"command": removal_command},
+                            )
+                            .mappings()
+                            .one()
+                        )
+                        assert evidence["capture_gap"] and not evidence["acknowledged"]
+                        connection.execute(
+                            text("UPDATE control.storage_usage SET payload_bytes=:bytes"),
+                            {"bytes": usage["payload_bytes"]},
+                        )
+                    with pytest.raises(ServiceFault, match="conflict"):
+                        admin.remove(
+                            UUID(e.fixture.second_agent_id),
+                            3,
+                            "no_space",
+                            command_id=removal_command,
+                        )
                     with pytest.raises(ServiceFault, match="conflict"):
                         admin.approve(
                             UUID(e.fixture.second_agent_id), 4, "reopen", command_id=uuid4()
@@ -1151,6 +1174,16 @@ def test_nonempty_legacy_upgrade_preserves_reason_and_rolls_back_without_payload
             assert connection.execute(
                 text("SELECT reason FROM payload.membership_reasons")
             ).scalar_one() == {"reasonCode": "secret-legacy"}
+            assert (
+                connection.execute(
+                    text(
+                        "SELECT reason FROM control.retention_quarantine "
+                        "WHERE kind='membership_reason' AND record_key=:key"
+                    ),
+                    {"key": f"{e.fixture.agent_id}/2"},
+                ).scalar_one()
+                == "original_expiry_unknown"
+            )
             usage = (
                 connection.execute(
                     text(
@@ -1161,10 +1194,11 @@ def test_nonempty_legacy_upgrade_preserves_reason_and_rolls_back_without_payload
                 .mappings()
                 .one()
             )
-            # The known canonical field occupies 29 bytes inside the record;
-            # its separate canonical JSON object occupies 30 payload bytes.
-            assert usage["control_bytes"] == 9971
-            assert usage["payload_bytes"] == 1030
+            # v0004 moves the reason from 29 control bytes to 30 payload bytes.
+            # v0024 charges 4096 control bytes for retention metadata.
+            # v0025 charges 1024 control bytes for the unbound reason quarantine.
+            assert usage["control_bytes"] == 10_000 - 29 + 4_096 + 1_024
+            assert usage["payload_bytes"] == 1_000 + 30
             assert usage["proof_replay_bytes"] == 384
     finally:
         engine.dispose()

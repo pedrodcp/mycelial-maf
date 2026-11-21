@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -67,6 +68,7 @@ if value.get('interruptAfterAccountingIntent'):
             os._exit(8)
         return result
     JournalClient.reserve_accounting_change=interrupted_reserve
+planning_fault={}
 try:
     if value['operation']=='setup':
         policies=PolicyStore(store)
@@ -231,6 +233,24 @@ try:
         from mycelial.services.planning import PlanStepSession,PlanningStore
         planner=PlanningStore(GoalStore(store))
         if value['operation']=='plan':
+            if value.get('diagnosePlanningFault'):
+                abandon=planner.abandon
+                def observe_abandon(*args,**kwargs):
+                    error=sys.exception()
+                    if isinstance(error,ServiceFault):
+                        frame=error.__traceback__
+                        while frame is not None and frame.tb_next is not None:
+                            frame=frame.tb_next
+                        code=error.code
+                        if len(code)>64 or not code.isascii() or not code.isidentifier():
+                            code='other_service_fault'
+                        planning_fault.update(code=code,status=error.status)
+                        if frame is not None:
+                            planning_fault.update(
+                                file=Path(frame.tb_frame.f_code.co_filename).name,
+                                line=frame.tb_lineno)
+                    return abandon(*args,**kwargs)
+                planner.abandon=observe_abandon
             result=planner.plan(identity,UUID(value['goalId']))
         elif value['operation']=='begin_plan':
             run=planner.begin(identity,UUID(value['goalId']))
@@ -396,7 +416,10 @@ try:
         raise ValueError('collection_fixture_operation_invalid')
     print(json.dumps(result))
 except ServiceFault as error:
-    print(json.dumps({'error':error.code,'status':error.status}))
+    response={'error':error.code,'status':error.status}
+    if planning_fault:
+        response['planFault']=planning_fault
+    print(json.dumps(response))
     raise SystemExit(7)
 finally:
     pools.close()
@@ -451,6 +474,11 @@ def collection_call(
     journal: RecoveryJournalFixture, volume: str, request: dict[str, Any]
 ) -> dict[str, Any]:
     """Call public policy/collection APIs as the genuinely registered source identity."""
+    if (
+        request.get("operation") == "plan"
+        and os.environ.get("MYCELIAL_PLAN_FAULT_DIAGNOSTIC") == "1"
+    ):
+        request = {**request, "diagnosePlanningFault": True}
     result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
     interrupted = any(
         request.get(key)

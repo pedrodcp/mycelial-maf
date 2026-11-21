@@ -70,6 +70,7 @@ ErrorCode = Literal[
     "journal_identity_mismatch",
     "journal_unavailable",
     "journal_capacity_exceeded",
+    "journal_capture_pending",
     "journal_invalid_request",
     "journal_epoch_mismatch",
     "journal_checkpoint_challenge_mismatch",
@@ -7284,7 +7285,11 @@ class JournalClient:
                 raise ServiceFault("journal_identity_mismatch", 403)
             if response.error is not None:
                 status = 409 if response.error == "journal_conflict" else 403
-                if response.error in {"journal_unavailable", "journal_capacity_exceeded"}:
+                if response.error in {
+                    "journal_unavailable",
+                    "journal_capacity_exceeded",
+                    "journal_capture_pending",
+                }:
                     status = 503
                 raise ServiceFault(response.error, status)
             result = response.result
