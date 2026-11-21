@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
+from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,7 +61,12 @@ if TYPE_CHECKING:
     from mycelial.services.store import ControlStore
 
 RELAY_BYTES = 32_768
-MAX_RELAYS = 4096
+# Relays are immutable and retained, so a cap on every row would become a
+# lifetime cap on the agent's work. Only pending changes (unpublished relays and
+# durable gaps) are bounded globally; published relays are bounded by storage
+# charging, and dependent history scans are bounded per requested subject set.
+MAX_PENDING_RELAYS = 4096
+MAX_HISTORY_RELAYS = 4096
 MAX_HISTORY_SUBJECTS = 1024
 MAX_PUBLICATION_BATCH = 16
 CUSTODY_SECONDS = 0.75
@@ -258,8 +264,9 @@ class ChildCapture:
         """Deny while any retained change of the named rows is pending or unauthenticated.
 
         The scan is bounded: at most ``MAX_HISTORY_SUBJECTS`` subjects and
-        ``MAX_RELAYS`` relay rows. Exceeding either bound denies rather than
-        silently checking a prefix.
+        ``MAX_HISTORY_RELAYS`` relay rows of those subjects only (relays of other
+        rows never count). Exceeding either bound denies rather than silently
+        checking a prefix.
         """
         if not self.active(connection) or not subjects:
             return
@@ -290,12 +297,12 @@ class ChildCapture:
                 ON c.family=wanted.family AND c.subject=wanted.subject
                 ORDER BY c.ordinal LIMIT :limit
             """),  # noqa: S608 -- fixed module column list only.
-                selected | {"limit": MAX_RELAYS + 1},
+                selected | {"limit": MAX_HISTORY_RELAYS + 1},
             )
             .mappings()
             .all()
         )
-        if len(rows) > MAX_RELAYS:
+        if len(rows) > MAX_HISTORY_RELAYS:
             raise ServiceFault("journal_capacity_exceeded", 429)
         for row in rows:
             if self._validate_relay(row, profile).terminal is None:
@@ -350,12 +357,7 @@ class ChildCapture:
                 raise ServiceFault("journal_unavailable")
             if not mandatory:
                 self.require(connection, plan.family, subject)
-            if (
-                connection.execute(
-                    text("SELECT count(*) FROM control.recovery_child_changes")
-                ).scalar_one()
-                >= MAX_RELAYS
-            ):
+            if self._pending_count(connection) >= MAX_PENDING_RELAYS:
                 raise ServiceFault("journal_capacity_exceeded", 429)
             profile = self._profile(connection, enroll=True)
             intent = ChildChangeIntent(
@@ -376,6 +378,19 @@ class ChildCapture:
             if not mandatory:
                 raise
             return PreparedChild(plan, None, None, True)
+
+    @staticmethod
+    def _pending_count(connection: Connection) -> int:
+        """Count unpublished relays and durable gaps; published relays never count."""
+        return int(
+            connection.execute(
+                text("""
+                SELECT (SELECT count(*) FROM control.recovery_child_changes
+                        WHERE terminal_receipt IS NULL)
+                     + (SELECT count(*) FROM control.recovery_child_gaps)
+            """)
+            ).scalar_one()
+        )
 
     @staticmethod
     def _original_proposal(
@@ -572,9 +587,27 @@ class ChildCapture:
                 .scalars()
                 .all()
             )
+        self._publish_each(keys)
+
+    def _publish_each(self, keys: Sequence[UUID]) -> None:
+        """Attempt every key, then surface the first failure.
+
+        One permanently failing relay (for example a custody conflict or an
+        invalid stored relay) must not block publication of the others. A
+        failed key stays pending, so its dependents remain denied, and the
+        first failure is re-raised after the rest were attempted so callers
+        still observe the fault.
+        """
         deadline = time.monotonic() + PUBLICATION_SECONDS
+        failure: ServiceFault | OSError | None = None
         for key in keys:
-            self.publish(key, deadline=deadline)
+            try:
+                self.publish(key, deadline=deadline)
+            except (ServiceFault, OSError) as error:
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
 
     def publish_due(self) -> None:
         """Resume source relays after interruption without retrying the source mutation."""
@@ -592,6 +625,4 @@ class ChildCapture:
                 .scalars()
                 .all()
             )
-        deadline = time.monotonic() + PUBLICATION_SECONDS
-        for key in keys:
-            self.publish(key, deadline=deadline)
+        self._publish_each(keys)

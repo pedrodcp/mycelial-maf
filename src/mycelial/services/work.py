@@ -163,6 +163,10 @@ class WorkStore:
         self.fence = fence
         self.fence_under_storage = fence_under_storage or fence
         self._pending_after: tuple[datetime, UUID, UUID] | None = None
+        # Rotating cursor of the due expiry/settlement batch. A task whose
+        # settlement stays deferred (for example behind a sticky custody gap)
+        # must not keep the lowest task IDs and starve every other due task.
+        self._due_after: UUID | None = None
         self.accounting = store.accounting
         self._capacity_subject = UUID(store.settings.instance_id)
         self.approvals = ApprovalStore(store)
@@ -2202,15 +2206,20 @@ class WorkStore:
                             "(input_collected_at IS NOT NULL AND input_collected_at+"
                             "make_interval(secs=>:input_seconds)<=clock_timestamp()))) OR "
                             "record->'cancellation'->>'state'='requested') "
+                            "AND (CAST(:after AS uuid) IS NULL OR task_id>CAST(:after AS uuid)) "
                             "ORDER BY task_id LIMIT 4"
                         ),
-                        {"input_seconds": self.store.settings.input_retention_seconds},
+                        {
+                            "input_seconds": self.store.settings.input_retention_seconds,
+                            "after": self._due_after,
+                        },
                     ).mappings()
                 )
+                # The cursor changes only scheduling. A short page wraps to the
+                # start, and a restart begins at the oldest due task.
+                self._due_after = due[-1]["task_id"] if len(due) == 4 else None
                 for item in due:
-                    row = self._task_row(connection, item["requester_id"], item["task_id"])
-                    self._advance_task(connection, row)
-                    self.cancellation.settle_pending(connection, row)
+                    self._expire_due(connection, item)
             try:
                 publish_pending_acceptance(self.store)
             except ServiceFault:
@@ -2260,6 +2269,23 @@ class WorkStore:
                     continue
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
+
+    def _expire_due(self, connection: Connection, item: RowMapping) -> None:
+        """Expire or settle one due task in its own savepoint.
+
+        A concurrent owner change surfaces as a 409 revision conflict from the
+        child-capture lock. Only that task's savepoint rolls back; the other
+        mandatory expiries of the batch still commit and the conflicting task is
+        retried by a later poll. Any other fault still aborts the batch.
+        """
+        try:
+            with connection.begin_nested():
+                row = self._task_row(connection, item["requester_id"], item["task_id"])
+                self._advance_task(connection, row)
+                self.cancellation.settle_pending(connection, row)
+        except ServiceFault as error:
+            if error.status != 409:
+                raise
 
     def close(self) -> None:
         """Close only owned root transports; the server owns the shared peer identity."""

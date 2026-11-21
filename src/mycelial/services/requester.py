@@ -70,6 +70,12 @@ from mycelial.services.work import WorkStore, digest, timestamp
 from mycelial.services.work_client import WorkClient
 from mycelial.work import allocation_binding, disclosure_content, request_context, work_terms
 
+# R2 fields that an interrupted, re-issued retry may present with new values.
+# The stable change key excludes them, so the retry reuses the first intent and
+# keeps its original retry clock (and the first check expiry) instead of
+# minting a fresh ``retryStartedAt``.
+RETRY_FRESH_FIELDS: dict[str, Any] = {"search": {"retryStartedAt", "retryCheckExpiresAt"}}
+
 
 @dataclass(frozen=True)
 class WorkPeer:
@@ -1292,11 +1298,20 @@ class WorkRequester:
                         attempt["action_id"],
                         retry_before,
                         retry_after,
-                        fresh={"search": {"retryStartedAt"}},
+                        fresh=RETRY_FRESH_FIELDS,
                     )
                     if not isinstance(retry_after, AttemptState):
                         raise ServiceFault("conflict", 409)
+                    if (evidence is None) != (retry_after.search.retryCheckExpiresAt is None):
+                        raise ServiceFault("conflict", 409)
                     search["record"]["retryStartedAt"] = retry_after.search.retryStartedAt
+                    if evidence is not None and retry_after.search.retryCheckExpiresAt:
+                        # The retained proposal keeps the first check expiry; the
+                        # row must match the relay, and the earlier bound is the
+                        # conservative one for later dispatch gating.
+                        search["record"]["retryCheck"]["expiresAt"] = (
+                            retry_after.search.retryCheckExpiresAt
+                        )
                 self._save(connection, search)
                 if retry_after is not None:
                     self.store.child.save(connection, authorized, retry_after)

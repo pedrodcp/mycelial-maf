@@ -27,7 +27,7 @@ from mycelial.services.recovery_child_change_types import (
     ChildState,
 )
 from mycelial.services.recovery_child_changes import MAX_HISTORY_SUBJECTS, PreparedChild
-from mycelial.services.requester import WorkPeer, WorkRequester, WorkSearchScope
+from mycelial.services.requester import RETRY_FRESH_FIELDS, WorkPeer, WorkRequester, WorkSearchScope
 from mycelial.services.settings import ServiceFault
 from mycelial.services.work import timestamp
 
@@ -695,6 +695,40 @@ def test_retry_authorization_keeps_the_original_retry_clock_and_count() -> None:
             before=before,
             proposal=owner._attempt_state(wrong, attempt),
         )
+
+
+def test_interrupted_retry_with_a_reissued_check_keeps_the_original_retry_clock() -> None:
+    # F9: a retry interrupted before SQL may be resumed with a re-issued
+    # conditional check (new expiry). It must reuse the first intent instead of
+    # minting a fresh retryStartedAt or orphaning that intent.
+    search, attempt = _rows(state="uncertain", used=1)
+    search["record"]["state"] = "uncertain"
+    child = FakeChild()
+    owner = _owner(child)
+    before = owner._attempt_state(search, attempt)
+    results = []
+    for started, expires in ((_clock(0), _clock(600)), (_clock(30), _clock(900))):
+        retried = _retry_rows(search, attempt, started)
+        retried["record"]["retryCheck"] = {
+            "checkRef": {"definitionId": str(uuid4())},
+            "expiresAt": expires,
+        }
+        results.append(
+            owner._child_change(
+                NO_CONNECTION,
+                "attempt_retry_authorized",
+                attempt["action_id"],
+                before,
+                owner._attempt_state(retried, attempt),
+                fresh=RETRY_FRESH_FIELDS,
+            )
+        )
+    (first_prepared, first), (again_prepared, again) = results
+    assert first_prepared is not None and again_prepared is not None
+    assert again_prepared.key == first_prepared.key and len(child.intents) == 1
+    assert isinstance(first, AttemptState) and isinstance(again, AttemptState)
+    assert again.search.retryStartedAt == first.search.retryStartedAt
+    assert again.search.retryCheckExpiresAt == first.search.retryCheckExpiresAt
 
 
 def test_a_later_retry_may_replace_an_earlier_one_but_never_rewinds() -> None:
