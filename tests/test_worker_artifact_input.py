@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -336,9 +337,22 @@ def test_cleanup_never_follows_a_swapped_artifacts_symlink(tmp_path: Path) -> No
     assert (outside.stat().st_mode & 0o777) == 0o755
 
 
-def test_cleanup_failure_does_not_replace_a_completed_outcome(tmp_path: Path) -> None:
+def test_cleanup_failure_does_not_replace_a_completed_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = staging_root(tmp_path)
-    # The handler leaves an undeletable directory inside its working directory.
+    # The handler leaves a read-only directory inside its working directory.
+    # Permission bits do not stop root from deleting it, so the first removal
+    # is also made to fail explicitly. The check then holds for any user.
+    real_rmtree = shutil.rmtree
+    failures = [PermissionError(13, "simulated cleanup failure")]
+
+    def failing_rmtree(path: Any, *args: Any, **kwargs: Any) -> None:
+        if failures:
+            raise failures.pop()
+        real_rmtree(path, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "rmtree", failing_rmtree)
     script = installed(
         tmp_path,
         "import os\n"
@@ -351,6 +365,7 @@ def test_cleanup_failure_does_not_replace_a_completed_outcome(tmp_path: Path) ->
     )
     outcome = TrustedProcess(root).run(script, job(), {}, inputs=[staged(b"bytes")])
     assert outcome.execution == "completed" and outcome.output == {"done": True}
+    assert not failures  # the in-run cleanup attempt failed
     leftover = next(root.iterdir())  # retried later by the reconciliation sweep
     (leftover / "job" / "stuck" / "inner").chmod(0o700)
     assert remove_job_root(leftover) is True
