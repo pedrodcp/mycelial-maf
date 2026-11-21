@@ -27,7 +27,7 @@ from sqlalchemy.exc import SQLAlchemyError
 import mycelial
 from mycelial.policy import definition_reference, verify_definition
 from mycelial.services.contracts import validate_record
-from mycelial.services.control_backup_v75 import (
+from mycelial.services.control_backup_v76 import (
     EVENT_BODY_COLUMNS,
     NETWORK_BODY_COLUMNS,
     SOURCE_COLUMNS,
@@ -39,7 +39,7 @@ from mycelial.services.network_backup_source import NetworkBackupSource
 from mycelial.services.settings import DatabaseSettings, ServiceFault, _read_file
 from mycelial.services.signal_events import validate_signal_source
 
-TABLE_SET_VERSION = "control-v75"
+TABLE_SET_VERSION = "control-v76"
 MAX_ROWS = 2097152
 MAX_BYTES = 1073741824
 MAX_ROW_BYTES = 1048576

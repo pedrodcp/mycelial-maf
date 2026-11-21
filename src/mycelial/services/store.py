@@ -346,7 +346,8 @@ class ControlStore:
                             ('control.retention_history_bound(timestamptz)'),
                             ('control.retention_candidates()'),
                             ('control.cleanup_expired_payloads(integer)'),
-                            ('control.finish_artifact_cleanup(uuid,uuid)')
+                            ('control.finish_artifact_cleanup(uuid,uuid)'),
+                            ('control.apply_retention_quota_refund(uuid)')
                         ) AS p(signature)
                     """)
                 ).scalar_one()
@@ -354,6 +355,8 @@ class ControlStore:
                     text(
                         "SELECT has_function_privilege(current_user,"
                         "'control.prove_retention_removal(text,text,timestamptz,bigint)',"
+                        "'EXECUTE') OR has_function_privilege(current_user,"
+                        "'control.prove_retention_removal_before_quota_hold(text,text,timestamptz,bigint)',"
                         "'EXECUTE')"
                     )
                 ).scalar_one()

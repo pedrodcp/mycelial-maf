@@ -18,7 +18,7 @@ from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFau
 if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture
 
-SCHEMA_REVISION = "0075_proof_replay_quota"
+SCHEMA_REVISION = "0076_retention_quota_refunds"
 
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:
@@ -76,7 +76,7 @@ class RuntimePool:
             raise ServiceFault("journal_capture_pending")
 
     def connect(self) -> Connection:
-        """Open an unwrapped connection for readiness and read-only callers."""
+        """Open a connection for callers that manage accounting explicitly."""
         return self._engine.connect()
 
     def dispose(self) -> None:

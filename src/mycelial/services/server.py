@@ -48,6 +48,7 @@ from mycelial.services.received_results import ReceivedResults
 from mycelial.services.received_transfer import ReceivedTransfers
 from mycelial.services.recovery_accounting_changes import AccountingCapture
 from mycelial.services.recovery_authority import AuthorityCapture
+from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
 from mycelial.services.retention import RetentionStore
 from mycelial.services.runtime import ServiceRuntime
 from mycelial.services.settings import ServiceFault, ServiceSettings
@@ -329,6 +330,14 @@ async def _serve(
                         )
                     except ServiceFault, SQLAlchemyError:
                         pass
+                    if retention is not None:
+                        try:
+                            await applications[0].capacity.run(
+                                lambda: publish_retention_quota_refund(retention.store),
+                                control=False,
+                            )
+                        except ServiceFault:
+                            pass
                     try:
                         await asyncio.wait_for(stopped.wait(), timeout=1)
                     except TimeoutError:

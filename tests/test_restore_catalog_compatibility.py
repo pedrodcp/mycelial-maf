@@ -202,6 +202,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
         ("0073_recovery_authority", "agent-control-v73"),
         ("0074_accounting_changes", "agent-control-v74"),
         ("0075_proof_replay_quota", "agent-control-v75"),
+        ("0076_retention_quota_refunds", "agent-control-v76"),
     ):
         metadata, stream, header = archive(schema, table_set)
         reader = ControlRecordReader(metadata)
@@ -212,6 +213,7 @@ def test_restore_reader_accepts_only_explicitly_paired_catalogues() -> None:
 
     for schema, table_set in (
         ("0034_recovery_capture", "agent-control-v33"),
+        ("0076_retention_quota_refunds", "agent-control-v75"),
         ("9999_unknown_archive", "agent-control-v9999"),
     ):
         metadata, stream, _ = archive(schema, table_set)

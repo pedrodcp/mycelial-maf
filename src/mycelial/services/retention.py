@@ -565,7 +565,9 @@ class RetentionStore:
     def _poll_local(self) -> dict[str, Any]:
         """Clean a fixed batch and retain independent no-replay and removal evidence."""
         try:
-            with self.store.pools.ordinary.begin() as connection:
+            # Mandatory cleanup confirms removals locally. The refund publisher
+            # handles custody separately so its availability cannot delay deletion.
+            with self.store.pools.ordinary.connect() as connection, connection.begin():
                 self.goals.lock(connection)
                 health = (
                     connection.execute(

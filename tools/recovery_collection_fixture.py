@@ -28,7 +28,7 @@ from mycelial.services.store import ControlStore
 value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':
-    None if value.get('omitProfile') else '/producer/profile.json'})
+    None if value.get('omitProfile') or value.get('accountingOnly') else '/producer/profile.json'})
 if value.get('capturePolicyAuthority') and not value.get('omitProfile'):
     settings=settings.model_copy(update={'recovery_authority_journal_profile':
         '/producer/profile.json'})
@@ -283,6 +283,13 @@ try:
         retention=RetentionStore(store)
         result=(retention.poll() if value['operation']=='poll_record_retention'
                 else retention.publish_recovery())
+    elif value['operation']=='publish_retention_quota_refund':
+        from mycelial.services.recovery_retention_quota import publish_retention_quota_refund
+        publish_retention_quota_refund(store)
+        result={'completed':True}
+    elif value['operation']=='publish_accounting_changes':
+        store.accounting.publish_due()
+        result={'completed':True}
     elif value['operation']=='record_removal_privileges':
         from sqlalchemy import text
         with pools.ordinary.begin() as connection:
