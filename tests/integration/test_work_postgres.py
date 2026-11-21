@@ -396,10 +396,16 @@ def capture_work_service(
 ) -> RecoveryJournalFixture:
     """Register one actual service UID and release only its mounted custody after teardown."""
     configuration = getattr(request, "param", None)
+    # Every retained record holds an open ``record_removal_planned`` intent until
+    # its removal, and each open intent reserves one terminal frame
+    # (TERMINAL_RESERVE, about 1.06 MiB). With the ``deletion`` scope registered
+    # below, 16 MiB admits only about 14 retained records, which an ordinary
+    # approval/acceptance flow exceeds. 64 MiB matches the other multi-scope
+    # custody fixtures; it changes no product limit or assertion.
     custody_bytes = (
-        configuration.get("custody_bytes", 16777216)
+        configuration.get("custody_bytes", 67108864)
         if isinstance(configuration, dict)
-        else 16777216
+        else 67108864
     )
     journal = RecoveryJournalFixture.start(
         authority_id=settings.instance_id, total_bytes=custody_bytes
@@ -683,7 +689,14 @@ def work_environment(
             {"const": "operator-selected-signal"},
         )
     if isinstance(configuration, dict) and configuration.get("capture_root"):
-        journal = capture_work_service(request, fixture, root_settings, ["accounting", "fencing"])
+        # Ticket 46: an agent with a recovery journal profile captures its
+        # requester/goal-work child changes (``child``), and an approval-consuming
+        # requester claim uses the shared ``action``/``child`` capsule. A root
+        # registry without them refuses those appends as ``journal_forbidden``.
+        # ``capture_root_child`` is therefore implied by ``capture_root``.
+        journal = capture_work_service(
+            request, fixture, root_settings, ["accounting", "action", "child", "fencing"]
+        )
     provider_journal = None
     if isinstance(configuration, dict) and configuration.get("capture_provider"):
         provider_scopes = ["child", "fencing"]
