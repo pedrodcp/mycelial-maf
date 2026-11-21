@@ -29,12 +29,12 @@ latest-state/live joins are owned by [49](49-recovery-epoch-linkage-and-reconcil
 
 ## Finite exit criteria
 
-- [ ] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
-- [ ] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
-- [ ] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
-- [ ] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
-- [ ] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
-- [ ] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
+- [x] Freeze an enumerated transition/owning-method matrix for the remaining list above, distinguishing finished ticket31 evidence from missing paths. Complete every entry in that matrix; later new behavior requires a separate issue rather than an open-ended exit condition.
+- [x] Implement closed typed, bounded capture at those owners: independently durable intent before mutation, atomic owning SQL/immutable relay, and terminal publication before acknowledgement or dependent fresh use. Mandatory denial/expiry still occurs during custody outage with pending proof explicit.
+- [x] Verify each entry through its public API/SDK/CLI or documented installed compatibility seam: normal behavior, unavailable custody, interrupted SQL/publication, exact retry/restart, concurrent conflicting use and source-loss evidence. Preserve original identities/clocks/limits and unknown outcomes.
+- [x] Verify private payload/configuration bodies, credentials and arbitrary explanations never enter control journals; enforce authentication, authorization, least privilege and storage/time/frame limits.
+- [x] Run formatting, lint, static type, contract and affected behavioral checks locally; record exact commands/configuration/results, failures, durations and skipped checks. Obtain Standards/Spec review and update the source inventory with links to evidence.
+- [x] Leave restored work quarantined. This producer transition matrix grants no signed epoch/scope completeness by itself; ticket49 qualifies linkage and ticket50 owns positive re-enablement.
 
 ## Verification scope
 
@@ -59,7 +59,20 @@ passed. Existing source specification requirements remain authoritative.
 
 ## Answer
 
-The [action matrix](../45-action-matrix.md) lists the owning transitions.
-The [validation record](../45-validation.md) records commands and results.
-The [independent reviews](../reviews/45-code-review.md) record corrections.
-Restored action authority stays quarantined.
+The [action matrix](../45-action-matrix.md) binds each transition to its owner
+and installed check. Pending positive proof prevents fresh use or dispatch.
+Publication admits the same eligible operation. An uncertain spent claim
+prevents another dispatch. Mandatory expiry and restrictions commit during
+custody outage. Original consent withdrawal closes a disclosure before any
+private history read.
+
+Native quality passes with 525 tests and 832 opt-in skips at `87266fd`.
+Twenty selected Linux cases pass across the pinned runs. Eight use the final
+package. They verify the named checks for matrix entries A1 through A8.
+The held claim tests concurrent policy change. The approval case tests actual
+source-volume loss. The [validation record](../45-validation.md) records the
+installed results and limits. [Standards and Spec](../reviews/45-code-review.md)
+pass the final fixture at `87266fd`.
+
+Restore enforces quarantine. Ticket 49 owns epoch and scope linkage.
+Ticket 50 owns fresh authority after restore.

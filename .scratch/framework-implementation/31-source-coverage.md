@@ -578,6 +578,8 @@ stays uncovered for restore enablement.
 [Ticket 45](issues/45-recovery-action-capture.md) supplements the frozen action
 row. The [action matrix](45-action-matrix.md) links approvals, broker proposals
 and observations, disclosure claims, and grant consumption to their owners.
+The original disclosure authority checks local policy and consent before it
+loads private decision history. It can close the exact decision during outage.
 The [validation record](45-validation.md) records the installed evidence.
 
 The installed reconciliation boundary retains authoritative evidence for the
