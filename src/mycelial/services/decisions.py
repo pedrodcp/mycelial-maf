@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from threading import Lock
+from typing import Any, Literal, cast
 from uuid import UUID, uuid4, uuid5
 
 import rfc8785
@@ -27,12 +29,16 @@ from mycelial.policy import Effect, PolicyDecision, bounded_model, evaluate_poli
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.policy import PolicyStore
-from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, require_storage_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import timestamp
 from mycelial.services.worker_catalog import WorkerCatalog
 from mycelial.worker_limits import decision_seconds
+
+CheckRole = Literal["policy_check", "planning_condition"]
+_CHECK_FIELDS: dict[CheckRole, str] = {"policy_check": "effect", "planning_condition": "outcome"}
+_CHECK_RESULT_LIMIT = 4096
 
 
 @dataclass(frozen=True, repr=False)
@@ -45,8 +51,11 @@ class DecisionSession:
 
 def decision_invocation_id(role: str, *facts: Any) -> UUID:
     """Derive a wire-compatible job ID from exact owning operation facts."""
-    fingerprint = hashlib.sha256(rfc8785.dumps(["mycelial:decision:v1", role, *facts]))
-    return UUID(bytes=fingerprint.digest()[:16], version=4)
+    return UUID(bytes=_decision_fingerprint(role, *facts)[:16], version=4)
+
+
+def _decision_fingerprint(role: str, *facts: Any) -> bytes:
+    return hashlib.sha256(rfc8785.dumps(["mycelial:decision:v1", role, *facts])).digest()
 
 
 class DecisionStore:
@@ -65,6 +74,8 @@ class DecisionStore:
         self.policy, self.catalog = policy, catalog
         self.store, self.context_guard = policy.store, context_guard
         self.holder, self.launcher = uuid4(), launcher
+        self._check_results: OrderedDict[UUID, tuple[str, str]] = OrderedDict()
+        self._check_results_lock = Lock()
         self.runner = DecisionRunner(
             RestrictedProcess(launcher) if launcher is not None else None, operations=operations
         )
@@ -81,8 +92,8 @@ class DecisionStore:
         This compatibility result is a decision for the installed caller's current
         operation, never a reusable dispatch permit. Broker/admission paths retain
         their existing fail-closed custom-check gate until their owning integration.
-        Captured checks use the exact context and deadline of this call. An already
-        spent job stays spent on an identical call.
+        An exact captured retry may use a completed check's transient effect.
+        A new runtime cannot recover that effect or start the spent job again.
         """
         try:
             if complete_by.tzinfo is None:
@@ -96,13 +107,28 @@ class DecisionStore:
                 capture_checks = bool(policy["customChecks"]) and self.store.accounting.active(
                     connection
                 )
+
+            def policy_guard(connection: Connection) -> None:
+                current, _ = self.policy.current(connection, "policy")
+                now = datetime.now(UTC)
+                if (
+                    current != record
+                    or now >= complete_by
+                    or (
+                        context.get("kind") == "task"
+                        and now >= datetime.fromisoformat(context["completeBy"])
+                    )
+                ):
+                    raise ServiceFault("policy_changed", 403)
+
             results: dict[str, Effect] = {}
             for index, reference in enumerate(policy["customChecks"]):
                 handler = self.catalog.decision(reference)
                 if handler.registration["role"] != "policy_check":
                     return PolicyDecision("deny", "custom_check_denied")
-                invocation = (
-                    decision_invocation_id(
+                value = {"operation": operation, "facts": facts}
+                if capture_checks:
+                    fingerprint = _decision_fingerprint(
                         "policy_check",
                         self.store.settings.instance_id,
                         record["activationId"],
@@ -113,21 +139,26 @@ class DecisionStore:
                         index,
                         reference,
                     )
-                    if capture_checks
-                    else uuid4()
-                )
-                result = self.execute(
-                    invocation,
-                    reference,
-                    context,
-                    {"operation": operation, "facts": facts},
-                    complete_by,
-                )
-                results[reference["sha256"]] = (
-                    result.output["effect"]
-                    if result.state == "valid" and result.output is not None
-                    else "deny"
-                )
+                    effect = self._evaluate_check(
+                        UUID(bytes=fingerprint[:16], version=4),
+                        reference,
+                        context,
+                        value,
+                        complete_by,
+                        role="policy_check",
+                        request_sha256=fingerprint.hex(),
+                        guard=policy_guard,
+                    )
+                    if effect is None:
+                        return PolicyDecision("deny", "custom_check_denied")
+                else:
+                    result = self.execute(uuid4(), reference, context, value, complete_by)
+                    effect = (
+                        result.output["effect"]
+                        if result.state == "valid" and result.output is not None
+                        else None
+                    )
+                results[reference["sha256"]] = cast(Effect, effect or "deny")
             with self.store.pools.ordinary.begin() as connection:
                 current, body = self.policy.current(connection, "policy")
                 self.context_guard(connection, context)
@@ -145,6 +176,136 @@ class DecisionStore:
         except ServiceFault, SQLAlchemyError, OSError, ValueError, TypeError, KeyError:
             return PolicyDecision("deny", "custom_check_denied")
 
+    def evaluate_condition(
+        self,
+        invocation: UUID,
+        reference: dict[str, str],
+        context: dict[str, Any],
+        value: Any,
+        complete_by: datetime,
+        *,
+        guard: Callable[[Connection], None],
+    ) -> str:
+        """Use one planning condition occurrence under its current owning attempt."""
+        if self.catalog.decision(reference).registration["role"] != "planning_condition":
+            raise ServiceFault("installed_handler_unavailable", 403)
+        if complete_by.tzinfo is None:
+            raise ServiceFault("invalid_request", 400)
+        complete_by = complete_by.astimezone(UTC)
+        context = bounded_model(context)
+        value = bounded_model({"input": value})["input"]
+        with self.store.pools.ordinary.begin() as connection:
+            captured = self.store.accounting.active(connection)
+        fingerprint = _decision_fingerprint(
+            "planning_condition", str(invocation), reference, context, value, timestamp(complete_by)
+        )
+        return (
+            self._evaluate_check(
+                invocation,
+                reference,
+                context,
+                value,
+                complete_by,
+                role="planning_condition",
+                request_sha256=fingerprint.hex() if captured else None,
+                guard=guard,
+            )
+            or "error"
+        )
+
+    def _evaluate_check(
+        self,
+        invocation: UUID,
+        reference: dict[str, str],
+        context: dict[str, Any],
+        value: Any,
+        complete_by: datetime,
+        *,
+        role: CheckRole,
+        request_sha256: str | None,
+        guard: Callable[[Connection], None],
+    ) -> str | None:
+        if request_sha256 is not None:
+            saved = self._check_result(
+                invocation, request_sha256, reference, context, complete_by, guard
+            )
+            if saved is not None:
+                return saved
+        result = self._execute(
+            invocation,
+            reference,
+            context,
+            value,
+            complete_by,
+            guard=guard,
+            require_quota=request_sha256 is not None,
+        )
+        if result.state != "valid" or result.output is None:
+            return None
+        outcome = cast(str, result.output[_CHECK_FIELDS[role]])
+        if request_sha256 is not None:
+            process = result.process
+            if (
+                process is None
+                or process.worker_instance is None
+                or process.execution != "completed"
+            ):
+                return None
+            with self._check_results_lock:
+                self._check_results[invocation] = (request_sha256, outcome)
+                if len(self._check_results) > _CHECK_RESULT_LIMIT:
+                    self._check_results.popitem(last=False)
+        return outcome
+
+    def _check_result(
+        self,
+        invocation: UUID,
+        request_sha256: str,
+        reference: dict[str, str],
+        context: dict[str, Any],
+        complete_by: datetime,
+        guard: Callable[[Connection], None],
+    ) -> str | None:
+        """Check the live holder, stop evidence, current authority and signed admission."""
+        with self._check_results_lock:
+            saved = self._check_results.get(invocation)
+        if saved is None or saved[0] != request_sha256:
+            return None
+        with self.store.pools.ordinary.begin() as connection:
+            self.policy._lock_authority(connection)
+            guard(connection)
+            self.context_guard(connection, context)
+            if datetime.now(UTC) >= complete_by:
+                raise ServiceFault("authority_expired", 403)
+            retained = connection.execute(
+                text("""
+                    SELECT 1 FROM control.decision_jobs d
+                    JOIN control.worker_evidence e ON e.observation_id=
+                        CAST(d.job->'supervisorEvidenceRef'->>'artifactId' AS uuid)
+                    WHERE d.job_id=:job AND d.holder=:holder AND NOT d.occupied
+                        AND d.outcome='valid' AND e.record->>'state'='stopped'
+                        AND d.job->>'state'='stopped' AND d.session->>'state'='revoked'
+                        AND e.record->>'jobId'=d.job_id::text
+                        AND e.record->>'generation'=d.job->>'generation'
+                        AND e.record->>'workerInstanceId'=d.worker_instance
+                        AND e.record->>'supervisorId'=d.holder::text
+                """),
+                {"job": invocation, "holder": self.holder},
+            ).scalar_one_or_none()
+            if retained is None:
+                raise ServiceFault("job_authority_unavailable", 403)
+            handler = self.catalog.decision(reference)
+            if (
+                self.policy.require_definition(connection, "custom_handler", reference)
+                != handler.registration
+            ):
+                raise ServiceFault("installed_handler_unavailable", 403)
+            require_storage_quota(
+                self.store, connection, uuid5(invocation, "decision-launch"), required=True
+            )
+        handler.process.content()
+        return saved[1]
+
     def prepare(
         self,
         invocation: UUID,
@@ -152,6 +313,8 @@ class DecisionStore:
         context: dict[str, Any],
         value: Any,
         complete_by: datetime,
+        *,
+        guard: Callable[[Connection], None] | None = None,
     ) -> tuple[DecisionSession, dict[str, Any], Any]:
         """Spend one stable invocation once; no output/error permits automatic repetition."""
         if invocation.version != 4 or complete_by.tzinfo is None:
@@ -167,6 +330,8 @@ class DecisionStore:
         handler.process.content()
         with self.store.pools.ordinary.begin() as connection:
             self.policy._lock_authority(connection)
+            if guard is not None:
+                guard(connection)
             check_disk(connection, dispatch=True)
             self.context_guard(connection, context)
             registration = self.policy.require_definition(connection, "custom_handler", reference)
@@ -296,7 +461,22 @@ class DecisionStore:
         guard: Callable[[Connection], None] | None = None,
     ) -> DecisionResult:
         """Execute one reserved job; uncertain stopping keeps its durable slot occupied."""
-        session, job, normal = self.prepare(invocation, reference, context, value, complete_by)
+        return self._execute(invocation, reference, context, value, complete_by, guard=guard)
+
+    def _execute(
+        self,
+        invocation: UUID,
+        reference: dict[str, str],
+        context: dict[str, Any],
+        value: Any,
+        complete_by: datetime,
+        *,
+        guard: Callable[[Connection], None] | None,
+        require_quota: bool = False,
+    ) -> DecisionResult:
+        session, job, normal = self.prepare(
+            invocation, reference, context, value, complete_by, guard=guard
+        )
         result = self.runner.run(
             self.catalog.decision(reference), job, normal, guard=lambda: self.guard(session, guard)
         )
@@ -312,6 +492,10 @@ class DecisionStore:
                 self.policy.require_definition(connection, "custom_handler", reference)
                 if datetime.now(UTC) >= datetime.fromisoformat(job["completeBy"]):
                     raise ServiceFault("authority_expired", 403)
+                if require_quota:
+                    require_storage_quota(
+                        self.store, connection, uuid5(invocation, "decision-launch"), required=True
+                    )
             except ServiceFault:
                 result = failed_decision(job["role"], result.process)
             stopped = result.process is not None and result.process.worker_instance is not None

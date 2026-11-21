@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import platform
-from uuid import uuid4
+from datetime import timedelta
+from uuid import UUID, uuid4, uuid5
 
 import pytest
 from sqlalchemy import text
@@ -60,6 +61,11 @@ def test_due_watch_retry_and_wake_require_the_original_quota() -> None:
         assert h.call(tick | {"interruptAfterAccountingIntent": "storage_adjustment"}) == {
             "interruptedAfterAccountingIntent": True
         }
+        # Reconfiguration changes the interval used for the next occurrence.
+        # The existing slot retains the clock that identifies its signed intent.
+        assert h.call({"operation": "goal_watch", "goalId": first, "intervalSeconds": 900}) == {
+            "watched": True
+        }
         with h.operator.begin() as connection:
             assert connection.execute(evaluations).all() == []
             assert connection.execute(read_due, {"goal": first}).scalar_one() == first_due
@@ -74,7 +80,17 @@ def test_due_watch_retry_and_wake_require_the_original_quota() -> None:
         with h.operator.begin() as connection:
             original = connection.execute(evaluations).one()
             assert original.goal_id == first and original.state == "pending"
-            assert original.quota_operation_id is not None
+            assert original.quota_operation_id == str(
+                uuid5(UUID(first), f"goal-watch-due:{first_due.isoformat()}")
+            )
+            next_interval = connection.execute(
+                text("""
+                    SELECT w.due_at-e.created_at FROM control.goal_watches w
+                    JOIN control.goal_evaluations e USING(goal_id) WHERE w.goal_id=:goal
+                """),
+                {"goal": first},
+            ).scalar_one()
+            assert next_interval >= timedelta(seconds=900)
             assert connection.execute(read_due, {"goal": second}).scalar_one() == second_due
             relay = connection.execute(
                 text("""

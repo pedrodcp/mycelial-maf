@@ -9,14 +9,16 @@ remain a separate controller responsibility.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from itertools import count
+from threading import Lock
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.launcher_http import LauncherClient
@@ -72,6 +74,32 @@ _RELEASED_STEP_SELECTION = """
         OR (c.capsule->'plan'->>'operation'='plan_step_prepare' AND s.released))
     ORDER BY c.ordinal LIMIT :limit
 """
+
+_PLANNING_RETRYABLE = {
+    "busy",
+    "journal_capacity_exceeded",
+    "journal_capture_pending",
+    "journal_unavailable",
+    "rate_limited",
+    "storage_pressure",
+    "storage_unavailable",
+}
+
+_CONDITION_PENDING = _PLANNING_RETRYABLE | {"condition_evidence_changed", "job_already_dispatched"}
+
+
+@dataclass
+class _PlanningSelection:
+    """Keep an attempt's method and input digests only in its live holder."""
+
+    attempt: UUID
+    principal: UUID
+    evaluation: UUID | None
+    revise: bool
+    complete_by: datetime
+    method: dict[str, str]
+    conditions: dict[UUID, str] = field(default_factory=dict)
+    retryable: bool = False
 
 
 @dataclass(frozen=True)
@@ -203,6 +231,9 @@ class PlanningStore:
         """
         self.goals, self.store, self.policy = goals, goals.store, goals.policy
         self.holder = uuid4()
+        self._planning_lock = Lock()
+        self._planning_now: set[UUID] = set()
+        self._planning_selections: dict[UUID, _PlanningSelection] = {}
         self.resolve_input, self.evidence, self.peer_identity = (
             resolve_input,
             evidence,
@@ -483,13 +514,105 @@ class PlanningStore:
         """
         if not self.enabled:
             raise ServiceFault("planner_disabled", 403)
+        with self._planning_lock:
+            self._expire_selections(datetime.now(UTC))
+            retained = self._planning_selections.get(goal)
+            unavailable = goal in self._planning_now or (
+                retained is not None
+                and (retained.principal, retained.evaluation, retained.revise)
+                != (identity.principal_id, evaluation, revise)
+            )
+            if not unavailable:
+                self._planning_now.add(goal)
+                if retained is not None:
+                    retained.retryable = False
+        if unavailable:
+            with self.store.pools.control.begin() as connection:
+                self._manage(connection, identity)
+            raise ServiceFault("planning_in_progress", 409)
+        try:
+            result = self._plan(
+                identity, goal, revise=revise, evaluation=evaluation, retry=retained
+            )
+            self._discard_selection(goal)
+            return result
+        except SQLAlchemyError:
+            self._mark_retryable(goal)
+            raise ServiceFault("storage_unavailable") from None
+        except ServiceFault as error:
+            if error.code in _PLANNING_RETRYABLE:
+                self._mark_retryable(goal)
+            raise
+        finally:
+            with self._planning_lock:
+                self._planning_now.remove(goal)
+
+    def _discard_selection(self, goal: UUID) -> None:
+        with self._planning_lock:
+            self._planning_selections.pop(goal, None)
+
+    def _expire_selections(self, now: datetime) -> None:
+        self._planning_selections = {
+            goal: selected
+            for goal, selected in self._planning_selections.items()
+            if selected.complete_by > now
+        }
+
+    def _mark_retryable(self, goal: UUID) -> None:
+        with self._planning_lock:
+            selected = self._planning_selections.get(goal)
+            if selected is not None:
+                selected.retryable = True
+
+    def retryable_evaluations(
+        self, identity: AuthenticatedIdentity, goal: UUID | None
+    ) -> list[UUID]:
+        """Return this live holder's evaluation candidates for a fresh SQL fence."""
+        with self._planning_lock:
+            self._expire_selections(datetime.now(UTC))
+            return [
+                selected.evaluation
+                for goal_id, selected in self._planning_selections.items()
+                if (goal is None or goal_id == goal)
+                and selected.evaluation is not None
+                and selected.principal == identity.principal_id
+                and selected.revise
+                and selected.retryable
+                and goal_id not in self._planning_now
+            ]
+
+    def _plan(
+        self,
+        identity: AuthenticatedIdentity,
+        goal: UUID,
+        *,
+        revise: bool,
+        evaluation: UUID | None,
+        retry: _PlanningSelection | None,
+    ) -> dict[str, Any]:
         published_attempt = self._publish_active(identity, goal)
+        retained_run = None
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             row = self._goal(connection, goal)
             active = self._run(connection, goal, "active")
             selected_plan = active if not revise else None
-            if evaluation is not None:
+            if retry is not None:
+                if active is not None and active["attempt_id"] == retry.attempt:
+                    selected_plan = active
+                else:
+                    selected_plan = None
+                    retained_run = self._run(connection, goal, "planning")
+                    if retained_run is None or retained_run["attempt_id"] != retry.attempt:
+                        self._discard_selection(goal)
+                        raise ServiceFault("planning_authority_unavailable", 403)
+                    self._attempt(connection, retry.attempt)
+                    if (
+                        retained_run["evaluation_id"] != evaluation
+                        or retained_run["complete_by"] != retry.complete_by
+                    ):
+                        raise ServiceFault("planning_authority_unavailable", 403)
+            elif evaluation is not None:
                 prior = (
                     connection.execute(
                         text("SELECT * FROM control.plan_runs WHERE evaluation_id=:id"),
@@ -507,7 +630,7 @@ class PlanningStore:
                 if selected_plan["attempt_id"] != published_attempt:
                     raise ServiceFault("journal_capture_pending")
                 return self._body(connection, selected_plan)[0]
-            if self._run(connection, goal, "planning"):
+            if retry is None and self._run(connection, goal, "planning"):
                 raise ServiceFault("planning_in_progress", 409)
             methods = self._methods(connection)
             limits = self.policy.limits(connection, [row["inherited_limits"]])
@@ -517,7 +640,12 @@ class PlanningStore:
                 max_depth=min(8, limits["methodDepth"]),
             )
             alternatives = engine.alternatives(row["record"]["goalTypeRef"])
-        if self.strategy:
+            capturing = self.goals.accounting.active(connection)
+        if retry is not None:
+            if retry.method not in alternatives:
+                raise ServiceFault("method_unavailable", 409)
+            alternatives = [retry.method]
+        elif self.strategy:
             selected = self.strategy(bounded_model({"refs": alternatives})["refs"])
             keys = [rfc8785.dumps(ref) for ref in selected]
             if len(keys) != len(set(keys)) or not set(keys) <= {
@@ -529,9 +657,21 @@ class PlanningStore:
         if evaluation is not None:
             alternatives = alternatives[:1]
         for ref in alternatives:
-            run = self.begin(identity, goal, revise=revise, evaluation=evaluation)
+            run = retained_run or self.begin(identity, goal, revise=revise, evaluation=evaluation)
+            selection = retry or _PlanningSelection(
+                run["attempt_id"],
+                identity.principal_id,
+                evaluation,
+                revise,
+                run["complete_by"],
+                dict(ref),
+            )
+            if capturing:
+                with self._planning_lock:
+                    self._planning_selections[goal] = selection
             condition_inputs: dict[str, str] = {}
             condition_occurrences = count()
+            condition_pending = False
             try:
                 with self.store.pools.ordinary.begin() as connection:
                     self._manage(connection, identity)
@@ -544,49 +684,37 @@ class PlanningStore:
 
                 def condition(
                     check: dict[str, str],
-                    run: dict[str, Any] = run,
-                    row: dict[str, Any] = row,
-                    condition_inputs: dict[str, str] = condition_inputs,
-                    method: dict[str, str] = ref,
+                    goal_ref: dict[str, str] = row["record"]["goalRef"],
+                    selected: _PlanningSelection = selection,
                     occurrences: Iterator[int] = condition_occurrences,
+                    inputs: dict[str, str] = condition_inputs,
                 ) -> str:
-                    self._check_attempt(run)
-                    if self.decisions is None:
-                        return "error"
-                    handler = self.decisions.catalog.decision(check)
-                    if handler.registration["role"] != "planning_condition":
-                        return "error"
-                    with self.store.pools.ordinary.begin() as connection:
-                        self.goals.lock(connection)
-                        self._attempt(connection, run["attempt_id"])
-                        supplied, references = self._condition_content(connection, goal, check)
-                        condition_inputs[check["sha256"]] = digest(
-                            {"value": supplied, "references": list(references)}
-                        )
-                    result = self.decisions.execute(
-                        decision_invocation_id(
-                            "planning_condition",
-                            str(run["attempt_id"]),
-                            method,
-                            next(occurrences),
+                    nonlocal condition_pending
+                    try:
+                        result, observed = self._condition(
+                            identity,
+                            goal,
+                            goal_ref,
+                            selected,
                             check,
-                        ),
-                        check,
-                        {"kind": "goal", "goalRef": row["record"]["goalRef"]},
-                        supplied,
-                        run["complete_by"],
-                    )
-                    return (
-                        result.output["outcome"]
-                        if result.state == "valid" and result.output
-                        else "error"
-                    )
+                            next(occurrences),
+                        )
+                    except ServiceFault as error:
+                        condition_pending = capturing and (
+                            error.code.startswith("journal_") or error.code in _CONDITION_PENDING
+                        )
+                        raise
+                    if observed is not None:
+                        inputs[check["sha256"]] = observed
+                    return result
 
                 graph = engine.expand(ref, condition=condition)
                 return self.activate(
                     identity, run["attempt_id"], graph, condition_inputs=condition_inputs
                 )
             except ServiceFault as error:
+                if condition_pending:
+                    raise
                 with self.store.pools.ordinary.begin() as connection:
                     self._manage(connection, identity)
                     state = connection.execute(
@@ -612,6 +740,9 @@ class PlanningStore:
                     else "planning_unavailable"
                 )
                 self.abandon(identity, run["attempt_id"], reason)
+                self._discard_selection(goal)
+                if retry is not None:
+                    raise ServiceFault(reason, 409) from None
         with self.store.pools.control.begin() as connection:
             self._manage(connection, identity)
             row = self._goal(connection, goal)
@@ -647,14 +778,7 @@ class PlanningStore:
             ):
                 raise ServiceFault("planning_in_progress", 409)
             if evaluation is not None:
-                admitted = connection.execute(
-                    text(
-                        "SELECT claim_until FROM control.goal_evaluations WHERE evaluation_id=:id "
-                        "AND goal_id=:goal AND state='evaluating' AND holder=:holder "
-                        "AND claim_until>clock_timestamp()"
-                    ),
-                    {"id": evaluation, "goal": goal, "holder": self.holder},
-                ).scalar_one_or_none()
+                admitted = self._evaluation_bound(connection, goal, evaluation)
                 if (
                     admitted is None
                     or connection.execute(
@@ -753,6 +877,19 @@ class PlanningStore:
             raise ServiceFault("planning_in_progress", 409)
         return run
 
+    def _evaluation_bound(
+        self, connection: Connection, goal: UUID, evaluation: UUID
+    ) -> datetime | None:
+        bound = connection.execute(
+            text(
+                "SELECT claim_until FROM control.goal_evaluations WHERE evaluation_id=:id "
+                "AND goal_id=:goal AND state='evaluating' AND holder=:holder "
+                "AND claim_until>clock_timestamp()"
+            ),
+            {"id": evaluation, "goal": goal, "holder": self.holder},
+        ).scalar_one_or_none()
+        return bound if isinstance(bound, datetime) else None
+
     def _publish_begin_retry(
         self, identity: AuthenticatedIdentity, goal: UUID
     ) -> dict[str, Any] | None:
@@ -766,10 +903,60 @@ class PlanningStore:
             self.goals.accounting.publish(_begin_key(goal, run["revision"], run["evaluation_id"]))
         return run
 
-    def _check_attempt(self, run: dict[str, Any]) -> None:
+    def _condition(
+        self,
+        identity: AuthenticatedIdentity,
+        goal: UUID,
+        goal_ref: dict[str, str],
+        selection: _PlanningSelection,
+        check: dict[str, str],
+        occurrence: int,
+    ) -> tuple[str, str | None]:
+        decisions = self.decisions
+        if (
+            decisions is None
+            or decisions.catalog.decision(check).registration["role"] != "planning_condition"
+        ):
+            return "error", None
+        invocation = decision_invocation_id(
+            "planning_condition", str(selection.attempt), selection.method, occurrence, check
+        )
+
+        def current(connection: Connection) -> tuple[Any, str]:
+            self._manage(connection, identity)
+            run = self._attempt(connection, selection.attempt)
+            if (run["goal_id"], run["evaluation_id"], run["complete_by"]) != (
+                goal,
+                selection.evaluation,
+                selection.complete_by,
+            ):
+                raise ServiceFault("planning_authority_unavailable", 403)
+            if selection.evaluation is not None:
+                bound = self._evaluation_bound(connection, goal, selection.evaluation)
+                if bound is None or bound < selection.complete_by:
+                    raise ServiceFault("planning_authority_unavailable", 403)
+            self.policy.require_definition(connection, "planning_method", selection.method)
+            supplied, references = self._condition_content(connection, goal, check)
+            observed = digest({"value": supplied, "references": list(references)})
+            previous = selection.conditions.setdefault(invocation, observed)
+            if observed != previous:
+                raise ServiceFault("condition_evidence_changed", 403)
+            return supplied, observed
+
+        def guard(connection: Connection) -> None:
+            current(connection)
+
         with self.store.pools.ordinary.begin() as connection:
-            self.goals.lock(connection)
-            self._attempt(connection, run["attempt_id"])
+            supplied, observed = current(connection)
+        result = decisions.evaluate_condition(
+            invocation,
+            check,
+            {"kind": "goal", "goalRef": goal_ref},
+            supplied,
+            selection.complete_by,
+            guard=guard,
+        )
+        return result, observed
 
     def _attempt(self, connection: Connection, attempt: UUID) -> dict[str, Any]:
         row = (

@@ -13,7 +13,6 @@ from sqlalchemy import Engine, text
 
 from mycelial.services.database import create_pool
 from mycelial.services.operator import register_membership_publisher
-from tests.integration.test_recovery_quota_accounting_postgres import _start_accounting_custodian
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_call
 from tools.recovery_journal_fixture import RecoveryJournalFixture
@@ -56,7 +55,14 @@ def test_stale_membership_event_retry_waits_for_its_quota_terminal() -> None:
     journal = RecoveryJournalFixture.start()
     source = operator = None
     try:
-        _start_accounting_custodian(journal)
+        registry = journal.read_registry()
+        registry["registryRevision"] += 1
+        for registration in registry["authorities"][0]["sources"]:
+            registration["scopes"] = ["accounting", "fencing", "revocation"]
+            if registration["role"] == "producer":
+                registration["revocationFamilies"] = ["membership_observations"]
+        journal.replace_registry(registry)
+        journal.start_custodian()
         source = RestoreDrillDatabase.start()
         assert isinstance(source, RestoreDrillDatabase)
         owner, network, publisher, agent_principal = uuid4(), uuid4(), uuid4(), uuid4()
@@ -134,6 +140,53 @@ def test_stale_membership_event_retry_waits_for_its_quota_terminal() -> None:
                 for row in records
                 if row["record"]["data"].get("plan", {}).get("changeId") == str(held["change_id"])
             ] == ["intent", "commit"]
+
+            current = request("removed", 3) | {"capturePolicyAuthority": True}
+            fault_settings = {
+                "interruptBeforeTerminal": True,
+                "interruptAccountingOperation": "storage_adjustment",
+            }
+            assert collection_call(journal, volume, current | fault_settings) == fault
+            maintenance = current | {"operation": "publish_membership_changes"}
+            assert collection_call(journal, volume, maintenance | fault_settings) == fault
+            with operator.begin() as connection:
+                assert connection.execute(
+                    text("SELECT terminal_receipt IS NULL FROM control.recovery_authority_outbox")
+                ).scalar_one()
+            assert collection_call(journal, volume, maintenance) == {"completed": True}
+            assert collection_call(journal, volume, current)["processingState"] == "processed"
+            records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            terminal = [row["record"] for row in records if row["record"]["phase"] == "commit"]
+            _, last_quota, last_observation = terminal[-3:]
+            assert last_quota["data"]["plan"]["operation"] == "storage_adjustment"
+            assert last_observation["data"]["kind"] == "membership_observed"
+            assert (
+                last_quota["data"]["plan"]["ownerOperationId"]
+                == last_observation["data"]["changeId"]
+            )
+
+            # One scope gap keeps later missing relays pending as well.
+            journal.stop_custodian()
+            denied = {"error": "journal_capture_pending", "status": 503}
+            gaps = [request("approved", 1) | {"capturePolicyAuthority": True} for _ in range(2)]
+            for item in gaps:
+                assert collection_call(journal, volume, item) == denied
+            journal.start_custodian()
+            for item in gaps:
+                assert collection_call(journal, volume, item) == denied
+            with operator.begin() as connection:
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.membership_events")
+                    ).scalar_one()
+                    == 5
+                )
+                assert (
+                    connection.execute(
+                        text("SELECT count(*) FROM control.recovery_accounting_gaps")
+                    ).scalar_one()
+                    == 1
+                )
     finally:
         if operator is not None:
             operator.dispose()

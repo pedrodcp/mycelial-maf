@@ -112,6 +112,10 @@ try:
     elif value['operation']=='membership_event':
         from mycelial.services.authority import AuthorityStore
         result=AuthorityStore(store).receive_event(identity,rfc8785.dumps(value['event']))
+    elif value['operation']=='publish_membership_changes':
+        from mycelial.services.recovery_authority import AuthorityCapture
+        AuthorityCapture(store).publish_pending()
+        result={'completed':True}
     elif value['operation']=='ingest_event':
         from mycelial.services.goals import GoalStore
         from mycelial.services.planning import PlanningStore
@@ -259,6 +263,81 @@ try:
         else:
             from mycelial.services.renewal import RenewalStore
             result={'renewal':RenewalStore(goals).process(identity,UUID(value['goalId']))}
+    elif value['operation']=='retry_planning_condition':
+        from sqlalchemy import text
+        from uuid import uuid5
+        from mycelial.services.goals import GoalStore
+        from mycelial.services.planning import PlanningStore
+        from mycelial.services.reassessment import GoalController
+        from mycelial.services.recovery_journal import JournalClient
+        from mycelial.services.worker_catalog import WorkerCatalog,WorkerHandler
+        from mycelial.trusted_process import InstalledProcess
+        catalog=WorkerCatalog(None)
+        for handler in value['handlers']:
+            reference=handler['handlerRef']
+            catalog.decisions[reference['sha256']]=WorkerHandler(handler,
+                InstalledProcess(Path('/source/planning-condition.py'),
+                    handler['imageDigest'].removeprefix('sha256:')),())
+        decisions=[]
+        selections=[]
+        def choose(methods):
+            selections.append(True)
+            return methods
+        planner=PlanningStore(GoalStore(store),catalog=catalog,strategy=choose)
+        prepare=planner.decisions.prepare
+        reserve=JournalClient.reserve_accounting_change
+        interrupted=[]
+        def interrupt(invocation,reference,context,supplied,complete_by,**kwargs):
+            decisions.append(str(invocation))
+            if interrupted or reference!=value['handlers'][1]['handlerRef']:
+                return prepare(invocation,reference,context,supplied,complete_by,**kwargs)
+            owner=str(uuid5(invocation,'decision-launch'))
+            def fail_after_reserve(client,intent):
+                receipt=reserve(client,intent)
+                if intent.plan.ownerOperationId==owner:
+                    interrupted.append(owner)
+                    raise ServiceFault('journal_unavailable')
+                return receipt
+            JournalClient.reserve_accounting_change=fail_after_reserve
+            try:
+                return prepare(invocation,reference,context,supplied,complete_by,**kwargs)
+            finally:
+                JournalClient.reserve_accounting_change=reserve
+        planner.decisions.prepare=interrupt
+        goal=UUID(value['goalId'])
+        controller=GoalController(planner,identity)
+        evaluation=controller.wake(goal)
+        def retained():
+            with pools.ordinary.connect() as connection:
+                run=dict(connection.execute(text(
+                    "SELECT attempt_id::text,plan_id::text,holder::text,state,"
+                    "complete_by::text FROM control.plan_runs WHERE goal_id=:goal"
+                ),{'goal':goal}).mappings().one())
+                run['evaluation']=dict(connection.execute(text(
+                    "SELECT holder::text,claim_until::text,state,outcome "
+                    "FROM control.goal_evaluations WHERE evaluation_id=:id"
+                ),{'id':evaluation}).mappings().one())
+                run['jobs']=[dict(row) for row in connection.execute(text(
+                    "SELECT job_id::text,occupied,outcome "
+                    "FROM control.decision_jobs ORDER BY job->>'createdAt',job_id"
+                )).mappings()]
+            return run
+        first_tick=controller.tick(goal)
+        before=retained()
+        replacement=PlanningStore(planner.goals,catalog=catalog)
+        replacement_tick=GoalController(replacement,identity).tick(goal)
+        try:
+            replacement.plan(identity,goal)
+            raise AssertionError('replacement_holder_admitted')
+        except ServiceFault as error:
+            replaced=error.code
+        retried=controller.tick(goal)
+        resumed=planner.read(identity,goal)
+        result={'firstTick':first_tick,'retried':retried,
+                'replacement':replaced,'replacementTick':replacement_tick,
+                'before':before,'after':retained(),'planId':resumed['planId'],
+                'selected':len(selections),'jobsPrepared':decisions,
+                'interruptedOwner':interrupted[0]}
     elif value['operation'] in {'plan','activate_plan','begin_plan','plan_ready','prepare_step',
                               'abandon_step'}:
         from mycelial.services.goals import GoalStore
@@ -408,6 +487,17 @@ try:
             result={'refused':True}
         else:
             result={'refused':False}
+    elif value['operation']=='received_result':
+        from mycelial.services.disclosure_broker import DisclosureOffer,InlineDisclosureStream
+        from mycelial.services.received_results import ReceivedResults
+        class Claims:
+            def claim(self,offer):
+                return datetime.fromisoformat(offer.binding['deleteBy'])
+            verify=claim
+        offer=DisclosureOffer(rfc8785.dumps(value['binding']),rfc8785.dumps(value['decisions']))
+        data=value['privateValue'].encode()
+        stream=InlineDisclosureStream(data,value['retention'],lambda:None)
+        result=ReceivedResults(store,Claims()).receive(offer,stream,max_bytes=len(data))
     elif value['operation']=='register_task_derivation':
         if value.get('gated'):
             with pools.ordinary.connect() as connection:
@@ -458,7 +548,9 @@ finally:
 """
 
 
-def _arguments(journal: RecoveryJournalFixture, volume: str) -> list[str]:
+def _arguments(
+    journal: RecoveryJournalFixture, volume: str, *, condition_worker: bool = False
+) -> list[str]:
     named = dict(
         zip(
             ("custodian", "anchors", "socket", "producer", "reader", "intruder"),
@@ -475,6 +567,14 @@ def _arguments(journal: RecoveryJournalFixture, volume: str) -> list[str]:
         "--network",
         "host",
         "--read-only",
+        *(
+            [
+                "--tmpfs",
+                "/tmp:rw,nosuid,nodev,noexec,size=8m,mode=1777",  # noqa: S108 -- Isolated fixture mount.
+            ]
+            if condition_worker
+            else []
+        ),
         "--user",
         f"{PRODUCER_UID}:{PRODUCER_UID}",
         "--cap-drop",
@@ -511,7 +611,13 @@ def collection_call(
         and os.environ.get("MYCELIAL_PLAN_FAULT_DIAGNOSTIC") == "1"
     ):
         request = {**request, "diagnosePlanningFault": True}
-    result = journal._run(*_arguments(journal, volume), content=json.dumps(request), check=False)
+    result = journal._run(
+        *_arguments(
+            journal, volume, condition_worker=request.get("operation") == "retry_planning_condition"
+        ),
+        content=json.dumps(request),
+        check=False,
+    )
     interrupted = any(
         request.get(key)
         for key in (

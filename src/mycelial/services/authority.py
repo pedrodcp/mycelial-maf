@@ -25,7 +25,12 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.delivery import EventSubmission, event_submission
 from mycelial.services.network_client import MemberStatus, NetworkClient
-from mycelial.services.recovery_authority import AuthorityCapture, AuthorityRelay
+from mycelial.services.recovery_authority import (
+    AuthorityCapture,
+    AuthorityRelay,
+    observation_quota_owner,
+    require_observation_quota_owner,
+)
 from mycelial.services.recovery_journal import (
     MembershipObservationPlan,
     MembershipObservationState,
@@ -33,7 +38,6 @@ from mycelial.services.recovery_journal import (
 )
 from mycelial.services.recovery_quota_accounting import (
     bind_quota_owner,
-    publish_storage_quota,
     publish_storage_quota_after_commit,
 )
 from mycelial.services.recovery_records import capture_unavailable
@@ -610,7 +614,6 @@ class AuthorityStore:
         change_id: UUID,
     ) -> _Outcome:
         """Publish the exact retained receipt, then recheck the current publisher."""
-        publish_storage_quota(self.store, change_id)
         self.capture.publish(change_id)
         with self.store.pools.control.begin() as connection:
             self._lock(connection, request, authorize)
@@ -757,6 +760,7 @@ class AuthorityStore:
                 if saved is not None:
                     self._check_replay(request, saved, receipt)
                 elif receipt is not None and event_id is not None:
+                    require_observation_quota_owner(self.store, connection, event_id)
                     publish_storage_quota_after_commit(self.store, connection, event_id)
                     return _Outcome(0, receipt=receipt)
                 else:
@@ -836,14 +840,12 @@ class AuthorityStore:
                 change_id = UUID(plan.changeId)
                 saved = self.capture.find(connection, change_id)
                 if saved is None:
-                    if event_id is not None and request.event is not None:
-                        bind_quota_owner(connection, event_id, request.event.sha256)
-                    else:
-                        bind_quota_owner(
-                            connection,
-                            uuid5(request.agent, f"membership-observation:{plan.sequence}"),
-                            _digest(plan.model_dump(exclude={"changeId", "queryId", "observedAt"})),
-                        )
+                    quota_binding = (
+                        request.event.sha256
+                        if request.event is not None
+                        else _digest(plan.model_dump(exclude={"changeId", "queryId", "observedAt"}))
+                    )
+                    bind_quota_owner(connection, observation_quota_owner(plan), quota_binding)
                     actual = self._current(connection, request.agent)
                     if actual != current:
                         denial, _ = self._required_denial(request, actual)

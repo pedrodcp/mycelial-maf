@@ -15,7 +15,7 @@ import pytest
 from psycopg import sql
 from sqlalchemy import Engine, text
 
-from mycelial.policy import parse_policy_toml
+from mycelial.policy import definition_reference, parse_policy_toml
 from mycelial.services.database import create_pool
 from mycelial.services.origins import ORIGIN_BYTES
 from mycelial.services.recovery_accounting_changes import RELAY_BYTES
@@ -523,6 +523,7 @@ from mycelial.policy import definition_reference
 from mycelial.services.database import DatabasePools
 from mycelial.services.decisions import DecisionStore
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_journal import JournalClient
 from mycelial.services.recovery_quota_accounting import QuotaCaptureTransaction
 from mycelial.services.settings import ServiceSettings,ServiceFault
 from mycelial.services.store import ControlStore
@@ -541,39 +542,63 @@ catalog=WorkerCatalog('/source/catalog.json')
 def guard(connection,context):
     if context!=value['context']:
         raise ServiceFault('job_authority_unavailable',403)
+def jobs():
+    with pools.control.begin() as connection:
+        return connection.execute(text('SELECT count(*) FROM control.decision_jobs')).scalar_one()
 try:
     if value.get('setup'):
         identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),
             'harness','fresh')
-        for kind,body in [('custom_handler',next(iter(catalog.decisions.values())).registration),
-                          ('policy',value['setup'])]:
+        definitions=[('custom_handler',handler.registration)
+            for handler in catalog.decisions.values()]
+        for kind,body in [*definitions,('policy',value['setup'])]:
             policy.register(identity,rfc8785.dumps({'commandId':str(uuid4()),'kind':kind,'body':body}))
             policy.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
                 'kind':kind,'definitionRef':definition_reference(body),'command':'activate'}))
         print(json.dumps({'ready':True}))
     else:
-        if value.get('interrupt'):
+        interrupted=None
+        if value.get('fault'):
+            target=jobs()+value['faultCheck']
             save=QuotaCaptureTransaction.save
             def interrupt(quota,connection):
+                global interrupted
                 keys,gap=save(quota,connection)
-                if keys and not gap and connection.execute(
-                    text('SELECT count(*) FROM control.decision_jobs')
-                ).scalar_one()==1:
-                    print(json.dumps({'interruptedBeforeCommit':True}),flush=True)
-                    os._exit(8)
+                if (keys and not gap and interrupted is None and connection.execute(
+                    text('SELECT count(*) FROM control.decision_jobs')).scalar_one()==target):
+                    interrupted=connection.execute(text("SELECT intent_receipt->>'transactionId' "
+                        'FROM control.recovery_accounting_changes WHERE change_id=:key'),
+                        {'key':keys[0]}).scalar_one()
+                    if value['fault']=='crash':
+                        print(json.dumps({'interruptedBeforeCommit':interrupted}),flush=True)
+                        os._exit(8)
+                    raise ServiceFault('journal_unavailable')
                 return keys,gap
             QuotaCaptureTransaction.save=interrupt
-        result=DecisionStore(policy,catalog,guard).evaluate_policy(
-            'share.input',{'/data/classification':'internal'},value['context'],
-            datetime.fromisoformat(value['deadline']))
-        print(json.dumps({'effect':result.effect}))
+        runtime=DecisionStore(policy,catalog,guard)
+        def evaluate():
+            return runtime.evaluate_policy('share.input',{'/data/classification':'internal'},
+                value['context'],datetime.fromisoformat(value['deadline'])).effect
+        result=evaluate()
+        if value.get('fault')=='rollback':
+            assert interrupted is not None
+            with JournalClient(Path('/producer/profile.json')) as client:
+                pending=client.read_transaction(interrupted)
+            before_retry=jobs()
+            retry=evaluate()
+            repeat=evaluate()
+            print(json.dumps({'effect':result,'pendingState':pending.state,
+                'pendingTransaction':pending.intentReceipt.transactionId,
+                'jobsBeforeRetry':before_retry,'retry':retry,'repeat':repeat}))
+        else:
+            print(json.dumps({'effect':result}))
 finally:
     pools.close()
 """
 
 
 def test_policy_check_rollback_preserves_decision_invocation(tmp_path: Path) -> None:
-    """Run one local policy check after exact rollback recovery and independent quota proof."""
+    """Recover the second check while keeping the finished first invocation spent."""
     journal = RecoveryJournalFixture.start()
     source = operator = None
     try:
@@ -593,28 +618,34 @@ def test_policy_check_rollback_preserves_decision_invocation(tmp_path: Path) -> 
                 """),
                 {"id": principal, "old": UUID(int=301)},
             )
-        handler = installed(tmp_path, "policy_check", "{'effect':'allow','reasonCode':'checked'}")
-        catalog = {
-            "version": 1,
-            "handlers": [
-                {"registration": handler.registration, "script": "/source/check.py", "adapters": []}
-            ],
-        }
+        handlers: list[dict[str, Any]] = []
+        files = {}
+        for index in range(2):
+            worker = installed(
+                tmp_path, "policy_check", "{'effect':'allow','reasonCode':'checked'}"
+            )
+            registration = dict(worker.registration)
+            previous = registration["handlerRef"]
+            registration["handlerRef"] = previous | {"name": f"quota-policy-check-{index}"}
+            registration["handlerRef"] = definition_reference(registration)
+            filename = f"check-{index}.py"
+            files[filename] = worker.process.content().decode()
+            handlers.append(
+                {"registration": registration, "script": f"/source/{filename}", "adapters": []}
+            )
+        files["catalog.json"] = json.dumps({"version": 1, "handlers": handlers})
         body = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
         body.update(
             ownerId=str(owner),
             agentId=settings.instance_id,
             name="decision-quota",
-            customChecks=[handler.registration["handlerRef"]],
+            customChecks=[handler["registration"]["handlerRef"] for handler in handlers],
         )
         body["rules"][1]["effect"] = "allow"
         with source_profile(
             journal,
             settings,
-            additional_files={
-                "check.py": handler.process.content().decode(),
-                "catalog.json": json.dumps(catalog),
-            },
+            additional_files=files,
         ) as volume:
             result = run_captured_source_sdk(
                 journal,
@@ -624,7 +655,9 @@ def test_policy_check_rollback_preserves_decision_invocation(tmp_path: Path) -> 
             )
             assert result == {"ready": True}
 
-            def evaluate(complete_by: datetime, *, interrupt: bool = False) -> dict[str, Any]:
+            def evaluate(
+                complete_by: datetime, *, fault: str | None = None, fault_check: int = 1
+            ) -> dict[str, Any]:
                 return run_captured_source_sdk(
                     journal,
                     volume,
@@ -633,7 +666,8 @@ def test_policy_check_rollback_preserves_decision_invocation(tmp_path: Path) -> 
                         {
                             "context": context,
                             "deadline": complete_by.isoformat(),
-                            "interrupt": interrupt,
+                            "fault": fault,
+                            "faultCheck": fault_check,
                         }
                     ),
                 )
@@ -656,34 +690,52 @@ def test_policy_check_rollback_preserves_decision_invocation(tmp_path: Path) -> 
                 "kind": "goal",
                 "goalRef": {"agentId": settings.instance_id, "goalId": str(uuid4())},
             }
-            complete_by = datetime.now(UTC) + timedelta(minutes=2)
+            complete_by = datetime.now(UTC) + timedelta(minutes=3)
             baseline, jobs, completed = quota_and_jobs()
             assert (jobs, completed) == (0, 0)
-            assert evaluate(complete_by, interrupt=True) == {"interruptedBeforeCommit": True}
+            charge = 32768 + RELAY_BYTES
+            first_crash = evaluate(complete_by, fault="crash")
             assert quota_and_jobs() == (baseline, 0, 0)
-            pending = read_record_page(journal, after_sequence=1, limit=64)["records"]
-            assert len(pending) == 1 and pending[0]["record"]["phase"] == "intent"
-            assert pending[0]["record"]["data"]["plan"]["operation"] == "storage_adjustment"
-
-            journal.stop_custodian()
-            assert evaluate(complete_by) == {"effect": "deny"}
-            assert quota_and_jobs() == (baseline, 0, 0)
-            journal.start_custodian()
+            [first_intent] = read_record_page(journal, after_sequence=1, limit=64)["records"]
+            assert first_crash == {
+                "interruptedBeforeCommit": first_intent["record"]["transactionId"]
+            }
             assert evaluate(complete_by) == {"effect": "allow"}
-            assert quota_and_jobs() == (baseline + 32768 + RELAY_BYTES, 1, 1)
+            assert quota_and_jobs() == (baseline + 2 * charge, 2, 2)
+            restored = read_record_page(journal, after_sequence=1, limit=64)["records"]
+            assert restored[0] == first_intent
+            assert [row["record"]["phase"] for row in restored] == ["intent", "commit"] * 2
+
+            next_deadline = complete_by + timedelta(seconds=1)
+            transient = evaluate(next_deadline, fault="rollback", fault_check=2)
+            assert quota_and_jobs() == (baseline + 4 * charge, 4, 4)
             signed = read_record_page(journal, after_sequence=1, limit=64)["records"]
-            intent, terminal = signed
-            assert intent == pending[0]
-            assert terminal["record"]["phase"] == "commit"
+            assert signed[:4] == restored
+            assert [row["record"]["phase"] for row in signed[4:]] == ["intent", "commit"] * 2
+            intent, terminal = signed[-2:]
+            assert transient == {
+                "effect": "deny",
+                "jobsBeforeRetry": 3,
+                "pendingState": "pending",
+                "pendingTransaction": intent["record"]["transactionId"],
+                "retry": "allow",
+                "repeat": "allow",
+            }
             assert terminal["record"]["transactionId"] == intent["record"]["transactionId"]
             assert terminal["record"]["data"]["intentHash"] == intent["recordHash"]
-            assert terminal["record"]["data"]["after"]["controlCharged"] == 32768 + RELAY_BYTES
+            assert terminal["record"]["data"]["after"]["controlCharged"] == charge
 
-            assert evaluate(complete_by) == {"effect": "deny"}
-            assert quota_and_jobs() == (baseline + 32768 + RELAY_BYTES, 1, 1)
-            assert read_record_page(journal, after_sequence=1, limit=64)["records"] == signed
-            assert evaluate(complete_by + timedelta(seconds=1)) == {"effect": "allow"}
-            assert quota_and_jobs() == (baseline + 2 * (32768 + RELAY_BYTES), 2, 2)
+            lost_deadline = complete_by + timedelta(seconds=2)
+            loss = evaluate(lost_deadline, fault="crash", fault_check=2)
+            assert quota_and_jobs() == (baseline + 5 * charge, 5, 5)
+            pending = read_record_page(journal, after_sequence=1, limit=64)["records"]
+            assert pending[:8] == signed
+            assert [row["record"]["phase"] for row in pending[8:]] == ["intent", "commit", "intent"]
+            assert loss == {"interruptedBeforeCommit": pending[-1]["record"]["transactionId"]}
+            assert evaluate(lost_deadline) == {"effect": "deny"}
+            assert evaluate(lost_deadline + timedelta(seconds=1)) == {"effect": "deny"}
+            assert quota_and_jobs() == (baseline + 5 * charge, 5, 5)
+            assert read_record_page(journal, after_sequence=1, limit=64)["records"] == pending
     finally:
         if operator is not None:
             operator.dispose()

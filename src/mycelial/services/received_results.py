@@ -327,6 +327,7 @@ class ReceivedResults:
         encoded = rfc8785.dumps(metadata)
         if len(encoded) > ORIGIN_METADATA_BYTES:
             raise ServiceFault("payload_too_large", 413)
+        operation = uuid5(local, "received-result")
         with self.store.pools.ordinary.begin() as connection:
             self.origins.lock(connection)
             require_collection_profile(self.store, connection)
@@ -334,48 +335,73 @@ class ReceivedResults:
             self._context(connection, binding)
             if time.monotonic() - checked >= 5 or datetime.now(UTC) >= min(until, ends):
                 raise ServiceFault("authority_expired", 403)
-            prior = connection.execute(
-                text("SELECT 1 FROM control.origin_contents WHERE artifact_id=:id"), {"id": local}
-            ).scalar_one_or_none()
-            if prior is not None:
-                content = self.origins.load(connection, local)
-                prior_metadata = connection.execute(
-                    text("SELECT metadata FROM payload.origin_contents WHERE artifact_id=:id"),
+            prior = (
+                connection.execute(
+                    text("""
+                        SELECT c.content_sha256,c.metadata_sha256,p.metadata,p.data
+                        FROM control.origin_contents c
+                        LEFT JOIN payload.origin_contents p USING (artifact_id)
+                        WHERE c.artifact_id=:id
+                    """),
                     {"id": local},
-                ).scalar_one()
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if prior is not None:
+                # Compare the proven intake with the retained copy before resuming its quota.
+                # The public origin read stays closed until that proof publishes.
+                prior_metadata = prior["metadata"]
+                if prior_metadata is None:
+                    raise ServiceFault("content_expired", 410)
+                if (
+                    hashlib.sha256(rfc8785.dumps(prior_metadata)).hexdigest()
+                    != prior["metadata_sha256"]
+                ):
+                    raise ServiceFault("origin_unavailable")
                 received = prior_metadata.get("receivedResult")
                 if (
                     received is None
                     or received["sourceRef"] != source
                     or received["context"] != binding["context"]
-                    or content.data != data
+                    or prior["content_sha256"] != digest.hexdigest()
+                    or prior["data"] is None
+                    or bytes(prior["data"]) != data
                 ):
                     raise ServiceFault("conflict", 409)
-                publish_storage_quota_after_commit(
-                    self.store, connection, uuid5(local, "received-result")
+                retained_manifest = dict(received["manifest"])
+                publish_storage_quota_after_commit(self.store, connection, operation)
+            else:
+                fingerprint = hashlib.sha256(rfc8785.dumps([source, binding])).hexdigest()
+                bind_quota_owner(connection, operation, fingerprint)
+                charge(connection, 2048, len(data) + len(encoded))
+                connection.execute(
+                    text(
+                        "INSERT INTO control.origin_contents "
+                        "(artifact_id,content_sha256,metadata_sha256,revision,"
+                        "control_retention_allowed) "
+                        "VALUES (:id,:digest,:metadata,1,false)"
+                    ),
+                    dict(
+                        id=local,
+                        digest=digest.hexdigest(),
+                        metadata=hashlib.sha256(encoded).hexdigest(),
+                    ),
                 )
-                return dict(received["manifest"])
-            fingerprint = hashlib.sha256(rfc8785.dumps([source, binding])).hexdigest()
-            bind_quota_owner(connection, uuid5(local, "received-result"), fingerprint)
-            charge(connection, 2048, len(data) + len(encoded))
-            connection.execute(
-                text(
-                    "INSERT INTO control.origin_contents "
-                    "(artifact_id,content_sha256,metadata_sha256,revision,"
-                    "control_retention_allowed) "
-                    "VALUES (:id,:digest,:metadata,1,false)"
-                ),
-                dict(
-                    id=local,
-                    digest=digest.hexdigest(),
-                    metadata=hashlib.sha256(encoded).hexdigest(),
-                ),
-            )
-            connection.execute(
-                text(
-                    "INSERT INTO payload.origin_contents(artifact_id,metadata,data) VALUES "
-                    "(:id,CAST(:metadata AS jsonb),:data)"
-                ),
-                dict(id=local, metadata=encoded.decode(), data=data),
-            )
-        return manifest
+                connection.execute(
+                    text(
+                        "INSERT INTO payload.origin_contents(artifact_id,metadata,data) VALUES "
+                        "(:id,CAST(:metadata AS jsonb),:data)"
+                    ),
+                    dict(id=local, metadata=encoded.decode(), data=data),
+                )
+                return manifest
+        with self.store.pools.ordinary.begin() as connection:
+            self.origins.lock(connection)
+            require_collection_profile(self.store, connection)
+            self._context(connection, binding)
+            if time.monotonic() - checked >= 5 or datetime.now(UTC) >= min(until, ends):
+                raise ServiceFault("authority_expired", 403)
+            if self.origins.load(connection, local).data != data:
+                raise ServiceFault("conflict", 409)
+        return retained_manifest

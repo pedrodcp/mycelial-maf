@@ -14,8 +14,15 @@ import pytest
 from sqlalchemy import text
 
 from mycelial.policy import parse_policy_toml
-from mycelial.services.database import create_pool
-from tests.integration.test_recovery_quota_accounting_postgres import _start_accounting_custodian
+from mycelial.services.database import DatabasePools, create_pool
+from mycelial.services.received_results import result_artifact_id
+from mycelial.services.store import ControlStore
+from tests.integration.test_received_artifacts_postgres import Environment
+from tests.integration.test_received_results_postgres import RESULT, result_case
+from tests.integration.test_recovery_quota_accounting_postgres import (
+    _collection_quota_snapshot,
+    _start_accounting_custodian,
+)
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_collection_fixture import collection_call
 from tools.recovery_file_collection_fixture import (
@@ -160,6 +167,95 @@ def test_accounting_only_content_waits_for_own_quota_terminal() -> None:
                     == str(quota_owner)
                 ] == ["intent", "commit"]
     finally:
+        if operator is not None:
+            operator.dispose()
+        if source is not None:
+            source.close()
+        journal.close()
+
+
+def test_accounting_only_received_result_retries_before_release() -> None:
+    """Hold a copied result until its exact intake quota proof publishes."""
+    journal = RecoveryJournalFixture.start()
+    source = operator = pools = None
+    try:
+        _start_accounting_custodian(journal)
+        source = RestoreDrillDatabase.start()
+        assert isinstance(source, RestoreDrillDatabase)
+        settings, migrator = source.provision(
+            "received_result_quota", owner=uuid4().int, agent=UUID(journal.authority_id).int
+        )
+        operator = create_pool(migrator, 1, control=False)
+        pools = DatabasePools(settings.database, "agent")
+        principal = UUID(int=301)
+        with operator.begin() as connection:
+            connection.execute(
+                text("""
+                    UPDATE control.principals SET
+                        scopes=array_append(scopes,'owner:artifact:manage')
+                    WHERE principal_id=:id
+                """),
+                {"id": principal},
+            )
+        offer, stream, _ = result_case(
+            Environment(settings, operator, pools, ControlStore(pools, settings))
+        )
+        binding = offer.binding
+        origin = binding["originRefs"][0]
+        artifact = result_artifact_id(
+            settings.instance_id,
+            UUID(binding["context"]["taskRef"]["taskId"]),
+            {
+                "ownerAgentId": origin["authorityAgentId"],
+                "artifactId": origin["artifactId"],
+                "sha256": origin["sha256"],
+            },
+        )
+        request = {
+            "operation": "received_result",
+            "principalId": str(principal),
+            "accountingOnly": True,
+            "captureAccounting": True,
+            "contentId": str(artifact),
+            "privateValue": RESULT.decode(),
+            "binding": binding,
+            "decisions": offer.decisions,
+            "retention": stream.retention,
+        }
+        fault = request | {
+            "interruptBeforeTerminal": True,
+            "interruptAccountingOperation": "storage_adjustment",
+        }
+        with source_profile(journal, settings) as volume:
+            assert collection_call(journal, volume, fault) == {"interruptedBeforeTerminal": True}
+            held = _collection_quota_snapshot(operator, artifact)
+            assert held["registered"] and held["quota_relays"] == 1
+            assert held["published_quota_relays"] == 0
+            read = request | {"operation": "read"}
+            assert collection_call(journal, volume, read) == {
+                "error": "journal_capture_pending",
+                "status": 503,
+            }
+            assert collection_call(journal, volume, fault) == {"interruptedBeforeTerminal": True}
+            assert _collection_quota_snapshot(operator, artifact) == held
+
+            manifest = collection_call(journal, volume, request)
+            assert manifest["artifactRef"]["artifactId"] == str(artifact)
+            assert collection_call(journal, volume, read) == {"readable": True}
+            assert collection_call(journal, volume, request) == manifest
+            assert _collection_quota_snapshot(operator, artifact) == held | {
+                "published_quota_relays": 1,
+            }
+            records = read_record_page(journal, after_sequence=0, limit=64)["records"]
+            assert [
+                row["record"]["phase"]
+                for row in records
+                if row["record"]["data"].get("plan", {}).get("ownerOperationId")
+                == str(uuid5(artifact, "received-result"))
+            ] == ["intent", "commit"]
+    finally:
+        if pools is not None:
+            pools.close()
         if operator is not None:
             operator.dispose()
         if source is not None:

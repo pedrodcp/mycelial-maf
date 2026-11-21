@@ -513,12 +513,12 @@ class AccountingCapture:
             raise ServiceFault("journal_capture_pending")
         return result
 
-    def require_change(self, connection: Connection, key: UUID) -> None:
+    def require_change(self, connection: Connection, key: UUID, *, required: bool = False) -> None:
         """Verify a retained change before exposing its result or permit legacy state."""
-        if not self.active(connection):
+        if not required and not self.active(connection):
             return
         result = self._load_exact(connection, key)
-        if result is not None and result[1].terminal is None:
+        if (result is None and required) or (result is not None and result[1].terminal is None):
             raise ServiceFault("journal_capture_pending")
 
     def publish_scope(self, family: AccountingFamily, subject: UUID) -> None:

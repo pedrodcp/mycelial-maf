@@ -133,21 +133,6 @@ class OriginStore:
             raise ServiceFault("content_expired", 410)
         metadata = rfc8785.dumps(row["metadata"])
         data = bytes(row["data"]) if row["data"] is not None else None
-        identifier = row["artifact_id"]
-        if data is None:
-            external = connection.execute(
-                text(
-                    "SELECT 1 FROM control.artifacts WHERE artifact_id=:id AND state='available' "
-                    "AND delete_by>clock_timestamp() AND content_sha256=:digest"
-                ),
-                {"id": artifact, "digest": row["content_sha256"]},
-            ).scalar()
-            if external is None:
-                raise ServiceFault("content_expired", 410)
-            require_storage_quota(self.store, connection, uuid5(identifier, "artifact-reserve"))
-            require_storage_quota(self.store, connection, uuid5(identifier, "artifact-complete"))
-        else:
-            require_storage_quota(self.store, connection, uuid5(identifier, "registered-content"))
         if (
             len(metadata) > ORIGIN_METADATA_BYTES
             or (data is not None and len(data) > INLINE_CONTENT_BYTES)
@@ -156,6 +141,35 @@ class OriginStore:
         ):
             raise ServiceFault("origin_unavailable")
         body = row["metadata"]
+        identifier = row["artifact_id"]
+        if data is None:
+            token = connection.execute(
+                text(
+                    "SELECT token FROM control.artifacts WHERE artifact_id=:id "
+                    "AND state='available' AND delete_by>clock_timestamp() AND content_sha256=:sha"
+                ),
+                {"id": artifact, "sha": row["content_sha256"]},
+            ).scalar_one_or_none()
+            if token is None:
+                raise ServiceFault("content_expired", 410)
+            if "received" in body:
+                require_storage_quota(
+                    self.store, connection, uuid5(identifier, "received-artifact-reserve")
+                )
+                require_storage_quota(
+                    self.store, connection, uuid5(token, "received-artifact-retry")
+                )
+                require_storage_quota(
+                    self.store, connection, uuid5(identifier, "received-artifact-complete")
+                )
+            else:
+                require_storage_quota(self.store, connection, uuid5(identifier, "artifact-reserve"))
+                require_storage_quota(
+                    self.store, connection, uuid5(identifier, "artifact-complete")
+                )
+        else:
+            kind = "received-result" if "receivedResult" in body else "registered-content"
+            require_storage_quota(self.store, connection, uuid5(identifier, kind))
         validate_record("DataOriginRef", body["originRef"])
         validate_record("RetentionBinding", body["retention"])
         reference = body["originRef"]

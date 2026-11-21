@@ -360,6 +360,8 @@ class GoalController:
 
     def tick(self, goal_id: UUID | None = None) -> bool:
         """Evaluate root criteria before planning when the trusted outcome adapter is installed."""
+        if self._retry_planning(goal_id):
+            return True
         self._schedule()
         if self.outcomes is None:
             return self._tick(goal_id)
@@ -395,6 +397,31 @@ class GoalController:
                 return False
             raise
         return self._tick(due["goal_id"])
+
+    def _retry_planning(self, goal_id: UUID | None) -> bool:
+        pending = self.planner.retryable_evaluations(self.identity, goal_id)
+        if not pending:
+            return False
+        with self.store.pools.ordinary.begin() as connection:
+            self.planner._manage(connection, self.identity)
+            retained = connection.execute(
+                text("""
+                    SELECT e.evaluation_id,e.goal_id,e.quota_operation_id,e.quota_event_operation_id
+                    FROM control.goal_evaluations e JOIN control.plan_runs r USING(evaluation_id)
+                    WHERE e.evaluation_id=ANY(CAST(:ids AS uuid[]))
+                        AND e.state='evaluating' AND r.state='planning'
+                        AND e.holder=:holder AND r.holder=:holder AND e.goal_id=r.goal_id
+                        AND e.claim_until>clock_timestamp() AND r.complete_by>clock_timestamp()
+                    ORDER BY e.created_at,e.evaluation_id LIMIT 1
+                """),
+                {"ids": pending, "holder": self.planner.holder},
+            ).one_or_none()
+            if retained is None:
+                return False
+            self._evaluation_quota(
+                connection, retained.quota_operation_id, retained.quota_event_operation_id
+            )
+        return self._plan_evaluation(retained.goal_id, retained.evaluation_id)
 
     def _tick(self, goal_id: UUID | None = None) -> bool:
         """Recover durable checks, evaluate once, then invoke charged planning outside SQL."""
@@ -485,11 +512,17 @@ class GoalController:
                 ),
                 {"id": identifier, "seconds": limits["plannerSeconds"] + 5},
             )
+        return self._plan_evaluation(goal, identifier)
+
+    def _plan_evaluation(self, goal: UUID, identifier: UUID) -> bool:
         try:
             self.planner.plan(self.identity, goal, revise=True, evaluation=identifier)
             outcome = "revised"
         except ServiceFault as error:
-            if error.code == "planning_in_progress":
+            if (
+                error.code == "planning_in_progress"
+                or identifier in self.planner.retryable_evaluations(self.identity, goal)
+            ):
                 # Keep the event pending for reassessment after the other attempt settles.
                 return True
             outcome = (
