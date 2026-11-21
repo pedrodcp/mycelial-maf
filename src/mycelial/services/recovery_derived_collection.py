@@ -56,6 +56,7 @@ from mycelial.services.recovery_journal import (
     derived_collection_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -316,6 +317,7 @@ class DerivedCollectionCapture:
     ) -> None:
         if relay.request_binding != inputs.stable_binding():
             raise ServiceFault("conflict", 409)
+        publish_storage_quota(self.store, relay.transaction_id)
         terminal = client.commit_intent(
             relay.intent, derived_collection_capsule(inputs, relay.plan, relay.intent.recordHash)
         )
@@ -586,6 +588,9 @@ class DerivedCollectionCapture:
                                 >= MAX_DERIVED_COLLECTIONS
                             ):
                                 raise ServiceFault("journal_capacity_exceeded", 429)
+                            bind_quota_owner(
+                                connection, UUID(intent.transactionId), inputs.stable_binding()
+                            )
                             charge(
                                 connection,
                                 ORIGIN_BYTES + DERIVED_RELAY_BYTES,

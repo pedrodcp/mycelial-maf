@@ -30,6 +30,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -222,6 +223,7 @@ class AuthorityCapture:
             if isinstance(capsule, MembershipObservationPlan)
             else capsule.after.state == "revoked"
         )
+        bind_quota_owner(connection, UUID(capsule.changeId), prepared.intent.bindingSha256)
         charge(connection, RELAY_BYTES, 0, safety=restrictive, admission=False)
         connection.execute(
             text("""

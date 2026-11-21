@@ -75,6 +75,7 @@ SUPPORTED_CATALOGS = {
     "0074_accounting_changes": "control-v74",
     "0075_proof_replay_quota": "control-v75",
     "0076_retention_quota_refunds": "control-v76",
+    "0077_retention_metadata": "control-v77",
 }
 _METADATA_COLUMNS = (
     "body_id",

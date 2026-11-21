@@ -12,16 +12,18 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import Connection, text
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.coordinator import DeliveryCoordinator
 from mycelial.services.planning import PlanningStore
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import local_record_deadline, require_record
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
+from mycelial.services.work import digest
 
 if TYPE_CHECKING:
     from mycelial.services.goal_outcomes import GoalOutcomeStore
@@ -56,6 +58,7 @@ class GoalController:
                 text("SELECT 1 FROM control.goal_watches WHERE goal_id=:goal"), {"goal": goal}
             ).scalar_one_or_none()
             if exists is None:
+                bind_quota_owner(connection, uuid5(goal, "goal-watch"), digest(interval_seconds))
                 charge(connection, 1024, 0)
             connection.execute(
                 text(
@@ -102,27 +105,39 @@ class GoalController:
             ).scalar_one()
             if fanout >= 64:
                 raise ServiceFault("subscription_limit", 429)
-            added = connection.execute(
+            exists = connection.execute(
                 text(
-                    "INSERT INTO control.goal_event_sources VALUES "
-                    "(:goal,:principal,:source,:name,:version) ON CONFLICT DO NOTHING "
-                    "RETURNING goal_id"
+                    "SELECT 1 FROM control.goal_event_sources WHERE goal_id=:goal "
+                    "AND principal_id=:principal AND source_id=:source "
+                    "AND type_name=:name AND type_version=:version"
                 ),
                 params,
             ).scalar_one_or_none()
-            if added:
-                charge(connection, 2048, 0)
+            if exists is not None:
+                return
+            binding = digest([str(principal), source, type_ref])
+            bind_quota_owner(connection, uuid5(goal, f"goal-subscribe:{binding}"), binding)
+            charge(connection, 2048, 0)
+            connection.execute(
+                text(
+                    "INSERT INTO control.goal_event_sources VALUES "
+                    "(:goal,:principal,:source,:name,:version)"
+                ),
+                params,
+            )
 
     def _wake(self, connection: Connection, goal: UUID) -> UUID:
-        pending = connection.execute(
+        latest = connection.execute(
             text(
-                "SELECT evaluation_id FROM control.goal_evaluations "
-                "WHERE goal_id=:goal AND state='pending'"
+                "SELECT evaluation_id,state FROM control.goal_evaluations WHERE goal_id=:goal "
+                "ORDER BY (state='pending') DESC,created_at DESC,evaluation_id DESC LIMIT 1"
             ),
             {"goal": goal},
-        ).scalar_one_or_none()
-        if pending:
-            return UUID(str(pending))
+        ).one_or_none()
+        if latest is not None and latest.state == "pending":
+            return UUID(str(latest.evaluation_id))
+        predecessor = latest.evaluation_id if latest is not None else "first"
+        bind_quota_owner(connection, uuid5(goal, f"goal-wake:{predecessor}"))
         identifier = uuid4()
         charge(connection, 1024, 0)
         connection.execute(
@@ -182,6 +197,9 @@ class GoalController:
             expired = expired or (first_until is not None and datetime.now(UTC) >= first_until)
             if not expired:
                 require_record(self.store, connection, "inbox", str(row["receipt_id"]))
+                bind_quota_owner(
+                    connection, uuid5(row["receipt_id"], "goal-event-ingest"), digest(body)
+                )
                 targets = list(
                     connection.execute(
                         text(
@@ -222,12 +240,17 @@ class GoalController:
         due = list(
             connection.execute(
                 text(
-                    "SELECT goal_id FROM control.goal_watches WHERE due_at<=clock_timestamp() "
-                    "ORDER BY due_at,goal_id LIMIT 25"
+                    "SELECT goal_id,due_at FROM control.goal_watches "
+                    "WHERE due_at<=clock_timestamp() ORDER BY due_at,goal_id LIMIT 25"
                 )
-            ).scalars()
+            )
         )
-        for goal in due:
+        if due:
+            first = due[0]
+            bind_quota_owner(
+                connection, uuid5(first.goal_id, f"goal-watch-due:{first.due_at.isoformat()}")
+            )
+        for goal, _ in due:
             self._wake(connection, goal)
             connection.execute(
                 text(

@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -27,6 +27,7 @@ from mycelial.policy import Effect, PolicyDecision, bounded_model, evaluate_poli
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge, check_disk
 from mycelial.services.work import timestamp
@@ -194,6 +195,10 @@ class DecisionStore:
             validate_record("WorkerJob", job)
             validate_record("JobSessionRecord", session)
             token = secrets.token_urlsafe(32)
+            binding = hashlib.sha256(
+                rfc8785.dumps([reference, context, normal, timestamp(complete_by)])
+            ).hexdigest()
+            bind_quota_owner(connection, uuid5(invocation, "decision-launch"), binding)
             charge(connection, 32768, 0)
             connection.execute(
                 text(

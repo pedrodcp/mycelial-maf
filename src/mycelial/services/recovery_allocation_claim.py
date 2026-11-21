@@ -41,6 +41,7 @@ from mycelial.services.recovery_journal import (
     allocation_claim_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -179,6 +180,7 @@ class AllocationClaimCapture:
         captured: _Claim,
     ) -> None:
         capsule = captured.capsule
+        publish_storage_quota(self.store, UUID(captured.intent.transactionId))
         terminal = client.commit_intent(
             captured.intent, capsule.model_copy(update={"intentHash": captured.intent.recordHash})
         )
@@ -343,6 +345,9 @@ class AllocationClaimCapture:
                                     >= MAX_CLAIMS
                                 ):
                                     raise ServiceFault("journal_capacity_exceeded", 429)
+                                bind_quota_owner(
+                                    connection, UUID(intent.transactionId), capsule.stable_binding()
+                                )
                                 charge(connection, CLAIM_RELAY_BYTES, 0)
                                 row["record"] = updated
                                 self.allocations._save(connection, row)

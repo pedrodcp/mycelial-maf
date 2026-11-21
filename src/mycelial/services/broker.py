@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -30,6 +30,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     capture_unavailable,
@@ -666,6 +667,7 @@ class ProtectedBroker:
                 )
                 # Reserve future result/receipt capacity before any dispatch. Later
                 # failures can record uncertainty without growing unreserved storage.
+                bind_quota_owner(connection, uuid5(identifier, "broker-action"), request_sha)
                 charge(connection, 2048, len(encoded) + 1048576 + 4096)
                 connection.execute(
                     text(

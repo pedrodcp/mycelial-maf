@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -34,6 +34,7 @@ from mycelial.services.recovery_capture import (
     require_capture_barrier,
     require_published_lease,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -274,6 +275,11 @@ class DeliveryCoordinator:
                 if row is None:
                     return False
                 require_record(self.delivery.store, connection, "inbox", str(row["receipt_id"]))
+                bind_quota_owner(
+                    connection,
+                    uuid5(row["receipt_id"], "process-inbox"),
+                    hashlib.sha256(rfc8785.dumps(row["body"])).hexdigest(),
+                )
                 connection.execute(
                     text(
                         "UPDATE control.inbox SET claim_generation=:generation,"
@@ -343,6 +349,11 @@ class DeliveryCoordinator:
                 raise ServiceFault("conflict", 409)
             return
         collected = datetime.now(UTC)
+        bind_quota_owner(
+            connection,
+            uuid5(intent.intent_id, "outbox-enqueue"),
+            self._outbox_record(intent).binding,
+        )
         reserve_queue(connection, intent.principal_id, "outbox")
         # Includes bounded future claim/effect/receipt metadata, independent of payload bytes.
         charge(connection, 2048, len(encoded))

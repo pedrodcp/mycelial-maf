@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from pydantic import TypeAdapter, ValidationError
@@ -41,6 +41,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -247,6 +248,11 @@ class AllocationCapture:
             text("SELECT 1 FROM control.recovery_accounting_enrollment WHERE singleton")
         ).scalar_one_or_none()
         if exists is None:
+            bind_quota_owner(
+                connection,
+                uuid5(UUID(self.store.settings.instance_id), "allocation-capture-enrollment"),
+                profile.sha256,
+            )
             charge(connection, 4096, 0)
             connection.execute(
                 text(
@@ -391,6 +397,7 @@ class AllocationCapture:
         client: JournalClient,
         relay: _Relay,
     ) -> None:
+        publish_storage_quota(self.store, UUID(relay.intent.transactionId))
         terminal = client.commit_intent(
             relay.intent, allocation_capsule(relay.inputs, relay.plan, relay.intent.recordHash)
         )
@@ -606,6 +613,7 @@ class AllocationCapture:
                                 >= MAX_RELAYS
                             ):
                                 raise ServiceFault("journal_capacity_exceeded", 429)
+                            bind_quota_owner(connection, UUID(intent.transactionId), digest)
                             charge(connection, ALLOCATION_BYTES + RELAY_BYTES, 0)
                             connection.execute(
                                 text(

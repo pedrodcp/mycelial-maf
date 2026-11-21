@@ -39,6 +39,7 @@ from mycelial.services.recovery_journal import (
     validate_allocation_task_parent,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -229,6 +230,7 @@ class AllocationTaskCapture:
     def _publish(
         self, identity: AuthenticatedIdentity, client: JournalClient, relay: _Relay
     ) -> None:
+        publish_storage_quota(self.store, UUID(relay.intent.transactionId))
         terminal = client.commit_intent(
             relay.intent, relay.capsule.model_copy(update={"intentHash": relay.intent.recordHash})
         )
@@ -382,6 +384,9 @@ class AllocationTaskCapture:
                                     >= MAX_TRANSITIONS
                                 ):
                                     raise ServiceFault("journal_capacity_exceeded", 429)
+                                bind_quota_owner(
+                                    connection, UUID(intent.transactionId), capsule.stable_binding()
+                                )
                                 charge(connection, RELAY_BYTES, 0, safety=True, admission=False)
                                 after = {
                                     **row["record"],

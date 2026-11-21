@@ -12,7 +12,7 @@ import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -24,6 +24,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.delegation import DelegationBounds, task_settled
 from mycelial.services.goals import GoalStore, timestamp
 from mycelial.services.peer_access import require_peer
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
 from mycelial.services.wire import decode_body
@@ -524,6 +525,10 @@ class AllocationStore:
                         "depth": depth,
                     }
                     validate_record("AllocationRecord", result)
+                    operation = uuid5(
+                        goal, f"allocation:{binding['requesterAgentId']}:{binding['requestId']}"
+                    )
+                    bind_quota_owner(connection, operation, digest)
                     charge(connection, ALLOCATION_BYTES, 0)
                     connection.execute(
                         text(

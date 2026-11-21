@@ -30,6 +30,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.settings import ServiceFault, ServiceSettings
 from mycelial.services.store import ControlStore, charge
 
@@ -226,6 +227,7 @@ def _publish(store: ControlStore, client: JournalClient) -> None:
     if row is None:
         return
     intent, capsule = _validated_relay(_profile(store.settings)[0], row, require_terminal=False)
+    publish_storage_quota(store, _quota_owner(store.settings, capsule.afterGeneration))
     terminal = client.commit_intent(intent, capsule)
     with store.pools.ordinary.begin() as connection:
         require_schema(connection, runtime=True)
@@ -246,6 +248,10 @@ def lock_coordinator(connection: Connection, settings: ServiceSettings) -> None:
     connection.execute(text("SELECT singleton FROM control.coordinator FOR UPDATE")).scalar_one()
 
 
+def _quota_owner(settings: ServiceSettings, generation: int) -> UUID:
+    return uuid5(UUID(settings.instance_id), f"coordinator:{generation}")
+
+
 def enroll_coordinator_capture(
     connection: Connection, settings: ServiceSettings
 ) -> tuple[ClientProfile, str]:
@@ -256,6 +262,11 @@ def enroll_coordinator_capture(
     connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
     enrolled = _enrollment(connection, settings)
     if enrolled is None:
+        bind_quota_owner(
+            connection,
+            uuid5(UUID(settings.instance_id), "coordinator-capture-enrollment"),
+            profile_digest,
+        )
         charge(connection, ENROLLMENT_CONTROL_BYTES, 0)
         connection.execute(
             text(
@@ -384,6 +395,8 @@ def acquire_captured(
             ).scalar_one()
             if count >= MAX_OUTBOX:
                 raise ServiceFault("journal_capacity_exceeded", 429)
+            # A new holder may retry an uncommitted generation after its lease window.
+            bind_quota_owner(connection, _quota_owner(store.settings, generation))
             charge(connection, 8192, 0)
             if _enrollment(connection, store.settings) != profile_digest:
                 raise ServiceFault("journal_identity_mismatch", 403)

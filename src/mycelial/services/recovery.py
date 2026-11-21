@@ -11,7 +11,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -20,6 +20,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance, validate_schemas
 from mycelial.services.contracts import validate_record
 from mycelial.services.recovery_journal import WorkerCapacity, WorkerReconcileStopPlan
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
 from mycelial.services.recovery_work import require_work_profile
 from mycelial.services.recovery_worker_checkpoint import (
     CheckpointProposal,
@@ -243,6 +244,22 @@ class ExecutionRecovery:
                     return proposal
             before_storage = storage_snapshot(connection)
             check_disk(connection, dispatch=True)
+            if prepared is not None:
+                bind_quota_owner(
+                    connection, UUID(prepared.intent.transactionId), prepared.intent.bindingSha256
+                )
+            elif self.store.accounting.active(connection):
+                # Checkpoint metadata remains after payload expiry. Its count also
+                # survives retries of an interrupted charge.
+                ordinal = connection.execute(
+                    text("SELECT count(*) FROM control.worker_checkpoints WHERE job_id=:job"),
+                    {"job": session.job_id},
+                ).scalar_one()
+                bind_quota_owner(
+                    connection,
+                    uuid5(session.job_id, f"checkpoint:{ordinal}"),
+                    digest([record["stateSha256"], reference, ledger]),
+                )
             charge(connection, 8192, len(content))
             connection.execute(
                 text(
@@ -333,6 +350,10 @@ class ExecutionRecovery:
                 raise ServiceFault("journal_profile_required")
             if proposal is not None and prepared is None:
                 return proposal
+            if prepared is not None:
+                bind_quota_owner(
+                    connection, UUID(prepared.intent.transactionId), prepared.intent.bindingSha256
+                )
             before_capacity = (
                 connection.execute(text("SELECT * FROM control.work_capacity WHERE singleton"))
                 .mappings()
@@ -417,6 +438,7 @@ class ExecutionRecovery:
             or not receipt["evidenceRefs"]
         ):
             raise ServiceFault("reconciliation_unavailable", 409)
+        operation = uuid5(action_id, "action-reconciliation")
         with self.store.pools.ordinary.begin() as connection:
             self.work.fence(connection, None)
             self.work.policy._lock_authority(connection)
@@ -436,7 +458,12 @@ class ExecutionRecovery:
             if prior is not None:
                 if prior != receipt:
                     raise ServiceFault("conflict", 409)
+                instance = UUID(self.store.settings.instance_id)
+                self.store.accounting.publish_after_commit(
+                    connection, quota_change_id(operation, instance, "storage", instance)
+                )
                 return
+            bind_quota_owner(connection, operation, digest(receipt))
             charge(connection, 4096, 0)
             connection.execute(
                 text(

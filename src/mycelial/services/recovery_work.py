@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from pydantic import TypeAdapter, ValidationError
@@ -44,6 +44,7 @@ from mycelial.services.recovery_journal import (
     task_acceptance_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -157,6 +158,11 @@ def propose_acceptance(
         text("SELECT 1 FROM control.recovery_work_enrollment WHERE singleton")
     ).scalar_one_or_none()
     if enrolled is None:
+        bind_quota_owner(
+            connection,
+            uuid5(UUID(store.settings.instance_id), "work-capture-enrollment"),
+            profile.sha256,
+        )
         charge(connection, 4096, 0)
         connection.execute(
             text(

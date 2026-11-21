@@ -28,6 +28,7 @@ from mycelial.services.goals import (
     timestamp,
 )
 from mycelial.services.planning import PlanningStore
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.registered_bindings import registered_content
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.settings import ServiceFault
@@ -281,6 +282,8 @@ class GoalOutcomeStore:
             )
             if "deadline" in row["record"]:
                 complete = min(complete, datetime.fromisoformat(row["record"]["deadline"]))
+            binding = digest([fingerprint, checks])
+            bind_quota_owner(connection, uuid5(goal, f"goal-evaluation:{binding}"), binding)
             invocations = [str(uuid4()) for _ in checks]
             charge(
                 connection,

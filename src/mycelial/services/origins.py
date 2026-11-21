@@ -12,7 +12,7 @@ import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -22,6 +22,7 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.policy import PolicyStore
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.retention_ledger import RetentionLedger
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
@@ -280,6 +281,7 @@ class OriginStore:
             or datetime.now(UTC) >= delete_by
         ):
             raise ServiceFault("invalid_request", 400)
+        requested_delete_by = delete_by.astimezone(UTC).isoformat()
         try:
             with self.store.pools.ordinary.begin() as connection:
                 self._owner(connection, identity)
@@ -423,6 +425,20 @@ class OriginStore:
                     if prior["content_sha256"] != digest or prior["metadata_sha256"] != fingerprint:
                         raise ServiceFault("conflict", 409)
                     return self.load(connection, artifact)
+                request_digest = hashlib.sha256(
+                    rfc8785.dumps(
+                        [
+                            digest,
+                            classification,
+                            requested_delete_by,
+                            allow_minimal_control,
+                            content_class,
+                            [str(source) for source in sources],
+                            str(task_source) if task_source is not None else None,
+                        ]
+                    )
+                ).hexdigest()
+                bind_quota_owner(connection, uuid5(artifact, "registered-content"), request_digest)
                 charge(connection, ORIGIN_BYTES, len(data) + len(encoded))
                 connection.execute(
                     text(

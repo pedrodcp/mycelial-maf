@@ -287,7 +287,10 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
             "GRANT SELECT ON control.alembic_version,control.instance,"
             f"control.principals,control.network_authority TO {role}"
         ),
-        f"GRANT SELECT,UPDATE ON control.storage_usage TO {role}",
+        f"REVOKE UPDATE ON control.storage_usage FROM {role}",
+        f"GRANT SELECT ON control.storage_usage TO {role}",
+        "GRANT UPDATE(control_bytes,payload_bytes,proof_replay_bytes) "
+        f"ON control.storage_usage TO {role}",
         f"GRANT SELECT ON control.storage_pressure,control.event_sources TO {role}",
         f"GRANT SELECT ON control.identity_revocations,control.membership_publishers TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.membership_observations TO {role}",
@@ -415,13 +418,18 @@ def grant_runtime(connection: Connection, runtime_role: str) -> None:
         "GRANT SELECT,INSERT ON control.retention_quarantine,"
         f"control.worker_result_retention TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.deletion_reports TO {role}",
-        f"GRANT SELECT,UPDATE ON control.retention_health TO {role}",
+        f"REVOKE UPDATE ON control.retention_health FROM {role}",
+        f"GRANT SELECT ON control.retention_health TO {role}",
+        "GRANT UPDATE(checked_at,observing_since,state,cleaned,failures,quarantined,pending,"
+        "pending_truncated,cursor_kind,cursor_key,capture_gap) "
+        f"ON control.retention_health TO {role}",
         f"GRANT EXECUTE ON FUNCTION control.retention_bound(uuid) TO {role}",
         f"GRANT SELECT ON control.retention_removals,control.delivery_tombstones TO {role}",
         f"GRANT EXECUTE ON FUNCTION control.retention_history_bound(timestamptz),"
         f"control.retention_candidates(),control.cleanup_expired_payloads(integer),"
         f"control.finish_artifact_cleanup(uuid,uuid),"
-        f"control.apply_retention_quota_refund(uuid) TO {role}",
+        f"control.apply_retention_quota_refund(uuid),control.freeze_retention_metadata(),"
+        f"control.acknowledge_retention_metadata(uuid) TO {role}",
         f"GRANT SELECT,INSERT ON control.observations TO {role}",
         f"GRANT SELECT,INSERT,UPDATE ON control.selection_cursors TO {role}",
         f"GRANT SELECT,INSERT ON control.result_validations TO {role}",

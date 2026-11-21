@@ -361,7 +361,10 @@ class AccountingCapture:
             raise ServiceFault("journal_conflict", 409)
         return retained.accountingPlan, retained.intentReceipt
 
-    def _mark_gap(self, connection: Connection, plan: AccountingChangePlan) -> None:
+    def retain_gap(
+        self, connection: Connection, family: AccountingFamily, subject: UUID, key: UUID
+    ) -> None:
+        """Keep an unresolved mandatory change visible after the source commits."""
         from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
 
         connection.execute(
@@ -369,7 +372,7 @@ class AccountingCapture:
                 INSERT INTO control.recovery_accounting_gaps(family,subject,first_change_id)
                 VALUES(:family,:subject,:change) ON CONFLICT DO NOTHING
             """),
-            self._scope(plan.family, UUID(plan.subjectId)) | {"change": UUID(plan.changeId)},
+            self._scope(family, subject) | {"change": key},
         )
         transaction = connection.info.get(QUOTA_CAPTURE)
         if transaction is not None:
@@ -389,7 +392,7 @@ class AccountingCapture:
         plan, profile, receipt = prepared.plan, prepared.profile, prepared.receipt
         values = self._scope(plan.family, UUID(plan.subjectId)) | {"change": UUID(plan.changeId)}
         if profile is None or receipt is None:
-            self._mark_gap(connection, plan)
+            self.retain_gap(connection, plan.family, UUID(plan.subjectId), UUID(plan.changeId))
             return
         try:
             capsule = AccountingChangeCapsule(intentHash=receipt.recordHash, plan=plan, after=after)
@@ -419,7 +422,7 @@ class AccountingCapture:
         except ServiceFault, SQLAlchemyError:
             if not prepared.mandatory:
                 raise
-            self._mark_gap(connection, plan)
+            self.retain_gap(connection, plan.family, UUID(plan.subjectId), UUID(plan.changeId))
 
     @staticmethod
     def _validate_relay(row: Any, profile: _Profile) -> _Relay:

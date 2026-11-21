@@ -95,11 +95,17 @@ try:
             connection.execute(text('UPDATE control.retention_health SET cleaned=cleaned+1 '
                                     'WHERE singleton'))
             return {'value':value['privateValue']}
+        def revision(connection):
+            if value.get('independentCommandRevision'):
+                return int(connection.execute(text('SELECT count(*) FROM control.commands '
+                    'WHERE principal_id=:principal AND command_id=:command'),
+                    {'principal':identity.principal_id,
+                     'command':UUID(value['command']['commandId'])}).scalar_one())
+            return int(connection.execute(text(
+                'SELECT cleaned FROM control.retention_health WHERE singleton')).scalar_one())
         result=CommandLedger(store,safety=value.get('safety',False)).execute(
             identity,target,rfc8785.dumps(value['command']),
-            lock_revision=lambda connection:int(connection.execute(text(
-                'SELECT cleaned FROM control.retention_health WHERE singleton')).scalar_one()),
-            mutate=mutate)
+            lock_revision=revision,mutate=mutate)
     elif value['operation']=='receive_event':
         from mycelial.services.delivery import DeliveryStore
         result=DeliveryStore(store).receive_event(identity,rfc8785.dumps(value['event']))

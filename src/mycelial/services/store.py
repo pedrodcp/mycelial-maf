@@ -286,7 +286,7 @@ class ControlStore:
                         ('control.retention_quarantine',ARRAY['SELECT','INSERT']),
                         ('control.worker_result_retention',ARRAY['SELECT','INSERT']),
                         ('control.deletion_reports',ARRAY['SELECT','INSERT','UPDATE']),
-                        ('control.retention_health',ARRAY['SELECT','UPDATE']),
+                        ('control.retention_health',ARRAY['SELECT']),
                         ('control.retention_removals',ARRAY['SELECT']),
                         ('control.recovery_deletion_enrollment',ARRAY['SELECT','INSERT']),
                         ('control.recovery_deletion_publications',ARRAY['SELECT','INSERT']),
@@ -347,18 +347,46 @@ class ControlStore:
                             ('control.retention_candidates()'),
                             ('control.cleanup_expired_payloads(integer)'),
                             ('control.finish_artifact_cleanup(uuid,uuid)'),
-                            ('control.apply_retention_quota_refund(uuid)')
+                            ('control.apply_retention_quota_refund(uuid)'),
+                            ('control.freeze_retention_metadata()'),
+                            ('control.acknowledge_retention_metadata(uuid)')
                         ) AS p(signature)
                     """)
                 ).scalar_one()
                 private_proof_access = connection.execute(
-                    text(
-                        "SELECT has_function_privilege(current_user,"
-                        "'control.prove_retention_removal(text,text,timestamptz,bigint)',"
-                        "'EXECUTE') OR has_function_privilege(current_user,"
-                        "'control.prove_retention_removal_before_quota_hold(text,text,timestamptz,bigint)',"
-                        "'EXECUTE')"
-                    )
+                    text("""
+                        SELECT bool_or(has_function_privilege(current_user,p.signature,'EXECUTE'))
+                        FROM (VALUES
+                            ('control.prove_retention_removal(text,text,timestamptz,bigint)'),
+                            ('control.prove_retention_removal_before_records(text,text,timestamptz,bigint)'),
+                            ('control.prove_retention_removal_before_quota_hold(text,text,timestamptz,bigint)'),
+                            ('control.prove_retention_removal_before_metadata(text,text,timestamptz,bigint)'),
+                            ('control.stage_retention_metadata(text,text,bigint)'),
+                            ('control.note_retention_metadata_gap()')
+                        ) AS p(signature)
+                    """)
+                ).scalar_one()
+                retained_metadata_grants = connection.execute(
+                    text("""
+                        SELECT bool_and(has_column_privilege(current_user,p.relation,p.column_name,
+                            'UPDATE') = p.allowed)
+                        FROM (VALUES
+                            ('control.storage_usage','control_bytes',true),
+                            ('control.storage_usage','payload_bytes',true),
+                            ('control.storage_usage','proof_replay_bytes',true),
+                            ('control.storage_usage','retention_metadata_bytes',false),
+                            ('control.retention_health','state',true),
+                            ('control.retention_health','capture_gap',true),
+                            ('control.retention_health','quota_open_bytes',false),
+                            ('control.retention_health','quota_open_sha256',false),
+                            ('control.retention_health','quota_frozen_id',false),
+                            ('control.retention_health','quota_frozen_sha256',false),
+                            ('control.retention_health','quota_frozen_bytes',false),
+                            ('control.retention_health','quota_frozen_applied',false),
+                            ('control.retention_health','quota_metadata_gap',false),
+                            ('control.retention_removals','quota_can_fuse_metadata',false)
+                        ) AS p(relation,column_name,allowed)
+                    """)
                 ).scalar_one()
                 if (
                     self.settings.kind == "agent"
@@ -381,6 +409,7 @@ class ControlStore:
                 if (
                     cleanup_grants is not True
                     or private_proof_access is not False
+                    or retained_metadata_grants is not True
                     or not connection.execute(
                         text("""
                             SELECT has_column_privilege(current_user,

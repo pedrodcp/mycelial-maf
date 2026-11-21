@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from pydantic import ValidationError
@@ -44,6 +44,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -255,6 +256,10 @@ class OriginalCollectionCapture:
             text("SELECT 1 FROM control.recovery_collection_enrollment WHERE singleton")
         ).scalar_one_or_none()
         if exists is None:
+            instance = UUID(self.store.settings.instance_id)
+            bind_quota_owner(
+                connection, uuid5(instance, "original-collection-enrollment"), profile.sha256
+            )
             charge(connection, 4096, 0)
             connection.execute(
                 text(
@@ -282,6 +287,7 @@ class OriginalCollectionCapture:
     ) -> None:
         if relay.request_binding != inputs.stable_binding():
             raise ServiceFault("conflict", 409)
+        publish_storage_quota(self.store, relay.transaction_id)
         capsule = collection_capsule(inputs, relay.plan, relay.intent.recordHash)
         terminal = client.commit_intent(relay.intent, capsule)
         with self.store.pools.ordinary.begin() as connection:
@@ -405,6 +411,8 @@ class OriginalCollectionCapture:
                             "sourceIds": [],
                         }
                     )
+            instance = UUID(self.store.settings.instance_id)
+            publish_storage_quota(self.store, uuid5(instance, "original-collection-enrollment"))
             if prior is not None and existing is None:
                 # A surviving legacy row supplies its actual old metadata. It
                 # cannot acquire a fictional pre-collection independent intent.
@@ -487,6 +495,9 @@ class OriginalCollectionCapture:
                                 >= MAX_COLLECTIONS
                             ):
                                 raise ServiceFault("journal_capacity_exceeded", 429)
+                            bind_quota_owner(
+                                connection, UUID(intent.transactionId), inputs.stable_binding()
+                            )
                             charge(
                                 connection,
                                 ORIGIN_BYTES + COLLECTION_RELAY_BYTES,

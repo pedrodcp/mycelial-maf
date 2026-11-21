@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from pydantic import TypeAdapter, ValidationError
@@ -42,6 +42,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 
@@ -363,6 +364,11 @@ class ActionClaimCapture:
             ):
                 raise ServiceFault("journal_capacity_exceeded", 429)
             if not enrolled:
+                bind_quota_owner(
+                    connection,
+                    uuid5(UUID(self.store.settings.instance_id), "action-capture-enrollment"),
+                    profile.sha256,
+                )
                 charge(connection, 4096, 0, safety=True, admission=False)
                 connection.execute(
                     text("INSERT INTO control.recovery_action_enrollment VALUES (true,:profile)"),

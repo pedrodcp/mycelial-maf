@@ -95,6 +95,18 @@ def test_cleanup_retains_exact_charge_until_published_refund() -> None:
                     {"id": content},
                 ).scalar_one()
             assert amount > 0
+            command = identity | {
+                "operation": "command_result",
+                "independentCommandRevision": True,
+                "command": {"commandId": str(uuid4()), "expectedRevision": 0},
+                "privateValue": "ordinary-pending-private-" + uuid4().hex,
+            }
+            interrupted = collection_call(
+                journal,
+                volume,
+                command | {"interruptAfterAccountingIntent": "storage_adjustment"},
+            )
+            assert interrupted == {"interruptedAfterAccountingIntent": True}
             journal.stop_custodian()
             wait_until = time.monotonic() + 16
             while datetime.now(UTC) < expiry and time.monotonic() < wait_until:
@@ -103,7 +115,10 @@ def test_cleanup_retains_exact_charge_until_published_refund() -> None:
             polled = collection_call(
                 journal, volume, identity | {"operation": "poll_record_retention"}
             )
-            assert polled.get("state") == "ready", polled
+            assert polled == {"error": "journal_capture_pending", "status": 503}
+            staged = text(
+                "SELECT retention_metadata_bytes FROM control.storage_usage WHERE singleton"
+            )
             with operator.begin() as connection:
                 present = connection.execute(
                     text("SELECT 1 FROM payload.origin_contents WHERE artifact_id=:id"),
@@ -122,8 +137,15 @@ def test_cleanup_retains_exact_charge_until_published_refund() -> None:
                 assert hold.quota_refund_id is not None
                 assert hold[1:] == (expiry, amount, amount, None)
                 assert connection.execute(balance).scalar_one() == prior
+                assert connection.execute(staged).scalar_one() == 5120
             journal.start_custodian()
             refund = identity | {"operation": "publish_retention_quota_refund"}
+            # The earlier signed business intent survives the mandatory charges.
+            # Retry it while the cleanup batch still needs its own quota proof.
+            assert collection_call(journal, volume, command) == {"value": command["privateValue"]}
+            with operator.begin() as connection:
+                prior = connection.execute(balance).scalar_one()
+                assert connection.execute(staged).scalar_one() == 5120
             interrupted = collection_call(
                 journal,
                 volume,
@@ -143,6 +165,7 @@ def test_cleanup_retains_exact_charge_until_published_refund() -> None:
                     connection.execute(terminal, {"key": hold.quota_refund_id}).scalar_one() is None
                 )
                 assert connection.execute(balance).scalar_one() == prior - amount
+                assert connection.execute(staged).scalar_one() == 0
             fresh_request = request | {
                 "contentId": str(fresh),
                 "deleteBy": (datetime.now(UTC) + timedelta(minutes=3)).isoformat(),
@@ -178,6 +201,7 @@ def test_cleanup_retains_exact_charge_until_published_refund() -> None:
             assert refunds[0]["plan"]["before"]["payloadBytes"] == prior
             assert refunds[0]["after"]["payloadReleased"] == amount
             assert refunds[0]["after"]["payloadBytes"] == prior - amount
+            assert refunds[0]["after"]["controlCharged"] == 32768 + 5120
             assert collection_call(journal, volume, fresh_request)["readable"] is True
     finally:
         if operator is not None:

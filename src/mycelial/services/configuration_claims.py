@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -27,6 +27,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.database import require_schema
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.policy import PolicySnapshot, PolicyStore
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
@@ -374,6 +375,10 @@ class ConfigurationClaimStore:
                         "record": record,
                     }
                     validate_record("ConfigurationClaimRecord", record)
+                    operation = uuid5(
+                        identity.principal_id, f"configuration-claim:{request['actionId']}"
+                    )
+                    bind_quota_owner(connection, operation, digest)
                     if approval is not None:
                         self.approvals.propose(connection, approval, self._binding(row), snapshot)
                     charge(connection, CLAIM_CONTROL_BYTES, 0)

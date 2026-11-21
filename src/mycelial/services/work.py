@@ -7,7 +7,7 @@ import ssl
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, RowMapping, text
@@ -932,6 +932,7 @@ class WorkStore:
                 )
                 or deletion
             )
+            bind_quota_owner(connection, uuid5(task, "deferred-task-input"), digest(message))
             charge(connection, 0, len(encoded))
             connection.execute(
                 text(
@@ -1207,6 +1208,11 @@ class WorkStore:
                         "approval_id": None,
                         "task_id": None,
                     }
+                    bind_quota_owner(
+                        connection,
+                        capacity_key(sender, row["request_id"]),
+                        digest([row["message_sha256"], str(receipt)]),
+                    )
                     withdrawn = connection.execute(
                         text(
                             "SELECT withdrawn_at FROM control.work_withdrawals "
@@ -1552,6 +1558,11 @@ class WorkStore:
                 }
                 if snapshot.decision.effect == "require_approval":
                     if row["approval_id"] is None:
+                        bind_quota_owner(
+                            connection,
+                            uuid5(request, f"work-approval:{sender}"),
+                            digest(approval_binding),
+                        )
                         proposed_id = uuid4()
                         row["approval_id"] = proposed_id
                         self.approvals.propose(connection, proposed_id, approval_binding, snapshot)
@@ -1608,6 +1619,9 @@ class WorkStore:
                 )
                 if proposal is not None and prepared is None:
                     return proposal
+                bind_quota_owner(
+                    connection, uuid5(request, f"work-acceptance:{sender}"), row["request_sha256"]
+                )
                 ref = payload["capabilityRef"]
                 previous = connection.execute(
                     text(

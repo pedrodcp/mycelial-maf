@@ -51,6 +51,7 @@ from mycelial.services.recovery_journal import (
     task_derivation_transaction_id,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.recovery_records import RecordAdmission, require_record
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
@@ -435,6 +436,7 @@ class TaskDerivationCapture:
         """
         if relay.request_binding != inputs.stable_binding():
             raise ServiceFault("conflict", 409)
+        publish_storage_quota(self.store, relay.transaction_id)
         terminal = client.commit_intent(
             relay.intent, task_derivation_capsule(inputs, relay.plan, relay.intent.recordHash)
         )
@@ -484,6 +486,7 @@ class TaskDerivationCapture:
             >= MAX_TASK_DERIVATIONS
         ):
             raise ServiceFault("journal_capacity_exceeded", 429)
+        bind_quota_owner(connection, UUID(intent.transactionId), inputs.stable_binding())
         charge(connection, ORIGIN_BYTES + TASK_DERIVATION_RELAY_BYTES, len(data) + len(metadata))
         connection.execute(
             text("INSERT INTO control.origin_contents VALUES(:id,:digest,:metadata,1,:allowed)"),

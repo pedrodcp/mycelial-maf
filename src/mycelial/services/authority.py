@@ -31,6 +31,7 @@ from mycelial.services.recovery_journal import (
     MembershipObservationState,
     MembershipObservedCapsule,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import capture_unavailable
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -279,6 +280,11 @@ class AuthorityStore:
     ) -> datetime:
         """Commit the checked transition under the existing authority mutation lock."""
         if before is None:
+            bind_quota_owner(
+                connection,
+                uuid5(request.agent, "membership-observation-first"),
+                _digest(after.model_dump()),
+            )
             charge(connection, 512, 0, safety=after.blocked, admission=False)
         recorded_at: datetime = connection.execute(text("SELECT clock_timestamp()")).scalar_one()
         checked_at = None
@@ -739,6 +745,8 @@ class AuthorityStore:
         try:
             with self.store.pools.control.begin() as connection:
                 self._lock(connection, request, authorize)
+                if event_id is not None and request.event is not None:
+                    bind_quota_owner(connection, event_id, request.event.sha256)
                 receipt = self._receipt(connection, request)
                 saved = self.capture.find(connection, event_id) if event_id else None
                 if saved is not None:
@@ -822,6 +830,14 @@ class AuthorityStore:
                 change_id = UUID(plan.changeId)
                 saved = self.capture.find(connection, change_id)
                 if saved is None:
+                    if event_id is not None and request.event is not None:
+                        bind_quota_owner(connection, event_id, request.event.sha256)
+                    else:
+                        bind_quota_owner(
+                            connection,
+                            uuid5(request.agent, f"membership-observation:{plan.sequence}"),
+                            _digest(plan.model_dump(exclude={"changeId", "queryId", "observedAt"})),
+                        )
                     actual = self._current(connection, request.agent)
                     if actual != current:
                         denial, _ = self._required_denial(request, actual)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID, uuid5
 
 from sqlalchemy import Connection, RowMapping, text
 
@@ -14,6 +14,7 @@ from mycelial.services.settings import ServiceFault
 
 if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture, PreparedAccounting
+    from mycelial.services.store import ControlStore
 
 QUOTA_CAPTURE = "mycelial_quota_capture"
 QuotaKind = Literal["storage", "publisher"]
@@ -41,13 +42,20 @@ def bind_quota_owner(
         transaction.bind(QuotaOwner(operation, request_digest))
 
 
+def publish_storage_quota(store: ControlStore, operation: UUID) -> None:
+    """Resume the exact owner's storage quota relay after a source commit."""
+    instance = UUID(store.settings.instance_id)
+    store.accounting.publish(quota_change_id(operation, instance, "storage", instance))
+
+
 def _read(connection: Connection, kind: QuotaKind, subject: UUID) -> QuotaAccountingState:
     totals: RowMapping | None
     if kind == "storage":
         totals = (
             connection.execute(
                 text("""
-                    SELECT control_bytes-proof_replay_bytes AS control_bytes,payload_bytes
+                    SELECT control_bytes-proof_replay_bytes-retention_metadata_bytes
+                        AS control_bytes,payload_bytes
                     FROM control.storage_usage FOR UPDATE
                 """)
             )
@@ -125,6 +133,19 @@ class QuotaCaptureTransaction:
             self._active = self.capture.active(connection)
         if not self._active:
             return
+        owner = self._owner
+        if owner is None:
+            if not safety:
+                raise ServiceFault("journal_capture_pending")
+            # Keep the mandatory stop available and make the missing proof visible.
+            # This marker can never reserve or complete independent evidence.
+            self.capture.retain_gap(
+                connection,
+                "storage_usage" if kind == "storage" else "publication_usage",
+                subject,
+                uuid5(self.instance, f"mycelial:quota-gap:v1:{kind}:{subject}"),
+            )
+            return
         if not safety:
             self._has_fresh_charge = True
         previous = self._changes.get((kind, subject))
@@ -144,30 +165,26 @@ class QuotaCaptureTransaction:
         before = _read(connection, kind, subject)
         control_bytes, payload_bytes = limits
         if kind == "storage":
-            replay_bytes = connection.execute(
-                text("SELECT proof_replay_bytes FROM control.storage_usage")
+            staged_bytes = connection.execute(
+                text("""
+                    SELECT proof_replay_bytes+retention_metadata_bytes FROM control.storage_usage
+                """)
             ).scalar_one()
-            control_bytes -= replay_bytes
+            control_bytes -= staged_bytes
         if not (
             0 <= before.controlBytes + control <= control_bytes
             and 0 <= before.payloadBytes + payload <= payload_bytes
         ):
             raise ServiceFault("rate_limited", 429)
-        owner = self._owner
-        if owner is None:
-            xid = connection.execute(text("SELECT pg_current_xact_id()::text")).scalar_one()
-            key = uuid5(NAMESPACE_URL, f"mycelial:quota:v1:{self.instance}:{xid}:{kind}:{subject}")
-        else:
-            key = quota_change_id(owner.operation, self.instance, kind, subject)
         prepared = self.capture.prepare(
             connection,
             "storage_adjustment" if kind == "storage" else "publisher_adjustment",
             subject,
-            key,
+            quota_change_id(owner.operation, self.instance, kind, subject),
             before,
             mandatory=safety,
-            request_sha256=None if owner is None else owner.request_digest,
-            owner_operation=None if owner is None else owner.operation,
+            request_sha256=owner.request_digest,
+            owner_operation=owner.operation,
         )
         if prepared is not None:
             self._changes[(kind, subject)] = prepared

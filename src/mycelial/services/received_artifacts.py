@@ -41,7 +41,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -51,6 +51,7 @@ from mycelial.services.artifacts import ArtifactReader, ArtifactStore, stamp
 from mycelial.services.contracts import validate_record
 from mycelial.services.disclosure_broker import CHUNK_BYTES, DisclosureOffer, DisclosureStream
 from mycelial.services.origins import ORIGIN_METADATA_BYTES
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
@@ -320,6 +321,7 @@ class ReceivedArtifacts:
             if existing is not None:
                 from mycelial.services.recovery_received_collection import publish_received
 
+                publish_storage_quota(self.store, uuid5(existing, "received-artifact-complete"))
                 publish_received(self.store, content=existing)
                 with self.store.pools.ordinary.begin() as connection:
                     self._task(connection, binding, source_artifact)
@@ -599,7 +601,9 @@ class ReceivedArtifacts:
             "metadata": encoded_metadata,
         }
         payload_bytes = len(encoded_manifest) + len(encoded_metadata)
+        fingerprint = hashlib.sha256(rfc8785.dumps([binding, limit])).hexdigest()
         if prior is None:
+            bind_quota_owner(connection, uuid5(artifact, "received-artifact-reserve"), fingerprint)
             charge(connection, _RESERVATION_CONTROL_BYTES, payload_bytes)
             connection.execute(
                 text(
@@ -623,6 +627,9 @@ class ReceivedArtifacts:
             rfc8785.dumps(prior["origin_metadata"])
         )
         if payload_bytes > previous:
+            bind_quota_owner(
+                connection, uuid5(prior["token"], "received-artifact-retry"), fingerprint
+            )
             charge(connection, 0, payload_bytes - previous)
         connection.execute(
             text(
@@ -720,6 +727,10 @@ class ReceivedArtifacts:
             metadata = current["origin_metadata"]
             encoded = rfc8785.dumps(metadata)
             final_binding = hashlib.sha256(rfc8785.dumps([immutable, False])).hexdigest()
+            bind_quota_owner(
+                connection, uuid5(row["artifact_id"], "received-artifact-complete"), final_binding
+            )
+            charge(connection, _ORIGIN_CONTROL_BYTES, len(encoded))
             if capture is not None:
                 capture.complete(connection, current, size, manifest, final_binding)
             connection.execute(
@@ -759,7 +770,6 @@ class ReceivedArtifacts:
                 ),
                 {"id": row["artifact_id"], "metadata": encoded.decode()},
             )
-            charge(connection, _ORIGIN_CONTROL_BYTES, len(encoded))
             final = (
                 self.artifacts._row(connection, row["artifact_id"])
                 if capture is not None

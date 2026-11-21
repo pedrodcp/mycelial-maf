@@ -13,7 +13,7 @@ import json
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from pydantic import ValidationError
@@ -36,6 +36,7 @@ from mycelial.services.recovery_journal import (
     validate_file_completion,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner, publish_storage_quota
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -284,6 +285,10 @@ class FileCollectionCapture:
                     ).scalar_one_or_none()
                     is None
                 ):
+                    instance = UUID(self.store.settings.instance_id)
+                    bind_quota_owner(
+                        connection, uuid5(instance, "file-collection-enrollment"), profile.sha256
+                    )
                     charge(connection, 4096, 0)
                     connection.execute(
                         text(
@@ -357,6 +362,8 @@ class FileCollectionCapture:
                             ).hexdigest(),
                         }
                     )
+            instance = UUID(self.store.settings.instance_id)
+            publish_storage_quota(self.store, uuid5(instance, "file-collection-enrollment"))
             if captured is not None and captured.completion is not None:
                 self.publish()
                 manifest = self.artifacts.manifest(self.identity, self.artifact)
@@ -503,6 +510,7 @@ class FileCollectionCapture:
             relay = _relay(connection, self.artifact)
         if relay is None or relay.completion is None:
             raise ServiceFault("journal_capture_pending")
+        publish_storage_quota(self.store, uuid5(self.artifact, "artifact-complete"))
         with JournalClient(profile.path) as client:
             terminal = client.commit_file_collection(relay.intent, relay.completion)
         with self.store.pools.ordinary.begin() as connection:

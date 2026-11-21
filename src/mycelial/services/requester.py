@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, text
@@ -43,6 +43,7 @@ from mycelial.services.peer_access import require_peer
 from mycelial.services.performance import PerformanceStore
 from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.recovery_first_bound import publish_first_bounds, record_id
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     capture_unavailable,
@@ -853,6 +854,9 @@ class WorkRequester:
                 ):
                     raise ServiceFault("candidate_limit", 409)
                 self._guard(connection, scope, search, attempt)
+                bind_quota_owner(
+                    connection, uuid5(action, "work-request-attempt"), records[0].binding
+                )
                 self.performance.used(connection, name, provider, expected=selection_cursor)
                 charge(
                     connection,
@@ -1055,11 +1059,13 @@ class WorkRequester:
                         )
                         snapshot = self._guard(connection, scope, search, current)
                         if snapshot.decision.effect == "require_approval":
+                            binding = self._binding(current)
+                            bind_quota_owner(
+                                connection, uuid5(action, "work-request-approval"), digest(binding)
+                            )
                             identifier = uuid4()
                             current["record"]["approvalId"] = str(identifier)
-                            self.approvals.propose(
-                                connection, identifier, self._binding(current), snapshot
-                            )
+                            self.approvals.propose(connection, identifier, binding, snapshot)
                         self._save(connection, current, attempt=True)
                     attempt = current
             peer = self.peers[attempt["provider_id"]]
