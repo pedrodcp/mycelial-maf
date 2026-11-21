@@ -28,6 +28,7 @@ from tests.integration.test_work_postgres import work_environment as _work_envir
 from tools.recovery_journal_records_fixture import read_restore_prefix
 from tools.recovery_work_fixture import (
     allow_capacity_sql,
+    capacity_refusals,
     release_acceptance_boundary,
     wait_capacity_boundary,
 )
@@ -158,9 +159,17 @@ def test_capacity_admission_waits_for_proof_before_acknowledgement_and_reuse(
         assert acknowledged["state"] == "recorded"
         assert e.client.deliver(original, disclosure_receipt=receipt) == acknowledged
         assert owner.capacity()["revision"] == held["revision"]
-        assert (
-            e.client.deliver(competing, disclosure_receipt=competing_receipt)["state"] == "recorded"
-        )
+        # Provider acceptance has its own SQL and quota publication. Wait for
+        # that original operation to settle before asserting no other hold gates retry.
+        assert published_decision(e, request_id)["decision"] == "accepted"
+        try:
+            contender_acknowledged = e.client.deliver(
+                competing, disclosure_receipt=competing_receipt
+            )
+        except ServiceFault as error:
+            codes = capacity_refusals(fixture, e.container)
+            pytest.fail(f"competing_capacity_delivery_refused_{error.status}, categories={codes}")
+        assert contender_acknowledged["state"] == "recorded"
         assert owner.capacity()["pendingUsed"] == held["pendingUsed"] + 1
 
     fixture.docker("stop", "--time", "1", e.container)

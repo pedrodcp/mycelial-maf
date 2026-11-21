@@ -62,6 +62,8 @@ try:
             rfc8785.dumps(value['body']),classification='internal',
             delete_by=datetime.fromisoformat(value['deleteBy']),allow_minimal_control=True)
         result={'registered':True,'contentId':str(registered.artifact_id)}
+        if value.get('disclosureMetadata'):
+            result.update(originRef=registered.origin_ref,deleteBy=registered.retention['deleteBy'])
     else:
         peers=PeerAuthorityClients(store)
         profile=load_agent_profile(Path(settings.network_agent_profile))

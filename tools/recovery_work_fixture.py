@@ -93,6 +93,34 @@ if capacity_operation is not None:
     reserve_accounting=JournalClient.reserve_accounting_change
     JournalClient.reserve_accounting_change=observed_accounting_reserve
 JournalClient.commit_intent=observed_commit
+if mode=='block_capacity_admission_terminal':
+    from threading import Lock
+    from mycelial.services.work import WorkStore
+    capacity_receive=WorkStore.receive
+    capacity_fault_lock=Lock()
+    capacity_faults=0
+    def observed_receive(store,identity,content,receipt):
+        global capacity_faults
+        try:
+            return capacity_receive(store,identity,content,receipt)
+        except ServiceFault as error:
+            if Path('/tmp/work-acceptance-release').exists():
+                with capacity_fault_lock:
+                    if capacity_faults<8:
+                        capacity_faults+=1
+                        known={
+                            'authority_expired','authority_stale','authority_unavailable',
+                            'content_expired','coordinator_fenced','disclosure_binding_changed',
+                            'journal_capacity_exceeded','journal_capacity_plan_stale',
+                            'journal_capture_pending','journal_conflict','journal_identity_mismatch',
+                            'journal_invalid_request','journal_profile_required','journal_unavailable',
+                            'retention_unavailable','storage_pressure','storage_unavailable',
+                            'temporarily_unavailable','untrustworthy_clock',
+                        }
+                        code=error.code if error.code in known else 'other_service_fault'
+                        print('WORK_CAPACITY_REFUSAL '+code,flush=True)
+            raise
+    WorkStore.receive=observed_receive
 if mode=='without_worker_poll':
     # Qualify WorkStore.poll independently of the optional worker scheduler.
     # This fixture installs no worker handlers and changes no authority guard.
@@ -175,6 +203,22 @@ def allow_capacity_sql(fixture: ServiceFixture, container: str) -> None:
         "-c",
         "from pathlib import Path; Path('/tmp/work-capacity-sql-allowed').touch(mode=0o600)",
     )
+
+
+def capacity_refusals(fixture: ServiceFixture, container: str) -> tuple[str, ...]:
+    """Read only fixed safe refusal categories from the installed capacity fixture."""
+    prefix = "WORK_CAPACITY_REFUSAL "
+    codes = tuple(
+        line.removeprefix(prefix)
+        for line in fixture.docker("logs", container).splitlines()
+        if line.startswith(prefix)
+    )
+    if len(codes) > 8 or any(
+        len(code) > 64 or not code.isascii() or not code.replace("_", "").isalpha()
+        for code in codes
+    ):
+        raise RuntimeError("work_capacity_fixture_refusals_invalid")
+    return codes
 
 
 def wait_capacity_boundary(

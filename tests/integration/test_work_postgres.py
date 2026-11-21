@@ -955,6 +955,42 @@ def work_environment(
             fixture.docker("stop", "--time", "1", container)
 
 
+def _register_disclosed_origin(
+    e: WorkEnvironment, body: dict[str, Any]
+) -> tuple[dict[str, Any], str]:
+    """Use the installed source profile when its retained policy requires custody."""
+    base, _, owner, _, _, _ = e.disclosure.case
+    identifier = uuid4()
+    delete_by = datetime.now(UTC) + timedelta(minutes=10)
+    if e.recovery_journal is not None:
+        from tools.recovery_requester_fixture import requester_call
+
+        registered = requester_call(
+            base.fixture,
+            base.service_container,
+            {
+                "operation": "register",
+                "principalId": str(owner.principal_id),
+                "contentId": str(identifier),
+                "deleteBy": timestamp(delete_by),
+                "body": body,
+                "disclosureMetadata": True,
+            },
+        )
+        assert registered.get("registered") is True, registered
+        assert registered["contentId"] == str(identifier)
+        return registered["originRef"], registered["deleteBy"]
+    content = e.disclosure.origins.register_original(
+        owner,
+        identifier,
+        rfc8785.dumps(body),
+        classification="internal",
+        delete_by=delete_by,
+        allow_minimal_control=True,
+    )
+    return content.origin_ref, content.retention["deleteBy"]
+
+
 def request_with_disclosure(
     e: WorkEnvironment,
     *,
@@ -967,7 +1003,7 @@ def request_with_disclosure(
     inline_input: dict[str, Any] | None = None,
     constraints: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], UUID]:
-    base, _, owner, _, _, goal = e.disclosure.case
+    base, _, _, _, _, goal = e.disclosure.case
     protected: dict[str, Any] = {
         "decisionMetadata": metadata if metadata is not None else {"format": "json", "size": 10},
         "inputDelivery": {"mode": "deferred", "inputRequired": True},
@@ -978,14 +1014,7 @@ def request_with_disclosure(
             "mode": "inline",
             "input": inline_input if inline_input is not None else {"message": "hello"},
         }
-    content = e.disclosure.origins.register_original(
-        owner,
-        uuid4(),
-        rfc8785.dumps(protected),
-        classification="internal",
-        delete_by=datetime.now(UTC) + timedelta(minutes=10),
-        allow_minimal_control=True,
-    )
+    origin, delete_by = _register_disclosed_origin(e, protected)
     now = datetime.now(UTC)
     request: dict[str, Any] = {
         **protected,
@@ -1020,7 +1049,7 @@ def request_with_disclosure(
     disclosure = {
         "transferId": message["messageId"],
         "actionId": str(uuid4()),
-        "originRef": content.origin_ref,
+        "originRef": origin,
         "senderAgentId": message["senderAgentId"],
         "recipientAgentId": message["recipientAgentId"],
         "context": {
@@ -1029,20 +1058,20 @@ def request_with_disclosure(
             "requestId": request["requestId"],
             "operationId": request["operationId"],
         },
-        "dataSha256": hashlib.sha256(content.data).hexdigest(),
+        "dataSha256": origin["sha256"],
         "purpose": "work.request.inline" if inline else "work.request.metadata",
-        "deleteBy": content.retention["deleteBy"],
+        "deleteBy": delete_by,
         "completeBy": request["acceptBy"],
     }
     decision = e.source.request(disclosure)
     binding = {key: value for key, value in disclosure.items() if key != "originRef"}
-    binding["originRefs"] = [content.origin_ref]
+    binding["originRefs"] = [origin]
     receipt = e.preflight.offer(
         {
             "binding": binding,
             "decisions": [
                 {
-                    "originRef": content.origin_ref,
+                    "originRef": origin,
                     "disclosureId": decision["disclosureId"],
                     "requestSha256": decision["requestSha256"],
                 }
@@ -1105,14 +1134,7 @@ def input_with_disclosure(
         "kind": "inline",
         "input": {"message": "hello"} if value is None else value,
     }
-    content = e.disclosure.origins.register_original(
-        e.disclosure.case[2],
-        uuid4(),
-        rfc8785.dumps(delivery),
-        classification="internal",
-        delete_by=datetime.now(UTC) + timedelta(minutes=10),
-        allow_minimal_control=True,
-    )
+    origin, delete_by = _register_disclosed_origin(e, delivery)
     terms = task["acceptedTerms"]
     context = {
         "kind": "task",
@@ -1132,24 +1154,24 @@ def input_with_disclosure(
     request = {
         "transferId": message["messageId"],
         "actionId": str(uuid4()),
-        "originRef": content.origin_ref,
+        "originRef": origin,
         "senderAgentId": message["senderAgentId"],
         "recipientAgentId": message["recipientAgentId"],
         "context": context,
-        "dataSha256": hashlib.sha256(content.data).hexdigest(),
+        "dataSha256": origin["sha256"],
         "purpose": "task.input",
-        "deleteBy": content.retention["deleteBy"],
+        "deleteBy": delete_by,
         "completeBy": terms["inputDueBy"],
     }
     record = e.source.request(request)
     binding = {key: value for key, value in request.items() if key != "originRef"}
-    binding["originRefs"] = [content.origin_ref]
+    binding["originRefs"] = [origin]
     receipt = e.preflight.offer(
         {
             "binding": binding,
             "decisions": [
                 {
-                    "originRef": content.origin_ref,
+                    "originRef": origin,
                     "disclosureId": record["disclosureId"],
                     "requestSha256": record["requestSha256"],
                 }
