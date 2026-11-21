@@ -314,10 +314,15 @@ class DelegationState(_ChildFacts):
     childExternalEffectState: Literal["none", "unknown", "confirmed_applied"] | None = None
     rootReconciled: bool = False
     providerRevision: _Revision | None = None
+    # Closed digest of the provider task view at ``providerRevision`` so a
+    # conflicting observation at an equal revision is rejected (S1).
+    providerSha256: ChildDigest | None = None
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
         """Only a local no-claim fact establishes never_accepted without a decision."""
+        if (self.providerRevision is None) != (self.providerSha256 is None):
+            raise ValueError("child_delegation_provider_facts")
         if (self.stopKind == "none") != (self.stopMessageId is None):
             raise ValueError("child_delegation_stop_message")
         if self.stopKind == "task.cancel" and self.childTaskId is None:
@@ -690,6 +695,13 @@ def _validate_delegation(
         after.providerRevision is None or after.providerRevision < before.providerRevision
     ):
         raise ValueError("child_delegation_revision_regression")
+    if (
+        before.providerRevision is not None
+        and after.providerRevision == before.providerRevision
+        and after.providerSha256 != before.providerSha256
+    ):
+        # An equal provider revision with a different view digest is a conflict.
+        raise ValueError("child_delegation_revision_conflict")
 
 
 def _validate_cancellation(

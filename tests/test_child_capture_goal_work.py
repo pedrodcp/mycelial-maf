@@ -50,6 +50,9 @@ class _Result:
     def scalar_one_or_none(self) -> Any:
         return self.value
 
+    def one_or_none(self) -> Any:
+        return self.value
+
 
 @dataclass
 class _Connection:
@@ -57,12 +60,15 @@ class _Connection:
 
     events: list[tuple[Any, ...]]
     prior_revision: str | None = None
+    prior_sha256: str | None = None
 
     def execute(self, statement: Any, parameters: dict[str, Any] | None = None) -> _Result:
         sql = " ".join(str(statement).split())
         self.events.append(("sql", sql, parameters))
         if "providerRevision" in sql:
-            return _Result(self.prior_revision)
+            if self.prior_revision is None:
+                return _Result(None)
+            return _Result((self.prior_revision, self.prior_sha256 or "a" * 64))
         return _Result(0)
 
 
@@ -291,7 +297,11 @@ def test_goal_work_custody_outage_commits_close_with_gap_and_denies_ordinary_cha
     assert fixture.goal_work()._commit(cast(Connection, fixture.connection), staged) is not None
     statements = [event[1] for event in fixture.events]
     update = next(index for index, sql in enumerate(statements) if sql.startswith("UPDATE"))
-    gap = next(index for index, sql in enumerate(statements) if "recovery_child_gaps" in sql)
+    gap = next(
+        index
+        for index, sql in enumerate(statements)
+        if "INSERT INTO control.recovery_child_gaps" in sql
+    )
     assert update < gap and fixture.events[gap][2]["family"] == GOAL_WORK_FAMILY
 
     ordinary = _Fixture(capture=_real_capture())
@@ -424,7 +434,13 @@ def test_child_observation_rejects_older_or_regressing_revisions() -> None:
         "childState": "finished",
         "childTaskRef": task,
     }
-    for observed, state in ((4, "finished"), (5, "accepted")):
+    # Older revision; regressing stop at an equal revision; and (F6) a conflicting
+    # provider view at an equal revision.
+    for observed, state, sha in (
+        (4, "finished", "a" * 64),
+        (5, "accepted", "a" * 64),
+        (5, "finished", "b" * 64),
+    ):
         fixture = _Fixture()
         fixture.connection.prior_revision = "5"
         with pytest.raises(ServiceFault, match="^task_revision_conflict$"):
@@ -436,6 +452,7 @@ def test_child_observation_rejects_older_or_regressing_revisions() -> None:
                 stored,
                 stored | {"childState": state},
                 observed_revision=observed,
+                observed_sha256=sha,
             )
         assert not any(event[1].startswith("UPDATE") for event in fixture.events[1:])
     fixture = _Fixture()
@@ -448,10 +465,25 @@ def test_child_observation_rejects_older_or_regressing_revisions() -> None:
         stored,
         stored | {"childExternalEffectState": "none", "rootReconciled": True},
         observed_revision=6,
+        observed_sha256="c" * 64,
     )
     prepare, save = fixture.events[1], fixture.events[-1]
     assert prepare[1] == "child_observed" and prepare[4] is False
     assert prepare[5].providerRevision == 5 and save[2].providerRevision == 6
+    assert (prepare[5].providerSha256, save[2].providerSha256) == ("a" * 64, "c" * 64)
+    # The same view at an equal revision is not a conflict.
+    same = _Fixture()
+    same.connection.prior_revision = "5"
+    same.delegation()._captured_save(
+        cast(Connection, same.connection),
+        "child_observed",
+        parent,
+        row,
+        stored,
+        stored | {"childExternalEffectState": "none"},
+        observed_revision=5,
+        observed_sha256="a" * 64,
+    )
     assert save[2].rootReconciled and prepare[2] == row["action_id"]
 
 
@@ -481,7 +513,9 @@ def test_delegation_inactive_capture_keeps_legacy_write_and_outage_gaps_restrict
         {},
         {"childState": "never_accepted"},
     )
-    gaps = [event for event in outage.events if "recovery_child_gaps" in event[1]]
+    gaps = [
+        event for event in outage.events if "INSERT INTO control.recovery_child_gaps" in event[1]
+    ]
     assert gaps and gaps[0][2]["family"] == DELEGATION_FAMILY
 
     denied = _Fixture(capture=_real_capture())
