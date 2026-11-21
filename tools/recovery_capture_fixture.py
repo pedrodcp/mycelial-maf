@@ -175,6 +175,34 @@ def acquire_as_producer(
     fence: tuple[str, int] | None = None,
 ) -> dict[str, Any]:
     """Call the real owning SDK with independent UID and exact protected profile."""
+    return run_captured_source_sdk(
+        journal,
+        volume,
+        _ACQUIRE,
+        "gated" if gated else "normal",
+        json.dumps(
+            {
+                "omitProfile": omit_profile,
+                "interruptAfterIntent": interrupt_after_intent,
+                "interruptBeforeTerminal": interrupt_before_terminal,
+                "corruptTerminalReceipt": corrupt_terminal_receipt,
+                "fence": fence,
+            }
+        ),
+        image=image,
+    )
+
+
+def run_captured_source_sdk(
+    journal: RecoveryJournalFixture,
+    volume: str,
+    script: str,
+    *arguments: str,
+    image: str | None = None,
+    content: str | None = None,
+    timeout: int = 30,
+) -> dict[str, Any]:
+    """Run a trusted fixture script with source access and separate custody."""
     named = dict(
         zip(
             ("custodian", "anchors", "socket", "producer", "reader", "intruder"),
@@ -185,6 +213,7 @@ def acquire_as_producer(
     result = journal._run(
         "run",
         "--rm",
+        "--interactive",
         "--pull",
         "never",
         "--network",
@@ -213,18 +242,11 @@ def acquire_as_producer(
         image or journal.image,
         "-I",
         "-c",
-        _ACQUIRE,
-        "gated" if gated else "normal",
-        json.dumps(
-            {
-                "omitProfile": omit_profile,
-                "interruptAfterIntent": interrupt_after_intent,
-                "interruptBeforeTerminal": interrupt_before_terminal,
-                "corruptTerminalReceipt": corrupt_terminal_receipt,
-                "fence": fence,
-            }
-        ),
+        script,
+        *arguments,
+        content=content,
         check=False,
+        timeout=timeout,
     )
     if result.returncode not in {0, 8}:
         raise RuntimeError("capture_fixture_sdk_failed")

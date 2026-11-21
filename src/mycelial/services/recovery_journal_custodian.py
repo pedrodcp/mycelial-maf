@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import fcntl
-import hashlib
 import os
 import re
 import socket
@@ -17,10 +16,10 @@ import stat
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast, get_args
-from uuid import uuid4
+from typing import Any, Literal, Self, cast, get_args
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from mycelial.services.recovery_baseline import FencedBaseline, read_fenced_baseline
 from mycelial.services.recovery_journal import (
@@ -60,6 +59,7 @@ from mycelial.services.recovery_journal import (
     DeletionRemovalCapsule,
     DerivedCollectionPlanIntent,
     DerivedCollectionTransactionState,
+    Digest,
     EntityRef,
     EpochOpenData,
     ErrorCode,
@@ -73,9 +73,11 @@ from mycelial.services.recovery_journal import (
     IntentRequest,
     JournalCheckpoint,
     JournalRecord,
+    KeyId,
     OperatorRegistry,
     OriginalRetentionFloorCapsule,
     OriginalRetentionFloorIntent,
+    PositiveInt,
     ReadBaselineRpcRequest,
     ReceivedCollectionCompletionCapsule,
     ReceivedCollectionIntent,
@@ -127,6 +129,7 @@ from mycelial.services.recovery_journal import (
     TaskAcceptedCapsules,
     TaskDerivationPlanIntent,
     TaskDerivationTransactionState,
+    TransactionId,
     TransactionState,
     TransitionCapsule,
     WorkerCheckpointCreatedCapsule,
@@ -211,6 +214,11 @@ COLLECTION_INTENTS = (
 )
 MAX_RECORDS = 100000
 MAX_FILES = 100000
+REGISTRY_DOMAIN = b"mycelial-recovery-journal-registry-v1\x00"
+REGISTRY_INTENT_DOMAIN = b"mycelial-recovery-registry-intent-v1\x00"
+REGISTRY_TERMINAL_DOMAIN = b"mycelial-recovery-registry-terminal-v1\x00"
+REGISTRY_INTENT_FILE = "registry-intent.json"
+REGISTRY_PROOF_BYTES = 2048
 _REQUESTS = TypeAdapter(
     SignedRequest
     | SignedBaselineReadRequest
@@ -259,6 +267,53 @@ class _RegistryFloor(_Closed):
     registryRevision: int = Field(ge=1, le=MAX_SAFE)
     registrySha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     authorities: list[_RegisteredFloor] = Field(max_length=1024)
+    transitionId: TransactionId | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+def _registry_transition_id(
+    before_revision: int, before_sha256: str, after_revision: int, after_sha256: str
+) -> str:
+    """Bind both revisions and exact protected registry digests to the operation."""
+    identity = f"{before_revision}:{before_sha256}:{after_revision}:{after_sha256}"
+    return str(uuid5(NAMESPACE_URL, f"urn:mycelial:registry-transition:v1:{identity}"))
+
+
+class _RegistryProof(_Closed):
+    """Retain typed, signed revision evidence outside per-authority journal heads."""
+
+    version: Literal[1] = 1
+    kind: Literal["operator_registry_revised"] = "operator_registry_revised"
+    transactionId: TransactionId
+    keyId: KeyId
+    beforeRevision: PositiveInt
+    beforeSha256: Digest
+    afterRevision: PositiveInt
+    afterSha256: Digest
+    intentSignature: str = Field(max_length=88)
+    terminalSignature: str | None = Field(
+        default=None, min_length=88, max_length=88, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def validate_transition(self) -> Self:
+        """Require strict increase and an exact stable identity."""
+        if (
+            self.beforeRevision >= self.afterRevision
+            or self.transactionId
+            != _registry_transition_id(
+                self.beforeRevision, self.beforeSha256, self.afterRevision, self.afterSha256
+            )
+        ):
+            raise ValueError("journal_registry_transition_invalid")
+        return self
+
+    def matches_floor(self, floor: _RegistryFloor) -> bool:
+        """Join the effective revision to its exact immutable proof."""
+        return (self.afterRevision, self.afterSha256, self.transactionId) == (
+            floor.registryRevision,
+            floor.registrySha256,
+            floor.transitionId,
+        )
 
 
 @dataclass
@@ -387,8 +442,8 @@ class JournalCustodian:
             except FileNotFoundError:
                 pass
 
-    def _usage(self) -> int:
-        total, count = 0, 0
+    def _usage(self, *, additional_files: int = 0) -> int:
+        total, count = 0, additional_files
         for directory in (self.storage, self.anchors):
             with os.scandir(directory) as entries:
                 for entry in entries:
@@ -405,7 +460,12 @@ class JournalCustodian:
         return total
 
     def _capacity(
-        self, additional: int, pending_delta: int = 0, *, additional_records: int = 0
+        self,
+        additional: int,
+        pending_delta: int = 0,
+        *,
+        additional_records: int = 0,
+        additional_files: int = 0,
     ) -> None:
         pending = sum(ledger.unresolved for ledger in self._ledgers.values()) + pending_delta
         records = sum(len(ledger.entries) for ledger in self._ledgers.values())
@@ -413,20 +473,142 @@ class JournalCustodian:
             pending < 0
             or records + additional_records + pending > MAX_RECORDS
             or (
-                self._usage() + additional + pending * TERMINAL_RESERVE + CHECKPOINT_RESERVE
+                self._usage(additional_files=additional_files)
+                + additional
+                + pending * TERMINAL_RESERVE
+                + CHECKPOINT_RESERVE
                 > self.config.totalBytes
             )
         ):
             raise ServiceFault("journal_capacity_exceeded")
 
+    def _registry_proof(
+        self, registry: OperatorRegistry, name: str, *, terminal: bool
+    ) -> _RegistryProof | None:
+        raw = self._read_owned(self.anchors, name, REGISTRY_PROOF_BYTES)
+        if raw is None:
+            return None
+        proof = _RegistryProof.model_validate_json(raw)
+        keys = {
+            key.publicKey
+            for authority in registry.authorities
+            for key in authority.recordKeys
+            if key.keyId == proof.keyId
+        }
+        if (
+            len(keys) != 1
+            or canonical(proof) != raw
+            or terminal != (proof.terminalSignature is not None)
+        ):
+            raise ServiceFault("journal_unavailable")
+        key = next(iter(keys))
+        verify(
+            key,
+            REGISTRY_INTENT_DOMAIN,
+            proof.model_dump(exclude={"intentSignature", "terminalSignature"}),
+            proof.intentSignature,
+        )
+        if proof.terminalSignature is not None:
+            verify(
+                key,
+                REGISTRY_TERMINAL_DOMAIN,
+                proof.model_dump(exclude={"terminalSignature"}),
+                proof.terminalSignature,
+            )
+        return proof
+
+    def _commit_registry_floor(self, registry: OperatorRegistry, proposed: _RegistryFloor) -> None:
+        """Publish protected revision evidence before processing any request under it."""
+        current = self._floor
+        if current is None:
+            # Preserve original bootstrap semantics and read existing v1 floors.
+            self._atomic(self.anchors, "registry-floor.json", proposed, MAX_FRAME)
+            self._floor = proposed
+            return
+
+        pending = self._registry_proof(registry, REGISTRY_INTENT_FILE, terminal=False)
+        if current.transitionId is not None:
+            terminal = self._registry_proof(
+                registry, f"registry-proof-{current.registryRevision}.json", terminal=True
+            )
+            if terminal is None:
+                if pending is None or not pending.matches_floor(current):
+                    raise ServiceFault("journal_unavailable")
+            elif not terminal.matches_floor(current):
+                raise ServiceFault("journal_unavailable")
+            elif pending is not None and pending.afterRevision <= current.registryRevision:
+                if terminal.model_copy(update={"terminalSignature": None}) != pending:
+                    raise ServiceFault("journal_unavailable")
+                pending = None
+
+        if pending is None and current.registryRevision == proposed.registryRevision:
+            return
+        terminal_file = f"registry-proof-{proposed.registryRevision}.json"
+        if self._registry_proof(registry, terminal_file, terminal=True) is not None:
+            raise ServiceFault("journal_unavailable")
+        new_intent = pending is None
+        if pending is None:
+            intent = _RegistryProof(
+                transactionId=_registry_transition_id(
+                    current.registryRevision,
+                    current.registrySha256,
+                    proposed.registryRevision,
+                    proposed.registrySha256,
+                ),
+                keyId=self.config.recordKeyId,
+                beforeRevision=current.registryRevision,
+                beforeSha256=current.registrySha256,
+                afterRevision=proposed.registryRevision,
+                afterSha256=proposed.registrySha256,
+                intentSignature="",
+            )
+            pending = intent.model_copy(
+                update={
+                    "intentSignature": sign(
+                        self.record_key,
+                        REGISTRY_INTENT_DOMAIN,
+                        intent.model_dump(exclude={"intentSignature", "terminalSignature"}),
+                    )
+                }
+            )
+        elif (
+            pending.keyId != self.config.recordKeyId
+            or (pending.afterRevision, pending.afterSha256)
+            != (proposed.registryRevision, proposed.registrySha256)
+            or (
+                not pending.matches_floor(current)
+                and (pending.beforeRevision, pending.beforeSha256)
+                != (current.registryRevision, current.registrySha256)
+            )
+        ):
+            raise ServiceFault("journal_unavailable")
+
+        committed = proposed.model_copy(update={"transitionId": pending.transactionId})
+        growth = max(0, len(canonical(committed)) - len(canonical(current)))
+        files = 2 if new_intent else 1
+        self._capacity(files * REGISTRY_PROOF_BYTES + growth, additional_files=files)
+        if new_intent:
+            self._atomic(self.anchors, REGISTRY_INTENT_FILE, pending, REGISTRY_PROOF_BYTES)
+        if committed != current:
+            self._atomic(self.anchors, "registry-floor.json", committed, MAX_FRAME)
+            self._floor = committed
+        signature = sign(self.record_key, REGISTRY_TERMINAL_DOMAIN, pending)
+        terminal = pending.model_copy(update={"terminalSignature": signature})
+        self._atomic(self.anchors, terminal_file, terminal, REGISTRY_PROOF_BYTES)
+        # The protected file can change during these durable writes. A conflicting
+        # proposal never obtains an acknowledgement through the earlier snapshot.
+        live = OperatorRegistry.model_validate(protected_json(Path(self.config.registryFile)))
+        if digest(REGISTRY_DOMAIN, live) != committed.registrySha256:
+            raise ServiceFault("journal_unavailable")
+
     def _registry(self) -> OperatorRegistry:
         """Recheck live revocation/epoch/revision configuration on every RPC."""
+        if self._poisoned:
+            raise ServiceFault("journal_unavailable")
         if self._usage() > self.config.totalBytes:
             raise ServiceFault("journal_capacity_exceeded")
         registry = OperatorRegistry.model_validate(protected_json(Path(self.config.registryFile)))
-        registry_hash = hashlib.sha256(
-            b"mycelial-recovery-journal-registry-v1\x00" + canonical(registry)
-        ).hexdigest()
+        registry_hash = digest(REGISTRY_DOMAIN, registry)
         floors = [
             _RegisteredFloor(
                 authorityKind=registration.authorityRef.kind,
@@ -440,7 +622,8 @@ class JournalCustodian:
         floors.sort(key=lambda value: (value.authorityKind, value.authorityId))
         if len({(value.authorityKind, value.authorityId) for value in floors}) != len(floors):
             raise ServiceFault("journal_unavailable")
-        if self._floor is None:
+        starting = self._floor is None
+        if starting:
             raw = self._read_owned(self.anchors, "registry-floor.json", MAX_FRAME)
             if raw is not None:
                 self._floor = _RegistryFloor.model_validate_json(raw)
@@ -508,14 +691,20 @@ class JournalCustodian:
                         or baseline.manifest.checkpointRevision > anchor.checkpointRevision
                     ):
                         raise ServiceFault("journal_unavailable")
+        # Restore old pending reservations before charging new registry evidence.
+        # Do not open a newly proposed authority's stream before publication.
+        if self._floor is not None:
+            previous_streams = {(value.streamId, value.epoch) for value in self._floor.authorities}
+            for registration in registry.authorities:
+                key = (registration.streamId, registration.activeEpoch)
+                if key in previous_streams and key not in self._ledgers:
+                    self._load(registration, self._floor.registryRevision)
         updated = _RegistryFloor(
             registryRevision=registry.registryRevision,
             registrySha256=registry_hash,
             authorities=floors,
         )
-        if updated != self._floor:
-            self._atomic(self.anchors, "registry-floor.json", updated, MAX_FRAME)
-            self._floor = updated
+        self._commit_registry_floor(registry, updated)
         for registration in registry.authorities:
             key = (registration.streamId, registration.activeEpoch)
             if key not in self._ledgers:
@@ -524,6 +713,10 @@ class JournalCustodian:
             self._registration_floor(self._ledgers[key])
             self._validate_baseline_head(self._ledgers[key])
         self._capacity(0)
+        if starting:
+            # A prior process can exit after renaming an anchor, before its
+            # directory sync. Finish that durability check before serving RPCs.
+            os.fsync(self.anchors)
         return registry
 
     def _registered_baseline(self, registration: AuthorityRegistration) -> FencedBaseline:

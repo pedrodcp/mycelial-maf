@@ -4,8 +4,8 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Not started.
-Updated: 2026-11-17
+Execution: Claimed on `codex/43-recovery-fencing-capture`.
+Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `fencing` producer/guard matrix
 below, retaining all finished ticket31 slices. Do not enable restored work.
@@ -55,3 +55,4 @@ passed. Existing source specification requirements remain authoritative.
 ## Comments
 
 - 2026-11-17: Split from ticket31 by explicit user direction. Breakdown shown in chat before file creation. No implementation started; do not weaken existing guards or advertise scope coverage to close this ticket.
+- 2026-11-21: GitHub confirms ticket 31 merged in PR #33 at `b76db03`. Claim ticket 43 from `develop` at `7fb1582`. Freeze the [fencing producer contract v1](../43-fencing-matrix.md).

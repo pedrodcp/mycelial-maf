@@ -46,6 +46,21 @@ os.chmod('/socket',0o750)
 
 _SERVER = """
 import os, runpy, sys
+if sys.argv[1:]:
+    from mycelial.services.recovery_journal_custodian import JournalCustodian
+    from mycelial.services.settings import ServiceFault
+
+    atomic = JournalCustodian._atomic
+    fault = sys.argv[1]
+
+    def block_publication(self, directory, name, model, limit):
+        floor = name == 'registry-floor.json' and getattr(model, 'transitionId', None) is not None
+        terminal = name.startswith('registry-proof-')
+        if (fault == 'floor' and floor) or (fault == 'terminal' and terminal):
+            raise ServiceFault('journal_unavailable')
+        return atomic(self, directory, name, model, limit)
+
+    JournalCustodian._atomic = block_publication
 with open('/custodian/server.pid','w',encoding='ascii') as target:
     target.write(str(os.getpid()))
 sys.argv = ['recovery-journal','serve','--config','/custodian/serve.json']
@@ -351,8 +366,11 @@ class RecoveryJournalFixture:
             )
         return result
 
-    def start_custodian(self) -> None:
+    def start_custodian(
+        self, *, registry_fault: Literal["floor", "terminal"] | None = None
+    ) -> None:
         """Launch the real installed server as the separate custodian UID."""
+        args = (registry_fault,) if registry_fault is not None else ()
         self._run(
             "exec",
             "--detach",
@@ -363,6 +381,7 @@ class RecoveryJournalFixture:
             "-I",
             "-c",
             _SERVER,
+            *args,
         )
         ready = """
 import os, socket, time
@@ -492,7 +511,9 @@ result={}
 total=0
 for name in sorted(os.listdir(directory)):
     allowed=(re.fullmatch(re.escape(stream)+r'\.1\.[0-9]{8}\.jsonl',name)
-             if kind=='segments' else name in (stream+'.1.anchor.json','registry-floor.json'))
+             if kind=='segments' else
+             name in (stream+'.1.anchor.json','registry-floor.json','registry-intent.json')
+             or re.fullmatch(r'registry-proof-[0-9]{1,16}\.json',name))
     if not allowed:
         continue
     assert len(result)<32

@@ -26,7 +26,13 @@ from mycelial.services.database import require_schema
 from mycelial.services.delivery import DeliveryStore, reserve_queue
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.policy import PolicyStore
-from mycelial.services.recovery_capture import acquire_captured, require_capture_barrier
+from mycelial.services.recovery_capture import (
+    LEASE_SECONDS,
+    PendingAcquisition,
+    acquire_captured,
+    lock_coordinator,
+    require_capture_barrier,
+)
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -69,23 +75,27 @@ class DeliveryCoordinator:
         self.generation = 0
         self._valid_until = 0.0
         self._renew_at = 0.0
+        self._pending_acquisition = PendingAcquisition()
 
     def acquire(self) -> bool:
-        """Acquire an expired lease, or renew this exact unexpired generation."""
+        """Acquire an expired lease or acknowledge this process's pending acquisition."""
         started = time.monotonic()
         try:
             if self.delivery.store.settings.recovery_journal_profile is not None:
-                row = acquire_captured(self.delivery.store, self.holder)
+                pending = self._pending_acquisition
+                row = acquire_captured(self.delivery.store, self.holder, pending)
+                started = pending.started
             else:
                 row = self._acquire_uncaptured()
             if row is None:
                 self._valid_until = 0
                 return False
-            if time.monotonic() >= started + 10:
+            if time.monotonic() >= started + LEASE_SECONDS:
                 raise ServiceFault("coordinator_fenced")
             self.generation = row
-            self._valid_until = started + 10
+            self._valid_until = started + LEASE_SECONDS
             self._renew_at = started + 2
+            self._pending_acquisition = PendingAcquisition()
             return True
         except ServiceFault:
             self._valid_until = 0
@@ -98,14 +108,16 @@ class DeliveryCoordinator:
         """Keep legacy acquisition only while no capture enrollment exists."""
         with self.delivery.store.pools.ordinary.begin() as connection:
             require_schema(connection, runtime=True)
+            lock_coordinator(connection)
+            connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
             require_capture_barrier(connection, self.delivery.store.settings)
             row = connection.execute(
                 text(
                     "UPDATE control.coordinator SET holder=:holder,generation=generation+1,"
-                    "expires_at=clock_timestamp()+interval '10 seconds' "
+                    "expires_at=clock_timestamp()+:seconds*interval '1 second' "
                     "WHERE singleton AND expires_at<=clock_timestamp() RETURNING generation"
                 ),
-                {"holder": self.holder},
+                {"holder": self.holder, "seconds": LEASE_SECONDS},
             ).scalar_one_or_none()
             return int(row) if row is not None else None
 
@@ -114,15 +126,21 @@ class DeliveryCoordinator:
         started = time.monotonic()
         try:
             with self.delivery.store.pools.ordinary.begin() as connection:
-                self.fence(connection)
-                connection.execute(
+                generation = self.fence(connection)
+                renewed = connection.execute(
                     text(
-                        "UPDATE control.coordinator SET expires_at=clock_timestamp()+interval "
-                        "'10 seconds' "
-                        "WHERE singleton"
-                    )
-                )
-            self._valid_until = started + 10
+                        "UPDATE control.coordinator SET "
+                        "expires_at=clock_timestamp()+:seconds*interval '1 second' "
+                        "WHERE singleton AND holder=:holder AND generation=:generation "
+                        "AND expires_at>clock_timestamp() RETURNING generation"
+                    ),
+                    {"holder": self.holder, "generation": generation, "seconds": LEASE_SECONDS},
+                ).scalar_one_or_none()
+                if renewed is None or time.monotonic() >= self._valid_until:
+                    raise ServiceFault("coordinator_fenced")
+            if time.monotonic() >= started + LEASE_SECONDS:
+                raise ServiceFault("coordinator_fenced")
+            self._valid_until = started + LEASE_SECONDS
             self._renew_at = started + 2
         except ServiceFault:
             self._valid_until = 0
@@ -133,24 +151,32 @@ class DeliveryCoordinator:
 
     def fence(self, connection: Connection, expected_generation: int | None = None) -> int:
         """Require the same live generation before and after out-of-transaction peer I/O."""
-        if expected_generation is not None and expected_generation != self.generation:
-            raise ServiceFault("coordinator_fenced")
         require_schema(connection, runtime=True)
+        lock_coordinator(connection)
+        return self._require_live_lease(connection, expected_generation)
+
+    def _require_live_lease(
+        self, connection: Connection, expected_generation: int | None = None
+    ) -> int:
+        """Validate the signed holder and both clocks under coordinator or storage lock."""
+        generation = self.generation
+        if expected_generation is not None and expected_generation != generation:
+            raise ServiceFault("coordinator_fenced")
         try:
-            require_capture_barrier(connection, self.delivery.store.settings, self.generation)
+            require_capture_barrier(
+                connection, self.delivery.store.settings, generation, holder=self.holder
+            )
         except ServiceFault:
             self._valid_until = 0
             raise
-        if time.monotonic() >= self._valid_until:
-            raise ServiceFault("coordinator_fenced")
         accepted = connection.execute(
             text(
                 "SELECT generation FROM control.coordinator WHERE singleton AND holder=:holder "
-                "AND generation=:generation AND expires_at>clock_timestamp() FOR UPDATE"
+                "AND generation=:generation AND expires_at>clock_timestamp()"
             ),
-            {"holder": self.holder, "generation": self.generation},
+            {"holder": self.holder, "generation": generation},
         ).scalar_one_or_none()
-        if accepted is None:
+        if accepted is None or time.monotonic() >= self._valid_until:
             self._valid_until = 0
             raise ServiceFault("coordinator_fenced")
         return int(accepted)
@@ -177,7 +203,9 @@ class DeliveryCoordinator:
                 raise ServiceFault("payload_too_large", 413)
 
         def authorize(connection: Connection) -> None:
-            self.fence(connection)
+            # Record preparation holds storage. A generation change cannot commit
+            # past this lock, so this read does not take the coordinator lock.
+            self._require_live_lease(connection)
             for intent in intents:
                 if (
                     connection.execute(
@@ -291,6 +319,8 @@ class DeliveryCoordinator:
         encoded = rfc8785.dumps(intent.message)
         if len(encoded) > 1048576:
             raise ServiceFault("payload_too_large", 413)
+        require_schema(connection, runtime=True)
+        require_capture_barrier(connection, self.delivery.store.settings)
         digest = hashlib.sha256(encoded).hexdigest()
         existing = (
             connection.execute(
@@ -485,6 +515,9 @@ class DeliveryCoordinator:
                     pinned=row["history_delete_by"],
                     local_seconds=self.delivery.store.settings.history_retention_seconds,
                 )
+                self.fence(connection)
+            if time.monotonic() >= self._valid_until:
+                raise ServiceFault("coordinator_fenced")
             receipt = transport(dict(row["body"]))
             validate_record("ApiReceipt", receipt)
             if len(rfc8785.dumps(receipt)) > 1024:
