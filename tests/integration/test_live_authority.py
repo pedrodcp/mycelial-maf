@@ -1040,10 +1040,19 @@ def test_administrator_suspension_and_removal_survive_ordinary_storage_pressure(
                             "no_space",
                             command_id=removal_command,
                         )
-                    with pytest.raises(ServiceFault, match="conflict"):
+                    with pytest.raises(ServiceFault, match="temporarily_unavailable") as reopening:
                         admin.approve(
                             UUID(e.fixture.second_agent_id), 4, "reopen", command_id=uuid4()
                         )
+                    assert reopening.value.status == 503
+                    assert (
+                        next(
+                            row
+                            for row in admin.members()["items"]
+                            if row["agentId"] == e.fixture.second_agent_id
+                        )
+                        == removed
+                    )
             finally:
                 admin.close()
     finally:
