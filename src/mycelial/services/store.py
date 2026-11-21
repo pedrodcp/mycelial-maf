@@ -751,15 +751,22 @@ class ControlStore:
                 ).scalar_one_or_none()
                 if inserted is None:
                     raise IdentityDenied("proof_replay")
-                # Replay proofs are mandatory authentication state. Their
-                # transient quota cannot make a stop depend on journal uptime.
-                charge(
-                    connection,
-                    logical - int(freed),
-                    0,
-                    safety=self._control,
-                    admission=False,
-                    capture=False,
-                )
+                # Keep the original live cap. Only business quota depends on
+                # journal custody, so replay consumption stays available for stops.
+                delta = logical - int(freed)
+                limit = 128 * 1048576 if self._control or delta <= 0 else CONTROL_LIMIT
+                measured = connection.execute(
+                    text("""
+                        UPDATE control.storage_usage SET control_bytes=control_bytes+:delta,
+                            proof_replay_bytes=proof_replay_bytes+:delta
+                        WHERE singleton AND control_bytes+:delta BETWEEN 0 AND :control_limit
+                            AND proof_replay_bytes+:delta>=0
+                            AND payload_bytes BETWEEN 0 AND :payload_limit
+                        RETURNING singleton
+                    """),
+                    {"delta": delta, "control_limit": limit, "payload_limit": PAYLOAD_LIMIT},
+                ).scalar_one_or_none()
+                if measured is None:
+                    raise ServiceFault("rate_limited", 429)
         except SQLAlchemyError, ServiceFault:
             raise IdentityUnavailable("replay_store_unavailable") from None

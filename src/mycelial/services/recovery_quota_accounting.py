@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
@@ -19,12 +19,32 @@ QUOTA_CAPTURE = "mycelial_quota_capture"
 QuotaKind = Literal["storage", "publisher"]
 
 
+@dataclass(frozen=True)
+class QuotaOwner:
+    """Identify the business operation that owns one group of quota changes."""
+
+    operation: UUID
+    request_digest: str | None
+
+
+def bind_quota_owner(
+    connection: Connection, operation: UUID, request_digest: str | None = None
+) -> None:
+    """Bind the owning operation before its first quota change."""
+    transaction = connection.info.get(QUOTA_CAPTURE)
+    if transaction is not None:
+        transaction.bind(QuotaOwner(operation, request_digest))
+
+
 def _read(connection: Connection, kind: QuotaKind, subject: UUID) -> QuotaAccountingState:
     totals: RowMapping | None
     if kind == "storage":
         totals = (
             connection.execute(
-                text("SELECT control_bytes,payload_bytes FROM control.storage_usage FOR UPDATE")
+                text("""
+                    SELECT control_bytes-proof_replay_bytes AS control_bytes,payload_bytes
+                    FROM control.storage_usage FOR UPDATE
+                """)
             )
             .mappings()
             .one()
@@ -56,11 +76,17 @@ class QuotaCaptureTransaction:
         self.capture = capture
         self.instance = UUID(capture.store.settings.instance_id)
         self._active: bool | None = None
+        self._owner: QuotaOwner | None = None
         self._changes: dict[tuple[QuotaKind, UUID], PreparedAccounting] = {}
         self._publication: dict[UUID, None] = {}
         self._deadline: float | None = None
         self._has_fresh_charge = False
         self._gap = False
+
+    def bind(self, owner: QuotaOwner) -> None:
+        """Keep the first owning operation across nested charges in the same SQL transaction."""
+        if self._owner is None and not self._changes:
+            self._owner = owner
 
     def publish(self, key: UUID) -> None:
         """Publish a nested owner relay only if this transaction commits."""
@@ -112,13 +138,22 @@ class QuotaCaptureTransaction:
         connection.execute(text("SELECT singleton FROM control.storage_usage FOR UPDATE"))
         before = _read(connection, kind, subject)
         control_bytes, payload_bytes = limits
+        if kind == "storage":
+            replay_bytes = connection.execute(
+                text("SELECT proof_replay_bytes FROM control.storage_usage")
+            ).scalar_one()
+            control_bytes -= replay_bytes
         if not (
             0 <= before.controlBytes + control <= control_bytes
             and 0 <= before.payloadBytes + payload <= payload_bytes
         ):
             raise ServiceFault("rate_limited", 429)
-        xid = connection.execute(text("SELECT pg_current_xact_id()::text")).scalar_one()
-        key = uuid5(NAMESPACE_URL, f"mycelial:quota:v1:{self.instance}:{xid}:{kind}:{subject}")
+        owner = self._owner
+        if owner is None:
+            xid = connection.execute(text("SELECT pg_current_xact_id()::text")).scalar_one()
+            key = uuid5(NAMESPACE_URL, f"mycelial:quota:v1:{self.instance}:{xid}:{kind}:{subject}")
+        else:
+            key = uuid5(owner.operation, f"mycelial:quota:v1:{self.instance}:{kind}:{subject}")
         prepared = self.capture.prepare(
             connection,
             "storage_adjustment" if kind == "storage" else "publisher_adjustment",
@@ -126,6 +161,8 @@ class QuotaCaptureTransaction:
             key,
             before,
             mandatory=safety,
+            request_sha256=None if owner is None else owner.request_digest,
+            owner_operation=None if owner is None else owner.operation,
         )
         if prepared is not None:
             self._changes[(kind, subject)] = prepared
@@ -138,7 +175,8 @@ class QuotaCaptureTransaction:
         changed = [
             ((kind, subject), prepared)
             for (kind, subject), prepared in self._changes.items()
-            if _read(connection, kind, subject) != prepared.plan.before
+            if prepared.receipt is not None
+            or _read(connection, kind, subject) != prepared.plan.before
         ]
         # The one storage record accounts for both payload/record charges and
         # the cost of retaining the batch's accounting relays.

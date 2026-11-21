@@ -454,6 +454,7 @@ def start_service(
     authority_journal: RecoveryJournalFixture | None = None,
     accounting_journal: RecoveryJournalFixture | None = None,
     hold_publisher_quota: bool = False,
+    interrupt_quota_before_commit: UUID | None = None,
     authority_publication_fault: AuthorityPublicationSlot | None = None,
     work_acceptance_fault: WorkAcceptanceFault | None = None,
     worker_launch_fault: WorkerLaunchFault | None = None,
@@ -666,12 +667,18 @@ def start_service(
         entrypoint, command = authority_fault_command(
             authority_publication_fault, entrypoint, command
         )
-    if hold_publisher_quota:
+    if hold_publisher_quota or interrupt_quota_before_commit is not None:
         from tools.recovery_quota_fixture import quota_fault_command
 
-        if accounting_journal is None or entrypoint:
+        if (
+            accounting_journal is None
+            or entrypoint
+            or (hold_publisher_quota and interrupt_quota_before_commit is not None)
+        ):
             raise ValueError("quota_fixture_requires_exclusive_accounting_source")
-        entrypoint, command = quota_fault_command()
+        entrypoint, command = quota_fault_command(
+            interrupt_before_commit=interrupt_quota_before_commit
+        )
     fixture.docker(
         *(["run", "--detach"] if journal is None else ["create"]),
         "--name",

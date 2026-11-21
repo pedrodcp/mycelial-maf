@@ -114,6 +114,9 @@ class AccountingChangePlan(BaseModel):
     changeId: AccountingId
     subjectId: SubjectId
     requestSha256: AccountingDigest | None = None
+    ownerOperationId: AccountingId | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     before: AccountingState | None
     proposal: AccountingState | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -130,6 +133,8 @@ class AccountingChangePlan(BaseModel):
             raise ValueError("accounting_before_type")
         if (self.before is None) != (self.operation == "goal_submit"):
             raise ValueError("accounting_before_required")
+        if self.ownerOperationId is not None and not isinstance(self.before, QuotaAccountingState):
+            raise ValueError("accounting_quota_owner")
         if self.operation == "goal_request_exhausted" and self.proposal is None:
             raise ValueError("accounting_goal_exhaustion_proposal_required")
         if isinstance(self.before, (GoalAccountingState, PlanAccountingState)):

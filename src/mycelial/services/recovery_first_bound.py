@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from uuid import UUID
+from uuid import UUID, uuid5
 
 import rfc8785
 from sqlalchemy import Connection, Engine, text
@@ -37,6 +37,7 @@ from mycelial.services.recovery_journal import (
     protected_json,
     verify_append_receipt,
 )
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import charge
 
@@ -405,6 +406,9 @@ class FirstBoundCapture:
                     if not previously_enrolled:
                         return None
                 profile = _profile(self.path, connection)
+                bind_quota_owner(
+                    connection, uuid5(identifier, "first-retention-bound"), request_binding
+                )
                 self._enrollment(connection, kind, profile)
                 if existing is None and legacy:
                     return None

@@ -217,18 +217,21 @@ class AccountingCapture:
         *,
         mandatory: bool = False,
         request_sha256: str | None = None,
+        owner_operation: UUID | None = None,
         proposal: AccountingState | None = None,
         deadline: float | None = None,
     ) -> PreparedAccounting | None:
         """Reserve under the caller's owner lock with a short custody deadline."""
         if not self.active(connection):
             return None
-        from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE
+        from mycelial.services.recovery_quota_accounting import QUOTA_CAPTURE, QuotaOwner
 
         transaction = connection.info.get(QUOTA_CAPTURE)
         custody_deadline = time.monotonic() + 0.75
         if transaction is not None:
             custody_deadline = min(custody_deadline, transaction.custody_deadline())
+            if operation not in {"storage_adjustment", "publisher_adjustment"}:
+                transaction.bind(QuotaOwner(key, request_sha256))
         if deadline is not None:
             custody_deadline = min(custody_deadline, deadline)
         try:
@@ -237,6 +240,7 @@ class AccountingCapture:
                 changeId=str(key),
                 subjectId=str(subject),
                 requestSha256=request_sha256,
+                ownerOperationId=None if owner_operation is None else str(owner_operation),
                 before=before,
                 proposal=proposal,
             )

@@ -950,7 +950,10 @@ def test_administrator_suspension_and_removal_survive_ordinary_storage_pressure(
                         usage = (
                             connection.execute(
                                 text(
-                                    "SELECT control_bytes,payload_bytes FROM control.storage_usage"
+                                    "SELECT control_bytes,payload_bytes,proof_replay_bytes,"
+                                    "(SELECT sum(logical_bytes) FROM control.proof_replay) "
+                                    "AS retained_replay_bytes "
+                                    "FROM control.storage_usage"
                                 )
                             )
                             .mappings()
@@ -958,6 +961,7 @@ def test_administrator_suspension_and_removal_survive_ordinary_storage_pressure(
                         )
                         assert 264241152 < usage["payload_bytes"] < 268435456
                         assert 130023424 < usage["control_bytes"] < 134217728
+                        assert usage["proof_replay_bytes"] == usage["retained_replay_bytes"] > 0
                         connection.execute(
                             text("UPDATE control.storage_usage SET control_bytes=1000000")
                         )
@@ -1103,6 +1107,20 @@ def test_nonempty_legacy_upgrade_preserves_reason_and_rolls_back_without_payload
             connection.execute(
                 text("UPDATE control.storage_usage SET control_bytes=10000,payload_bytes=268435456")
             )
+            connection.execute(
+                text("""
+                    INSERT INTO control.proof_replay (receiver_id,key_thumbprint,proof_id,seen_at,
+                        valid_until,retain_until,logical_bytes)
+                    VALUES (:receiver,:key,'fixture-old-proof',
+                        clock_timestamp()-interval '240 seconds',
+                        clock_timestamp()-interval '180 seconds',
+                        clock_timestamp()-interval '100 seconds',128),
+                        (:receiver,:key,'fixture-live-proof',clock_timestamp(),
+                        clock_timestamp()+interval '60 seconds',
+                        clock_timestamp()+interval '10 minutes',256)
+                """),
+                {"receiver": UUID(e.fixture.agent_id), "key": "z" * 43},
+            )
         with pytest.raises(ServiceFault, match="operator_migration_failed"):
             migrate(migrator)
         with engine.begin() as connection:
@@ -1135,7 +1153,10 @@ def test_nonempty_legacy_upgrade_preserves_reason_and_rolls_back_without_payload
             ).scalar_one() == {"reasonCode": "secret-legacy"}
             usage = (
                 connection.execute(
-                    text("SELECT control_bytes,payload_bytes FROM control.storage_usage")
+                    text(
+                        "SELECT control_bytes,payload_bytes,proof_replay_bytes "
+                        "FROM control.storage_usage"
+                    )
                 )
                 .mappings()
                 .one()
@@ -1144,5 +1165,6 @@ def test_nonempty_legacy_upgrade_preserves_reason_and_rolls_back_without_payload
             # its separate canonical JSON object occupies 30 payload bytes.
             assert usage["control_bytes"] == 9971
             assert usage["payload_bytes"] == 1030
+            assert usage["proof_replay_bytes"] == 384
     finally:
         engine.dispose()

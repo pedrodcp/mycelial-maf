@@ -341,6 +341,9 @@ class _Ledger:
     transactions: dict[str, _Transaction]
     segments: list[str]
     scopes: set[Scope] = field(default_factory=set)
+    pending_quota: dict[str, tuple[str | None, str | None, str | None]] = field(
+        default_factory=dict
+    )
 
     @property
     def unresolved(self) -> int:
@@ -1573,8 +1576,18 @@ class JournalCustodian:
         ledger.scopes.update(record.scopes)
         if record.phase == "intent" and record.transactionId is not None:
             ledger.transactions[record.transactionId] = _Transaction(entry)
+            if isinstance(record.data, AccountingChangeIntent) and record.data.plan.family in {
+                "storage_usage",
+                "publication_usage",
+            }:
+                ledger.pending_quota[record.transactionId] = (
+                    record.producerServiceId,
+                    record.producerKeyId,
+                    record.data.plan.ownerOperationId,
+                )
         elif record.phase == "commit" and record.transactionId is not None:
             ledger.transactions[record.transactionId].terminal = entry
+            ledger.pending_quota.pop(record.transactionId, None)
 
     def _genesis_entry(
         self, registration: AuthorityRegistration, registry_revision: int
@@ -2323,6 +2336,16 @@ class JournalCustodian:
                 if existing.intent.receipt is None:
                     raise ServiceFault("journal_unavailable")
                 return existing.intent.receipt
+            if isinstance(intent, AccountingChangeIntent) and intent.plan.family in {
+                "storage_usage",
+                "publication_usage",
+            }:
+                owner = (source.serviceId, source.keyId, intent.plan.ownerOperationId)
+                if any(
+                    pending != owner and (pending[2] is not None or owner[2] is not None)
+                    for pending in ledger.pending_quota.values()
+                ):
+                    raise ServiceFault("journal_capture_pending")
             removal_record = self._record(ledger, request, intent)
             self._record_removal_parents(ledger, removal_record)
             entry = self._entry(removal_record)

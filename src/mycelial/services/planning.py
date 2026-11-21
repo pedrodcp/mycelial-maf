@@ -1987,17 +1987,22 @@ class PlanningStore:
             captured = capture.active(connection)
             if step["released"] and captured:
                 observed_release = uuid5(operation, "plan_step_release")
-                prepare_key = uuid5(
-                    session.attempt_id, f"plan_step_prepare:{digest(session.step_id)}"
-                )
+                # A revised plan keeps the original operation and preparation.
                 missing_release = connection.execute(
                     text("""
                         SELECT EXISTS(SELECT 1 FROM control.recovery_accounting_changes
-                            WHERE change_id=:prepared)
+                            WHERE family='goals' AND subject=:goal
+                            AND capsule #>> '{plan,operation}'='plan_step_prepare'
+                            AND capsule #>> '{after,step,operationId}'=:operation)
                         AND NOT EXISTS(SELECT 1 FROM control.recovery_accounting_changes
                             WHERE change_id IN (:abandoned,:observed))
                     """),
-                    {"prepared": prepare_key, "abandoned": key, "observed": observed_release},
+                    {
+                        "goal": goal,
+                        "operation": str(operation),
+                        "abandoned": key,
+                        "observed": observed_release,
+                    },
                 ).scalar_one()
                 if missing_release:
                     raise ServiceFault("journal_capture_pending")

@@ -26,6 +26,7 @@ from mycelial.services.event_configuration_retention import EventSourceRetention
 from mycelial.services.history_retention import pin_history
 from mycelial.services.peer_access import require_peer
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -363,6 +364,7 @@ class DeliveryStore:
         receipt_id = UUID(
             self.admission(connection, identity, channel, source, external_id, digest).key
         )
+        bind_quota_owner(connection, receipt_id, digest)
         collected = datetime.now(UTC)
         now = collected.isoformat().replace("+00:00", "Z")
         sequence = connection.execute(

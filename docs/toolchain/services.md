@@ -101,6 +101,18 @@ The service requires signed publication before it acknowledges covered changes
 or uses the new accounting state. During custody loss, mandatory denials take
 effect and unresolved reservations stay held. Restore stays in quarantine.
 
+Live control admission counts both retained business records and DPoP replay
+records in `control.storage_usage.control_bytes`. The `proof_replay_bytes`
+column measures replay rows until expiry cleanup deletes them. Proof consumption
+and cleanup update both counters in the same transaction. Signed business
+quota uses the live total minus the replay measurement. The service can record
+fresh proofs for stop requests during custody loss within its safety reserve.
+
+Migration `0075_proof_replay_quota` derives the replay measurement from existing
+rows and preserves the live total. It refuses inconsistent totals. Control
+archives report the combined control total in `storage_usage` and use the
+existing bounded replay view. The new measurement stays in source storage.
+
 ## Provision, migrate and bootstrap
 
 Use a dedicated, separately controlled PostgreSQL cluster per owner, with a

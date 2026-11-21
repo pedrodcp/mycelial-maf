@@ -18,7 +18,7 @@ from mycelial.services.settings import DatabaseSettings, PoolProfile, ServiceFau
 if TYPE_CHECKING:
     from mycelial.services.recovery_accounting_changes import AccountingCapture
 
-SCHEMA_REVISION = "0074_accounting_changes"
+SCHEMA_REVISION = "0075_proof_replay_quota"
 
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:

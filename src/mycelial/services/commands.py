@@ -21,6 +21,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.database import require_schema
 from mycelial.services.history_retention import pin_history, require_history
+from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge, charge_publisher
 from mycelial.services.wire import decode_body
@@ -282,6 +283,7 @@ class CommandLedger:
                     return _CommandOutcome(dict(existing["body"]))
                 if lock_revision(connection) != expected:
                     raise ServiceFault("conflict", 409)
+                bind_quota_owner(connection, result_id, digest)
                 if capture_failure is not None:
                     mark_record_gap(connection)
                     connection.info["retention_safety_gap"] = True

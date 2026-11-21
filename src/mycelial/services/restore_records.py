@@ -73,6 +73,7 @@ SUPPORTED_CATALOGS = {
     "0072_recovery_record_removal": "control-v72",
     "0073_recovery_authority": "control-v73",
     "0074_accounting_changes": "control-v74",
+    "0075_proof_replay_quota": "control-v75",
 }
 _METADATA_COLUMNS = (
     "body_id",
