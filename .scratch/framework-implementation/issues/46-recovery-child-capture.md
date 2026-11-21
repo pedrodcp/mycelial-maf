@@ -4,7 +4,7 @@ Type: task
 Status: ready-for-agent
 Blocked by: 31
 Milestone: M5
-Execution: Implemented on branch `claude/46-e` from `5b6e2b7`. No feature PR yet.
+Execution: Implemented on branch `claude/zealous-sagan-n725e8` from `5b6e2b7` in [PR #48](https://github.com/pedrodcp/mycelial-maf/pull/48).
 Updated: 2026-11-21
 
 **What to build:** Complete the finite missing `child` producer/guard matrix
