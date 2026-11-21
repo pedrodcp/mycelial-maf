@@ -76,4 +76,46 @@ def upgrade() -> None:
     CREATE TRIGGER immutable_accounting_relay BEFORE INSERT OR UPDATE OR DELETE
         ON control.recovery_accounting_changes FOR EACH ROW
         EXECUTE FUNCTION control.pin_accounting_change();
+
+    -- An accepted task that has already stopped keeps continuation closed.
+    CREATE OR REPLACE FUNCTION control.pin_allocation_observation() RETURNS trigger
+    LANGUAGE plpgsql SET search_path=pg_catalog,control AS $$
+    BEGIN
+        IF TG_OP='DELETE' THEN RAISE EXCEPTION 'immutable_allocation_observation'; END IF;
+        IF TG_OP='UPDATE' AND (ROW(NEW.allocation_id,NEW.goal_id,NEW.transaction_id,
+                NEW.observation,NEW.intent_receipt) IS DISTINCT FROM ROW(OLD.allocation_id,
+                OLD.goal_id,OLD.transaction_id,OLD.observation,OLD.intent_receipt)
+            OR (OLD.terminal_receipt IS NOT NULL
+                AND NEW.terminal_receipt IS DISTINCT FROM OLD.terminal_receipt)) THEN
+            RAISE EXCEPTION 'immutable_allocation_observation';
+        END IF;
+        IF NEW.observation->>'kind' IS DISTINCT FROM 'allocation_observed'
+            OR NEW.observation->>'allocationId' IS DISTINCT FROM NEW.allocation_id::text
+            OR NEW.observation->>'goalId' IS DISTINCT FROM NEW.goal_id::text
+            OR NEW.observation->>'intentHash' IS DISTINCT FROM repeat('0',64)
+            OR NEW.observation->>'unitsCharged' IS DISTINCT FROM '1'
+            OR NEW.observation->'acceptanceObservation'->>'state'
+                NOT IN ('accepted','declined','withdrawn','expired')
+            OR NEW.observation->>'reservationHeld' IS DISTINCT FROM
+                ((NEW.observation->'acceptanceObservation'->>'state')='accepted')::text
+            OR jsonb_typeof(NEW.observation->'continuationOpen') IS DISTINCT FROM 'boolean'
+            OR (NEW.observation->>'continuationOpen'='true'
+                AND NEW.observation->'acceptanceObservation'->>'state' IS DISTINCT FROM 'accepted')
+            OR NEW.intent_receipt->>'phase' IS DISTINCT FROM 'intent'
+            OR NEW.intent_receipt->>'transactionId' IS DISTINCT FROM NEW.transaction_id::text
+            OR (NEW.terminal_receipt IS NOT NULL AND (
+                NEW.terminal_receipt->>'phase' IS DISTINCT FROM 'commit'
+                OR NEW.terminal_receipt->>'transactionId' IS DISTINCT FROM NEW.transaction_id::text
+                OR NEW.terminal_receipt->>'bindingSha256'
+                    IS DISTINCT FROM NEW.intent_receipt->>'bindingSha256'
+                OR NEW.terminal_receipt->'authorityRef'
+                    IS DISTINCT FROM NEW.intent_receipt->'authorityRef'
+                OR NEW.terminal_receipt->>'streamId'
+                    IS DISTINCT FROM NEW.intent_receipt->>'streamId'
+                OR NEW.terminal_receipt->>'epoch'
+                    IS DISTINCT FROM NEW.intent_receipt->>'epoch')) THEN
+            RAISE EXCEPTION 'invalid_allocation_observation';
+        END IF;
+        RETURN NEW;
+    END $$;
     """)
