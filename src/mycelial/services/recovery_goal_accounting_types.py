@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta
 from typing import Annotated, Literal, Self
+from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -13,6 +15,7 @@ _Id = Annotated[
     str, Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 ]
 _Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+_SUBGOAL_CHECK_DOMAIN = b"mycelial-plan-check-invocation-v1\x00"
 
 
 def _utc_clock(value: str) -> str:
@@ -117,21 +120,35 @@ class PlanCheckAccountingFacts(_ControlFacts):
 
     stepSha256: _Digest
     invocationId: _Id
-    checkInvocations: list[_Id] = Field(min_length=1, max_length=128)
+    # A definition already passes the 4096-node bounded model. The count keeps
+    # reconstruction within that same bound without imposing a tighter limit.
+    checkCount: int = Field(ge=1, le=4096)
+    checkRefsSha256: _Digest
     inputSha256: _Digest
     startedAt: _Clock
     completeBy: _Clock
     state: Literal["checking", "matched", "unverified"]
 
     @model_validator(mode="after")
-    def distinct_invocations(self) -> Self:
-        """Keep each spent decision identity distinct and ordered by its approved check."""
-        ids = self.checkInvocations
-        if self.invocationId in ids or len(ids) != len(set(ids)):
-            raise ValueError("goal_accounting_check_invocations")
+    def bounded_clocks(self) -> Self:
+        """Retain the first check window across an exact source retry."""
         if datetime.fromisoformat(self.startedAt) > datetime.fromisoformat(self.completeBy):
             raise ValueError("goal_accounting_check_clock")
         return self
+
+    def invocation_ids(self) -> list[str]:
+        """Recover each decision's UUIDv4 wire identity without storing the list."""
+        prefix = hashlib.sha256(
+            _SUBGOAL_CHECK_DOMAIN
+            + UUID(self.invocationId).bytes
+            + bytes.fromhex(self.checkRefsSha256)
+        )
+        ids = []
+        for index in range(self.checkCount):
+            fingerprint = prefix.copy()
+            fingerprint.update(index.to_bytes(4, "big"))
+            ids.append(str(UUID(bytes=fingerprint.digest()[:16], version=4)))
+        return ids
 
 
 class PlanAccountingState(_ControlFacts):

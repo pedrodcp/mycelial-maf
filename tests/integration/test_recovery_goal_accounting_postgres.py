@@ -6,6 +6,8 @@ import json
 import os
 import platform
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -56,6 +58,50 @@ def _counters(harness: _Harness, goal: str) -> tuple[int, int, int]:
             text("SELECT count(*) FROM control.plan_runs WHERE goal_id=:id"), {"id": goal}
         ).scalar_one()
         return int(revision), int(budget["requestLimit"]), int(runs)
+
+
+@contextmanager
+def _invalid_release_signature(h: _Harness, goal: str, operation: str) -> Iterator[None]:
+    """Corrupt only the local signature in the disposable database, then put it back."""
+    with h.operator.begin() as connection:
+        change, original = connection.execute(
+            text("""
+                SELECT change_id,terminal_receipt->>'signature'
+                FROM control.recovery_accounting_changes WHERE family='goals' AND subject=:goal
+                AND capsule->'plan'->>'operation'=:operation
+            """),
+            {"goal": goal, "operation": operation},
+        ).one()
+    assert isinstance(original, str) and original
+
+    def replace(signature: str) -> None:
+        with h.operator.begin() as connection:
+            connection.execute(
+                text(
+                    "ALTER TABLE control.recovery_accounting_changes "
+                    "DISABLE TRIGGER immutable_accounting_relay"
+                )
+            )
+            connection.execute(
+                text("""
+                    UPDATE control.recovery_accounting_changes SET terminal_receipt=jsonb_set(
+                        terminal_receipt,'{signature}',to_jsonb(CAST(:signature AS text)),false)
+                    WHERE change_id=:change
+                """),
+                {"change": change, "signature": signature},
+            )
+            connection.execute(
+                text(
+                    "ALTER TABLE control.recovery_accounting_changes "
+                    "ENABLE TRIGGER immutable_accounting_relay"
+                )
+            )
+
+    replace(("A" if original[0] != "A" else "B") + original[1:])
+    try:
+        yield
+    finally:
+        replace(original)
 
 
 def test_pending_goal_budget_blocks_planner_until_exact_publication() -> None:
@@ -117,7 +163,13 @@ def test_custody_outage_preserves_budget_and_same_eligible_request_applies_once(
 def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
     with _harness("plan_step_publication", custody_bytes=67108864, capture_accounting=True) as h:
         limits = reference_limits()
-        limits.update(name="recovery-plan-window", plannerSeconds=20, acceptanceSeconds=45)
+        limits.update(
+            name="recovery-plan-window",
+            plannerSeconds=20,
+            acceptanceSeconds=60,
+            pursuedGoalLimit=2,
+            runningTaskLimit=1,
+        )
         reference = definition_reference(limits)
         assert "error" not in h.call(
             {
@@ -138,8 +190,25 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
             }
         )
         goal = _setup(h)
+        goal_type = h.call({"operation": "goal_read", "goalId": goal})["goalTypeRef"]
+        competing_goal = str(uuid4())
+        assert (
+            h.call(
+                {
+                    "operation": "goal_submit",
+                    "body": {
+                        "commandId": str(uuid4()),
+                        "goalId": competing_goal,
+                        "goalTypeRef": goal_type,
+                    },
+                }
+            )["lifecycle"]
+            == "active"
+        )
         result = h.call({"operation": "plan", "goalId": goal})
         assert "planId" in result, result
+        other_plan = h.call({"operation": "plan", "goalId": competing_goal})
+        assert "planId" in other_plan, other_plan
         artifact = str(uuid4())
         original = h.call(
             {
@@ -217,9 +286,48 @@ def test_plan_step_hold_and_release_wait_for_their_exact_terminals() -> None:
             }
         ) == {"interruptedBeforeTerminal": True}
         assert h.call(observe) == {"error": "journal_capture_pending", "status": 503}
+        contender = prepare | {"goalId": competing_goal}
+        assert h.call(contender) == {"error": "journal_capture_pending", "status": 503}
         assert h.call(release) == {"released": True}
         assert h.call(prepare) == {"error": "plan_step_closed", "status": 409}
         assert h.call(observe) == {"steps": []}
+        with _invalid_release_signature(h, goal, "plan_step_abandon"):
+            assert h.call(contender) == {"error": "journal_identity_mismatch", "status": 403}
+            with h.operator.begin() as connection:
+                assert (
+                    connection.execute(text("SELECT count(*) FROM control.plan_steps")).scalar_one()
+                    == 1
+                )
+        assert h.call(contender)["stepId"] == "only"
+
+        goal_revision = h.call({"operation": "goal_read", "goalId": goal})["revision"]
+        suspend = {
+            "operation": "goal_change",
+            "goalId": goal,
+            "body": {
+                "commandId": str(uuid4()),
+                "goalId": goal,
+                "expectedRevision": goal_revision,
+                "command": "suspend",
+            },
+        }
+        newcomer = {
+            "operation": "goal_submit",
+            "body": {"commandId": str(uuid4()), "goalId": str(uuid4()), "goalTypeRef": goal_type},
+        }
+        assert h.call(
+            suspend
+            | {"interruptBeforeTerminal": True, "interruptAccountingOperation": "goal_change"}
+        ) == {"interruptedBeforeTerminal": True}
+        assert h.call(newcomer) == {"error": "rate_limited", "status": 429}
+        assert h.call(suspend)["lifecycle"] == "suspended"
+        with _invalid_release_signature(h, goal, "goal_change"):
+            assert h.call(newcomer) == {"error": "journal_identity_mismatch", "status": 403}
+            with h.operator.begin() as connection:
+                assert (
+                    connection.execute(text("SELECT count(*) FROM control.goals")).scalar_one() == 2
+                )
+        assert h.call(newcomer)["lifecycle"] == "active"
 
 
 def test_standing_renewal_reuses_the_original_interval_after_publication() -> None:

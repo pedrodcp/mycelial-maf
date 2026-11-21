@@ -23,8 +23,12 @@ from mycelial.services.database import require_schema
 from mycelial.services.goal_client import strict_integers
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicyStore
-from mycelial.services.recovery_accounting_changes import AccountingCapture
-from mycelial.services.recovery_goal_accounting_types import GoalAccountingState, GoalRenewalFacts
+from mycelial.services.recovery_accounting_changes import MAX_RELAYS, AccountingCapture
+from mycelial.services.recovery_goal_accounting_types import (
+    GoalAccountingState,
+    GoalRenewalFacts,
+    PlanAccountingState,
+)
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
 from mycelial.services.wire import decode_body
@@ -36,6 +40,8 @@ GOAL_INITIAL_BYTES = 12288
 GOAL_RECORD_BYTES = 15360
 GOAL_EXPIRY_BATCH = 16
 TERMINAL_GOALS = frozenset({"achieved", "failed", "cancelled", "expired"})
+_PURSUED_GOALS = frozenset({"active", "blocked"})
+_GOAL_RELEASES = frozenset({"goal_change", "goal_expire", "goal_outcome"})
 
 
 def timestamp(value: datetime) -> str:
@@ -375,10 +381,9 @@ class GoalStore:
                 self.accounting.publish(key, deadline=deadline)
         return True
 
-    @staticmethod
-    def _pursued_count(connection: Connection) -> int:
-        """Retain locally expired slots while independent accounting proof is pending."""
-        return int(
+    def _pursued_count(self, connection: Connection) -> int:
+        """Keep pending slots occupied and authenticate releases before excluding them."""
+        used = int(
             connection.execute(
                 text("""
             SELECT count(*) FROM control.goals g WHERE record->>'lifecycle' IN ('active','blocked')
@@ -392,6 +397,61 @@ class GoalStore:
         """)
             ).scalar_one()
         )
+        # A terminal can arrive without the storage lock. Count first so a
+        # newly published release can only make this count more conservative.
+        self._require_released_goal_slots(connection)
+        return used
+
+    def _require_released_goal_slots(self, connection: Connection) -> None:
+        """Check the history of each inactive captured goal excluded by the capacity count."""
+        if not self.accounting.active(connection):
+            return
+        held: set[UUID] = set()
+        heads: dict[UUID, tuple[str, str]] = {}
+        with connection.execute(
+            text("""
+                SELECT c.*,g.record->>'lifecycle' AS source_lifecycle,
+                    (g.record->>'revision')::bigint AS source_revision
+                FROM control.recovery_accounting_changes c
+                JOIN control.goals g ON g.goal_id=c.subject
+                WHERE c.family='goals'
+                AND g.record->>'lifecycle' IN (
+                    'suspended','achieved','failed','cancelled','expired')
+                AND NOT EXISTS(SELECT 1 FROM control.recovery_accounting_gaps a
+                               WHERE a.family='goals' AND a.subject=c.subject)
+                AND NOT EXISTS(SELECT 1 FROM control.recovery_accounting_changes p
+                               WHERE p.family='goals' AND p.subject=c.subject
+                               AND p.terminal_receipt IS NULL)
+                ORDER BY c.subject,c.ordinal LIMIT :limit
+            """),
+            {"limit": MAX_RELAYS + 1},
+            execution_options={"yield_per": 16},
+        ) as result:
+            for source, capsule in self.accounting.authenticate_batch(
+                connection, result.mappings()
+            ):
+                before, after = capsule.plan.before, capsule.after
+                if isinstance(before, PlanAccountingState):
+                    before = before.goal
+                if isinstance(after, PlanAccountingState):
+                    after = after.goal
+                if not isinstance(after, GoalAccountingState) or (
+                    after.goalRevision > source["source_revision"]
+                ):
+                    raise ServiceFault("journal_capture_pending")
+                goal = source["subject"]
+                if after.lifecycle in _PURSUED_GOALS:
+                    held.add(goal)
+                elif isinstance(before, GoalAccountingState) and before.lifecycle in _PURSUED_GOALS:
+                    if (
+                        capsule.plan.operation not in _GOAL_RELEASES
+                        or after.goalRevision != before.goalRevision + 1
+                    ):
+                        raise ServiceFault("journal_capture_pending")
+                    held.discard(goal)
+                heads[goal] = (after.lifecycle, source["source_lifecycle"])
+        if held or any(retained != source for retained, source in heads.values()):
+            raise ServiceFault("journal_capture_pending")
 
     def submit(self, identity: AuthenticatedIdentity, content: bytes) -> dict[str, Any]:
         """Admit one owner-approved goal type, without starting a planner or fetching input."""

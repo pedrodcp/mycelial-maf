@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import time
+from collections.abc import Iterable, Iterator
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from pydantic import ValidationError
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, RowMapping, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mycelial.services.recovery_accounting_change_types import (
@@ -191,6 +192,20 @@ class AccountingCapture:
         )
         if latest is not None:
             self._validate_relay(latest, profile)
+
+    def authenticate_batch(
+        self, connection: Connection, retained: Iterable[RowMapping]
+    ) -> Iterator[tuple[RowMapping, AccountingChangeCapsule]]:
+        """Authenticate the owning SQL rows and both receipts for a bounded aggregate."""
+        profile: _Profile | None = None
+        for index, row in enumerate(retained):
+            if index >= MAX_RELAYS:
+                raise ServiceFault("journal_capacity_exceeded", 429)
+            if row["terminal_receipt"] is None:
+                raise ServiceFault("journal_capture_pending")
+            if profile is None:
+                profile = self._profile(connection)
+            yield row, self._validate_relay(row, profile).capsule
 
     def prepare(
         self,

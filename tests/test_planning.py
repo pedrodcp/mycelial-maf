@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
+from uuid import UUID
 
 import pytest
+import rfc8785
 
 from mycelial.policy import definition_reference
 
@@ -80,6 +83,33 @@ def test_hierarchy_keeps_scoped_inputs_and_requires_subgoal_validation() -> None
     assert bind_inputs(graph, "child/compute", {"value": 42}, {}) == {"number": 42}
     assert graph.ready({"child/compute": "application"}) == ["child"]
     assert graph.ready({"child/compute": "application", "child": "unverified"}) == []
+
+
+def test_capture_reconstructs_an_ordered_subgoal_check_set_from_bounded_facts() -> None:
+    from mycelial.services.recovery_goal_accounting_types import PlanCheckAccountingFacts
+
+    references = [reference(f"private-check-{index}") for index in range(129)]
+    facts = PlanCheckAccountingFacts(
+        stepSha256="1" * 64,
+        invocationId="df318219-f381-45b4-9731-f88ce6809901",
+        checkCount=len(references),
+        checkRefsSha256=hashlib.sha256(rfc8785.dumps(references)).hexdigest(),
+        inputSha256="2" * 64,
+        startedAt="2026-11-21T10:00:00Z",
+        completeBy="2026-11-21T10:00:02Z",
+        state="checking",
+    )
+    encoded = facts.model_dump_json()
+    restored = PlanCheckAccountingFacts.model_validate_json(encoded)
+    ids = restored.invocation_ids()
+    assert ids[0] == "b62057e8-4630-4115-970d-6be1fead6ba0"
+    assert ids == facts.invocation_ids()
+    assert len(ids) == len(set(ids)) == 129
+    assert facts.invocationId not in ids
+    assert all(UUID(value).version == 4 for value in ids)
+    assert "private-check" not in encoded and len(encoded.encode()) < 512
+    reversed_digest = hashlib.sha256(rfc8785.dumps(references[::-1])).hexdigest()
+    assert facts.model_copy(update={"checkRefsSha256": reversed_digest}).invocation_ids() != ids
 
 
 @pytest.mark.parametrize("fault", ["duplicate", "cycle", "overlap", "missing_edge", "escape"])

@@ -26,6 +26,7 @@ from mycelial.services.contracts import validate_record
 from mycelial.services.decisions import DecisionStore
 from mycelial.services.goals import GoalStore, goal_accounting_state, timestamp
 from mycelial.services.origins import OriginStore
+from mycelial.services.recovery_accounting_changes import MAX_RELAYS
 from mycelial.services.recovery_first_bound import record_id
 from mycelial.services.recovery_goal_accounting_types import (
     PlanAccountingState,
@@ -1417,18 +1418,7 @@ class PlanningStore:
                 raise ServiceFault("subgoal_check_required", 409)
             row = self._goal(connection, goal)
             limits = self.policy.limits(connection, [row["inherited_limits"]])
-            if (
-                capture.active(connection)
-                and connection.execute(
-                    text("""
-                SELECT EXISTS(SELECT 1 FROM control.recovery_accounting_changes
-                    WHERE family='goals' AND terminal_receipt IS NULL
-                        AND capsule->'plan'->>'operation' IN (
-                            'plan_step_abandon','plan_step_release'))
-            """)
-                ).scalar_one()
-            ):
-                raise ServiceFault("journal_capture_pending")
+            self._require_released_step_slots(connection)
             total = 0
             held = list(
                 connection.execute(
@@ -1510,6 +1500,71 @@ class PlanningStore:
                 capture.save(connection, prepared, _plan_accounting_state(run, row, step_facts))
         capture.publish(key)
         return session
+
+    def _require_released_step_slots(self, connection: Connection) -> None:
+        """Join captured step releases to their exact operation, clocks and source hold."""
+        capture = self.goals.accounting
+        if not capture.active(connection):
+            return
+        settled_preparations: set[UUID] = set()
+        proved_releases: set[UUID] = set()
+        with connection.execute(
+            text("""
+                SELECT c.*,s.attempt_id,s.step_id,s.operation_id,s.started_at,s.accept_by,
+                    s.input_due_by,s.complete_by,s.released,r.goal_id AS source_goal,
+                    (EXISTS(SELECT 1 FROM control.recovery_accounting_gaps g
+                            WHERE g.family='goals' AND g.subject=c.subject)
+                    OR EXISTS(SELECT 1 FROM control.recovery_accounting_changes p
+                              WHERE p.family='goals' AND p.subject=c.subject
+                              AND p.terminal_receipt IS NULL)) AS incomplete
+                FROM control.recovery_accounting_changes c
+                LEFT JOIN control.plan_steps s
+                    ON s.attempt_id=(c.capsule->'after'->>'attemptId')::uuid
+                    AND s.operation_id=(c.capsule->'after'->'step'->>'operationId')::uuid
+                LEFT JOIN control.plan_runs r ON r.attempt_id=s.attempt_id
+                WHERE c.family='goals'
+                AND (c.capsule->'plan'->>'operation' IN ('plan_step_abandon','plan_step_release')
+                    OR (c.capsule->'plan'->>'operation'='plan_step_prepare' AND s.released))
+                ORDER BY c.ordinal LIMIT :limit
+            """),
+            {"limit": MAX_RELAYS + 1},
+            execution_options={"yield_per": 16},
+        ) as result:
+            for source, capsule in capture.authenticate_batch(connection, result.mappings()):
+                after, operation = capsule.after, capsule.plan.operation
+                prepares = operation == "plan_step_prepare"
+                if (
+                    source["incomplete"]
+                    or not source["released"]
+                    or not isinstance(after, PlanAccountingState)
+                    or after.step is None
+                    or str(source["source_goal"]) != after.goal.goalId
+                    or str(source["attempt_id"]) != after.attemptId
+                    or after.step
+                    != _step_accounting_facts(
+                        source["step_id"], dict(source), released=not prepares
+                    )
+                ):
+                    raise ServiceFault("journal_capture_pending")
+                operation_id = source["operation_id"]
+                if prepares:
+                    key = uuid5(source["attempt_id"], f"plan_step_prepare:{after.step.stepSha256}")
+                    settled_preparations.add(operation_id)
+                else:
+                    before = capsule.plan.before
+                    if not isinstance(before, PlanAccountingState) or (
+                        before
+                        != after.model_copy(
+                            update={"step": after.step.model_copy(update={"released": False})}
+                        )
+                    ):
+                        raise ServiceFault("journal_capture_pending")
+                    key = uuid5(operation_id, operation)
+                    proved_releases.add(operation_id)
+                if str(key) != capsule.plan.changeId:
+                    raise ServiceFault("journal_capture_pending")
+        if settled_preparations - proved_releases:
+            raise ServiceFault("journal_capture_pending")
 
     def _publish_step_retry(
         self, identity: AuthenticatedIdentity, goal: UUID, identifier: str, artifact: UUID
@@ -1691,7 +1746,6 @@ class PlanningStore:
             )
             invocation = uuid4()
             references = definition["satisfactionCheckRefs"]
-            check_invocations = [str(uuid4()) for _ in references]
             limits = self.policy.limits(connection, [row["inherited_limits"]])
             now = datetime.now(UTC)
             deadline = now + timedelta(seconds=limits["plannerSeconds"])
@@ -1701,13 +1755,12 @@ class PlanningStore:
             key = uuid5(run["attempt_id"], f"plan_check_begin:{digest(identifier)}")
             prepared = None
             if capture.active(connection):
-                if len(check_invocations) > 128:
-                    raise ServiceFault("goal_check_limit", 403)
                 before = _plan_accounting_state(run, row)
                 proposed = PlanCheckAccountingFacts(
                     stepSha256=digest(identifier),
                     invocationId=str(invocation),
-                    checkInvocations=check_invocations,
+                    checkCount=len(references),
+                    checkRefsSha256=digest(references),
                     inputSha256=input_digest,
                     startedAt=timestamp(now),
                     completeBy=timestamp(deadline),
@@ -1729,7 +1782,8 @@ class PlanningStore:
                 if check_facts is None or (
                     check_facts.stepSha256 != proposed.stepSha256
                     or check_facts.inputSha256 != input_digest
-                    or len(check_facts.checkInvocations) != len(references)
+                    or check_facts.checkCount != proposed.checkCount
+                    or check_facts.checkRefsSha256 != proposed.checkRefsSha256
                     or check_facts.state != "checking"
                     or first != before.model_copy(update={"check": check_facts})
                 ):
@@ -1746,7 +1800,9 @@ class PlanningStore:
                 ):
                     raise ServiceFault("goal_check_unavailable", 403)
                 invocation = UUID(check_facts.invocationId)
-                check_invocations = check_facts.checkInvocations
+                check_invocations = check_facts.invocation_ids()
+            else:
+                check_invocations = [str(uuid4()) for _ in references]
             charge(connection, 4096, 0)
             connection.execute(
                 text(
