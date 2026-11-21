@@ -298,6 +298,15 @@ class DelegationTracker:
                     else:
                         raise
             requester = task["requester_id"]
+        # A child whose published S1/N5 record already shows it stopped is
+        # re-selected only to finish the parent (or the root's capacity
+        # reconciliation). Its stop message is never delivered again.
+        stopped_before = self._already_stopped(parent, action, record)
+        if stopped_before and record.get("rootReconciled") is not False:
+            # Nothing is outstanding for the child itself: no provider is
+            # queried and only the parent's follow-up settlement runs.
+            self._settle_after_publication(parent, action, generation, [])
+            return
         try:
             self.work._membership(requester)
         except ServiceFault as error:
@@ -314,7 +323,7 @@ class DelegationTracker:
         if client is None:
             raise ServiceFault("child_authority_unavailable")
         keys: list[UUID] = []
-        if stopping:
+        if stopping and not stopped_before:
             with self.store.pools.control.begin() as connection:
                 self.work.fence(connection, generation)
                 self.work.policy._lock_authority(connection)
@@ -369,7 +378,7 @@ class DelegationTracker:
             if decision["acceptedTerms"] != record.get("terms"):
                 raise ServiceFault("invalid_service_response")
             task_ref = decision["taskRef"]
-            if stopping:
+            if stopping and not stopped_before:
                 with self.store.pools.control.begin() as connection:
                     self.work.fence(connection, generation)
                     self.work.policy._lock_authority(connection)
@@ -439,6 +448,28 @@ class DelegationTracker:
             )
             self._settle_parent(connection, parent)
         self._settle_after_publication(parent, action, generation, keys)
+
+    def _already_stopped(self, parent: UUID, action: UUID, record: Mapping[str, Any]) -> bool:
+        """Report whether the child's latest published delegation record shows it stopped.
+
+        Only a captured child qualifies. A committed but unpublished relay is
+        published first; a publication failure falls back to the full pass.
+        """
+        state = record.get("childState")
+        if state not in {"finished", "never_accepted"}:
+            return False
+        capture = self.store.child
+        with self.store.pools.control.begin() as connection:
+            if not capture.active(connection):
+                return False
+            pending = capture.pending(connection, DELEGATION_FAMILY, action)
+        if pending:
+            try:
+                capture.publish_scope(DELEGATION_FAMILY, action)
+            except ServiceFault, OSError:
+                return False
+        with self.store.pools.control.begin() as connection:
+            return self.work.cancellation._published_stop(connection, action, str(parent), state)
 
     def _settle_parent(
         self, connection: Connection, parent: UUID, *, follow_up: bool = False

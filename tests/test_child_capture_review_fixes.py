@@ -483,11 +483,13 @@ class _Work:
 class _Provider:
     decision: dict[str, Any]
     delivered: list[Any] = field(default_factory=list)
+    requests: int = 0
 
     def deliver(self, message: Any) -> None:
         self.delivered.append(message)
 
     def request(self, request: Any) -> dict[str, Any]:
+        self.requests += 1
         return self.decision
 
 
@@ -602,6 +604,53 @@ def test_deferred_follow_up_settlement_keeps_the_parent_selectable(harness: _Har
     }
     harness.custodian.reserve_failing.clear()
     tracker.reconcile(parent, action)
+    assert _parent(harness, parent)["state"] == "confirmed"
+
+
+def test_reselected_stopped_child_only_drives_the_parent_settlement(harness: _Harness) -> None:
+    stop = {"kind": "work.withdraw", "messageId": str(uuid4()), "payload": {}}
+    tracker, work, parent, action = _delegation(
+        harness, {"state": "prepared", "claimId": str(uuid4()), "stopMessage": stop}
+    )
+    provider = cast(_Provider, next(iter(work.remote.values())))
+    harness.custodian.reserve_failing.add("task_cancel_settled")
+    tracker.reconcile(parent, action)
+    assert provider.delivered == [stop] and provider.requests == 1
+    assert _parent(harness, parent)["state"] == "unconfirmed"
+    # The published S1 record shows the child stopped; the parent is still
+    # unconfirmed, so the poll re-selects the child.
+    observed = harness.database.relays[0]
+    assert observed["terminal_receipt"] is not None
+    assert observed["capsule"]["after"]["childState"] == "never_accepted"
+    harness.custodian.reserve_failing.clear()
+    tracker.reconcile(parent, action)
+    # No second stop message. The root's capacity reconciliation is still
+    # outstanding (rootReconciled false), so the read-only observation repeats.
+    assert provider.delivered == [stop] and provider.requests == 2
+    assert _parent(harness, parent)["state"] == "confirmed"
+    assert _parent(harness, parent)["childrenStopState"] == "confirmed"
+
+
+def test_reselected_reconciled_stopped_child_queries_no_provider(harness: _Harness) -> None:
+    stop = {"kind": "work.withdraw", "messageId": str(uuid4()), "payload": {}}
+    tracker, work, parent, action = _delegation(
+        harness, {"state": "prepared", "claimId": str(uuid4()), "stopMessage": stop}
+    )
+    # A retained request without a capacity unit makes the root reconciled.
+    loader = cast(Any, tracker)._load
+    cast(Any, tracker)._load = lambda connection, owner, child: (
+        loader(connection, owner, child) | {"message": {"payload": {}}}
+    )
+    provider = cast(_Provider, next(iter(work.remote.values())))
+    harness.custodian.reserve_failing.add("task_cancel_settled")
+    tracker.reconcile(parent, action)
+    assert _parent(harness, parent)["state"] == "unconfirmed"
+    harness.custodian.reserve_failing.clear()
+    tracker.reconcile(parent, action)
+    assert provider.delivered == [stop] and provider.requests == 1
+    assert harness.database.attempts[str(action)]["record"]["rootReconciled"] is True
+    # Only the parent's follow-up settlement ran on the re-selection.
+    assert provider.delivered == [stop] and provider.requests == 1
     assert _parent(harness, parent)["state"] == "confirmed"
 
 
