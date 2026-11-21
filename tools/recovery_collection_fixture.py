@@ -83,9 +83,15 @@ try:
         policies=PolicyStore(store)
         body=value['policy']
         policies.register(identity,rfc8785.dumps({'commandId':str(uuid4()),'kind':'policy','body':body}))
-        policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
-            'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
+        if not value.get('registerOnly'):
+            policies.change(identity,rfc8785.dumps({'commandId':str(uuid4()),'expectedRevision':0,
+                'kind':'policy','definitionRef':definition_reference(body),'command':'activate'}))
         result={'policyRef':definition_reference(body)}
+    elif value['operation']=='activate_policy':
+        result=PolicyStore(store).change(identity,rfc8785.dumps(value['activation']))
+    elif value['operation']=='current_policy':
+        with pools.control.begin() as connection:
+            result=PolicyStore(store).current(connection,'policy')[0]
     elif value['operation']=='command_result':
         from sqlalchemy import text
         from mycelial.services.commands import CommandLedger,CommandTarget
@@ -286,14 +292,32 @@ try:
         planner=PlanningStore(GoalStore(store),catalog=catalog,strategy=choose)
         prepare=planner.decisions.prepare
         reserve=JournalClient.reserve_accounting_change
+        commit=JournalClient.commit_intent
+        begin_proposal={}
+        interrupted_terminals=[]
         interrupted=[]
+        def reserve_begin(client,intent):
+            receipt=reserve(client,intent)
+            if intent.plan.operation=='plan_begin' and not begin_proposal:
+                begin_proposal.update(intent.plan.proposal.model_dump())
+                raise ServiceFault('journal_unavailable')
+            return receipt
+        def interrupt_terminal(client,receipt,capsule):
+            if getattr(capsule,'kind',None)=='accounting_changed' and capsule.plan.operation in {
+                'plan_begin','plan_activate'
+            } and capsule.plan.operation not in interrupted_terminals:
+                interrupted_terminals.append(capsule.plan.operation)
+                raise ServiceFault('journal_unavailable')
+            return commit(client,receipt,capsule)
+        JournalClient.reserve_accounting_change=reserve_begin
+        JournalClient.commit_intent=interrupt_terminal
         def interrupt(invocation,reference,context,supplied,complete_by,**kwargs):
             decisions.append(str(invocation))
             if interrupted or reference!=value['handlers'][1]['handlerRef']:
                 return prepare(invocation,reference,context,supplied,complete_by,**kwargs)
             owner=str(uuid5(invocation,'decision-launch'))
             def fail_after_reserve(client,intent):
-                receipt=reserve(client,intent)
+                receipt=reserve_begin(client,intent)
                 if intent.plan.ownerOperationId==owner:
                     interrupted.append(owner)
                     raise ServiceFault('journal_unavailable')
@@ -302,17 +326,18 @@ try:
             try:
                 return prepare(invocation,reference,context,supplied,complete_by,**kwargs)
             finally:
-                JournalClient.reserve_accounting_change=reserve
+                JournalClient.reserve_accounting_change=reserve_begin
         planner.decisions.prepare=interrupt
         goal=UUID(value['goalId'])
         controller=GoalController(planner,identity)
         evaluation=controller.wake(goal)
         def retained():
             with pools.ordinary.connect() as connection:
-                run=dict(connection.execute(text(
+                original=connection.execute(text(
                     "SELECT attempt_id::text,plan_id::text,holder::text,state,"
                     "complete_by::text FROM control.plan_runs WHERE goal_id=:goal"
-                ),{'goal':goal}).mappings().one())
+                ),{'goal':goal}).mappings().one_or_none()
+                run=dict(original) if original is not None else {}
                 run['evaluation']=dict(connection.execute(text(
                     "SELECT holder::text,claim_until::text,state,outcome "
                     "FROM control.goal_evaluations WHERE evaluation_id=:id"
@@ -323,18 +348,27 @@ try:
                 )).mappings()]
             return run
         first_tick=controller.tick(goal)
-        before=retained()
+        rolled_back_begin=retained()
         replacement=PlanningStore(planner.goals,catalog=catalog)
         replacement_tick=GoalController(replacement,identity).tick(goal)
+        assert controller.tick(goal)
+        pending_begin=retained()
         try:
             replacement.plan(identity,goal)
             raise AssertionError('replacement_holder_admitted')
         except ServiceFault as error:
             replaced=error.code
+        assert controller.tick(goal)
+        before=retained()
+        assert controller.tick(goal)
+        pending_activation=retained()
         retried=controller.tick(goal)
         resumed=planner.read(identity,goal)
         result={'firstTick':first_tick,'retried':retried,
                 'replacement':replaced,'replacementTick':replacement_tick,
+                'beginProposal':begin_proposal,'rolledBackBegin':rolled_back_begin,
+                'pendingBegin':pending_begin,'pendingActivation':pending_activation,
+                'interruptedTerminals':interrupted_terminals,
                 'before':before,'after':retained(),'planId':resumed['planId'],
                 'selected':len(selections),'jobsPrepared':decisions,
                 'interruptedOwner':interrupted[0]}

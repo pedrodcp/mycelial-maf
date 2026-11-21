@@ -29,7 +29,7 @@ from mycelial.services.recovery_authority import (
     AuthorityCapture,
     AuthorityRelay,
     observation_quota_owner,
-    require_observation_quota_owner,
+    require_authority_quota_owner,
 )
 from mycelial.services.recovery_journal import (
     MembershipObservationPlan,
@@ -760,7 +760,7 @@ class AuthorityStore:
                 if saved is not None:
                     self._check_replay(request, saved, receipt)
                 elif receipt is not None and event_id is not None:
-                    require_observation_quota_owner(self.store, connection, event_id)
+                    require_authority_quota_owner(self.store, connection, event_id)
                     publish_storage_quota_after_commit(self.store, connection, event_id)
                     return _Outcome(0, receipt=receipt)
                 else:

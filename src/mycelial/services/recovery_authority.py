@@ -83,7 +83,18 @@ def observation_quota_owner(plan: MembershipObservationPlan) -> UUID:
     return uuid5(UUID(plan.agentId), f"membership-observation:{plan.sequence}")
 
 
-def require_observation_quota_owner(
+def _quota_owner(plan: AuthorityChangePlan) -> UUID:
+    if isinstance(plan, MembershipObservationPlan):
+        return observation_quota_owner(plan)
+    from mycelial.services.recovery_first_bound import record_id
+
+    kind: Literal["safety_result", "command_result"] = (
+        "safety_result" if plan.after.state == "revoked" else "command_result"
+    )
+    return record_id(kind, plan.agentId, [plan.actorPrincipalId, plan.commandId])
+
+
+def require_authority_quota_owner(
     store: ControlStore, connection: Connection, operation: UUID
 ) -> None:
     """Keep missing proof pending when the source already records a storage gap."""
@@ -344,10 +355,9 @@ class AuthorityCapture:
         relay = self._relay(self._profile(connection), rows[0])
         if relay.terminal is None:
             raise ServiceFault("journal_capture_pending")
-        if isinstance(relay.capsule, MembershipObservationPlan):
-            operation = observation_quota_owner(relay.capsule)
-            require_observation_quota_owner(self.store, connection, operation)
-            require_storage_quota(self.store, connection, operation)
+        operation = _quota_owner(relay.capsule)
+        require_authority_quota_owner(self.store, connection, operation)
+        require_storage_quota(self.store, connection, operation)
         return relay
 
     def publish(self, change_id: UUID, *, deadline: float | None = None) -> AuthorityRelay:
@@ -357,13 +367,10 @@ class AuthorityCapture:
             relay = self.find(connection, change_id)
             if relay is None:
                 raise ServiceFault("journal_capture_pending")
-            operation = None
-            if isinstance(relay.capsule, MembershipObservationPlan):
-                operation = observation_quota_owner(relay.capsule)
-                require_observation_quota_owner(self.store, connection, operation)
+            operation = _quota_owner(relay.capsule)
+            require_authority_quota_owner(self.store, connection, operation)
             profile = self._profile(connection)
-        if operation is not None:
-            publish_storage_quota(self.store, operation, deadline=deadline)
+        publish_storage_quota(self.store, operation, deadline=deadline)
         if relay.terminal is not None:
             return relay
         with JournalClient(profile.path, deadline=deadline) as client:

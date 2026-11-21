@@ -36,7 +36,11 @@ from mycelial.services.recovery_goal_accounting_types import (
     PlanCheckAccountingFacts,
     PlanStepAccountingFacts,
 )
-from mycelial.services.recovery_quota_accounting import bind_quota_owner, quota_change_id
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota,
+    quota_change_id,
+)
 from mycelial.services.recovery_records import (
     RecordAdmission,
     complete_record,
@@ -92,14 +96,19 @@ _CONDITION_PENDING = _PLANNING_RETRYABLE | {"condition_evidence_changed", "job_a
 class _PlanningSelection:
     """Keep an attempt's method and input digests only in its live holder."""
 
-    attempt: UUID
     principal: UUID
     evaluation: UUID | None
     revise: bool
     complete_by: datetime
     method: dict[str, str]
+    claim_until: datetime | None = None
+    candidate: dict[str, Any] | None = None
     conditions: dict[UUID, str] = field(default_factory=dict)
     retryable: bool = False
+
+    @property
+    def attempt(self) -> UUID | None:
+        return self.candidate["attempt_id"] if self.candidate is not None else None
 
 
 @dataclass(frozen=True)
@@ -590,8 +599,9 @@ class PlanningStore:
         evaluation: UUID | None,
         retry: _PlanningSelection | None,
     ) -> dict[str, Any]:
-        published_attempt = self._publish_active(identity, goal)
-        retained_run = None
+        published_attempt = self._publish_active(identity, goal, selection=retry)
+        if retry is not None:
+            self._publish_begin_retry(identity, goal, evaluation, retry)
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             row = self._goal(connection, goal)
@@ -599,18 +609,22 @@ class PlanningStore:
             selected_plan = active if not revise else None
             if retry is not None:
                 if active is not None and active["attempt_id"] == retry.attempt:
+                    self._require_selected_run(active, retry)
                     selected_plan = active
                 else:
                     selected_plan = None
                     retained_run = self._run(connection, goal, "planning")
-                    if retained_run is None or retained_run["attempt_id"] != retry.attempt:
-                        self._discard_selection(goal)
-                        raise ServiceFault("planning_authority_unavailable", 403)
-                    self._attempt(connection, retry.attempt)
-                    if (
-                        retained_run["evaluation_id"] != evaluation
-                        or retained_run["complete_by"] != retry.complete_by
+                    if retained_run is not None:
+                        self._require_selected_run(retained_run, retry)
+                    elif (
+                        retry.attempt is not None
+                        and connection.execute(
+                            text("SELECT 1 FROM control.plan_runs WHERE attempt_id=:id"),
+                            {"id": retry.attempt},
+                        ).scalar_one_or_none()
+                        is not None
                     ):
+                        self._discard_selection(goal)
                         raise ServiceFault("planning_authority_unavailable", 403)
             elif evaluation is not None:
                 prior = (
@@ -629,7 +643,10 @@ class PlanningStore:
             if selected_plan is not None:
                 if selected_plan["attempt_id"] != published_attempt:
                     raise ServiceFault("journal_capture_pending")
-                return self._body(connection, selected_plan)[0]
+                record, graph = self._body(connection, selected_plan)
+                if retry is not None and graph.method_refs[:1] != [retry.method]:
+                    raise ServiceFault("planning_authority_unavailable", 403)
+                return record
             if retry is None and self._run(connection, goal, "planning"):
                 raise ServiceFault("planning_in_progress", 409)
             methods = self._methods(connection)
@@ -641,6 +658,11 @@ class PlanningStore:
             )
             alternatives = engine.alternatives(row["record"]["goalTypeRef"])
             capturing = self.goals.accounting.active(connection)
+            claim = self._evaluation_bound(connection, goal, evaluation) if evaluation else None
+            if evaluation is not None and (
+                claim is None or (retry is not None and claim != retry.claim_until)
+            ):
+                raise ServiceFault("planning_authority_unavailable", 403)
         if retry is not None:
             if retry.method not in alternatives:
                 raise ServiceFault("method_unavailable", 409)
@@ -657,18 +679,28 @@ class PlanningStore:
         if evaluation is not None:
             alternatives = alternatives[:1]
         for ref in alternatives:
-            run = retained_run or self.begin(identity, goal, revise=revise, evaluation=evaluation)
+            earliest = datetime.now(UTC) + timedelta(seconds=limits["plannerSeconds"])
             selection = retry or _PlanningSelection(
-                run["attempt_id"],
                 identity.principal_id,
                 evaluation,
                 revise,
-                run["complete_by"],
+                min(earliest, claim) if claim is not None else earliest,
                 dict(ref),
+                claim_until=claim,
             )
             if capturing:
                 with self._planning_lock:
                     self._planning_selections[goal] = selection
+            run = self.begin(
+                identity,
+                goal,
+                revise=revise,
+                evaluation=evaluation,
+                selection=selection if capturing else None,
+            )
+            if not capturing:
+                selection.candidate = run
+                selection.complete_by = run["complete_by"]
             condition_inputs: dict[str, str] = {}
             condition_occurrences = count()
             condition_pending = False
@@ -759,15 +791,17 @@ class PlanningStore:
         *,
         revise: bool = False,
         evaluation: UUID | None = None,
+        selection: _PlanningSelection | None = None,
     ) -> dict[str, Any]:
         """Reserve one bounded attempt under the same lock as owner activation and budgets."""
-        retained = self._publish_begin_retry(identity, goal)
+        retained = self._publish_begin_retry(identity, goal, evaluation, selection)
         if retained is not None:
-            if retained["holder"] != self.holder or retained.get("evaluation_id") != evaluation:
-                raise ServiceFault("planning_in_progress", 409)
             with self.store.pools.ordinary.begin() as connection:
                 self._manage(connection, identity)
-                return self._attempt(connection, retained["attempt_id"])
+                current = self._attempt(connection, retained["attempt_id"])
+                if selection is not None:
+                    self._require_selected_run(current, selection)
+                return current
         exhausted = False
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
@@ -781,6 +815,7 @@ class PlanningStore:
                 admitted = self._evaluation_bound(connection, goal, evaluation)
                 if (
                     admitted is None
+                    or (selection is not None and admitted != selection.claim_until)
                     or connection.execute(
                         text("SELECT 1 FROM control.plan_runs WHERE evaluation_id=:id"),
                         {"id": evaluation},
@@ -808,6 +843,8 @@ class PlanningStore:
                     if not isinstance(admitted, datetime):
                         raise ServiceFault("planning_authority_unavailable", 403)
                     bounds.append(admitted)
+                if selection is not None:
+                    bounds.append(selection.complete_by)
                 run: dict[str, Any] = dict(
                     attempt_id=uuid4(),
                     goal_id=goal,
@@ -819,27 +856,45 @@ class PlanningStore:
                     evaluation_id=evaluation,
                     created_at=now,
                 )
+                if selection is not None:
+                    if selection.candidate is None:
+                        selection.candidate = dict(run)
+                        selection.complete_by = run["complete_by"]
+                    else:
+                        run = dict(selection.candidate)
+                current_bound = run["created_at"] + timedelta(seconds=limits["plannerSeconds"])
+                if (
+                    run["revision"] != next_revision
+                    or run["complete_by"] > min([current_bound, *bounds])
+                    or run["complete_by"] <= now
+                ):
+                    raise ServiceFault("planning_authority_unavailable", 403)
                 record = row["record"]
                 advanced = record | {
                     "revision": record["revision"] + 1,
-                    "updatedAt": timestamp(now),
+                    "updatedAt": timestamp(run["created_at"]),
                     "workBudget": budget | {"revisionsUsed": next_revision},
                 }
                 prepared = None
                 if capture.active(connection):
+                    request: dict[str, Any] = {"revise": revise}
+                    if selection is not None:
+                        request["methodRef"] = selection.method
                     prepared = capture.prepare(
                         connection,
                         "plan_begin",
                         goal,
                         key,
                         goal_accounting_state(row),
-                        request_sha256=digest({"revise": revise}),
+                        request_sha256=digest(request),
                         proposal=_plan_accounting_state(run, row | {"record": advanced}),
                     )
                 if prepared is not None:
                     first = prepared.plan.proposal
                     if not isinstance(first, PlanAccountingState):
                         raise ServiceFault("journal_capture_pending")
+                    if first.holderId != str(self.holder):
+                        raise ServiceFault("planning_in_progress", 409)
                     run.update(
                         attempt_id=UUID(first.attemptId),
                         plan_id=UUID(first.planId),
@@ -847,6 +902,8 @@ class PlanningStore:
                         created_at=datetime.fromisoformat(first.createdAt),
                         complete_by=datetime.fromisoformat(first.completeBy),
                     )
+                    if selection is not None:
+                        self._require_selected_run(run, selection)
                     current_bound = run["created_at"] + timedelta(seconds=limits["plannerSeconds"])
                     if datetime.now(UTC) >= run["complete_by"] or run["complete_by"] > min(
                         [current_bound, *bounds]
@@ -891,7 +948,11 @@ class PlanningStore:
         return bound if isinstance(bound, datetime) else None
 
     def _publish_begin_retry(
-        self, identity: AuthenticatedIdentity, goal: UUID
+        self,
+        identity: AuthenticatedIdentity,
+        goal: UUID,
+        evaluation: UUID | None,
+        selection: _PlanningSelection | None,
     ) -> dict[str, Any] | None:
         """Publish the first committed attempt while preserving its original holder."""
         with self.store.pools.ordinary.begin() as connection:
@@ -899,9 +960,47 @@ class PlanningStore:
             if not self.goals.accounting.active(connection):
                 return None
             run = self._run(connection, goal, "planning")
+            if run is not None and selection is not None:
+                self._require_selected_claim(connection, goal, selection)
         if run is not None:
-            self.goals.accounting.publish(_begin_key(goal, run["revision"], run["evaluation_id"]))
+            if run["holder"] != self.holder or run["evaluation_id"] != evaluation:
+                raise ServiceFault("planning_in_progress", 409)
+            if selection is not None:
+                self._require_selected_run(run, selection)
+            key = _begin_key(goal, run["revision"], evaluation)
+            publish_storage_quota(self.store, key)
+            self.goals.accounting.publish(key)
         return run
+
+    def _require_selected_run(self, run: dict[str, Any], selection: _PlanningSelection) -> None:
+        candidate = selection.candidate
+        if (
+            candidate is None
+            or run["holder"] != self.holder
+            or any(
+                run[field] != candidate[field]
+                for field in (
+                    "attempt_id",
+                    "plan_id",
+                    "goal_id",
+                    "evaluation_id",
+                    "complete_by",
+                    "revision",
+                    "created_at",
+                )
+            )
+        ):
+            raise ServiceFault("planning_authority_unavailable", 403)
+
+    def _require_selected_claim(
+        self, connection: Connection, goal: UUID, selection: _PlanningSelection
+    ) -> None:
+        if (
+            selection.evaluation is not None
+            and self._evaluation_bound(connection, goal, selection.evaluation)
+            != selection.claim_until
+        ):
+            raise ServiceFault("planning_authority_unavailable", 403)
 
     def _condition(
         self,
@@ -918,23 +1017,23 @@ class PlanningStore:
             or decisions.catalog.decision(check).registration["role"] != "planning_condition"
         ):
             return "error", None
+        attempt = selection.attempt
+        if attempt is None:
+            raise ServiceFault("planning_authority_unavailable", 403)
         invocation = decision_invocation_id(
-            "planning_condition", str(selection.attempt), selection.method, occurrence, check
+            "planning_condition", str(attempt), selection.method, occurrence, check
         )
 
         def current(connection: Connection) -> tuple[Any, str]:
             self._manage(connection, identity)
-            run = self._attempt(connection, selection.attempt)
+            run = self._attempt(connection, attempt)
             if (run["goal_id"], run["evaluation_id"], run["complete_by"]) != (
                 goal,
                 selection.evaluation,
                 selection.complete_by,
             ):
                 raise ServiceFault("planning_authority_unavailable", 403)
-            if selection.evaluation is not None:
-                bound = self._evaluation_bound(connection, goal, selection.evaluation)
-                if bound is None or bound < selection.complete_by:
-                    raise ServiceFault("planning_authority_unavailable", 403)
+            self._require_selected_claim(connection, goal, selection)
             self.policy.require_definition(connection, "planning_method", selection.method)
             supplied, references = self._condition_content(connection, goal, check)
             observed = digest({"value": supplied, "references": list(references)})
@@ -992,12 +1091,34 @@ class PlanningStore:
         _, graph = self._body(connection, active)
         self._approved(connection, active, graph)
 
-    def _publish_active(self, identity: AuthenticatedIdentity, goal: UUID) -> UUID | None:
+    def _publish_active(
+        self,
+        identity: AuthenticatedIdentity,
+        goal: UUID,
+        *,
+        selection: _PlanningSelection | None = None,
+    ) -> UUID | None:
         """Recover committed activation publication without creating another planning attempt."""
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
             self._goal(connection, goal, check_accounting=False)
             active = self._run(connection, goal, "active")
+            if (
+                active is not None
+                and selection is not None
+                and active["attempt_id"] == selection.attempt
+            ):
+                self._require_selected_run(active, selection)
+                self._require_selected_claim(connection, goal, selection)
+                root = connection.execute(
+                    text(
+                        "SELECT body#>'{plan,methodRefs,0}' FROM payload.plan_bodies "
+                        "WHERE attempt_id=:id"
+                    ),
+                    {"id": selection.attempt},
+                ).scalar_one_or_none()
+                if root != selection.method:
+                    raise ServiceFault("planning_authority_unavailable", 403)
         if active is None:
             return None
         attempt = UUID(str(active["attempt_id"]))

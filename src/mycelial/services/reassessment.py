@@ -407,11 +407,14 @@ class GoalController:
             retained = connection.execute(
                 text("""
                     SELECT e.evaluation_id,e.goal_id,e.quota_operation_id,e.quota_event_operation_id
-                    FROM control.goal_evaluations e JOIN control.plan_runs r USING(evaluation_id)
+                    FROM control.goal_evaluations e
+                    LEFT JOIN control.plan_runs r USING(evaluation_id)
                     WHERE e.evaluation_id=ANY(CAST(:ids AS uuid[]))
-                        AND e.state='evaluating' AND r.state='planning'
-                        AND e.holder=:holder AND r.holder=:holder AND e.goal_id=r.goal_id
-                        AND e.claim_until>clock_timestamp() AND r.complete_by>clock_timestamp()
+                        AND e.state='evaluating' AND e.holder=:holder
+                        AND e.claim_until>clock_timestamp()
+                        AND (r.attempt_id IS NULL OR (
+                            r.state IN ('planning','active') AND r.holder=:holder
+                            AND r.goal_id=e.goal_id AND r.complete_by>clock_timestamp()))
                     ORDER BY e.created_at,e.evaluation_id LIMIT 1
                 """),
                 {"ids": pending, "holder": self.planner.holder},

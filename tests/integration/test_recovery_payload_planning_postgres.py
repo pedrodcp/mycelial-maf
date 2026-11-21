@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import platform
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
@@ -168,10 +169,27 @@ def test_live_planning_holder_retries_original_condition_before_dispatch() -> No
         assert result["replacementTick"] is False
         assert result["replacement"] == "planning_in_progress"
         assert result["selected"] == 1
+        assert result["interruptedTerminals"] == ["plan_begin", "plan_activate"]
+        proposal, rolled_back = result["beginProposal"], result["rolledBackBegin"]
+        assert rolled_back.get("attempt_id") is None and rolled_back["jobs"] == []
+        assert rolled_back["evaluation"]["state"] == "evaluating"
+        pending_begin, pending_activation = result["pendingBegin"], result["pendingActivation"]
+        assert pending_begin["state"] == "planning" and pending_begin["jobs"] == []
+        assert pending_begin["attempt_id"] == proposal["attemptId"]
+        assert pending_begin["plan_id"] == proposal["planId"]
+        assert pending_begin["holder"] == proposal["holderId"]
+        assert datetime.fromisoformat(pending_begin["complete_by"]) == datetime.fromisoformat(
+            proposal["completeBy"]
+        )
         before, after = result["before"], result["after"]
         assert before["state"] == "planning" and after["state"] == "active"
+        assert pending_activation["state"] == "active"
         for field in ("attempt_id", "holder", "complete_by", "plan_id"):
-            assert before[field] == after[field]
+            assert (
+                pending_begin[field] == before[field] == pending_activation[field] == after[field]
+            )
+        for snapshot in (pending_begin, before, pending_activation):
+            assert snapshot["evaluation"] == rolled_back["evaluation"]
         assert before["evaluation"]["state"] == "evaluating"
         assert after["evaluation"] == before["evaluation"] | {"state": "done", "outcome": "revised"}
         assert result["planId"] == before["plan_id"]
@@ -182,13 +200,20 @@ def test_live_planning_holder_retries_original_condition_before_dispatch() -> No
             *before["jobs"],
             {"job_id": second, "occupied": False, "outcome": "valid"},
         ]
+        assert pending_activation["jobs"] == after["jobs"]
         owner = result["interruptedOwner"]
-        records = [
-            entry["record"]
-            for entry in h.records()
-            if entry["record"]["data"].get("plan", {}).get("ownerOperationId") == owner
-        ]
-        assert [record["phase"] for record in records] == ["intent", "commit"]
+        records = [entry["record"] for entry in h.records()]
+        for operation in ("plan_begin", "plan_activate"):
+            assert [
+                record["phase"]
+                for record in records
+                if record["data"].get("plan", {}).get("operation") == operation
+            ] == ["intent", "commit"]
+        assert [
+            record["phase"]
+            for record in records
+            if record["data"].get("plan", {}).get("ownerOperationId") == owner
+        ] == ["intent", "commit"]
 
 
 def test_interrupted_activation_retries_same_api_and_plan_without_new_attempt() -> None:

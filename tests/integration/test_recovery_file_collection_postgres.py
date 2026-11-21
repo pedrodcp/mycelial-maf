@@ -694,9 +694,26 @@ def test_available_file_survives_custody_outage_and_publishes_retained_completio
             replay = read_restore_prefix(journal)
             assert replay["records"] == records
             checkpoint = replay["checkpoint"]
-            assert checkpoint["headSequence"] == checkpoint["completeThrough"] == len(records)
+            assert checkpoint["headSequence"] == len(records)
             assert checkpoint["headHash"] == records[-1]["recordHash"]
-            assert checkpoint["unresolvedCount"] == 0 and checkpoint["coverageScopes"] == []
+            terminals = {
+                entry["record"]["transactionId"]
+                for entry in records
+                if entry["record"]["phase"] == "commit"
+            }
+            pending = [
+                entry["record"]["data"]
+                for entry in records
+                if entry["record"]["phase"] == "intent"
+                and entry["record"]["transactionId"] not in terminals
+            ]
+            # Policy setup reserves future removal of the definition and command results.
+            assert [item["kind"] for item in pending] == ["record_removal_planned"] * 3
+            assert sorted(
+                item["removalPlan"]["firstBoundPlan"]["recordRef"]["recordKind"] for item in pending
+            ) == ["command_result", "command_result", "configuration_body"]
+            assert checkpoint["unresolvedCount"] == len(pending)
+            assert checkpoint["completeThrough"] == 1 and checkpoint["coverageScopes"] == []
             assert checkpoint["baselineHash"] is checkpoint["stateRoot"] is None
             serialized = json.dumps(records)
             assert marker not in serialized and request["classification"] not in serialized

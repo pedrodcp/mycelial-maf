@@ -5,12 +5,14 @@ from __future__ import annotations
 import os
 import platform
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, text
 
+from mycelial.policy import parse_policy_toml
 from mycelial.services.database import create_pool
 from mycelial.services.operator import register_membership_publisher
 from tools.recovery_capture_fixture import source_profile
@@ -60,7 +62,10 @@ def test_stale_membership_event_retry_waits_for_its_quota_terminal() -> None:
         for registration in registry["authorities"][0]["sources"]:
             registration["scopes"] = ["accounting", "fencing", "revocation"]
             if registration["role"] == "producer":
-                registration["revocationFamilies"] = ["membership_observations"]
+                registration["revocationFamilies"] = [
+                    "membership_observations",
+                    "policy_activations",
+                ]
         journal.replace_registry(registry)
         journal.start_custodian()
         source = RestoreDrillDatabase.start()
@@ -82,6 +87,13 @@ def test_stale_membership_event_retry_waits_for_its_quota_terminal() -> None:
                         'network_service',ARRAY['network:membership:publish'],true,:network)
                 """),
                 {"publisher": publisher, "issuer": source.issuer, "network": network},
+            )
+            connection.execute(
+                text("""
+                    UPDATE control.principals SET scopes=array_append(scopes,'owner:policy:manage')
+                    WHERE principal_id=:id
+                """),
+                {"id": UUID(int=301)},
             )
         register_membership_publisher(operator, network, publisher, agent_principal)
         changed_by = str(uuid4())
@@ -164,6 +176,40 @@ def test_stale_membership_event_retry_waits_for_its_quota_terminal() -> None:
                 last_quota["data"]["plan"]["ownerOperationId"]
                 == last_observation["data"]["changeId"]
             )
+
+            owner_request = {
+                "principalId": str(UUID(int=301)),
+                "captureAccounting": True,
+                "accountingOnly": True,
+                "capturePolicyAuthority": True,
+            }
+            policy = parse_policy_toml(Path("docs/contracts/v1/policy-example.toml").read_bytes())
+            policy.update(ownerId=str(owner), agentId=settings.instance_id, name="authority-quota")
+            registered = collection_call(
+                journal,
+                volume,
+                owner_request | {"operation": "setup", "policy": policy, "registerOnly": True},
+            )
+            activate = owner_request | {
+                "operation": "activate_policy",
+                "activation": {
+                    "commandId": str(uuid4()),
+                    "expectedRevision": 0,
+                    "kind": "policy",
+                    "definitionRef": registered["policyRef"],
+                    "command": "activate",
+                },
+            }
+            assert collection_call(journal, volume, activate | fault_settings) == fault
+            current_policy = owner_request | {"operation": "current_policy"}
+            assert collection_call(journal, volume, current_policy) == {
+                "error": "journal_capture_pending",
+                "status": 503,
+            }
+            assert collection_call(journal, volume, maintenance | fault_settings) == fault
+            assert collection_call(journal, volume, maintenance) == {"completed": True}
+            assert collection_call(journal, volume, activate)["state"] == "active"
+            assert collection_call(journal, volume, current_policy)["state"] == "active"
 
             # One scope gap keeps later missing relays pending as well.
             journal.stop_custodian()
