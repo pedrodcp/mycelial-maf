@@ -32,6 +32,7 @@ from tests.integration.test_live_authority import environment as authority_envir
 from tools.recovery_action_publication_fixture import release_action_publication
 from tools.recovery_authority_fixture import AuthorityPublicationSlot
 from tools.recovery_capture_fixture import source_profile
+from tools.recovery_collection_fixture import collection_call
 from tools.recovery_disclosure_sender_fixture import disclosure_as_source, source_token_file
 from tools.recovery_journal_fixture import RecoveryJournalFixture
 from tools.recovery_journal_records_fixture import read_record_page
@@ -336,3 +337,39 @@ def test_unpublished_policy_revocation_closes_disclosure_during_custody_outage(
             ).one()
         assert state.state == "revoked" and state.revision == pending.revision + 1
         assert state.claim_id is None and state.change_id is not None
+
+        # Clean up this fixture goal through the installed source during the outage.
+        _, _, owner, _, _, goal = e.case
+        goal_id = UUID(goal["goalRef"]["goalId"])
+        with base.operator.begin() as connection:
+            revision = connection.execute(
+                text("SELECT (record->>'revision')::int FROM control.goals WHERE goal_id=:id"),
+                {"id": goal_id},
+            ).scalar_one()
+        with source_profile(journal, e.settings) as volume:
+            cancelled = collection_call(
+                journal,
+                volume,
+                {
+                    "operation": "goal_change",
+                    "principalId": str(owner.principal_id),
+                    "goalId": str(goal_id),
+                    "captureAction": True,
+                    "capturePolicyAuthority": True,
+                    "body": {
+                        "commandId": str(uuid4()),
+                        "goalId": str(goal_id),
+                        "expectedRevision": revision,
+                        "command": "cancel",
+                    },
+                },
+            )
+        if "error" in cancelled:
+            assert cancelled == {"error": "journal_capture_pending", "status": 503}
+        with base.operator.begin() as connection:
+            committed = connection.execute(
+                text("SELECT record FROM control.goals WHERE goal_id=:id"),
+                {"id": goal_id},
+            ).scalar_one()
+        assert committed["lifecycle"] == "cancelled"
+        assert committed["revision"] == revision + 1
