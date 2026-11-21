@@ -600,7 +600,7 @@ class PlanningStore:
         retry: _PlanningSelection | None,
     ) -> dict[str, Any]:
         published_attempt = self._publish_active(identity, goal, selection=retry)
-        if retry is not None:
+        if retry is not None and (published_attempt is None or published_attempt != retry.attempt):
             self._publish_begin_retry(identity, goal, evaluation, retry)
         with self.store.pools.ordinary.begin() as connection:
             self._manage(connection, identity)
@@ -704,6 +704,7 @@ class PlanningStore:
             condition_inputs: dict[str, str] = {}
             condition_occurrences = count()
             condition_pending = False
+            activating = False
             try:
                 with self.store.pools.ordinary.begin() as connection:
                     self._manage(connection, identity)
@@ -741,11 +742,14 @@ class PlanningStore:
                     return result
 
                 graph = engine.expand(ref, condition=condition)
+                activating = True
                 return self.activate(
                     identity, run["attempt_id"], graph, condition_inputs=condition_inputs
                 )
             except ServiceFault as error:
-                if condition_pending:
+                if condition_pending or (
+                    capturing and activating and error.code in _PLANNING_RETRYABLE
+                ):
                     raise
                 with self.store.pools.ordinary.begin() as connection:
                     self._manage(connection, identity)
@@ -935,15 +939,17 @@ class PlanningStore:
         return run
 
     def _evaluation_bound(
-        self, connection: Connection, goal: UUID, evaluation: UUID
+        self, connection: Connection, goal: UUID, evaluation: UUID, *, revised: bool = False
     ) -> datetime | None:
         bound = connection.execute(
             text(
                 "SELECT claim_until FROM control.goal_evaluations WHERE evaluation_id=:id "
-                "AND goal_id=:goal AND state='evaluating' AND holder=:holder "
+                "AND goal_id=:goal AND holder=:holder "
+                "AND ((NOT :revised AND state='evaluating') "
+                "OR (:revised AND state='done' AND outcome='revised')) "
                 "AND claim_until>clock_timestamp()"
             ),
-            {"id": evaluation, "goal": goal, "holder": self.holder},
+            {"id": evaluation, "goal": goal, "holder": self.holder, "revised": revised},
         ).scalar_one_or_none()
         return bound if isinstance(bound, datetime) else None
 
@@ -993,11 +999,16 @@ class PlanningStore:
             raise ServiceFault("planning_authority_unavailable", 403)
 
     def _require_selected_claim(
-        self, connection: Connection, goal: UUID, selection: _PlanningSelection
+        self,
+        connection: Connection,
+        goal: UUID,
+        selection: _PlanningSelection,
+        *,
+        revised: bool = False,
     ) -> None:
         if (
             selection.evaluation is not None
-            and self._evaluation_bound(connection, goal, selection.evaluation)
+            and self._evaluation_bound(connection, goal, selection.evaluation, revised=revised)
             != selection.claim_until
         ):
             raise ServiceFault("planning_authority_unavailable", 403)
@@ -1109,7 +1120,7 @@ class PlanningStore:
                 and active["attempt_id"] == selection.attempt
             ):
                 self._require_selected_run(active, selection)
-                self._require_selected_claim(connection, goal, selection)
+                self._require_selected_claim(connection, goal, selection, revised=True)
                 root = connection.execute(
                     text(
                         "SELECT body#>'{plan,methodRefs,0}' FROM payload.plan_bodies "

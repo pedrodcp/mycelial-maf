@@ -294,12 +294,16 @@ try:
         reserve=JournalClient.reserve_accounting_change
         commit=JournalClient.commit_intent
         begin_proposal={}
+        activation_intents=[]
         interrupted_terminals=[]
         interrupted=[]
         def reserve_begin(client,intent):
             receipt=reserve(client,intent)
             if intent.plan.operation=='plan_begin' and not begin_proposal:
                 begin_proposal.update(intent.plan.proposal.model_dump())
+                raise ServiceFault('journal_unavailable')
+            if intent.plan.operation=='plan_activate' and not activation_intents:
+                activation_intents.append(intent.transactionId)
                 raise ServiceFault('journal_unavailable')
             return receipt
         def interrupt_terminal(client,receipt,capsule):
@@ -361,6 +365,8 @@ try:
         assert controller.tick(goal)
         before=retained()
         assert controller.tick(goal)
+        rolled_back_activation=retained()
+        assert controller.tick(goal)
         pending_activation=retained()
         retried=controller.tick(goal)
         resumed=planner.read(identity,goal)
@@ -368,6 +374,7 @@ try:
                 'replacement':replaced,'replacementTick':replacement_tick,
                 'beginProposal':begin_proposal,'rolledBackBegin':rolled_back_begin,
                 'pendingBegin':pending_begin,'pendingActivation':pending_activation,
+                'rolledBackActivation':rolled_back_activation,
                 'interruptedTerminals':interrupted_terminals,
                 'before':before,'after':retained(),'planId':resumed['planId'],
                 'selected':len(selections),'jobsPrepared':decisions,

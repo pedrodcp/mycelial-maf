@@ -410,11 +410,13 @@ class GoalController:
                     FROM control.goal_evaluations e
                     LEFT JOIN control.plan_runs r USING(evaluation_id)
                     WHERE e.evaluation_id=ANY(CAST(:ids AS uuid[]))
-                        AND e.state='evaluating' AND e.holder=:holder
+                        AND e.holder=:holder
                         AND e.claim_until>clock_timestamp()
-                        AND (r.attempt_id IS NULL OR (
-                            r.state IN ('planning','active') AND r.holder=:holder
-                            AND r.goal_id=e.goal_id AND r.complete_by>clock_timestamp()))
+                        AND ((r.attempt_id IS NULL AND e.state='evaluating') OR (
+                            r.holder=:holder AND r.goal_id=e.goal_id
+                            AND r.complete_by>clock_timestamp()
+                            AND ((r.state='planning' AND e.state='evaluating') OR (
+                                r.state='active' AND e.state='done' AND e.outcome='revised'))))
                     ORDER BY e.created_at,e.evaluation_id LIMIT 1
                 """),
                 {"ids": pending, "holder": self.planner.holder},

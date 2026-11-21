@@ -182,16 +182,19 @@ def test_live_planning_holder_retries_original_condition_before_dispatch() -> No
             proposal["completeBy"]
         )
         before, after = result["before"], result["after"]
+        rolled_back_activation = result["rolledBackActivation"]
         assert before["state"] == "planning" and after["state"] == "active"
+        assert rolled_back_activation["state"] == "planning"
         assert pending_activation["state"] == "active"
         for field in ("attempt_id", "holder", "complete_by", "plan_id"):
             assert (
                 pending_begin[field] == before[field] == pending_activation[field] == after[field]
             )
-        for snapshot in (pending_begin, before, pending_activation):
+        for snapshot in (pending_begin, before, rolled_back_activation):
             assert snapshot["evaluation"] == rolled_back["evaluation"]
         assert before["evaluation"]["state"] == "evaluating"
         assert after["evaluation"] == before["evaluation"] | {"state": "done", "outcome": "revised"}
+        assert pending_activation["evaluation"] == after["evaluation"]
         assert result["planId"] == before["plan_id"]
         first, second, retried = result["jobsPrepared"]
         assert first != second and retried == second
@@ -200,6 +203,7 @@ def test_live_planning_holder_retries_original_condition_before_dispatch() -> No
             *before["jobs"],
             {"job_id": second, "occupied": False, "outcome": "valid"},
         ]
+        assert rolled_back_activation["jobs"] == after["jobs"]
         assert pending_activation["jobs"] == after["jobs"]
         owner = result["interruptedOwner"]
         records = [entry["record"] for entry in h.records()]

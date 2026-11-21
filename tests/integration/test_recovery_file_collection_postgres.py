@@ -701,18 +701,19 @@ def test_available_file_survives_custody_outage_and_publishes_retained_completio
                 for entry in records
                 if entry["record"]["phase"] == "commit"
             }
-            pending = [
+            pending_intents = [
                 entry["record"]["data"]
                 for entry in records
                 if entry["record"]["phase"] == "intent"
                 and entry["record"]["transactionId"] not in terminals
             ]
             # Policy setup reserves future removal of the definition and command results.
-            assert [item["kind"] for item in pending] == ["record_removal_planned"] * 3
+            assert [item["kind"] for item in pending_intents] == ["record_removal_planned"] * 3
             assert sorted(
-                item["removalPlan"]["firstBoundPlan"]["recordRef"]["recordKind"] for item in pending
+                item["removalPlan"]["firstBoundPlan"]["recordRef"]["recordKind"]
+                for item in pending_intents
             ) == ["command_result", "command_result", "configuration_body"]
-            assert checkpoint["unresolvedCount"] == len(pending)
+            assert checkpoint["unresolvedCount"] == len(pending_intents)
             assert checkpoint["completeThrough"] == 1 and checkpoint["coverageScopes"] == []
             assert checkpoint["baselineHash"] is checkpoint["stateRoot"] is None
             serialized = json.dumps(records)
