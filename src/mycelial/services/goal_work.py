@@ -740,7 +740,12 @@ class GoalWorkTracker:
             # The persisted withdraw message ID is the stop intent (N4); it must
             # be published before the message leaves this agent.
             self.work.require_published([row["action_id"]], keys)
-            keys = []
+        else:
+            # Publish this commit before any remote I/O. Held across a provider
+            # or allocation call, an unpublished relay would deny the requester's
+            # own guard (``require_goal_work_publication``) for the whole call.
+            self._publish_best_effort(keys)
+        keys = []
         try:
             if withdrawal:
                 client.deliver(withdrawal)
@@ -770,7 +775,9 @@ class GoalWorkTracker:
                     self._remember(keys, self._commit_observed(connection, staged))
                 if cancellation:
                     self._deliver(client, row["action_id"], keys, cancellation)
-                    keys = []
+                else:
+                    self._publish_best_effort(keys)
+                keys = []
                 view = client.task(UUID(decision["taskRef"]["taskId"]))
                 if view["acceptedTerms"] != row["record"]["terms"]:
                     raise ServiceFault("invalid_service_response")
@@ -792,6 +799,9 @@ class GoalWorkTracker:
                     record["requestState"] = "uncertain"
                 self.work._save(staged, record)
                 self._remember(keys, self._commit_observed(connection, staged))
+            # Publish the observation before the remote allocation reconcile.
+            self._publish_best_effort(keys)
+            keys = []
             unit = row["record"].get("terms", {}).get("requestUnitRef")
             if unit is None and message is not None:
                 unit = message["payload"].get("requestUnitRef")
