@@ -417,6 +417,16 @@ class RetentionStore:
                     text("""
                         SELECT quota_metadata_gap OR quota_open_bytes>0
                             OR quota_frozen_id IS NOT NULL
+                            OR EXISTS(SELECT FROM control.retention_removals r
+                                WHERE r.quota_refund_id IS NOT NULL AND (
+                                    r.quota_applied_at IS NULL OR NOT EXISTS(
+                                        SELECT FROM control.recovery_accounting_changes c
+                                        WHERE c.change_id=r.quota_refund_id
+                                            AND c.terminal_receipt IS NOT NULL)
+                                    OR (r.quota_publisher_change_id IS NOT NULL AND NOT EXISTS(
+                                        SELECT FROM control.recovery_accounting_changes c
+                                        WHERE c.change_id=r.quota_publisher_change_id
+                                            AND c.terminal_receipt IS NOT NULL))))
                         FROM control.retention_health WHERE singleton
                     """)
                 ).scalar_one()

@@ -27,7 +27,10 @@ from mycelial.services.history_retention import require_history
 from mycelial.services.origins import ORIGIN_METADATA_BYTES, OriginStore
 from mycelial.services.received_artifacts import OriginalClaims, ReceivedArtifacts
 from mycelial.services.recovery_collection import require_collection_profile
-from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota_after_commit,
+)
 from mycelial.services.recovery_records import require_record
 from mycelial.services.retention_policy import content_expiry
 from mycelial.services.settings import ServiceFault
@@ -348,6 +351,9 @@ class ReceivedResults:
                     or content.data != data
                 ):
                     raise ServiceFault("conflict", 409)
+                publish_storage_quota_after_commit(
+                    self.store, connection, uuid5(local, "received-result")
+                )
                 return dict(received["manifest"])
             fingerprint = hashlib.sha256(rfc8785.dumps([source, binding])).hexdigest()
             bind_quota_owner(connection, uuid5(local, "received-result"), fingerprint)

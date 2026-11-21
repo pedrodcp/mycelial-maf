@@ -109,11 +109,28 @@ try:
     elif value['operation']=='receive_event':
         from mycelial.services.delivery import DeliveryStore
         result=DeliveryStore(store).receive_event(identity,rfc8785.dumps(value['event']))
+    elif value['operation']=='membership_event':
+        from mycelial.services.authority import AuthorityStore
+        result=AuthorityStore(store).receive_event(identity,rfc8785.dumps(value['event']))
     elif value['operation']=='ingest_event':
         from mycelial.services.goals import GoalStore
         from mycelial.services.planning import PlanningStore
         from mycelial.services.reassessment import GoalController
         result={'processed':GoalController(PlanningStore(GoalStore(store)),identity).ingest()}
+    elif value['operation'] in {'goal_watch','goal_wake','goal_tick'}:
+        from mycelial.services.goals import GoalStore
+        from mycelial.services.planning import PlanningStore
+        from mycelial.services.reassessment import GoalController
+        controller=GoalController(PlanningStore(GoalStore(store)),identity,
+            needs_revision=lambda *_:False)
+        goal=UUID(value['goalId'])
+        if value['operation']=='goal_watch':
+            controller.watch(goal,interval_seconds=value['intervalSeconds'])
+            result={'watched':True}
+        elif value['operation']=='goal_wake':
+            result={'evaluationId':str(controller.wake(goal))}
+        else:
+            result={'evaluated':controller.tick(goal)}
     elif value['operation'] in {'record_observation','read_observation'}:
         from mycelial.services.knowledge import FactType,KnowledgeStore
         facts=KnowledgeStore(store)

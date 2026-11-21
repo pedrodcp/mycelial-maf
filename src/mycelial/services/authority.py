@@ -31,7 +31,11 @@ from mycelial.services.recovery_journal import (
     MembershipObservationState,
     MembershipObservedCapsule,
 )
-from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota,
+    publish_storage_quota_after_commit,
+)
 from mycelial.services.recovery_records import capture_unavailable
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -606,6 +610,7 @@ class AuthorityStore:
         change_id: UUID,
     ) -> _Outcome:
         """Publish the exact retained receipt, then recheck the current publisher."""
+        publish_storage_quota(self.store, change_id)
         self.capture.publish(change_id)
         with self.store.pools.control.begin() as connection:
             self._lock(connection, request, authorize)
@@ -751,7 +756,8 @@ class AuthorityStore:
                 saved = self.capture.find(connection, event_id) if event_id else None
                 if saved is not None:
                     self._check_replay(request, saved, receipt)
-                elif receipt is not None:
+                elif receipt is not None and event_id is not None:
+                    publish_storage_quota_after_commit(self.store, connection, event_id)
                     return _Outcome(0, receipt=receipt)
                 else:
                     current = self._current(connection, request.agent)

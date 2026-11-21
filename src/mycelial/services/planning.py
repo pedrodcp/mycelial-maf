@@ -8,9 +8,10 @@ remain a separate controller responsibility.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
@@ -23,7 +24,7 @@ from mycelial.planning import ExpandedPlan, HierarchicalPlanner, bind_inputs, va
 from mycelial.policy import bounded_model
 from mycelial.schema_validation import validate_instance
 from mycelial.services.contracts import validate_record
-from mycelial.services.decisions import DecisionStore
+from mycelial.services.decisions import DecisionStore, decision_invocation_id
 from mycelial.services.goals import GoalStore, goal_accounting_state, timestamp
 from mycelial.services.origins import OriginStore
 from mycelial.services.recovery_accounting_changes import AggregateProof, AuthenticatedRelay
@@ -530,6 +531,7 @@ class PlanningStore:
         for ref in alternatives:
             run = self.begin(identity, goal, revise=revise, evaluation=evaluation)
             condition_inputs: dict[str, str] = {}
+            condition_occurrences = count()
             try:
                 with self.store.pools.ordinary.begin() as connection:
                     self._manage(connection, identity)
@@ -545,6 +547,8 @@ class PlanningStore:
                     run: dict[str, Any] = run,
                     row: dict[str, Any] = row,
                     condition_inputs: dict[str, str] = condition_inputs,
+                    method: dict[str, str] = ref,
+                    occurrences: Iterator[int] = condition_occurrences,
                 ) -> str:
                     self._check_attempt(run)
                     if self.decisions is None:
@@ -560,7 +564,13 @@ class PlanningStore:
                             {"value": supplied, "references": list(references)}
                         )
                     result = self.decisions.execute(
-                        uuid4(),
+                        decision_invocation_id(
+                            "planning_condition",
+                            str(run["attempt_id"]),
+                            method,
+                            next(occurrences),
+                            check,
+                        ),
                         check,
                         {"kind": "goal", "goalRef": row["record"]["goalRef"]},
                         supplied,

@@ -176,6 +176,42 @@ def upgrade() -> None:
     """)
 
     op.execute("""
+    ALTER TABLE control.goal_evaluations ADD COLUMN quota_operation_id uuid,
+        ADD COLUMN quota_event_operation_id uuid;
+    CREATE INDEX accounting_change_mutation ON control.recovery_accounting_changes(mutation_xid);
+    CREATE FUNCTION control.verify_goal_evaluation_quota() RETURNS trigger
+    LANGUAGE plpgsql SET search_path=pg_catalog,control AS $$
+    DECLARE creation_owner uuid; event_owner uuid:=NEW.quota_event_operation_id;
+    BEGIN
+        IF TG_OP='INSERT' THEN
+            creation_owner:=NEW.quota_operation_id;
+        ELSE
+            IF NEW.quota_operation_id IS DISTINCT FROM OLD.quota_operation_id
+                OR (OLD.quota_event_operation_id IS NOT NULL AND event_owner IS NULL) THEN
+                RAISE EXCEPTION 'immutable_goal_evaluation_quota';
+            END IF;
+            IF event_owner IS NOT DISTINCT FROM OLD.quota_event_operation_id THEN
+                event_owner:=NULL;
+            END IF;
+        END IF;
+        IF EXISTS(SELECT FROM (VALUES (creation_owner),(event_owner)) AS owners(operation)
+            WHERE owners.operation IS NOT NULL AND NOT EXISTS(
+                SELECT FROM control.recovery_accounting_changes c
+                JOIN control.instance i ON i.singleton AND i.instance_id=c.subject
+                WHERE c.family='storage_usage' AND c.mutation_xid=pg_current_xact_id()::text
+                    AND c.capsule#>>'{plan,ownerOperationId}'=owners.operation::text)) THEN
+            RAISE EXCEPTION 'goal_evaluation_quota_owner_required';
+        END IF;
+        RETURN NULL;
+    END $$;
+    CREATE CONSTRAINT TRIGGER verify_goal_evaluation_quota
+        AFTER INSERT OR UPDATE OF quota_operation_id,quota_event_operation_id
+        ON control.goal_evaluations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+        EXECUTE FUNCTION control.verify_goal_evaluation_quota();
+    REVOKE ALL ON FUNCTION control.verify_goal_evaluation_quota() FROM PUBLIC;
+    """)
+
+    op.execute("""
     CREATE FUNCTION control.freeze_retention_metadata() RETURNS uuid
     LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,control AS $$
     DECLARE h control.retention_health%ROWTYPE; r control.retention_removals%ROWTYPE; id uuid;
@@ -330,5 +366,5 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Keep mandatory occupancy and its pending source evidence."""
+    """Keep mandatory occupancy and the evidence of quota-dependent evaluations."""
     raise RuntimeError("service_schema_downgrade_not_supported")

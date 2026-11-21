@@ -2341,10 +2341,9 @@ class JournalCustodian:
                 "publication_usage",
             }:
                 owner = (source.serviceId, source.keyId, intent.plan.ownerOperationId)
-                if any(
-                    pending != owner and (pending[2] is not None or owner[2] is not None)
-                    for pending in ledger.pending_quota.values()
-                ):
+                if owner[2] is None:
+                    raise ServiceFault("journal_invalid_request", 400)
+                if any(pending != owner for pending in ledger.pending_quota.values()):
                     raise ServiceFault("journal_capture_pending")
             removal_record = self._record(ledger, request, intent)
             self._record_removal_parents(ledger, removal_record)

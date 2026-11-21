@@ -24,7 +24,11 @@ from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.artifact_volume import ArtifactLimits, PrivateVolume
 from mycelial.services.contracts import validate_record
 from mycelial.services.origins import ORIGIN_METADATA_BYTES, OriginStore
-from mycelial.services.recovery_quota_accounting import bind_quota_owner
+from mycelial.services.recovery_quota_accounting import (
+    bind_quota_owner,
+    publish_storage_quota,
+    require_storage_quota,
+)
 from mycelial.services.retention_policy import ContentClass, content_expiry
 from mycelial.services.settings import ServiceFault
 from mycelial.services.store import ControlStore, charge
@@ -202,6 +206,13 @@ class ArtifactStore:
             or datetime.now(UTC) >= delete_by
         ):
             raise ServiceFault("invalid_request", 400)
+        operation = uuid5(artifact, "artifact-reserve")
+        request_digest = None
+        if collection is not None:
+            if collection.intent is None or collection.inputs is None:
+                raise ServiceFault("journal_capture_pending")
+            operation = UUID(collection.intent.transactionId)
+            request_digest = collection.inputs.stable_binding()
         requested_delete_by = stamp(delete_by)
         now = datetime.now(UTC)
         with self.store.pools.ordinary.begin() as connection:
@@ -280,6 +291,7 @@ class ArtifactStore:
             if old:
                 if old["binding_sha256"] != binding:
                     raise ServiceFault("conflict", 409)
+                require_storage_quota(self.store, connection, operation)
                 if old["state"] == "available":
                     return self._available(connection, artifact), None
                 if old["reserved_bytes"] or old["state"] == "receiving":
@@ -310,7 +322,7 @@ class ArtifactStore:
                     {"token": token, "size": size, "ends": ends, "id": artifact},
                 )
             else:
-                if collection is None:
+                if request_digest is None:
                     request_digest = hashlib.sha256(
                         rfc8785.dumps(
                             [
@@ -325,12 +337,6 @@ class ArtifactStore:
                             ]
                         )
                     ).hexdigest()
-                    operation = uuid5(artifact, "artifact-reserve")
-                else:
-                    if collection.intent is None or collection.inputs is None:
-                        raise ServiceFault("journal_capture_pending")
-                    operation = UUID(collection.intent.transactionId)
-                    request_digest = collection.inputs.stable_binding()
                 bind_quota_owner(connection, operation, request_digest)
                 charge(connection, 4096, len(encoded) + len(rfc8785.dumps(manifest)))
                 connection.execute(
@@ -409,6 +415,13 @@ class ArtifactStore:
                 completed = collection.prepare()
                 if completed is not None:
                     return completed
+                if collection.intent is None:
+                    raise ServiceFault("journal_capture_pending")
+                publish_storage_quota(self.store, UUID(collection.intent.transactionId))
+            elif type(artifact) is UUID:
+                # Owner reconciliation authorizes before these exact retained relays resume.
+                publish_storage_quota(self.store, uuid5(artifact, "artifact-reserve"))
+                publish_storage_quota(self.store, uuid5(artifact, "artifact-complete"))
             row, slot = self._reservation(
                 identity,
                 artifact,

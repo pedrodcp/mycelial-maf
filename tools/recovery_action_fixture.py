@@ -55,6 +55,9 @@ value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
 settings=settings.model_copy(update={'recovery_journal_profile':
     None if value.get('omitProfile') else '/producer/profile.json'})
+if value.get('captureAccounting'):
+    settings=settings.model_copy(update={'recovery_accounting_journal_profile':
+        '/producer/profile.json'})
 profile=json.loads(Path('/network/profile.json').read_text())
 tls=ssl.create_default_context(cafile='/network/ca.crt')
 session=ServiceTokenClient(profile['clientId'],profile['tokenEndpoint'],

@@ -6,6 +6,15 @@ from mycelial.services.control_backup_v76 import SOURCE_COLUMNS as PREVIOUS_SOUR
 from mycelial.services.control_backup_v76 import TABLES as TABLES
 
 SOURCE_COLUMNS = PREVIOUS_SOURCE_COLUMNS | {
+    "goal_evaluations": tuple(
+        sorted(
+            (
+                *PREVIOUS_SOURCE_COLUMNS["goal_evaluations"],
+                "quota_event_operation_id",
+                "quota_operation_id",
+            )
+        )
+    ),
     "storage_usage": tuple(
         sorted((*PREVIOUS_SOURCE_COLUMNS["storage_usage"], "retention_metadata_bytes"))
     ),

@@ -43,6 +43,12 @@ class DecisionSession:
     token: str
 
 
+def decision_invocation_id(role: str, *facts: Any) -> UUID:
+    """Derive a wire-compatible job ID from exact owning operation facts."""
+    fingerprint = hashlib.sha256(rfc8785.dumps(["mycelial:decision:v1", role, *facts]))
+    return UUID(bytes=fingerprint.digest()[:16], version=4)
+
+
 class DecisionStore:
     """Reserve decision capacity independently of capability and control executors."""
 
@@ -75,19 +81,43 @@ class DecisionStore:
         This compatibility result is a decision for the installed caller's current
         operation, never a reusable dispatch permit. Broker/admission paths retain
         their existing fail-closed custom-check gate until their owning integration.
+        Captured checks use the exact context and deadline of this call. An already
+        spent job stays spent on an identical call.
         """
         try:
+            if complete_by.tzinfo is None:
+                raise ServiceFault("invalid_request", 400)
+            complete_by = complete_by.astimezone(UTC)
             facts = bounded_model(trusted_facts)
+            context = bounded_model(context)
             with self.store.pools.ordinary.begin() as connection:
                 record, policy = self.policy.current(connection, "policy")
                 self.context_guard(connection, context)
+                capture_checks = bool(policy["customChecks"]) and self.store.accounting.active(
+                    connection
+                )
             results: dict[str, Effect] = {}
-            for reference in policy["customChecks"]:
+            for index, reference in enumerate(policy["customChecks"]):
                 handler = self.catalog.decision(reference)
                 if handler.registration["role"] != "policy_check":
                     return PolicyDecision("deny", "custom_check_denied")
+                invocation = (
+                    decision_invocation_id(
+                        "policy_check",
+                        self.store.settings.instance_id,
+                        record["activationId"],
+                        operation,
+                        context,
+                        facts,
+                        timestamp(complete_by),
+                        index,
+                        reference,
+                    )
+                    if capture_checks
+                    else uuid4()
+                )
                 result = self.execute(
-                    uuid4(),
+                    invocation,
                     reference,
                     context,
                     {"operation": operation, "facts": facts},
@@ -126,6 +156,7 @@ class DecisionStore:
         """Spend one stable invocation once; no output/error permits automatic repetition."""
         if invocation.version != 4 or complete_by.tzinfo is None:
             raise ServiceFault("invalid_request", 400)
+        complete_by = complete_by.astimezone(UTC)
         handler = self.catalog.decision(reference)
         context = bounded_model(context)
         validate_record("ExecutionContext", context)

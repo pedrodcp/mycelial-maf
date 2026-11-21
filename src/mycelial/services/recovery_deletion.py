@@ -244,7 +244,7 @@ class DeletionCapture:
                         uuid5(UUID(self.store.settings.instance_id), "deletion-capture-enrollment"),
                         digest,
                     )
-                    charge(connection, 4096, 0, safety=True, admission=False)
+                    charge(connection, 4096, 0, admission=False)
                 connection.execute(
                     text("INSERT INTO control.recovery_deletion_enrollment VALUES(true,:digest)"),
                     {"digest": digest},
@@ -352,7 +352,9 @@ class DeletionCapture:
                             bind_quota_owner(
                                 connection, UUID(terminal.transactionId), terminal.bindingSha256
                             )
-                            charge(connection, 4096, 0, safety=True, admission=False)
+                            # Local deletion has completed. Defer this optional
+                            # publication charge if an older intent owns quota.
+                            charge(connection, 4096, 0, admission=False)
                         connection.execute(
                             text(
                                 "INSERT INTO control.recovery_deletion_publications "

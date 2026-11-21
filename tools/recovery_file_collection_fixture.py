@@ -21,7 +21,7 @@ _SOURCE = """
 import hashlib,io,json,os,signal,sys,threading
 from datetime import datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID,uuid5
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.artifacts import ArtifactLimits,ArtifactStore,PrivateVolume
 from mycelial.services.database import DatabasePools
@@ -30,9 +30,15 @@ from mycelial.services.settings import ServiceSettings,ServiceFault
 from mycelial.services.store import ControlStore
 value=json.loads(sys.stdin.read(1048577))
 settings=ServiceSettings.model_validate(json.loads(Path('/source/settings.json').read_text()))
-settings=settings.model_copy(update={'recovery_journal_profile':
-                                     None if value.get('omitProfile') else '/producer/profile.json',
-                                     'artifact_volume':'/files'})
+profile='/producer/profile.json'
+settings=settings.model_copy(update={
+    'recovery_journal_profile': (
+        None if value.get('omitProfile') or value.get('accountingOnly') else profile
+    ),
+    'artifact_volume':'/files',
+})
+if value.get('captureAccounting') and not value.get('omitProfile'):
+    settings=settings.model_copy(update={'recovery_accounting_journal_profile':profile})
 pools=DatabasePools(settings.database,settings.kind)
 store=ControlStore(pools,settings)
 identity=AuthenticatedIdentity(UUID(value['principalId']),UUID(settings.instance_id),'harness','fresh')
@@ -43,6 +49,16 @@ if value.get('interruptBeforeTerminal'):
         print(json.dumps({'interruptedBeforeTerminal':True}),flush=True)
         os._exit(8)
     JournalClient.commit_file_collection=interrupted_completion
+if quota_phase:=value.get('interruptQuotaPhase'):
+    from mycelial.services.recovery_journal import JournalClient
+    original_commit=JournalClient.commit_intent
+    owner=str(uuid5(UUID(value['contentId']),f'artifact-{quota_phase}'))
+    def interrupted_quota_completion(client,receipt,completion):
+        if completion.kind=='accounting_changed' and completion.plan.ownerOperationId==owner:
+            print(json.dumps({'interruptedBeforeQuotaTerminal':quota_phase}),flush=True)
+            os._exit(8)
+        return original_commit(client,receipt,completion)
+    JournalClient.commit_intent=interrupted_quota_completion
 try:
     if value.get('gated'):
         with pools.ordinary.connect() as connection:

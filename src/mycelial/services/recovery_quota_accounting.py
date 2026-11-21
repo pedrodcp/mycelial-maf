@@ -42,10 +42,26 @@ def bind_quota_owner(
         transaction.bind(QuotaOwner(operation, request_digest))
 
 
+def _storage_change_id(store: ControlStore, operation: UUID) -> UUID:
+    instance = UUID(store.settings.instance_id)
+    return quota_change_id(operation, instance, "storage", instance)
+
+
 def publish_storage_quota(store: ControlStore, operation: UUID) -> None:
     """Resume the exact owner's storage quota relay after a source commit."""
-    instance = UUID(store.settings.instance_id)
-    store.accounting.publish(quota_change_id(operation, instance, "storage", instance))
+    store.accounting.publish(_storage_change_id(store, operation))
+
+
+def publish_storage_quota_after_commit(
+    store: ControlStore, connection: Connection, operation: UUID
+) -> None:
+    """Publish an existing owner's exact relay before the source acknowledges the retry."""
+    store.accounting.publish_after_commit(connection, _storage_change_id(store, operation))
+
+
+def require_storage_quota(store: ControlStore, connection: Connection, operation: UUID) -> None:
+    """Require the signed terminal for the selected captured storage change."""
+    store.accounting.require_change(connection, _storage_change_id(store, operation))
 
 
 def _read(connection: Connection, kind: QuotaKind, subject: UUID) -> QuotaAccountingState:

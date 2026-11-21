@@ -481,18 +481,7 @@ class AccountingCapture:
     def publish(self, key: UUID, *, deadline: float | None = None) -> None:
         """Publish a committed relay and never repeat the underlying mutation."""
         with self.store.pools.control.begin() as connection:
-            result = self._load(connection, key)
-            if (
-                result is None
-                and connection.execute(
-                    text(
-                        "SELECT 1 FROM control.recovery_accounting_gaps WHERE first_change_id=:key"
-                    ),
-                    {"key": key},
-                ).scalar_one_or_none()
-                is not None
-            ):
-                raise ServiceFault("journal_capture_pending")
+            result = self._load_exact(connection, key)
         if result is None or result[1].terminal is not None:
             return
         profile, relay = result
@@ -510,6 +499,27 @@ class AccountingCapture:
             stored = self._load(connection, key)
             if stored is None or stored[0] != profile or stored[1].terminal != receipt:
                 raise ServiceFault("journal_capture_pending")
+
+    def _load_exact(self, connection: Connection, key: UUID) -> tuple[_Profile, _Relay] | None:
+        result = self._load(connection, key)
+        if (
+            result is None
+            and connection.execute(
+                text("SELECT 1 FROM control.recovery_accounting_gaps WHERE first_change_id=:key"),
+                {"key": key},
+            ).scalar_one_or_none()
+            is not None
+        ):
+            raise ServiceFault("journal_capture_pending")
+        return result
+
+    def require_change(self, connection: Connection, key: UUID) -> None:
+        """Verify a retained change before exposing its result or permit legacy state."""
+        if not self.active(connection):
+            return
+        result = self._load_exact(connection, key)
+        if result is not None and result[1].terminal is None:
+            raise ServiceFault("journal_capture_pending")
 
     def publish_scope(self, family: AccountingFamily, subject: UUID) -> None:
         """Resume a bounded set of committed but unacknowledged source changes."""

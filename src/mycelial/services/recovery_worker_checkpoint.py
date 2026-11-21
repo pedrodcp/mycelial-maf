@@ -618,7 +618,7 @@ def _publish_removal(store: ControlStore, profile: WorkCaptureProfile, row: dict
             is None
         ):
             bind_quota_owner(connection, UUID(terminal.transactionId), terminal.bindingSha256)
-            charge(connection, 4096, 0, safety=True, admission=False)
+            charge(connection, 4096, 0, admission=False)
             connection.execute(
                 text(
                     "INSERT INTO control.recovery_worker_checkpoint_removals "

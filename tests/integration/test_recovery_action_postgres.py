@@ -116,10 +116,11 @@ def test_action_claim_is_independently_durable_before_destination_effect(
         registry = journal.read_registry()
         registry["registryRevision"] = 2
         for producer in registry["authorities"][0]["sources"]:
-            producer["scopes"] = ["action", "fencing"]
+            producer["scopes"] = ["accounting", "action", "fencing"]
         journal.replace_registry(registry)
         journal.start_custodian()
         request, ca_pem = _action_request(e)
+        request["captureAccounting"] = True
         key = request["actionKey"]
 
         def at_destination() -> None:
@@ -153,6 +154,15 @@ def test_action_claim_is_independently_durable_before_destination_effect(
             ]
             assert len(claims) == 1, "HTTPS effect had no independently durable action claim"
             claim = claims[0]
+            quota_receipts = [
+                entry["record"]
+                for entry in observed[0]
+                if entry["record"]["phase"] == "commit"
+                and entry["record"]["data"].get("plan", {}).get("ownerOperationId")
+                == claim["transactionId"]
+            ]
+            assert len(quota_receipts) == 1
+            assert quota_receipts[0]["sequence"] < claim["sequence"]
             capsule = claim["data"]
             assert capsule["actionId"] == result["actionId"]
             assert capsule["actionKeySha256"] == hashlib.sha256(key.encode()).hexdigest()

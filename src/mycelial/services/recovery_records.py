@@ -24,7 +24,7 @@ from mycelial.services.recovery_first_bound import (
 )
 from mycelial.services.recovery_journal import RETENTION_RECORD_ROLES, RetentionRecordKind
 from mycelial.services.settings import ServiceFault
-from mycelial.services.store import ControlStore, charge_publisher
+from mycelial.services.store import ControlStore
 
 
 @dataclass(frozen=True)
@@ -80,11 +80,7 @@ def prepare_records(
             source_bounds=record.source_bounds,
             source_bindings=record.source_bindings,
             first_collected_at=record.collected_at,
-            on_reserve=(
-                lambda connection, amount: charge_publisher(connection, publisher, amount, 0)
-            )
-            if publisher is not None
-            else None,
+            publisher=publisher,
         )
 
 
