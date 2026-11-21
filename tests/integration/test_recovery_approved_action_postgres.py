@@ -100,6 +100,7 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
     observed: list[dict[str, Any]] = []
     owner_tokens = owner_api = None
     captured_owner_service = None
+    original_owner_service = base.service_container
     try:
         owner_api, owner_tokens = _separate_owner_api(approval_environment)
         registry = journal.read_registry()
@@ -113,7 +114,7 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
         request, ca_pem = _action_request(b)
         # The grant has its own first-bound command result after broker enrollment.
         # Keep the same public owner endpoint on an independently captured service.
-        base.fixture.docker("stop", "--time", "1", base.service_container)
+        base.fixture.docker("stop", "--time", "1", original_owner_service)
         captured_owner_service = base.service_container = start_service(
             base.fixture,
             base.agent_settings,
@@ -234,7 +235,9 @@ def test_owner_grant_consumption_and_claim_have_custody_before_effect(
             owner_tokens.close()
         try:
             if captured_owner_service is not None:
-                base.fixture.docker("stop", "--time", "1", captured_owner_service)
+                base.fixture.docker("rm", "--force", "--volumes", captured_owner_service)
+                base.fixture.containers.remove(captured_owner_service)
+                base.service_container = original_owner_service
         finally:
             journal.close()
 
