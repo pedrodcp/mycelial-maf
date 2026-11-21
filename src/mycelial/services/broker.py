@@ -889,7 +889,7 @@ class ProtectedBroker:
             try:
                 self.approvals.persist_denials({approval_id})
             except ServiceFault as error:
-                if error.code not in {"journal_capture_pending", "journal_unavailable"}:
+                if not capture_unavailable(error):
                     raise
                 # Approval SQL can commit while its publication stays pending.
                 # Keep the broker's own mandatory refusal independent of that proof.
