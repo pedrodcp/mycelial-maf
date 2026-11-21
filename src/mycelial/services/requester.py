@@ -1126,6 +1126,9 @@ class WorkRequester:
                         self._save(connection, current, attempt=True)
                     attempt = current
             marker = attempt.get("recovery_action_change_id")
+            approval_id = attempt["record"].get("approvalId")
+            if approval_id is not None:
+                self.approvals.publish(UUID(approval_id))
             if marker is not None:
                 self.store.actions.publish(marker)
                 with self.store.pools.ordinary.begin() as connection:

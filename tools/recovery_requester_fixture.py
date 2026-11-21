@@ -40,6 +40,15 @@ network=None
 work_clients=[]
 unit=None
 try:
+    if value.get('holdApprovalProposal'):
+        from mycelial.services.recovery_journal import ActionChangeCapsule,JournalClient
+        commit_intent=JournalClient.commit_intent
+        def hold_approval_proposal(client,receipt,capsule):
+            if (isinstance(capsule,ActionChangeCapsule)
+                    and capsule.plan.operation=='approval_proposed'):
+                raise ServiceFault('journal_unavailable')
+            return commit_intent(client,receipt,capsule)
+        JournalClient.commit_intent=hold_approval_proposal
     if value['operation'] in {'goal_submit','goal_cancel'}:
         from mycelial.services.goals import GoalStore
         goals=GoalStore(store)
@@ -102,7 +111,8 @@ try:
         else:
             result=requester.start(opaque,UUID(value['contentId']),value.get('capability','echo'))
         deadline=time.monotonic()+45
-        while result['state'] not in {'accepted','unfulfilled'} and time.monotonic()<deadline:
+        while (not value.get('singleStep') and result['state'] not in
+               {'accepted','unfulfilled'} and time.monotonic()<deadline):
             time.sleep(.2)
             result=requester.advance(opaque)
         result={'state':result['state'],**({'taskRef':result['taskRef']}

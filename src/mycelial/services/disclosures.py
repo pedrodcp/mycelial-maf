@@ -32,6 +32,7 @@ from mycelial.services.recovery_disclosure_changes import (
     disclosure_plan_clock,
 )
 from mycelial.services.recovery_first_bound import record_id
+from mycelial.services.recovery_policy import activation_slot
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
 from mycelial.services.recovery_records import (
     RecordAdmission,
@@ -220,6 +221,20 @@ class DisclosureStore:
                         approval_seconds=limits["approvalSeconds"],
                     )
 
+    @staticmethod
+    def _local_policy_matches(connection: Connection, row: dict[str, Any]) -> bool:
+        """Use local activation state only to detect mandatory revocation."""
+        slot = activation_slot(connection, "policy")
+        if slot is None or slot["revision"] != row["policy_revision"]:
+            return False
+        current = slot["record"]
+        return bool(
+            current["state"] == "active"
+            and current["activationId"] == str(row["policy_activation_id"])
+            and current["revision"] == row["policy_revision"]
+            and current["definitionRef"] == row["policy_ref"]
+        )
+
     def _advance(self, connection: Connection, row: dict[str, Any]) -> None:
         if row["state"] not in {"pending", "approved"}:
             return
@@ -227,6 +242,8 @@ class DisclosureStore:
         now = datetime.now(UTC)
         if now >= row["expires_at"]:
             row["state"] = "expired"
+        elif not self._local_policy_matches(connection, row):
+            row["state"] = "revoked"
         else:
             source = self.origins.describe(connection, row["origin_artifact_id"])
             if (
@@ -236,28 +253,16 @@ class DisclosureStore:
             ):
                 row["state"] = "revoked"
             else:
-                try:
-                    current, _ = self.policy.current(connection, "policy")
-                except ServiceFault as error:
-                    if error.code != "policy_unavailable":
-                        raise
-                    row["state"] = "revoked"
+                # Matching local state alone cannot establish current authority.
+                self.policy.current(connection, "policy")
+                limits = self.policy.limits(connection)
+                ends = row["created_at"] + timedelta(seconds=limits["completionSeconds"])
+                if now >= ends:
+                    row["state"] = "expired"
                 else:
-                    if (
-                        current["activationId"] != str(row["policy_activation_id"])
-                        or current["revision"] != row["policy_revision"]
-                        or current["definitionRef"] != row["policy_ref"]
-                    ):
-                        row["state"] = "revoked"
-                    else:
-                        limits = self.policy.limits(connection)
-                        ends = row["created_at"] + timedelta(seconds=limits["completionSeconds"])
-                        if now >= ends:
-                            row["state"] = "expired"
-                        else:
-                            row["expires_at"] = min(row["expires_at"], ends)
-                            if row["approval_id"] is not None:
-                                self._approval_state(connection, row, limits)
+                    row["expires_at"] = min(row["expires_at"], ends)
+                    if row["approval_id"] is not None:
+                        self._approval_state(connection, row, limits)
         if (before["state"], before["expires_at"]) != (row["state"], row["expires_at"]):
             self._commit_advance(connection, before, row, now)
 

@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 import rfc8785
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from tests.integration.test_recovery_consent_postgres import _Harness, _harness
 from tools.recovery_journal_records_fixture import read_restore_prefix
@@ -89,7 +90,7 @@ def test_owner_approval_retries_and_outage_revocation() -> None:
         }
         assert _read(harness, proposed) == {"error": "not_found", "status": 404}
         first = [
-            item["record"]
+            item
             for item in harness.records()
             if item["record"]["phase"] == "intent" and item["record"]["scopes"] == ["action"]
         ]
@@ -158,39 +159,78 @@ def test_owner_approval_retries_and_outage_revocation() -> None:
 
 def test_lazy_expiry_retains_original_grant_after_source_loss() -> None:
     with _harness("action_approval_expiry", captured_policy=False, capture_action=True) as harness:
-        proposal = _proposal(harness)
-        assert harness.call(proposal)["approvalId"] == proposal["approvalId"]
+        first, second = _proposal(harness), _proposal(harness)
+        for proposal in (first, second):
+            assert harness.call(proposal)["approvalId"] == proposal["approvalId"]
         expiry = datetime.now(UTC) + timedelta(seconds=12)
-        granted = harness.call(_command(proposal, "grant", 1, expires=expiry))
-        assert granted.get("state") == "granted", granted
+        grants = [
+            harness.call(_command(proposal, "grant", 1, expires=expiry))
+            for proposal in (first, second)
+        ]
+        assert all(grant.get("state") == "granted" for grant in grants), grants
+        with (
+            pytest.raises(SQLAlchemyError, match="action_source_relay_required"),
+            harness.operator.begin() as connection,
+        ):
+            connection.execute(
+                text("""
+                    UPDATE control.approvals SET record=jsonb_set(record,'{revision}','3'::jsonb)
+                    WHERE approval_id=:approval
+                """),
+                {"approval": UUID(first["approvalId"])},
+            )
         time.sleep(max(0, (expiry - datetime.now(UTC)).total_seconds()) + 0.05)
-        expired = _read(harness, proposal)
+
+        fault = {"interruptBeforeTerminal": True, "interruptKind": "action_changed"}
+        ready = {
+            "operation": "approval_ready",
+            "approvalId": first["approvalId"],
+            "binding": grants[0]["binding"],
+        }
+        # The claim transaction denies and rolls back. Only the local expiry
+        # commits in a separate safety transaction. Exit before its terminal.
+        assert harness.call(ready | fault) == {"interruptedBeforeTerminal": True}
+        assert harness.call(ready) == {"error": "approval_unavailable", "status": 403}
+        expired = _read(harness, first)
         assert (expired["state"], expired["revision"], expired["reasonCode"]) == (
             "expired",
             3,
             "authority_expired",
         )
-        assert expired["expiresAt"] == granted["expiresAt"]
+        assert expired["expiresAt"] == grants[0]["expiresAt"]
+
+        # Lose the second owner's GET reply after its own expiry SQL, then
+        # recover that exact marker through the authorized bounded owner page.
         assert harness.call(
-            {
-                "operation": "approval_ready",
-                "approvalId": proposal["approvalId"],
-                "binding": granted["binding"],
-            }
-        ) == {"error": "approval_unavailable", "status": 403}
+            {"operation": "read_approval", "approvalId": second["approvalId"]} | fault
+        ) == {"interruptedBeforeTerminal": True}
+        page = harness.call({"operation": "list_approvals"})
+        saved = {record["approvalId"]: record for record in page["items"]}
+        assert saved[first["approvalId"]] == expired
+        assert saved[second["approvalId"]]["state"] == "expired"
+        assert saved[second["approvalId"]]["expiresAt"] == grants[1]["expiresAt"]
+        assert _read(harness, second) == saved[second["approvalId"]]
+
         terms = _terminals(harness)
         assert [term["plan"]["operation"] for term in terms] == [
             "approval_proposed",
+            "approval_proposed",
+            "approval_granted",
             "approval_granted",
             "approval_expired",
+            "approval_expired",
         ]
-        assert (
-            terms[-1]["plan"]["beforeSha256"] == hashlib.sha256(rfc8785.dumps(granted)).hexdigest()
-        )
-        assert terms[-1]["afterSha256"] == hashlib.sha256(rfc8785.dumps(expired)).hexdigest()
+        for grant, terminal in zip(grants, terms[-2:], strict=True):
+            assert terminal["plan"]["subjectId"] == grant["approvalId"]
+            assert (
+                terminal["plan"]["beforeSha256"] == hashlib.sha256(rfc8785.dumps(grant)).hexdigest()
+            )
+            after = saved[grant["approvalId"]]
+            assert terminal["afterSha256"] == hashlib.sha256(rfc8785.dumps(after)).hexdigest()
         prefix = read_restore_prefix(harness.journal)
+        assert prefix.get("records") == harness.records(), prefix
+        assert prefix["checkpoint"]["coverageScopes"] == []
         harness.operator.dispose()
         harness.source.destroy_database_volume()
         assert read_restore_prefix(harness.journal) == prefix
-        assert prefix["checkpoint"]["coverageScopes"] == []
         assert PRIVATE_RECIPIENT.encode() not in rfc8785.dumps(prefix)

@@ -39,7 +39,7 @@ from mycelial.services.network_backup_source import NetworkBackupSource
 from mycelial.services.settings import DatabaseSettings, ServiceFault, _read_file
 from mycelial.services.signal_events import validate_signal_source
 
-TABLE_SET_VERSION = "control-v77"
+TABLE_SET_VERSION = "control-v78"
 MAX_ROWS = 2097152
 MAX_BYTES = 1073741824
 MAX_ROW_BYTES = 1048576

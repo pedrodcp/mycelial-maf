@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import rfc8785
+from sqlalchemy import text
 
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.policy import definition_reference
@@ -105,17 +106,30 @@ def broker_capture(broker_environment: Environment) -> Iterator[_ActionCase]:
 def test_effect_reconciliation_blocks_continuation_until_exact_publication(
     broker_capture: _ActionCase,
 ) -> None:
-    """A source exit after reconciliation SQL leaves evidence unusable until exact retry."""
+    """Recover the original observation without a worker session or another send."""
     case = broker_capture
     agent_id = case.env.authority.agent_settings.instance_id
     before = list(case.env.destination.effects)
-    response = case.invoke({})
-    assert response["receipt"]["effectState"] == "unknown"
+    interrupted_response = case.invoke(
+        {"interruptBeforeTerminal": True, "terminalKind": "action_observed"}
+    )
+    assert interrupted_response["interruptedBeforeTerminal"] is True
     assert case.env.destination.effects == [*before, {"amount": 1}]
-    action = response["actionId"]
+    action = interrupted_response["actionId"]
     task = case.env.job["context"]["taskRef"]["taskId"]
     ledger = {"operation": "actionLedger", "taskId": task}
-    assert case.invoke(ledger)["error"] == "external_effect_unresolved"
+    assert case.invoke(ledger)["error"] == "journal_capture_pending"
+    with case.env.authority.operator.begin() as connection:
+        transport_receipt = connection.execute(
+            text("SELECT receipt FROM control.broker_actions WHERE action_id=:id"),
+            {"id": UUID(action)},
+        ).scalar_one()
+        connection.execute(
+            text("DELETE FROM payload.compatibility_broker_jobs WHERE session_sha256=:id"),
+            {"id": hashlib.sha256(case.env.session.encode()).hexdigest()},
+        )
+    assert transport_receipt["effectState"] == "unknown"
+    assert case.invoke({})["error"] == "unauthenticated"
 
     # The installed adapter observes the independent effect ledger. The source
     # must preserve the original HTTP response as a separate unknown effect.
@@ -134,13 +148,14 @@ def test_effect_reconciliation_blocks_continuation_until_exact_publication(
         "parametersSha256": hashlib.sha256(rfc8785.dumps({"amount": 1})).hexdigest(),
         "receipt": observed,
     }
+    wrong_binding = case.invoke(command | {"parametersSha256": "0" * 64})
+    assert wrong_binding["error"] == "reconciliation_binding_changed"
+    assert case.invoke(ledger)["error"] == "journal_capture_pending"
     interrupted = case.invoke(command | {"interruptActionChange": "effect_reconciled"})
     assert interrupted == {"interruptedActionChange": "effect_reconciled", "actionId": action}
     assert case.invoke(ledger)["error"] == "journal_capture_pending"
     assert case.env.destination.effects == [*before, {"amount": 1}]
 
-    wrong_binding = case.invoke(command | {"parametersSha256": "0" * 64})
-    assert wrong_binding["error"] == "reconciliation_binding_changed"
     assert case.invoke(command) == {"reconciled": True}
     assert case.invoke(command) == {"reconciled": True}
     assert case.invoke(ledger)["receiptRefs"] == [
@@ -152,7 +167,14 @@ def test_effect_reconciliation_blocks_continuation_until_exact_publication(
     assert observed["receiptId"].encode() in serialized
     assert observed["evidenceRefs"][0]["artifactId"].encode() not in serialized
     assert b'"amount"' not in serialized and b"synthetic-secret" not in serialized
-    assert case.invoke({}) == response
+    with case.env.authority.operator.begin() as connection:
+        assert (
+            connection.execute(
+                text("SELECT receipt FROM control.broker_actions WHERE action_id=:id"),
+                {"id": UUID(action)},
+            ).scalar_one()
+            == transport_receipt
+        )
     assert case.env.destination.effects == [*before, {"amount": 1}]
 
 
@@ -203,9 +225,14 @@ def test_existing_legacy_receipt_keeps_its_clock_and_spent_claim(
     assert case.env.destination.effects == [*before, {"amount": 1}]
 
 
-@pytest.mark.parametrize("authority_environment", ["broker-unclaimed-denial"], indirect=True)
-def test_policy_denial_after_claim_intent_records_a_local_no_send(
-    broker_capture: _ActionCase, tmp_path: Path
+@pytest.mark.parametrize(
+    "authority_environment,step",
+    [("broker-unclaimed-denial", "intent"), ("broker-prepare-denial", "proposal-terminal")],
+    indirect=["authority_environment"],
+    scope="module",
+)
+def test_policy_denial_before_claim_sql_records_a_local_no_send(
+    broker_capture: _ActionCase, tmp_path: Path, step: str
 ) -> None:
     """Retain a definite local denial while the original claim remains unowned."""
     case = broker_capture
@@ -218,13 +245,19 @@ def test_policy_denial_after_claim_intent_records_a_local_no_send(
             case.source,
             case.network,
             case.transport,
-            case.request | {"gate": "old", "gateIntent": True, "gateMembership": False},
+            case.request
+            | {
+                "gate": "old",
+                "gateIntent": step == "intent",
+                "gateProposalTerminal": step == "proposal-terminal",
+                "gateMembership": False,
+            },
             gate_directory=gate,
         ) as actor,
     ):
         wait_action_gate(gate, "old-ready", actor)
         (gate / "old-start").touch()
-        wait_action_gate(gate, "old-intent", actor)
+        wait_action_gate(gate, f"old-{step}", actor)
         with env.authority.authority.store.pools.ordinary.begin() as connection:
             current, replacement = env.policy.current(connection, "policy")
         replacement["name"] = f"deny-{uuid4().hex}"
@@ -249,7 +282,7 @@ def test_policy_denial_after_claim_intent_records_a_local_no_send(
                 }
             ),
         )
-        (gate / "old-intent-release").touch()
+        (gate / f"old-{step}-release").touch()
         assert actor.result()["error"] == "policy_denied"
     assert env.destination.effects == before
 
@@ -259,6 +292,8 @@ def test_policy_denial_after_claim_intent_records_a_local_no_send(
     assert len(outcomes) == 1
     plan = outcomes[0]["plan"]
     assert plan["subjectId"] == retained["actionId"]
+    proposals = case.terminals("broker_proposed")
+    assert len(proposals) == 1 and proposals[0]["plan"]["subjectId"] == retained["actionId"]
     assert plan["observation"]["claimId"] is None
     assert plan["observation"]["responseStatus"] is None
     assert not case.terminals("effect_reconciled")

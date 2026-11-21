@@ -19,11 +19,16 @@ from sqlalchemy import Connection, text
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.schema_validation import validate_instance, validate_schemas
 from mycelial.services.contracts import validate_record
-from mycelial.services.recovery_action import published_claim_evidence, require_action_publication
+from mycelial.services.recovery_action import (
+    ActionClaimCapture,
+    ActionObservationCapture,
+    require_action_publication,
+)
 from mycelial.services.recovery_action_change_base import action_change_id
 from mycelial.services.recovery_broker_changes import (
     broker_observation_plan,
     broker_receipt_digest,
+    publish_broker_history,
     require_effect_reconciliation,
 )
 from mycelial.services.recovery_journal import WorkerCapacity, WorkerReconcileStopPlan
@@ -430,6 +435,42 @@ class ExecutionRecovery:
                 )
             return None
 
+    def _bound_reconciliation_source(
+        self,
+        connection: Connection,
+        action: UUID,
+        adapter_ref: dict[str, str],
+        parameters_sha256: str,
+        observed_at: datetime,
+        *,
+        captured: bool,
+    ) -> dict[str, Any]:
+        """Authenticate the installed adapter and exact spent source action under lock."""
+        self.work.fence(connection, None)
+        self.work.policy._lock_authority(connection)
+        broker = self.workers.broker
+        row = broker._control_row(connection, action)
+        broker.registry.resolve(adapter_ref)
+        if row["claim_id"] is None or observed_at < row["claimed_at"]:
+            raise ServiceFault("reconciliation_binding_changed", 409)
+        original = (
+            ActionClaimCapture(broker).committed_binding(connection, row) if captured else None
+        )
+        if original is not None:
+            matches = (digest(adapter_ref), parameters_sha256) == (
+                original.adapterSha256,
+                original.parametersSha256,
+            )
+        else:
+            record, _, _ = broker._read(connection, action)
+            matches = (record.intent.get("adapterRef"), record.intent.get("parametersSha256")) == (
+                adapter_ref,
+                parameters_sha256,
+            )
+        if not matches:
+            raise ServiceFault("reconciliation_binding_changed", 409)
+        return row
+
     def reconcile_action(
         self,
         action_id: UUID,
@@ -461,33 +502,39 @@ class ExecutionRecovery:
         legacy_operation = uuid5(action_id, "action-reconciliation")
         change_id = action_change_id(action_id, "effect_reconciled")
         changes = self.store.actions
+        broker = self.workers.broker
         with self.store.pools.ordinary.begin() as connection:
-            self.work.fence(connection, None)
-            self.work.policy._lock_authority(connection)
-            broker = self.workers.broker
-            row = broker._control_row(connection, action_id)
-            broker.registry.resolve(adapter_ref)
-            if row["claim_id"] is None or observed_at < row["claimed_at"]:
-                raise ServiceFault("reconciliation_binding_changed", 409)
             captured = changes.active(connection)
-            parent = published_claim_evidence(self.store, connection, row) if captured else None
             if captured:
-                require_action_publication(self.store, connection, action_id)
-            if parent is not None:
-                original, parent_hash = parent
-                if (digest(adapter_ref), parameters_sha256) != (
-                    original.adapterSha256,
-                    original.parametersSha256,
-                ):
-                    raise ServiceFault("reconciliation_binding_changed", 409)
-            else:
-                parent_hash = None
-                record, _, _ = broker._read(connection, action_id)
-                if (record.intent.get("adapterRef"), record.intent.get("parametersSha256")) != (
+                self._bound_reconciliation_source(
+                    connection,
+                    action_id,
                     adapter_ref,
                     parameters_sha256,
-                ):
-                    raise ServiceFault("reconciliation_binding_changed", 409)
+                    observed_at,
+                    captured=True,
+                )
+        if captured:
+            # Complete existing immutable transport relays after the installed
+            # adapter authenticates the action. No worker session or send is needed.
+            publish_broker_history(broker, action_id)
+            ActionClaimCapture(broker).publish_existing(action_id)
+            ActionObservationCapture(broker).publish_existing(action_id)
+        with self.store.pools.ordinary.begin() as connection:
+            row = self._bound_reconciliation_source(
+                connection,
+                action_id,
+                adapter_ref,
+                parameters_sha256,
+                observed_at,
+                captured=captured,
+            )
+            if changes.active(connection) != captured:
+                raise ServiceFault("journal_capture_pending")
+            parent = (
+                require_action_publication(self.store, connection, action_id) if captured else None
+            )
+            parent_hash = parent.recordHash if parent is not None else None
             prior = connection.execute(
                 text(
                     "SELECT receipt,request_sha256,recovery_change_id "
@@ -558,7 +605,11 @@ class ExecutionRecovery:
                         "WHERE action_id=:id AND request_sha256=:sha "
                         "AND receipt=CAST(:receipt AS jsonb)"
                     ),
-                    {"id": action_id, "sha": current["request_sha256"], "receipt": encoded.decode()},
+                    {
+                        "id": action_id,
+                        "sha": current["request_sha256"],
+                        "receipt": encoded.decode(),
+                    },
                 ).scalar_one_or_none()
                 require_effect_reconciliation(self.store, connection, current, receipt, marker)
 

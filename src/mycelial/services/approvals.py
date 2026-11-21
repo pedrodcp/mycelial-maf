@@ -11,6 +11,7 @@ its immutable relay before it can acknowledge the result.
 from __future__ import annotations
 
 import hashlib
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -25,11 +26,11 @@ from mycelial.approvals import validate_approval, validate_binding
 from mycelial.identity.models import AuthenticatedIdentity
 from mycelial.services.commands import CommandLedger, CommandTarget, command_digest
 from mycelial.services.contracts import validate_record
-from mycelial.services.database import require_schema
+from mycelial.services.database import RuntimePool, require_schema
 from mycelial.services.pagination import PageQuery
 from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.recovery_action_change_base import action_change_id
-from mycelial.services.recovery_action_changes import ActionChanges, PreparedActionChange
+from mycelial.services.recovery_action_changes import PreparedActionChange
 from mycelial.services.recovery_approval_change_types import ApprovalChangePlan, ApprovalOperation
 from mycelial.services.recovery_approval_consumption_types import (
     ApprovalConsumption,
@@ -42,6 +43,7 @@ from mycelial.services.wire import decode_body
 
 APPROVAL_CONTROL_BYTES = 8192
 APPROVAL_RECORD_BYTES = 7168
+_ReviewRetry = tuple[UUID, UUID, str]
 
 
 def _timestamp(value: datetime) -> str:
@@ -68,7 +70,7 @@ class ApprovalStore:
         """Use only this instance's stored owner relationships and current policy."""
         self.store = store
         self.policy = PolicyStore(store)
-        self.capture = ActionChanges(store)
+        self.capture = store.actions
         self.agent = UUID(store.settings.instance_id)
         self.base = f"/v1/owner/agents/{self.agent}/approvals"
 
@@ -234,6 +236,17 @@ class ApprovalStore:
         self._save_transition(connection, row, prepared)
         return True
 
+    def _advance_for_use(self, connection: Connection, row: dict[str, Any]) -> None:
+        if self._advance(connection, row):
+            RuntimePool.retain_approval_denial(connection, row["approval_id"])
+
+    def persist_denials(self, identifiers: set[UUID]) -> None:
+        """Recheck only the denied approvals after an outer claim rolls back."""
+        with self.store.pools.control.begin() as connection:
+            self._lock(connection)
+            for identifier in sorted(identifiers):
+                self._advance(connection, self._load(connection, identifier))
+
     def _require_policy_publication(self, connection: Connection) -> None:
         """Fence both the grant's policy revision and its current limits."""
         self.policy.require_publication(connection, "policy")
@@ -342,45 +355,69 @@ class ApprovalStore:
             self.capture.record(connection, prepared, _digest(record))
 
     def inspect(self, connection: Connection, identifier: UUID) -> dict[str, Any]:
-        """Read current approval state for an installed authority within its transaction.
-
-        This is not a transport entry point. The owning adapter supplies its own
-        stored approval reference after establishing caller/context authority.
-        A returned record is not permission to dispatch or consume it.
-        """
+        """Review an exact approval after the installed caller establishes current authority."""
         self._lock(connection)
         row = self._load(connection, identifier)
-        self._advance(connection, row)
+        self._advance_for_use(connection, row)
         if row["record"]["state"] in {"pending", "granted", "consumed"}:
             self._require_capture(connection, row)
         return dict(row["record"])
 
+    def _authorize_review(self, connection: Connection, identity: AuthenticatedIdentity) -> None:
+        self._lock(connection)
+        self.store.authorize(
+            connection, identity.principal_id, "owner:records:read", identity.receiver_id
+        )
+        self.store.assert_identity_current(connection, identity)
+
+    def _review(
+        self, connection: Connection, identifier: UUID, retries: list[_ReviewRetry]
+    ) -> dict[str, Any]:
+        row = self._load(connection, identifier)
+        if not self._advance(connection, row):
+            try:
+                self._require_capture(connection, row)
+            except ServiceFault as error:
+                key = row["recovery_change_id"]
+                if error.code != "journal_capture_pending" or key is None:
+                    raise
+                retries.append((identifier, key, _digest(row["record"])))
+        return dict(row["record"])
+
+    def _publish_review(self, identity: AuthenticatedIdentity, retries: list[_ReviewRetry]) -> None:
+        if not retries:
+            return
+        # A page retries only its authorized rows and shares one custody budget.
+        deadline = time.monotonic() + 3
+        for _, key, _ in retries:
+            self.capture.publish(key, deadline=deadline)
+        with self.store.pools.control.begin() as connection:
+            self._authorize_review(connection, identity)
+            for identifier, key, before in retries:
+                current = self._load(connection, identifier)
+                if current["recovery_change_id"] != key or _digest(current["record"]) != before:
+                    raise ServiceFault("journal_capture_pending")
+                self._require_capture(connection, current)
+
     def read(self, identity: AuthenticatedIdentity, identifier: UUID) -> dict[str, Any]:
         """Review only this owner's exact immutable binding and current lifecycle."""
+        retries: list[_ReviewRetry] = []
         try:
             with self.store.pools.control.begin() as connection:
-                self._lock(connection)
-                self.store.authorize(
-                    connection, identity.principal_id, "owner:records:read", identity.receiver_id
-                )
-                self.store.assert_identity_current(connection, identity)
-                row = self._load(connection, identifier)
-                if not self._advance(connection, row):
-                    self._require_capture(connection, row)
-                return dict(row["record"])
+                self._authorize_review(connection, identity)
+                result = self._review(connection, identifier, retries)
+            self._publish_review(identity, retries)
+            return result
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
 
     def approvals(self, identity: AuthenticatedIdentity, query: PageQuery) -> dict[str, Any]:
         """List bounded owner-private records; cursors convey no approval authority."""
+        retries: list[_ReviewRetry] = []
         proof_fault: ServiceFault | None = None
         try:
             with self.store.pools.control.begin() as connection:
-                self._lock(connection)
-                self.store.authorize(
-                    connection, identity.principal_id, "owner:records:read", identity.receiver_id
-                )
-                self.store.assert_identity_current(connection, identity)
+                self._authorize_review(connection, identity)
                 after = query.after(
                     identity.principal_id,
                     UUID(self.store.settings.network_id),
@@ -397,14 +434,11 @@ class ApprovalStore:
                 )
                 items = []
                 for identifier in ids[: query.page.limit]:
-                    row = self._load(connection, identifier)
-                    if not self._advance(connection, row):
-                        try:
-                            self._require_capture(connection, row)
-                        except ServiceFault as fault:
-                            # A pending record must not roll back an independent expiry.
-                            proof_fault = fault
-                    items.append(row["record"])
+                    try:
+                        items.append(self._review(connection, identifier, retries))
+                    except ServiceFault as fault:
+                        # An unavailable row cannot roll back a separate local denial.
+                        proof_fault = fault
                 result: dict[str, Any] = {"items": items}
                 if len(ids) > query.page.limit:
                     result["nextCursor"] = query.cursor(
@@ -415,6 +449,7 @@ class ApprovalStore:
                     )
             if proof_fault is not None:
                 raise proof_fault
+            self._publish_review(identity, retries)
             return result
         except SQLAlchemyError:
             raise ServiceFault("storage_unavailable") from None
@@ -525,9 +560,9 @@ class ApprovalStore:
         """Keep pending proposals pending; terminal or mismatched authority cannot dispatch."""
         self._lock(connection)
         row = self._load(connection, identifier)
-        self._advance(connection, row)
         if row["record"]["binding"] != binding:
             raise ServiceFault("approval_unavailable", 403)
+        self._advance_for_use(connection, row)
         if row["record"]["state"] == "pending":
             self._require_capture(connection, row)
             return False
@@ -607,20 +642,21 @@ class ApprovalStore:
         """Consume exactly once in the same transaction as the durable action/dispatch claim."""
         self._lock(connection)
         row = self._load(connection, identifier)
+        if row["record"]["binding"] != binding:
+            raise ServiceFault("approval_unavailable", 403)
+        self._advance_for_use(connection, row)
         record = row["record"]
-        if (
-            record["state"] != "granted"
-            or record["binding"] != binding
-            or not self._current_epoch(connection, row)
-        ):
+        if record["state"] != "granted":
             raise ServiceFault("approval_unavailable", 403)
         expiry = self._effective_expiry(record, approval_seconds)
         if datetime.now(UTC) >= expiry:
+            self._advance_for_use(connection, row)
             raise ServiceFault("approval_unavailable", 403)
         self._require_capture(connection, row)
         self._require_policy_publication(connection)
         checked_at = datetime.now(UTC)
         if checked_at >= expiry:
+            self._advance_for_use(connection, row)
             raise ServiceFault("approval_unavailable", 403)
         now = _timestamp(checked_at)
         record.update(

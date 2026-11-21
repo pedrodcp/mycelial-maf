@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
+from uuid import UUID
 
 from alembic import command
 from alembic.config import Config
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
     from mycelial.services.recovery_action_changes import ActionChanges
 
 SCHEMA_REVISION = "0078_action_lifecycle"
+_DENIED_APPROVALS = "mycelial_denied_approvals"
 
 
 def create_pool(settings: DatabaseSettings, size: int, *, control: bool) -> Engine:
@@ -50,6 +52,13 @@ class RuntimePool:
         self.accounting: AccountingCapture | None = None
         self.actions: ActionChanges | None = None
 
+    @staticmethod
+    def retain_approval_denial(connection: Connection, identifier: UUID) -> None:
+        """Keep one safety recheck for each approval denied in the owning operation."""
+        denied = connection.info.get(_DENIED_APPROVALS)
+        if denied is not None:
+            denied.add(identifier)
+
     @contextmanager
     def begin(self) -> Iterator[Connection]:
         """Bind charges to this SQL transaction and acknowledge after custody."""
@@ -69,15 +78,29 @@ class RuntimePool:
             return
         quota = QuotaCaptureTransaction(capture)
         actions = ActionPublications()
-        with self._engine.begin() as connection:
-            connection.info[QUOTA_CAPTURE] = quota
-            connection.info[ACTION_PUBLICATIONS] = actions
-            try:
-                yield connection
-                keys, gap = quota.save(connection)
-            finally:
-                connection.info.pop(QUOTA_CAPTURE, None)
-                connection.info.pop(ACTION_PUBLICATIONS, None)
+        denied_approvals: set[UUID] = set()
+        try:
+            with self._engine.begin() as connection:
+                connection.info[QUOTA_CAPTURE] = quota
+                connection.info[ACTION_PUBLICATIONS] = actions
+                connection.info[_DENIED_APPROVALS] = denied_approvals
+                try:
+                    yield connection
+                    keys, gap = quota.save(connection)
+                finally:
+                    connection.info.pop(QUOTA_CAPTURE, None)
+                    connection.info.pop(ACTION_PUBLICATIONS, None)
+                    connection.info.pop(_DENIED_APPROVALS, None)
+        except ServiceFault, SQLAlchemyError:
+            if denied_approvals and self.actions is not None:
+                from mycelial.services.approvals import ApprovalStore
+
+                try:
+                    ApprovalStore(self.actions.store).persist_denials(denied_approvals)
+                except ServiceFault, SQLAlchemyError:
+                    # No retry can turn an unavailable safety write or proof into permission.
+                    pass
+            raise
         deadline = time.monotonic() + 5
         for key in keys:
             capture.publish(key, deadline=deadline)

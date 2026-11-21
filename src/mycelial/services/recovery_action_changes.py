@@ -122,6 +122,12 @@ class ActionChanges:
         path = Path(configured)
         try:
             profile = ClientProfile.model_validate(protected_json(path, 65536))
+            prior_path = settings.recovery_journal_profile
+            if prior_path is not None and Path(prior_path) != path:
+                prior = ClientProfile.model_validate(protected_json(Path(prior_path), 65536))
+                ledger = ("authorityRef", "streamId", "epoch", "socketPath", "custodianUid")
+                if profile.model_dump(include=set(ledger)) != prior.model_dump(include=set(ledger)):
+                    raise ServiceFault("journal_identity_mismatch", 403)
         except OSError, ValueError, ValidationError:
             raise ServiceFault("journal_invalid_request", 400) from None
         actual = connection.execute(

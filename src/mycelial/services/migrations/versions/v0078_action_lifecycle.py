@@ -32,6 +32,7 @@ def upgrade() -> None:
             ('approvals','broker_actions','configuration_claims','disclosure_decisions',
                 'disclosure_sends','work_attempts')),
         subject uuid NOT NULL,
+        mutation_xid text NOT NULL DEFAULT pg_current_xact_id()::text,
         profile_sha256 varchar(64) NOT NULL CHECK(profile_sha256 ~ '^[0-9a-f]{64}$'),
         capsule jsonb NOT NULL CHECK(jsonb_typeof(capsule)='object'
             AND octet_length(capsule::text)<=8192),
@@ -47,7 +48,8 @@ def upgrade() -> None:
         family text NOT NULL CHECK(family IN
             ('approvals','broker_actions','configuration_claims','disclosure_decisions',
                 'disclosure_sends','work_attempts')),
-        subject uuid NOT NULL
+        subject uuid NOT NULL,
+        mutation_xid text NOT NULL DEFAULT pg_current_xact_id()::text
     );
     CREATE INDEX action_gap_subject ON control.recovery_action_change_gaps(family,subject);
     CREATE TABLE control.recovery_action_change_health (
@@ -77,6 +79,7 @@ def upgrade() -> None:
             RETURN NEW;
         END IF;
         IF NEW.terminal_receipt IS NOT NULL
+            OR NEW.mutation_xid IS DISTINCT FROM pg_current_xact_id()::text
             OR NEW.capsule->>'kind' IS DISTINCT FROM 'action_changed'
             OR plan->>'changeId' IS DISTINCT FROM NEW.change_id::text
             OR plan->>'family' IS DISTINCT FROM NEW.family
@@ -169,9 +172,96 @@ def upgrade() -> None:
     CREATE TRIGGER immutable_action_relay BEFORE INSERT OR UPDATE OR DELETE
         ON control.recovery_action_changes FOR EACH ROW
         EXECUTE FUNCTION control.pin_action_change();
+
+    CREATE FUNCTION control.guard_action_change() RETURNS trigger
+    LANGUAGE plpgsql SET search_path=pg_catalog,control AS $$
+    DECLARE
+        live jsonb := to_jsonb(NEW);
+        prior jsonb := CASE WHEN TG_OP='UPDATE' THEN to_jsonb(OLD) END;
+        state text := coalesce(live->'record'->>'state',live->>'state');
+        marker text := 'recovery_action_change_id';
+        entity_id uuid;
+        required boolean;
+        restrictive boolean := false;
+        change uuid;
+    BEGIN
+        IF NOT EXISTS(SELECT FROM control.recovery_action_change_enrollment)
+        THEN RETURN NULL; END IF;
+        CASE TG_TABLE_NAME
+        WHEN 'approvals' THEN
+            entity_id:=NEW.approval_id;
+            marker:='recovery_change_id';
+            required:=state<>'consumed' AND (live->'record'->>'revision')
+                IS DISTINCT FROM (prior->'record'->>'revision');
+            restrictive:=state IN ('revoked','expired');
+        WHEN 'broker_actions' THEN
+            entity_id:=NEW.action_id;
+            IF TG_OP='INSERT' THEN
+                marker:='recovery_proposal_id';
+                required:=true;
+            ELSE
+                marker:='recovery_receipt_id';
+                required:=NEW.receipt IS NOT NULL
+                    AND NEW.receipt IS DISTINCT FROM OLD.receipt
+                    AND (NEW.claim_id IS NULL OR NEW.claim_id<>NEW.action_id);
+                IF NEW.recovery_proposal_id IS DISTINCT FROM OLD.recovery_proposal_id
+                THEN RAISE EXCEPTION 'immutable_broker_proposal_marker'; END IF;
+            END IF;
+        WHEN 'action_reconciliations' THEN
+            entity_id:=NEW.action_id;
+            marker:='recovery_change_id';
+            required:=TG_OP='INSERT';
+        WHEN 'configuration_claims' THEN
+            entity_id:=NEW.claim_id;
+            required:=NEW.approval_id IS NOT NULL AND state='claimed'
+                AND state IS DISTINCT FROM prior->'record'->>'state';
+        WHEN 'disclosure_decisions' THEN
+            entity_id:=NEW.disclosure_id;
+            required:=(live->>'revision') IS DISTINCT FROM (prior->>'revision');
+            restrictive:=state IN ('revoked','expired');
+        WHEN 'disclosure_sends' THEN
+            entity_id:=NEW.action_id;
+            required:=(live->>'revision') IS DISTINCT FROM (prior->>'revision');
+        WHEN 'work_attempts' THEN
+            entity_id:=NEW.action_id;
+            required:=(live->'record'->>'claimId') IS NOT NULL AND
+                (live->'record'->>'claimId') IS DISTINCT FROM (prior->'record'->>'claimId');
+        END CASE;
+        IF live->>marker IS NOT DISTINCT FROM prior->>marker THEN
+            IF required THEN RAISE EXCEPTION 'action_source_relay_required'; END IF;
+            RETURN NULL;
+        END IF;
+        change:=(live->>marker)::uuid;
+        IF change IS NULL THEN RAISE EXCEPTION 'immutable_action_source_marker'; END IF;
+        IF EXISTS(SELECT FROM control.recovery_action_changes r
+            WHERE r.change_id=change AND r.family=TG_ARGV[0] AND r.subject=entity_id
+                AND r.mutation_xid=pg_current_xact_id()::text) THEN RETURN NULL; END IF;
+        IF restrictive AND (
+            EXISTS(SELECT FROM control.recovery_action_change_gaps g
+                WHERE g.change_id=change AND g.family=TG_ARGV[0] AND g.subject=entity_id
+                    AND g.mutation_xid=pg_current_xact_id()::text)
+            OR (SELECT gap_overflow FROM control.recovery_action_change_health)
+        ) THEN RETURN NULL; END IF;
+        RAISE EXCEPTION 'action_source_relay_required';
+    END $$;
     REVOKE ALL ON control.recovery_action_changes,control.recovery_action_change_gaps,
         control.recovery_action_change_enrollment,control.recovery_action_change_health FROM PUBLIC;
     """)
+    for table, family in (
+        ("approvals", "approvals"),
+        ("broker_actions", "broker_actions"),
+        ("action_reconciliations", "broker_actions"),
+        ("configuration_claims", "configuration_claims"),
+        ("disclosure_decisions", "disclosure_decisions"),
+        ("disclosure_sends", "disclosure_sends"),
+        ("work_attempts", "work_attempts"),
+    ):
+        op.execute(f"""
+        CREATE CONSTRAINT TRIGGER require_action_change_relay
+            AFTER INSERT OR UPDATE ON control.{table}
+            DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+            EXECUTE FUNCTION control.guard_action_change('{family}');
+        """)  # noqa: S608 -- static migration table and family names.
 
 
 def downgrade() -> None:

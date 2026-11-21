@@ -247,6 +247,10 @@ try:
         result=PolicyStore(store).register(identity,rfc8785.dumps(value['registration']))
     elif value['operation']=='activate_definition':
         result=PolicyStore(store).change(identity,rfc8785.dumps(value['command']))
+    elif value['operation']=='list_approvals':
+        from mycelial.services.approvals import ApprovalStore
+        from mycelial.services.pagination import PageQuery
+        result=ApprovalStore(store).approvals(identity,PageQuery())
     elif value['operation'] in {'grant_approval','propose_approval','change_approval',
                                 'read_approval','approval_ready'}:
         from mycelial.services.approvals import ApprovalStore

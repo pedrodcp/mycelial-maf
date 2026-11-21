@@ -246,7 +246,9 @@ def _published_observation(
     return terminal
 
 
-def require_action_publication(store: ControlStore, connection: Connection, action: UUID) -> None:
+def require_action_publication(
+    store: ControlStore, connection: Connection, action: UUID
+) -> AppendReceipt | None:
     """Deny claim/receipt acknowledgement and sending with pending terminal custody."""
     enrolled = require_action_profile(store, connection)
     actual = (
@@ -275,35 +277,7 @@ def require_action_publication(store: ControlStore, connection: Connection, acti
     ):
         raise ServiceFault("action_observation_capture_unavailable", 409)
     require_broker_outcome(store, connection, source)
-
-
-def published_claim_evidence(
-    store: ControlStore, connection: Connection, row: dict[str, Any]
-) -> tuple[ActionClaimCapsule, str] | None:
-    """Read authenticated original dispatch bindings even after private content expires."""
-    action = row["action_id"]
-    terminal = _published_claim(store, connection, action)
-    if terminal is None:
-        if row["claim_id"] == action:
-            raise ServiceFault("action_capture_unavailable", 409)
-        return None
-    saved = connection.execute(
-        text("SELECT capsule FROM control.recovery_action_claims WHERE action_id=:id"),
-        {"id": action},
-    ).scalar_one()
-    capsule = _CAPSULE.validate_python(saved)
-    if (
-        capsule.claimId != str(row["claim_id"])
-        or capsule.jobId != str(row["job_id"])
-        or capsule.taskId != str(row["task_id"])
-        or capsule.operationId != str(row["operation_id"])
-        or capsule.generation != row["generation"]
-        or capsule.actionKeySha256 != row["action_key_sha256"]
-        or capsule.requestSha256 != row["request_sha256"]
-        or capsule.bodySha256 != row["body_sha256"]
-    ):
-        raise ServiceFault("journal_capture_pending")
-    return capsule, terminal.recordHash
+    return captured
 
 
 class ActionClaimCapture:
@@ -571,6 +545,31 @@ class ActionClaimCapture:
             ):
                 raise ServiceFault("journal_capture_pending")
 
+    def committed_binding(
+        self, connection: Connection, row: dict[str, Any]
+    ) -> ActionClaimCapsule | None:
+        """Authenticate source claim bindings before recovering the exact terminal."""
+        saved = connection.execute(
+            text(
+                "SELECT capsule,intent_receipt FROM control.recovery_action_claims "
+                "WHERE action_id=:id"
+            ),
+            {"id": row["action_id"]},
+        ).one_or_none()
+        if saved is None:
+            if row["claim_id"] == row["action_id"]:
+                raise ServiceFault("action_capture_unavailable", 409)
+            return None
+        profile = _profile(self.store, connection)
+        try:
+            capsule = _CAPSULE.validate_python(saved.capsule)
+            intent = AppendReceipt.model_validate(saved.intent_receipt)
+        except ValueError:
+            raise ServiceFault("journal_capture_pending") from None
+        verify_append_receipt(profile.value, intent)
+        self._assert_committed(connection, PreparedActionClaim(profile, capsule, intent))
+        return capsule
+
     def publish_existing(self, action: UUID) -> None:
         """Resume only an existing committed relay, without source mutation or sending.
 
@@ -714,6 +713,8 @@ class ActionObservationCapture:
         # paths. Preparation only snapshots/reserves this proposed observation.
         with self.store.pools.ordinary.begin() as connection:
             self.broker._lock(connection)
+            if claim != action and self.store.actions.active(connection):
+                return None
             enrolled = require_action_profile(self.store, connection)
             if not enrolled and _profile_path(self.store) is None:
                 return None
@@ -725,8 +726,6 @@ class ActionObservationCapture:
                 or (row["result_sha256"] is not None)
             ):
                 require_action_publication(self.store, connection, action)
-                return None
-            if claim != action and self.store.actions.active(connection):
                 return None
             if claim is None:
                 raise ServiceFault("action_capture_unavailable", 409)

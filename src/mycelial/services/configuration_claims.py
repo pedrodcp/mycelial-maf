@@ -28,7 +28,7 @@ from mycelial.services.database import require_schema
 from mycelial.services.history_retention import pin_history, require_history
 from mycelial.services.policy import PolicySnapshot, PolicyStore
 from mycelial.services.recovery_action_change_base import action_change_id
-from mycelial.services.recovery_action_changes import ActionChanges, PreparedActionChange
+from mycelial.services.recovery_action_changes import PreparedActionChange
 from mycelial.services.recovery_approval_change_types import ConfigurationApprovalClaimPlan
 from mycelial.services.recovery_first_bound import record_id
 from mycelial.services.recovery_quota_accounting import bind_quota_owner
@@ -51,7 +51,7 @@ class ConfigurationClaimStore:
         self.store, self.authority = store, authority
         self.policy, self.approvals = PolicyStore(store), ApprovalStore(store)
         self._retention = ConfigurationRetention(store)
-        self.actions = ActionChanges(store)
+        self.actions = store.actions
 
     def _recipient(
         self,

@@ -893,18 +893,84 @@ class ProtectedBroker:
             raise ServiceFault("membership_authority_unavailable", 403)
         return self.authority.verify(self.agent, UUID(body["peerAgentId"]))
 
+    def _retain_claim_refusal(
+        self, identifier: UUID, body: dict[str, Any], error: ServiceFault
+    ) -> None:
+        """Keep a definite original no-send decision separate from pending authority."""
+        terminal = {"authority_expired", "membership_removed", "policy_denied"}
+        if self.store.settings.recovery_action_journal_profile is None or error.code not in (
+            terminal | {"approval_unavailable", "membership_not_approved", "policy_unavailable"}
+        ):
+            return
+        with self.store.pools.ordinary.begin() as connection:
+            self._lock(connection)
+            row = self._control_row(connection, identifier)
+            if (
+                row["claim_id"] is not None
+                or row["receipt"] is not None
+                or row["result_sha256"] is not None
+                or row["body_sha256"] != _digest(body)
+            ):
+                return
+            require_broker_proposal(self.store, connection, row, fresh=True)
+            denied = error.code in terminal or self._authority_closed(connection, body, error.code)
+        if denied:
+            # Recheck the absent claim in the receipt's own locked transaction.
+            # An independently pending dispatch intent remains untouched.
+            self._finish(identifier, None, "failed", "confirmed_not_applied", None)
+
+    def _authority_closed(self, connection: Connection, body: dict[str, Any], code: str) -> bool:
+        """Recognize explicit restriction instead of consuming a stale or pending proof."""
+        if code == "membership_not_approved":
+            return bool(
+                connection.execute(
+                    text(
+                        "SELECT EXISTS(SELECT 1 FROM control.membership_observations "
+                        "WHERE agent_id IN (:local,:peer) AND state IN ('suspended','removed'))"
+                    ),
+                    {"local": self.agent, "peer": UUID(body["peerAgentId"])},
+                ).scalar_one()
+            )
+        if code == "policy_unavailable":
+            return bool(
+                connection.execute(
+                    text(
+                        "SELECT EXISTS(SELECT 1 FROM control.activation_slots "
+                        "WHERE slot='policy' AND record->>'state'='revoked')"
+                    )
+                ).scalar_one()
+            )
+        approval = body["intent"].get("approvalRef")
+        if approval is None:
+            return False
+        try:
+            row = self.approvals._load(connection, UUID(approval))
+        except ServiceFault as error:
+            if error.code in {"not_found", "approval_unavailable"}:
+                return False
+            raise
+        record = row["record"]
+        if record["binding"]["actionId"] != body["intent"]["actionId"]:
+            return False
+        expiry = record.get("expiresAt", record["binding"]["authorityEndsAt"])
+        return record["state"] in {"denied", "revoked", "expired"} or (
+            record["state"] in {"pending", "granted"}
+            and datetime.now(UTC) >= datetime.fromisoformat(expiry)
+        )
+
     def _dispatch(
         self, session: object, identifier: UUID, body: dict[str, Any], manifest: OperationManifest
     ) -> BrokerRecord:
         from mycelial.services.recovery_action import ActionClaimCapture, require_action_profile
 
         recovery = ActionClaimCapture(self)
-        prepared = recovery.prepare(session, identifier, body)
-        publication_complete = prepared is None
+        publication_complete = False
         claim: UUID | None = None
         committed = False
         response_status = None
         try:
+            prepared = recovery.prepare(session, identifier, body)
+            publication_complete = prepared is None
             permit = self._permit(body)
             with self.store.pools.ordinary.begin() as connection:
                 self._lock(connection)
@@ -1045,17 +1111,8 @@ class ProtectedBroker:
         except DispatchDenied:
             return self._finish(identifier, claim, "failed", "confirmed_not_applied", None)
         except (ServiceFault, ValueError, TypeError) as error:
-            if (
-                prepared is not None
-                and not committed
-                and self.store.settings.recovery_action_journal_profile is not None
-                and isinstance(error, ServiceFault)
-                and error.code in {"authority_expired", "policy_denied"}
-            ):
-                # The original authority closed before any source claim or send.
-                # Capture the local refusal without cancelling a pending claim intent.
-                self._finish(identifier, None, "failed", "confirmed_not_applied", None)
-                raise
+            if not committed and isinstance(error, ServiceFault):
+                self._retain_claim_refusal(identifier, body, error)
             if not publication_complete or (
                 isinstance(error, ServiceFault)
                 and (

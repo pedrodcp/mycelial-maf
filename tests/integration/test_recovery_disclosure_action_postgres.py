@@ -30,6 +30,7 @@ from tests.integration.test_disclosure_postgres import (
 from tests.integration.test_goals_postgres import allocation_case as allocation_case
 from tests.integration.test_live_authority import environment as authority_environment
 from tools.recovery_action_publication_fixture import release_action_publication
+from tools.recovery_authority_fixture import AuthorityPublicationSlot
 from tools.recovery_capture_fixture import source_profile
 from tools.recovery_disclosure_sender_fixture import disclosure_as_source, source_token_file
 from tools.recovery_journal_fixture import RecoveryJournalFixture
@@ -50,7 +51,10 @@ pytestmark = [
 
 @contextmanager
 def captured_disclosure(
-    e: DisclosureEnvironment, *, hold: str | None = None
+    e: DisclosureEnvironment,
+    *,
+    hold: str | None = None,
+    hold_authority: AuthorityPublicationSlot | None = None,
 ) -> Iterator[RecoveryJournalFixture]:
     """Enable the action profile on the existing authenticated disclosure service."""
     base = e.case[0]
@@ -63,7 +67,15 @@ def captured_disclosure(
         registry = journal.read_registry()
         registry["registryRevision"] += 1
         for registration in registry["authorities"][0]["sources"]:
-            registration["scopes"] = sorted({*registration["scopes"], "action"})
+            scopes = {*registration["scopes"], "action"}
+            if hold_authority is not None:
+                scopes.add("revocation")
+                if registration["role"] == "producer":
+                    registration["revocationFamilies"] = [
+                        "membership_observations",
+                        "policy_activations",
+                    ]
+            registration["scopes"] = sorted(scopes)
         journal.replace_registry(registry)
         journal.start_custodian()
         fixture.docker("stop", "--time", "1", original_service)
@@ -73,6 +85,8 @@ def captured_disclosure(
             journal.image,
             action_journal=journal,
             action_publication_fault=hold,
+            authority_journal=journal if hold_authority is not None else None,
+            authority_publication_fault=hold_authority,
         )
         yield journal
     finally:
@@ -248,3 +262,55 @@ def test_disclosure_send_needs_published_claim_and_never_replays_spent_transport
         assert phases.count("disclosure_send_prepared") == 2
         assert phases.count("disclosure_send_claimed") == 2
         assert phases.count("disclosure_send_observed") == 1
+
+
+@pytest.mark.parametrize(
+    "authority_environment", ["recovery-disclosure-policy-revoke"], indirect=True
+)
+def test_unpublished_policy_revocation_closes_disclosure_during_custody_outage(
+    disclosure_environment: DisclosureEnvironment,
+) -> None:
+    e = disclosure_environment
+    base = e.case[0]
+    active = activate_sharing(e)
+    request = disclosure_request(e, registered(e))
+    with captured_disclosure(e, hold_authority="policy") as journal:
+        approved = e.sender.request(request)
+        assert approved["state"] == "approved" and approved["claimState"] == "unclaimed"
+        identifier = UUID(approved["disclosureId"])
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as revoke:
+            e.policies.change(
+                "policy",
+                active["definitionRef"],
+                active["revision"],
+                command="revoke",
+                command_id=uuid4(),
+            )
+        assert revoke.value.status == 503
+        with base.operator.begin() as connection:
+            policy = connection.execute(
+                text(
+                    "SELECT a.record->>'state' AS state, p.terminal_receipt "
+                    "FROM control.activation_slots s JOIN control.definition_activations a "
+                    "USING (activation_id) JOIN control.recovery_authority_outbox p "
+                    "ON p.topic=s.slot AND p.sequence=s.recovery_sequence WHERE s.slot='policy'"
+                )
+            ).one()
+        assert policy.state == "revoked" and policy.terminal_receipt is None
+
+        journal.stop_custodian()
+        with pytest.raises(ServiceFault, match="^temporarily_unavailable$") as blocked:
+            e.recipient.claim(identifier, request)
+        assert blocked.value.status == 503
+        with base.operator.begin() as connection:
+            state = connection.execute(
+                text(
+                    "SELECT d.state, d.revision, d.claim_id, g.change_id "
+                    "FROM control.disclosure_decisions d "
+                    "JOIN control.recovery_action_change_gaps g "
+                    "ON g.change_id=d.recovery_action_change_id WHERE d.disclosure_id=:id"
+                ),
+                {"id": identifier},
+            ).one()
+        assert state.state == "revoked" and state.revision == approved["revision"] + 1
+        assert state.claim_id is None and state.change_id is not None

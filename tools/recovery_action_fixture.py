@@ -157,8 +157,9 @@ if value.get('gateIntent'):
         wait_flag(gate+'-intent-release',20)
         return result
     JournalClient.reserve_intent=controlled_reserve
-if (value.get('gateCommit') or value.get('interruptAfterTerminal')
-        or value.get('interruptBeforeTerminal') or value.get('interruptActionChange')):
+if (value.get('gateCommit') or value.get('gateProposalTerminal')
+        or value.get('interruptAfterTerminal') or value.get('interruptBeforeTerminal')
+        or value.get('interruptActionChange')):
     # Inject loss/delay only at the approved public custody SDK boundary. The
     # original real signed RPC runs unless the source exits first; no receipt
     # or transaction outcome is fabricated.
@@ -188,6 +189,12 @@ if (value.get('gateCommit') or value.get('interruptAfterTerminal')
             print(json.dumps({'interruptedBeforeTerminal':True,'actionId':action}),flush=True)
             os._exit(8)
         result=real_commit(client,receipt,capsule)
+        if (value.get('gateProposalTerminal')
+                and getattr(change_plan,'operation',None)=='broker_proposed'):
+            if gate is None:
+                raise ValueError('missing_proposal_terminal_gate')
+            Path('/gate/'+gate+'-proposal-terminal').touch(mode=0o600)
+            wait_flag(gate+'-proposal-terminal-release',20)
         if value.get('interruptAfterTerminal') and selected:
             print(json.dumps({'interruptedAfterTerminal':True,
                               'actionId':capsule.actionId}),flush=True)
@@ -229,10 +236,11 @@ try:
         from types import SimpleNamespace
         from mycelial.services.recovery import ExecutionRecovery
         def fence(connection,expected):
-            # The installed broker compatibility source uses SQL-backed job authority.
-            # The recovery fixture adds the same exact job/context check under the lock.
+            # This installed recovery adapter has its own source fence. The old
+            # worker token is intentionally unavailable after an interrupted send.
             broker._lock(connection)
-            generation=context(connection,value['session']).job['generation']
+            generation=connection.execute(text(
+                'SELECT generation FROM control.coordinator WHERE singleton')).scalar_one()
             if expected is not None and generation!=expected:
                 raise ServiceFault('coordinator_fenced')
             return generation
