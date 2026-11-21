@@ -167,7 +167,8 @@ def test_live_planning_holder_retries_original_condition_before_dispatch() -> No
             )
         assert result.get("firstTick") is True and result.get("retried") is True, result
         assert result["replacementTick"] is False
-        assert result["replacement"] == "planning_in_progress"
+        # Begin proof is still pending when the replacement calls plan.
+        assert result["replacement"] == "journal_capture_pending"
         assert result["selected"] == 1
         assert result["interruptedTerminals"] == ["plan_begin", "plan_activate"]
         proposal, rolled_back = result["beginProposal"], result["rolledBackBegin"]

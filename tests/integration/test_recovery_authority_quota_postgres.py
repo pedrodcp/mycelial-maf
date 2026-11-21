@@ -71,6 +71,7 @@ def test_stale_membership_event_retry_waits_for_its_quota_terminal() -> None:
         source = RestoreDrillDatabase.start()
         assert isinstance(source, RestoreDrillDatabase)
         owner, network, publisher, agent_principal = uuid4(), uuid4(), uuid4(), uuid4()
+        policy_owner = uuid4()
         settings, migrator = source.provision(
             "membership_quota",
             owner=owner.int,
@@ -90,10 +91,11 @@ def test_stale_membership_event_retry_waits_for_its_quota_terminal() -> None:
             )
             connection.execute(
                 text("""
-                    UPDATE control.principals SET scopes=array_append(scopes,'owner:policy:manage')
+                    UPDATE control.principals SET principal_id=:owner,
+                        scopes=array_append(scopes,'owner:policy:manage')
                     WHERE principal_id=:id
                 """),
-                {"id": UUID(int=301)},
+                {"owner": policy_owner, "id": UUID(int=301)},
             )
         register_membership_publisher(operator, network, publisher, agent_principal)
         changed_by = str(uuid4())
@@ -178,7 +180,7 @@ def test_stale_membership_event_retry_waits_for_its_quota_terminal() -> None:
             )
 
             owner_request = {
-                "principalId": str(UUID(int=301)),
+                "principalId": str(policy_owner),
                 "captureAccounting": True,
                 "accountingOnly": True,
                 "capturePolicyAuthority": True,
