@@ -94,8 +94,9 @@ def upgrade() -> None:
             OR NEW.observation->>'goalId' IS DISTINCT FROM NEW.goal_id::text
             OR NEW.observation->>'intentHash' IS DISTINCT FROM repeat('0',64)
             OR NEW.observation->>'unitsCharged' IS DISTINCT FROM '1'
-            OR NEW.observation->'acceptanceObservation'->>'state'
-                NOT IN ('accepted','declined','withdrawn','expired')
+            OR coalesce(NEW.observation->'acceptanceObservation'->>'state'
+                NOT IN ('accepted','declined','withdrawn','expired'),true)
+            OR jsonb_typeof(NEW.observation->'reservationHeld') IS DISTINCT FROM 'boolean'
             OR NEW.observation->>'reservationHeld' IS DISTINCT FROM
                 ((NEW.observation->'acceptanceObservation'->>'state')='accepted')::text
             OR jsonb_typeof(NEW.observation->'continuationOpen') IS DISTINCT FROM 'boolean'
